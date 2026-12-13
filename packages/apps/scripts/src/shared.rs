@@ -28,9 +28,9 @@ pub const MODAL_EDIT_LINE: u8 = 72;
 pub const MODAL_NEW_NAME: u8 = 73;
 
 pub const MAX_SCRIPTS: usize = 8;
-pub const MAX_SRC: usize = 288;
+pub const MAX_SRC: usize = 264;
 pub const MAX_CODE: usize = 224;
-pub const MAX_STRS: usize = 96;
+pub const MAX_STRS: usize = 80;
 pub const MAX_VARS: usize = 20;
 pub const MAX_FUNCS: usize = 6;
 pub const MAX_CALL_DEPTH: usize = 6;
@@ -173,7 +173,7 @@ pub fn build_script_path(st: &mut ScriptState, idx: usize) -> usize {
     let mut p = copy_bytes(&mut st.path_buf, 0, b"/user/scripts/");
     let name = unsafe { st.names.get_unchecked(idx.min(MAX_SCRIPTS - 1)) };
     let mut k = 0usize;
-    while k < 20 && p < st.path_buf.len() {
+    while k < 16 && p < st.path_buf.len() {
         let b = byte_at(name, k);
         if b == 0 {
             break;
@@ -222,7 +222,7 @@ pub fn set_err(st: &mut ScriptState, msg: &[u8]) {
 
 #[repr(C, align(4))]
 pub struct ScriptState {
-    pub names: [[u8; 20]; MAX_SCRIPTS],
+    pub names: [[u8; 16]; MAX_SCRIPTS],
     pub perms: [u8; MAX_SCRIPTS],
     pub count: u8,
     pub sel: u8,
@@ -290,7 +290,7 @@ pub struct ScriptState {
     pub func_param_cnt: [u8; MAX_FUNCS],
     pub ret_pcs: [u16; MAX_CALL_DEPTH],
     pub stack: [i32; MAX_STACK],
-    pub path_buf: [u8; 40],
+    pub path_buf: [u8; 32],
     pub scratch: [u8; 64],
     pub str_pool: [u8; MAX_STRS],
     pub code: [u8; MAX_CODE],
@@ -298,4 +298,6 @@ pub struct ScriptState {
     pub con_lines: [[u8; CON_COLS]; MAX_CON_LINES],
     pub gfx_cmds: [GfxCmd; MAX_GFX_CMDS],
     pub sizes: [u16; MAX_SCRIPTS],
+    pub icons: [u8; MAX_SCRIPTS],
+    pub previews: [[u8; 8]; MAX_SCRIPTS],
 }

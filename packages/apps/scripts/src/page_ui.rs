@@ -69,15 +69,28 @@ fn render_grid(api: &KrxApiTable, st: &ScriptState) {
             let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
 
             let pm = unsafe { *st.perms.get_unchecked(i as usize) };
-            let ic = if (pm & PERM_GFX) != 0 { icon::MONITOR } else { icon::FILE_LOG };
+            let decl_ic = unsafe { *st.icons.get_unchecked(i as usize) };
+            let ic = if decl_ic != 0 {
+                decl_ic
+            } else if (pm & PERM_GFX) != 0 {
+                icon::MONITOR
+            } else {
+                icon::FILE_LOG
+            };
             api.draw_icon(x + 3, y + 3, ic, fg);
 
             let nm = stem(unsafe { st.names.get_unchecked(i as usize) });
             txt(api, x + 13, y + 9, subslice(nm, 0, nm.len().min(9)), fg, ALIGN_LEFT);
 
-            let mut sbuf = [0u8; 8];
-            let slen = fmt_sz(unsafe { *st.sizes.get_unchecked(i as usize) }, &mut sbuf);
-            txt(api, x + 4, y + 17, subslice(&sbuf, 0, slen), fg, ALIGN_LEFT);
+            let prev = unsafe { st.previews.get_unchecked(i as usize) };
+            let plen = cstr_len(prev);
+            if plen > 0 {
+                txt(api, x + 4, y + 17, subslice(prev, 0, plen.min(11)), fg, ALIGN_LEFT);
+            } else {
+                let mut sbuf = [0u8; 8];
+                let slen = fmt_sz(unsafe { *st.sizes.get_unchecked(i as usize) }, &mut sbuf);
+                txt(api, x + 4, y + 17, subslice(&sbuf, 0, slen), fg, ALIGN_LEFT);
+            }
 
             if checked {
                 api.fill_rect(x + 51, y + 12, 6, 5, fg);
@@ -106,6 +119,14 @@ fn render_list(api: &KrxApiTable, st: &ScriptState) {
         if y >= 9 && y < 55 {
             let nm = stem(unsafe { st.names.get_unchecked(i as usize) });
             let pm = unsafe { *st.perms.get_unchecked(i as usize) };
+            let decl_ic = unsafe { *st.icons.get_unchecked(i as usize) };
+            let ic = if decl_ic != 0 {
+                decl_ic
+            } else if (pm & PERM_GFX) != 0 {
+                icon::MONITOR
+            } else {
+                icon::FILE_LOG
+            };
             let checked = (st.sel_mask & (1u8 << (i & 7))) != 0;
             let mut sbuf = [0u8; 8];
             let slen = if checked {
@@ -124,7 +145,7 @@ fn render_list(api: &KrxApiTable, st: &ScriptState) {
                 w: 120,
                 h: 11,
                 a: if i == st.sel { 1 } else { 0 },
-                b: if (pm & PERM_GFX) != 0 { icon::MONITOR } else { icon::FILE_LOG },
+                b: ic,
                 _pad: [0; 2],
             };
             let _ = api.call_op(
