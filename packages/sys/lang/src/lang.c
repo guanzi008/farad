@@ -394,12 +394,12 @@ u32 krx_entry(u32 op, const KrxApiTable* api, void* param) {
             step_sel(((i32)ev->payload < 0) ? -1 : 1);
             return 1;
         }
-        if (ev->kind == KRX_EV_KEY && ev->payload == 0u) {
+        if (ev->kind == KRX_EV_KEY && (ev->payload == 0u || ev->payload == 2u)) {
             if (ev->key == KEY_EXIT) return 0;
             if (!g.scan_done) return 0;
             if (ev->key == KEY_UP || ev->key == KEY_2) { step_sel(-1); return 1; }
             if (ev->key == KEY_DOWN || ev->key == KEY_8) { step_sel(1); return 1; }
-            if (ev->key == KEY_MENU || ev->key == KEY_5) { apply_selection(api); return 1; }
+            if (ev->payload == 0u && (ev->key == KEY_MENU || ev->key == KEY_5)) { apply_selection(api); return 1; }
         }
     }
     return 0;

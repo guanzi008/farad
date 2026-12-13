@@ -10,6 +10,7 @@ pub struct St7565<B> {
     pub motion_bypass: bool,
     pub shading_mode: u8,
     panel_synced: bool,
+    last_blit_ms: u32,
 }
 
 impl<B: CommandDisplayBus> St7565<B> {
@@ -20,6 +21,7 @@ impl<B: CommandDisplayBus> St7565<B> {
             motion_bypass: false,
             shading_mode: 1,
             panel_synced: false,
+            last_blit_ms: 0,
         }
     }
 
@@ -156,13 +158,35 @@ impl<B: CommandDisplayBus> St7565<B> {
         let subframe = self.subframe;
         self.blit_subframe(canvas, subframe);
         #[cfg(feature = "grayscale")]
-        if self.shading_mode == 0 {
+        if self.shading_mode == 0 && !self.motion_bypass {
             self.subframe = if self.subframe >= 2 {
                 0
             } else {
                 self.subframe + 1
             };
         }
+    }
+
+    /// STN-paced blit: coalesces rapid UI redraws to `min_interval_ms` (e.g. `16 ms` ≈ 60 Hz)
+    /// so scrolling physics run at full speed without over-driving STN liquid crystal relaxation.
+    /// Automatically bypasses pacing when `shading_mode == 0 && !motion_bypass` (intentional FRC).
+    pub fn blit_paced<F: PagedFramebuffer>(
+        &mut self,
+        canvas: &mut F,
+        now_ms: u32,
+        min_interval_ms: u32,
+    ) -> bool {
+        let frc_active = self.shading_mode == 0 && !self.motion_bypass;
+        if !frc_active
+            && self.panel_synced
+            && min_interval_ms != 0
+            && now_ms.wrapping_sub(self.last_blit_ms) < min_interval_ms
+        {
+            return false;
+        }
+        self.last_blit_ms = now_ms;
+        self.blit(canvas);
+        true
     }
 
     fn begin_page_burst(&mut self, bus_open: &mut bool, page: usize, x0: u8) {
@@ -221,19 +245,19 @@ impl<B: CommandDisplayBus> St7565<B> {
             #[cfg(feature = "grayscale")]
             {
                 self.begin_page_burst(&mut bus_open, page, raw_x0);
-                if self.shading_mode == 0 {
+                if self.motion_bypass || self.shading_mode >= 2 {
+                    self.bus.write_bytes(
+                        &canvas.page_bytes(page)[(raw_x0 as usize)..=(raw_x1 as usize)],
+                    );
+                } else if self.shading_mode == 0 {
                     for col in (raw_x0 as usize)..=(raw_x1 as usize) {
                         self.bus
                             .write_byte(canvas.subframe_byte(page, col, subframe));
                     }
-                } else if self.shading_mode == 1 {
+                } else {
                     for col in (raw_x0 as usize)..=(raw_x1 as usize) {
                         self.bus.write_byte(canvas.dither_byte(page, col));
                     }
-                } else {
-                    self.bus.write_bytes(
-                        &canvas.page_bytes(page)[(raw_x0 as usize)..=(raw_x1 as usize)],
-                    );
                 }
             }
         }

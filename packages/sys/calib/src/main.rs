@@ -304,14 +304,15 @@ fn on_event(api: &KrxApiTable, st: &mut CalibState, ev: &KrxEvent) -> u32 {
             }
             return 0;
         }
-        if ev.payload != key::STATE_PRESSED {
+        let is_repeat = ev.payload == 2;
+        if ev.payload != key::STATE_PRESSED && !is_repeat {
             return 0;
         }
         let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
         let is_adj = st.editing != 0 || st.view == VIEW_XTAL;
         let k = ev.key;
         if k == key::EXIT {
-            return u32::from(st.cap_mode != 0 || st.editing != 0 || st.view != VIEW_HOME);
+            return u32::from(!is_repeat && (st.cap_mode != 0 || st.editing != 0 || st.view != VIEW_HOME));
         }
         if k == key::UP {
             handle_nav(api, st, if is_adj ^ flip { 1 } else { -1 });
@@ -352,6 +353,9 @@ fn on_event(api: &KrxApiTable, st: &mut CalibState, ev: &KrxEvent) -> u32 {
                 handle_nav(api, st, if is_adj { 5 } else { 1 });
             }
             return 1;
+        }
+        if is_repeat {
+            return 0;
         }
         if k == key::STAR {
             on_star(api, st);
