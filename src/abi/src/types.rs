@@ -1564,6 +1564,12 @@ pub struct KrxRadioState {
 pub const KRX_SYS_INFO_FLAG_HAS_CERT: u16 = 1 << 0;
 pub const KRX_SYS_INFO_FLAG_RDP_PROTECTED: u16 = 1 << 1;
 pub const KRX_SYS_INFO_FLAG_CALIB_VALID: u16 = 1 << 2;
+/// Hardware capability flags advertised by the running BSP/board.
+pub const KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT: u16 = 1 << 3;
+pub const KRX_SYS_INFO_FLAG_HAS_RGB_BL: u16 = 1 << 4;
+pub const KRX_SYS_INFO_FLAG_HAS_SOFT_PWR: u16 = 1 << 5;
+pub const KRX_SYS_INFO_FLAG_HAS_GNSS: u16 = 1 << 6;
+pub const KRX_SYS_INFO_FLAG_HAS_SI4732: u16 = 1 << 7;
 
 pub const KRX_QS1_NONE: u8 = 0;
 pub const KRX_QS1_EMPTY: u8 = 1;

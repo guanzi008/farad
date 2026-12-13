@@ -10,7 +10,8 @@ use super::{parse_str, ptr_ref, ptr_ref_mut, ptr_slice, ptr_slice_mut};
 use kernel::ipc::{IpcChannel, KrxIpcMessage};
 use kernel::proc::abi::{
     KRX_ABI_VERSION, KRX_QS1_INVALID, KRX_QS1_UNVERIFIED, KRX_SYS_INFO_FLAG_CALIB_VALID,
-    KRX_SYS_INFO_FLAG_HAS_CERT, KRX_SYS_INFO_FLAG_RDP_PROTECTED, KrxProcInfo, KrxSysInfo,
+    KRX_SYS_INFO_FLAG_HAS_CERT, KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT, KRX_SYS_INFO_FLAG_RDP_PROTECTED,
+    KrxProcInfo, KrxSysInfo,
 };
 pub use kernel::proc::service_registry::ServiceRegistry;
 use kernel::service::PowerService;
@@ -110,6 +111,19 @@ unsafe fn fill_sys_info(out_info: *mut KrxSysInfo) -> usize {
     }
     if crate::calibration_mut().is_valid() {
         out.flags |= KRX_SYS_INFO_FLAG_CALIB_VALID;
+    }
+    if bsp::pins::HAS_FLASHLIGHT {
+        out.flags |= KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT;
+    }
+    #[cfg(feature = "target_k10pro")]
+    {
+        out.flags |= kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_RGB_BL
+            | kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_SOFT_PWR
+            | kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_SI4732;
+    }
+    #[cfg(feature = "gnss")]
+    {
+        out.flags |= kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_GNSS;
     }
     let model = crate::services::config().system.model_str().as_bytes();
     bsp::uid::fill_device_identity(&mut out.mac, &mut out.serial);

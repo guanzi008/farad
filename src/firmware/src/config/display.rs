@@ -91,6 +91,7 @@ impl DisplayConfig {
         };
         backlight.set_mode(mode);
         backlight.set_levels(self.backlight_max, self.backlight_min);
+        drivers::backlight::set_rgb_color_theme(self.backlight_color);
     }
 }
 

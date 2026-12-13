@@ -22,6 +22,30 @@ fn current_rgb_mask() -> u8 {
     }
 }
 
+/// Apply a display backlight color theme (`0=Ambient, 1=White, 2=Amber, 3=Cyan, 4=Emerald, 5=Night Red, 6=Violet`)
+/// to the 3-channel RGB backlight mask (`bit0=R, bit1=G, bit2=B`). Zero-cost no-op on monochrome targets.
+#[inline(always)]
+pub fn set_rgb_color_theme(theme: u8) {
+    #[cfg(feature = "rgb_backlight")]
+    {
+        const MASKS: [u8; 7] = [
+            0b111, // 0: Ambient (neutral white)
+            0b111, // 1: White (R+G+B)
+            0b011, // 2: Amber (R+G)
+            0b110, // 3: Cyan (G+B)
+            0b010, // 4: Emerald (G)
+            0b001, // 5: Night Red (R)
+            0b101, // 6: Violet (R+B)
+        ];
+        let mask = MASKS[(theme as usize).min(MASKS.len() - 1)];
+        RGB_CHANNEL_MASK.store(mask, Ordering::Relaxed);
+    }
+    #[cfg(not(feature = "rgb_backlight"))]
+    {
+        let _ = theme;
+    }
+}
+
 /// Active RGB PWM backlight channels `(R, G, B)` for RigWire telemetry (`[0, 0, 0]` on monochrome targets).
 #[inline(always)]
 pub fn current_rgb_bytes() -> [u8; 3] {

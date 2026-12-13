@@ -114,6 +114,19 @@ fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
         if st.sel >= st.slice_count {
             st.sel = st.slice_count.saturating_sub(1);
         }
+    } else if st.view == VIEW_SUBMENU && st.slice_start == 3 {
+        let mut si = core::mem::MaybeUninit::<kern_sdk::KrxSysInfo>::zeroed();
+        let has_rgb = api.sys_info(unsafe { si.assume_init_mut() })
+            && (unsafe { si.assume_init_ref() }.flags
+                & kern_sdk::types::KRX_SYS_INFO_FLAG_HAS_RGB_BL)
+                != 0;
+        if !has_rgb {
+            st.slice_start = 4;
+            st.slice_count = 4;
+            if st.sel >= st.slice_count {
+                st.sel = st.slice_count.saturating_sub(1);
+            }
+        }
     }
     let lo = if st.view == VIEW_SUBMENU { 38u8.saturating_add(st.slice_start) } else { st.slice_start };
     let hi = lo.saturating_add(st.slice_count);

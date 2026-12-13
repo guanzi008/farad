@@ -135,6 +135,7 @@ pub(super) fn poll_k10pro_power_switch(hw: &mut SystemHardware) {
     flush_pending_config_safe(hw);
     hw.backlight.turn_off();
     hw.lcd.turn_off();
+    crate::boot::backup::update(kernel::boot::BackupCrashTag::FLAG_CLEAN_REBOOT, 0);
     kernel::power::PowerControl::reboot();
 }
 
