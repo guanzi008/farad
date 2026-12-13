@@ -15,16 +15,14 @@ pub const MAX_WIRE_BUF_LEN: usize = 296;
 
 #[repr(C)]
 pub struct WireEngine<S: SerialPort> {
-    // Hot RX collector state in first 32 B for Cortex-M0+ Thumb-1 imm5 addressing.
-    rx_stage_pos: u8,
-    rx_stage_len: u8,
+    // Hot RX collector state in first 16 B for Cortex-M0+ Thumb-1 imm5 addressing.
     rx_overflow: bool,
     _pad0: u8,
     pub transport_profile: u16,
     rx_len: u16,
+    _pad1: u16,
     pub session: WireSession,
     pub port: S,
-    rx_stage: [u8; 32],
     rx_buf: [u8; MAX_WIRE_BUF_LEN],
 }
 
@@ -52,15 +50,13 @@ impl<S: SerialPort> WireEngine<S> {
 
     pub const fn new_with_transport(port: S, transport_profile: u16) -> Self {
         Self {
-            rx_stage_pos: 0,
-            rx_stage_len: 0,
             rx_overflow: false,
             _pad0: 0,
             transport_profile,
             rx_len: 0,
+            _pad1: 0,
             session: WireSession::new(),
             port,
-            rx_stage: [0; 32],
             rx_buf: [0; MAX_WIRE_BUF_LEN],
         }
     }
@@ -68,58 +64,47 @@ impl<S: SerialPort> WireEngine<S> {
     /// Reset the streaming frame collector, clearing partial frames and line noise.
     pub fn reset_collector(&mut self) {
         self.rx_len = 0;
-        self.rx_stage_pos = 0;
-        self.rx_stage_len = 0;
         self.rx_overflow = false;
     }
 
     /// Poll the serial byte stream with terminator-only COBS framing.
     ///
-    /// Drains up to 16 × 32 B chunks (512 B) per call so a complete 290 B RigWire frame
-    /// arriving over USB FS CDC or DMA UART decodes in a single main-loop tick.
+    /// Drains up to 512 bytes directly from the underlying DMA/CDC ring without an
+    /// intermediate staging buffer so a complete 290 B RigWire frame decodes in one tick.
     #[inline(never)]
     pub fn poll(&mut self) -> Option<WireHeader> {
-        for _ in 0..16usize {
-            if self.rx_stage_pos >= self.rx_stage_len {
-                let read_count = self.port.read(&mut self.rx_stage);
-                if read_count == 0 {
-                    return None;
-                }
-                self.rx_stage_pos = 0;
-                self.rx_stage_len = read_count.min(self.rx_stage.len()) as u8;
+        let mut byte = [0u8; 1];
+        for _ in 0..512usize {
+            if self.port.read(&mut byte) == 0 {
+                return None;
             }
-
-            while (self.rx_stage_pos as usize) < (self.rx_stage_len as usize) {
-                let b = self.rx_stage[self.rx_stage_pos as usize];
-                self.rx_stage_pos += 1;
-
-                if b == crypto::cobs::COBS_DELIMITER {
-                    let len = self.rx_len as usize;
-                    let overflowed = self.rx_overflow;
-                    self.rx_len = 0;
-                    self.rx_overflow = false;
-                    if overflowed || len == 0 {
-                        continue;
-                    }
-                    let mut hdr_uninit = core::mem::MaybeUninit::<WireHeader>::uninit();
-                    if let Ok(raw_len) = Cobs::decode_inplace(&mut self.rx_buf, len)
-                        && self
-                            .session
-                            .validate_record(&mut self.rx_buf[..raw_len], unsafe {
-                                &mut *hdr_uninit.as_mut_ptr()
-                            })
-                            == Status::Ok
-                    {
-                        return Some(unsafe { hdr_uninit.assume_init() });
-                    }
-                } else if !self.rx_overflow {
-                    let len = self.rx_len as usize;
-                    if len < MAX_WIRE_BUF_LEN {
-                        self.rx_buf[len] = b;
-                        self.rx_len = (len + 1) as u16;
-                    } else {
-                        self.rx_overflow = true;
-                    }
+            let b = byte[0];
+            if b == crypto::cobs::COBS_DELIMITER {
+                let len = self.rx_len as usize;
+                let overflowed = self.rx_overflow;
+                self.rx_len = 0;
+                self.rx_overflow = false;
+                if overflowed || len == 0 {
+                    continue;
+                }
+                let mut hdr_uninit = core::mem::MaybeUninit::<WireHeader>::uninit();
+                if let Ok(raw_len) = Cobs::decode_inplace(&mut self.rx_buf, len)
+                    && self
+                        .session
+                        .validate_record(&mut self.rx_buf[..raw_len], unsafe {
+                            &mut *hdr_uninit.as_mut_ptr()
+                        })
+                        == Status::Ok
+                {
+                    return Some(unsafe { hdr_uninit.assume_init() });
+                }
+            } else if !self.rx_overflow {
+                let len = self.rx_len as usize;
+                if len < MAX_WIRE_BUF_LEN {
+                    self.rx_buf[len] = b;
+                    self.rx_len = (len + 1) as u16;
+                } else {
+                    self.rx_overflow = true;
                 }
             }
         }

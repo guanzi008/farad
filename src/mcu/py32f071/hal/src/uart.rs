@@ -193,8 +193,7 @@ pub fn resync_usart3_clock(pclk_hz: u32) {
     UsartInstance::USART3.apply_baud(pclk_hz, USART3_BAUD.load(Ordering::Relaxed));
 }
 
-const RX_DMA_CAP: usize = 128;
-const RX_DMA_MASK: u8 = (RX_DMA_CAP - 1) as u8;
+const RX_DMA_CAP: usize = 256;
 
 #[repr(align(4))]
 struct RxDmaRing([u8; RX_DMA_CAP]);
@@ -416,7 +415,7 @@ pub fn read_bytes(dst: &mut [u8]) -> usize {
         return 0;
     }
     let tail = RX_DMA_TAIL.load(Ordering::Relaxed);
-    let avail = (dma_rx_head().wrapping_sub(tail) & RX_DMA_MASK) as usize;
+    let avail = dma_rx_head().wrapping_sub(tail) as usize;
     if avail > 0 {
         let total = avail.min(dst.len());
         let ring = unsafe { (*core::ptr::addr_of!(RX_DMA_RING)).0.as_ptr() };
@@ -424,11 +423,11 @@ pub fn read_bytes(dst: &mut [u8]) -> usize {
         let mut i = 0usize;
         while i < total {
             unsafe {
-                *out.add(i) = *ring.add((tail.wrapping_add(i as u8) & RX_DMA_MASK) as usize);
+                *out.add(i) = *ring.add(tail.wrapping_add(i as u8) as usize);
             }
             i += 1;
         }
-        RX_DMA_TAIL.store(tail.wrapping_add(total as u8) & RX_DMA_MASK, Ordering::Release);
+        RX_DMA_TAIL.store(tail.wrapping_add(total as u8), Ordering::Release);
         mark_activity();
         return total;
     }
