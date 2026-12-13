@@ -26,10 +26,8 @@ static void open_confirm(const KrxApiTable* api) {
     static const char lbl_hold[] = "Hold";
     static const char lbl_exit[] = "Cancel";
 
-    u32 is_chg = krx_prop_get32(api, KRX_PROP_CHARGING);
-    u32 is_low = krx_prop_get32(api, KRX_PROP_BATT_LOW) |
-                 krx_prop_get32(api, KRX_PROP_BATT_CRIT);
-    const char* msg = (is_low && !is_chg) ? msg_low : msg_ok;
+    u32 is_low = krx_prop_get32(api, KRX_PROP_BATT_LOW) | krx_prop_get32(api, KRX_PROP_BATT_CRIT);
+    const char* msg = (is_low && !krx_prop_get32(api, KRX_PROP_CHARGING)) ? msg_low : msg_ok;
 
     krx_ui_show_confirm_labels(
         api, TAG_CONFIRM_DFU,
@@ -45,7 +43,7 @@ __attribute__((visibility("default"), section(".text.entry")))
 u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
     (void)op;
     KrxLeafContext* ctx = (KrxLeafContext*)param;
-    if (!ctx || !api || !ctx->arg) return 0u;
+    if (!ctx || !ctx->arg) return 0u;
     DfuSharedState* st = (DfuSharedState*)ctx->arg;
 
     if (st->op == KRX_OP_START) {
@@ -65,7 +63,7 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
         u32 pct = krx_prop_get32(api, KRX_PROP_BATT_PCT);
         u32 chg = krx_prop_get32(api, KRX_PROP_CHARGING);
         u32 usb = krx_prop_get32(api, KRX_PROP_USB_CONNECTED);
-        u8 fac_ok = (*(const volatile u32*)(DFU_FACTORY_PAGE + 0x50u) == 0x71732D31u) ? 1u : 0u;
+        u8 fac_ok = (*(const volatile u32*)(dfu_app_flash_base() - 0x100u) != 0xFFFFFFFFu);
 
         char bbuf[8];
         u32 bp = 0u;
@@ -81,7 +79,7 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
         draw_kv(api, 34, "USB-C", usb ? "On" : "Off");
         draw_kv(api, 43, "Tools", st->has_recovery ? "OK" : "Off");
 
-        if (st->ui.softbar) st->ui.softbar(api, "E", "Back", "M", "DFU");
+        st->ui.softbar(api, "E", "Back", "M", "DFU");
         return 1u;
     }
 
@@ -96,13 +94,10 @@ u32 leaf2_entry(u32 op, const KrxApiTable* api, void* param) {
             return 1u;
         }
         if (ev->kind == KRX_EV_KEY) {
-            if (ev->payload == 1u && ev->key == KEY_EXIT) return 0u;
-            if (ev->payload == 0u) {
-                if (ev->key == KEY_EXIT) return 1u;
-                if (ev->key == KEY_MENU || ev->key == KEY_5) {
-                    open_confirm(api);
-                    return 1u;
-                }
+            if (ev->key == KEY_EXIT) return (ev->payload == 0u) ? 1u : 0u;
+            if (ev->payload == 0u && (ev->key == KEY_MENU || ev->key == KEY_5)) {
+                open_confirm(api);
+                return 1u;
             }
         }
     }

@@ -2665,9 +2665,11 @@ mod tests {
         };
 
         // Fire 16 SysTick ticks -> at tick 15, hook overwrites stock K10Pro startup box with Kern RLE screen!
+        let feeds_before = soc.iwdg_feeds;
         for _ in 0..16 {
             fire_systick(&mut cpu, &mut soc);
         }
+        assert!(soc.iwdg_feeds >= feeds_before + 16, "dfu_hook.bin must feed IWDG on every 30 Hz tick");
         let latched_flags = u32::from_le_bytes(soc.sram[0x34C0..0x34C4].try_into().unwrap());
         assert_ne!(latched_flags & 0x400, 0, "FLAG_K10_SPLASH must latch once stock box is overwritten");
         assert_eq!(soc.lcd.gram[2 * 128 + 4], 0x55, "stock startup box must be completely overwritten");

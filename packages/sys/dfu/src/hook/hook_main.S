@@ -23,7 +23,11 @@
 dfu_systick_isr:
     push {r4, r5, r6, r7, lr}
 
-    // 1. Keep PC13 flashlight explicitly LOW even if GPIOC->LCKR is absent on a stepping
+    // 1. Feed hardware IWDG watchdog (0x4000_3000 = 0xAAAA) so armed WDT can never reset mid-flash,
+    //    and keep PC13 explicitly LOW (UV-K1 flashlight OFF / K10Pro active-low PTT DFU latch).
+    ldr r0, =0x40003000
+    ldr r2, =0xAAAA
+    str r2, [r0]
     ldr r1, =GPIOB_BASE
     movs r0, #4
     lsls r0, r0, #8             // 0x400 -> GPIOC_BASE = GPIOB_BASE + 0x400
@@ -36,7 +40,9 @@ dfu_systick_isr:
 
     // On UV-K10 Pro, PB6 is LCD_RLED (not MENU col) and exit is via rotary power switch (PB7)
     lsrs r0, r5, #10            // bit 9 = FLAG_K10PRO
-    bcs 4f
+    bcc 401f
+    b 4f
+401:
 
     // 2. Scan Side1 (PB15 direct), EXIT (PB3 Col 4 + PB15), and MENU (PB6 Col 1 + PB15)
     //    r7 = key kind: 0 = Side1, 1 = EXIT, 2 = MENU
@@ -134,7 +140,9 @@ dfu_systick_isr:
     bhi 3f
 
     movs r3, #4
-    ldr r2, =0x1D7C0            // 0x0802_0000 - 0x0800_2840
+    ldr r2, =0x08020000
+    subs r2, r2, r0
+    subs r2, #0x40              // dynamic flash span: 0x0802_0000 - (app_flash_base + 0x40)
 16:
     ldr r1, [r0, r3]
     lsls r6, r1, #31

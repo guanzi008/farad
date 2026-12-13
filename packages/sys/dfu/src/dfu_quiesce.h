@@ -89,9 +89,16 @@ static void dfu_quiesce_hw(u32 apb2_keep, u8 k10pro) {
     scs[0x180 / 4] = 0xFFFFFFFFu;
     scs[0x280 / 4] = 0xFFFFFFFFu;
 
-    /* 8. Latch LCD backlight solidly HIGH after SysTick PWM is stopped so
-     *    sub-100% brightness settings can never freeze the DFU screen dark. */
-    *(volatile u32*)(k10pro ? 0x50000418u : 0x50001418u) = k10pro ? (1u << 5) : (1u << 8);
+    /* 8. Latch LCD backlight solidly HIGH after TIM/SysTick PWM is stopped so
+     *    sub-100% brightness settings can never freeze the DFU screen dark.
+     *    On UV-K10 Pro, PB5 is AF1 (TIM3_CH2) in OS mode -> switch MODER to Output (01) first! */
+    if (k10pro) {
+        volatile u32* gpiob = (volatile u32*)0x50000400u;
+        gpiob[0] = (gpiob[0] & ~(0b11u << 10)) | (0b01u << 10); /* PB5 = GP Output */
+        gpiob[0x18 / 4] = 1u << 5;                              /* PB5 HIGH */
+    } else {
+        *(volatile u32*)0x50001418u = 1u << 8;                  /* PF8 HIGH */
+    }
 }
 
 __attribute__((noinline))

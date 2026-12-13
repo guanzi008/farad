@@ -102,10 +102,18 @@ dfu_reboot_common:
     ldr r3, =0xE000ED08         // SCB->VTOR (+0), SCB->AIRCR (+4)
     cmp r4, #0
     bne 1007f
-    ldr r0, =0x50001428         // GPIOF->BRR
-    movs r1, #1
-    lsls r1, r1, #8             // PF8 backlight OFF
-    str r1, [r0]
+    ldr r0, =GPIOB_BASE
+    ldr r2, =DFU_SRAM_STATE
+    ldr r2, [r2, #ST_FLAGS]
+    lsrs r2, r2, #10            // bit 9 = FLAG_K10PRO
+    movs r1, #(1 << 5)          // K10Pro: PB5 backlight OFF
+    bcs 1009f
+    movs r1, #16
+    lsls r1, r1, #8             // +0x1000 -> GPIOF_BASE
+    adds r0, r0, r1
+    lsrs r1, r1, #4             // 1 << 8 -> UV-K1 PF8 backlight OFF
+1009:
+    str r1, [r0, #0x28]         // BRR
     dsb
     ldr r1, =AIRCR_SYSRESETREQ
     str r1, [r3, #4]            // SCB->AIRCR
@@ -123,14 +131,6 @@ dfu_reboot_common:
     lsls r1, r1, #14            // USART1RST (APBRSTR2 = [r0, #8])
     str r1, [r0, #8]
     str r2, [r0, #8]
-    ldr r0, =RTC_BASE
-    movs r1, #8
-    lsls r1, r1, #8             // +0x800 -> 0x4000_3000 (IWDG->KR)
-    adds r0, r0, r1
-    movs r1, #0xAA
-    lsls r2, r1, #8
-    orrs r1, r1, r2             // 0xAAAA feed
-    str r1, [r0]
     ldr r0, =KBHP_SRAM_ADDR
     ldr r0, [r0, #0x28]         // app_flash_base (0x0800_2800 K1 / 0x0800_2000 K10Pro)
     str r0, [r3, #0]            // SCB->VTOR = app_flash_base
@@ -210,9 +210,6 @@ bk4829_set_led:
 206: subs r3, r3, #1
     bne 206b
     str r4, [r2, #0x28]         // SCL = 0
-    movs r3, #4
-207: subs r3, r3, #1
-    bne 207b
     subs r6, r6, #1
     bne 202b
     str r5, [r1, #0x18]         // CSN = 1
@@ -321,12 +318,14 @@ st7565_begin_page:
     ldr r2, [r2, #ST_FLAGS]
     lsrs r2, r2, #10            // bit 9 = FLAG_K10PRO
     bcc 801f
-    ldr r2, =GPIOF_BASE         // K10Pro: A0 = PF2 (mask 4)
+    movs r2, #16
+    lsls r2, r2, #8
+    adds r2, r1, r2             // K10Pro: GPIOF_BASE (PB + 0x1000), A0 = PF2 (mask 4)
     movs r7, #4
     b 802f
 801:
     lsls r2, r0, #8             // 0x400
-    subs r2, r1, r2             // UV-K1: A0 = GPIOA PA6 (mask 64)
+    subs r2, r1, r2             // UV-K1: GPIOA_BASE (PB - 0x400), A0 = PA6 (mask 64)
     movs r7, #64
 802:
     str r7, [r2, #0x28]         // A0 = 0
@@ -346,6 +345,7 @@ st7565_begin_page:
 k10_restore_screen:
     push {r4, r5, r6, r7, lr}
     ldr r4, =DFU_SRAM_SPLASH
+    ldr r5, =DFU_SRAM_BANNERS   // upper bound = DFU_SRAM_SPLASH + 512 (0x2000_3000)
     movs r6, #0                 // byte index 0..1023
     movs r7, #0                 // rem=0
 300:
@@ -355,10 +355,10 @@ k10_restore_screen:
     cmp r0, #0
     beq 301f
     bl st7565_end
-301:
     lsrs r0, r6, #7
     cmp r0, #8
     bhs 309f
+301:
     adds r0, #0xB0
     movs r1, #4
     bl st7565_begin_page
@@ -366,6 +366,8 @@ k10_restore_screen:
     uxtb r0, r7
     cmp r0, #0
     bne 304f
+    cmp r4, r5
+    bhs 309f                    // bounded SRAM guard: never overrun DFU_SRAM_SPLASH
     ldrb r0, [r4]
     adds r4, #1
     cmp r0, #128
@@ -373,8 +375,7 @@ k10_restore_screen:
     adds r7, r0, #1
     b 304f
 303:
-    movs r7, #0
-    subs r7, r7, r0
+    rsbs r7, r0, #0
     uxtb r7, r7
     adds r7, #1
     ldrb r0, [r4]
