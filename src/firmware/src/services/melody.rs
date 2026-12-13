@@ -24,8 +24,14 @@ pub enum TonePhase {
     Idle = 0,
     PaWarmup = 1,
     NoteOn = 2,
-    Teardown = 3,
+    PaHold = 3,
+    Teardown = 4,
 }
+
+/// Keep the audio PA and BK4829 AF DAC warm & muted between rapid keypresses to eliminate pops.
+const PA_HOLD_MS: u32 = 400;
+/// AF DAC settle window after `prepare_tone_teardown` before restoring RX power.
+const TEARDOWN_SETTLE_MS: u32 = 12;
 
 /// Hardware contract for driving the non-blocking `ToneSequencer` (implemented by `Bk4829` & mock tests).
 pub trait ToneHardware {
@@ -128,12 +134,21 @@ impl ToneSequencer {
             crate::system::push_headless_notes(&self.notes[..count]);
             return;
         }
-        let was_active = self.is_active();
+        let prev_phase = self.phase;
         self.len = count as u8;
         self.idx = 0;
         self.priority = prio;
-        if !was_active {
+        if prev_phase == TonePhase::Idle {
             self.rx_pwr = hw.capture_rx_pwr();
+        }
+        if prev_phase == TonePhase::PaWarmup {
+            // Cold PA bias is already warming; keep existing deadline so note 0 starts pop-free.
+            return;
+        }
+        if prev_phase == TonePhase::NoteOn || prev_phase == TonePhase::PaHold {
+            // BK4829 tone path & PA are already warm and biased: start immediately with zero pop.
+            self.start_current_note(hw, now_ms);
+            return;
         }
         if !hw.begin_tone_sequence() {
             self.phase = TonePhase::PaWarmup;
@@ -219,10 +234,15 @@ impl ToneSequencer {
                 if self.idx < self.len {
                     self.start_current_note(hw, now_ms);
                 } else {
-                    hw.prepare_tone_teardown();
-                    self.phase = TonePhase::Teardown;
-                    self.deadline_ms = now_ms.wrapping_add(5);
+                    self.phase = TonePhase::PaHold;
+                    self.priority = 0;
+                    self.deadline_ms = now_ms.wrapping_add(PA_HOLD_MS);
                 }
+            }
+            TonePhase::PaHold => {
+                hw.prepare_tone_teardown();
+                self.phase = TonePhase::Teardown;
+                self.deadline_ms = now_ms.wrapping_add(TEARDOWN_SETTLE_MS);
             }
             TonePhase::Teardown => {
                 hw.finish_tone_teardown(self.rx_pwr);
@@ -236,7 +256,14 @@ impl ToneSequencer {
     pub fn drain_blocking<H: ToneHardware>(&mut self, hw: &mut H) {
         while self.is_active() {
             py32_hal::wdt::Watchdog::feed();
-            self.tick(hw, py32_hal::delay::millis());
+            if self.phase == TonePhase::PaHold {
+                let now = py32_hal::delay::millis();
+                hw.prepare_tone_teardown();
+                self.phase = TonePhase::Teardown;
+                self.deadline_ms = now.wrapping_add(TEARDOWN_SETTLE_MS);
+            } else {
+                self.tick(hw, py32_hal::delay::millis());
+            }
             cortex_m::asm::wfi();
         }
     }
@@ -566,16 +593,51 @@ mod tests {
         assert_eq!(hw.last_freq, 1175);
         assert_eq!(hw.muted, 1);
 
-        // At 1115ms: note 1 ends, enters 5ms teardown
+        // At 1115ms: note 1 ends, enters 400ms warm-PA hold (no teardown pop yet)
         seq.tick(&mut hw, 1115);
+        assert_eq!(hw.prepared, 0);
+        assert_eq!(hw.finished, 0);
+        assert!(seq.is_active());
+
+        // At 1515ms: PaHold expires, enters 12ms mute-settle teardown
+        seq.tick(&mut hw, 1515);
         assert_eq!(hw.prepared, 1);
         assert_eq!(hw.finished, 0);
         assert!(seq.is_active());
 
-        // At 1120ms: teardown completes, sequencer idle
-        seq.tick(&mut hw, 1120);
+        // At 1527ms: teardown completes, sequencer idle
+        seq.tick(&mut hw, 1527);
         assert_eq!(hw.finished, 1);
         assert_eq!(hw.restored_pwr, 0x3FF1);
+        assert!(!seq.is_active());
+    }
+
+    #[test]
+    fn tone_sequencer_pa_hold_avoids_back_to_back_teardown_pops() {
+        let mut seq = ToneSequencer::new();
+        let mut hw = MockToneHw::new(true);
+        let pip = [ToneNote::new(1046, 20)];
+
+        seq.enqueue_at(&mut hw, AudioPriority::UiTone, &pip, 100);
+        assert_eq!(hw.last_freq, 1046);
+
+        // Note ends at 120ms -> enters PaHold without tearing down PA
+        seq.tick(&mut hw, 120);
+        assert_eq!(hw.prepared, 0);
+        assert_eq!(hw.finished, 0);
+
+        // Rapid second keypress at 220ms reuses warm PA directly with zero teardown/power-cycle
+        seq.enqueue_at(&mut hw, AudioPriority::UiTone, &pip, 220);
+        assert_eq!(hw.last_freq, 1046);
+        assert_eq!(hw.prepared, 0);
+        assert_eq!(hw.finished, 0);
+
+        // Second note ends at 240ms, then silence -> teardown at 640ms -> idle at 652ms
+        seq.tick(&mut hw, 240);
+        seq.tick(&mut hw, 640);
+        assert_eq!(hw.prepared, 1);
+        seq.tick(&mut hw, 652);
+        assert_eq!(hw.finished, 1);
         assert!(!seq.is_active());
     }
 
