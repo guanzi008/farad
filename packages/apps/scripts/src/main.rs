@@ -219,11 +219,13 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
             }
             return 1;
         }
-        if ev.key == MODAL_EDIT_ACT && ev.flags == MODAL_RESULT_SHEET_SELECTED {
+        if (ev.key == MODAL_EDIT_ACT || ev.key == MODAL_EDIT_SNIP)
+            && ev.flags == MODAL_RESULT_SHEET_SELECTED
+        {
             let pick = ev.payload as u8;
             st.edit_key = pick;
-            let _ = run_pg(api, st, PAGE_EDIT, 7);
-            if pick == 2 {
+            let _ = run_pg(api, st, PAGE_EDIT, if ev.key == MODAL_EDIT_SNIP { 10 } else { 7 });
+            if ev.key == MODAL_EDIT_ACT && pick == 2 {
                 start_script(api, st);
             }
             return 1;
@@ -244,6 +246,10 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
             st.m_down = 0;
             let _ = run_pg(api, st, PAGE_SCAN, 3);
             return 1;
+        }
+        if st.view == VIEW_EDIT && st.edit_sub != 0 {
+            st.edit_key = k;
+            return run_pg(api, st, PAGE_T9, 5);
         }
         return 0;
     }

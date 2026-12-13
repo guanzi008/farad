@@ -28,7 +28,7 @@ pub const MODAL_EDIT_LINE: u8 = 72;
 pub const MODAL_NEW_NAME: u8 = 73;
 
 pub const MAX_SCRIPTS: usize = 8;
-pub const MAX_SRC: usize = 336;
+pub const MAX_SRC: usize = 288;
 pub const MAX_CODE: usize = 224;
 pub const MAX_STRS: usize = 96;
 pub const MAX_VARS: usize = 20;
@@ -110,6 +110,10 @@ pub const BI_PIN_R: u8 = 25;
 pub const BI_PIN_W: u8 = 26;
 
 pub const MODAL_EDIT_ACT: u8 = 74;
+pub const MODAL_EDIT_SNIP: u8 = 75;
+
+pub const T9_LOWER: &[u8] = b" 0\0._-()1\0abc2\0def3\0ghi4\0jkl5\0mno6\0pqrs7\0tuv8\0wxyz9\0";
+pub const T9_SYM: &[u8] = b" \0.,=()\"\0+-*/%\0<>~:\0[]{}#\0!@&|^\0;'$?\\\00123\04567\089\0";
 
 // Compiler trampoline phases & resume actions (zero nested call_paged!)
 pub const CMP_DONE: u8 = 0;

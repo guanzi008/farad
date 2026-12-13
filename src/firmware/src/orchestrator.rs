@@ -429,6 +429,17 @@ impl Orchestrator {
                 );
             }
         } else if !was_f_active && self.lock_mgr.is_f_active {
+            // Give the active app first dibs on short-press `KeyF` (e.g. script editor, textinput,
+            // clock, hexview). If the app consumes `KeyF`, sink it so the F-shortcut drawer never opens.
+            let f_ev = Event::Key {
+                code: KeyCode::KeyF,
+                state: KeyState::Pressed,
+            };
+            if crate::AppRegistry::on_event(self.active_app_id, &f_ev) == EventResult::Consumed {
+                self.lock_mgr.clear_f_active();
+                self.lock_mgr.snap_f_drawer(true);
+                return FilterFlow::Stop(true);
+            }
             crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Prompt);
         }
 
