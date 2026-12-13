@@ -89,7 +89,9 @@ fn scan_detail(api: &KrxApiTable, st: &mut State, dir_off: u16) {
             if sid == 9 && n >= 1 {
                 st.detail.exec_type = byte_at(&hdr, 0);
                 if n >= 12 {
-                    st.detail.caps = rd32(&hdr, 8);
+                    let c = rd32(&hdr, 8);
+                    st.detail.caps = c;
+                    st.detail.req_caps = c;
                 }
             } else if sid == 1 && n >= 25 {
                 name_off = rd16(&hdr, 0) as u32;

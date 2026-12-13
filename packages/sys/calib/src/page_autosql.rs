@@ -14,7 +14,7 @@ fn run_auto_sql(api: &KrxApiTable, st: &mut CalibState) {
     let p25 = st.cap_rssi[6];
     let p75 = st.cap_rssi[18];
     let floor_r = st.cap_rssi[11];
-    if p75.saturating_sub(p25) > 20 || floor_r > 155 || st.carrier != 0 {
+    if p75.saturating_sub(p25) > 28 || floor_r > 185 {
         api.show_toast(b"Signal! Clear", 1200);
         return;
     }
@@ -73,7 +73,7 @@ fn run_auto_sql(api: &KrxApiTable, st: &mut CalibState) {
     st.dirty_fac = 1;
     st.dirty_ext = 1;
     st.ext.self_cal_flags |= if is_uhf { SC_SQL_UHF } else { SC_SQL_VHF };
-    api.show_toast(if is_uhf { b"UHF Auto-SQL OK" } else { b"VHF Auto-SQL OK" }, 1100);
+    api.show_toast(b"Auto-SQL OK", 1100);
 }
 
 #[inline(never)]

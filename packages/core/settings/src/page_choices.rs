@@ -58,7 +58,7 @@ const CHOICE_SRCS: [&[u8]; 24] = [
     prop::options::SPLASH_TIME.as_bytes(),
     prop::options::HOLD_DELAY.as_bytes(),
     prop::options::REPEAT_RATE.as_bytes(),
-    b"UV-K1\0UV-K5\0",
+    b"Left / Right\0Up / Down\0",
     prop::options::BACKLIGHT_COLOR.as_bytes(),
     prop::options::AUDIO_COMPANDER.as_bytes(),
     prop::options::AUDIO_FILTER.as_bytes(),

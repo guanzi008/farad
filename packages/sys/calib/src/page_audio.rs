@@ -35,13 +35,14 @@ fn run_auto_vox(api: &KrxApiTable, st: &mut CalibState) {
         unsafe { *st.cap_rssi.get_unchecked_mut(j) = key };
         i += 1;
     }
+    let med = st.cap_rssi[8];
     let p87 = st.cap_rssi[14];
-    if p87 > 600 {
+    if p87 > 2400 {
         api.show_toast(b"Too noisy! Quiet", 1200);
         return;
     }
-    // Anchor VOX floor to upper ambient percentile (p87) so background hum never trips TX
-    let floor = p87.max(18);
+    // Anchor VOX floor to ambient median so background hum never trips TX
+    let floor = med.max(18);
     // Progressive quadratic sensitivity curve (level 1 = tightest, level 10 = most sensitive)
     const VOX_STEP: [u16; 10] = [560, 440, 340, 260, 195, 145, 105, 72, 46, 26];
     let mut lvl = 0usize;

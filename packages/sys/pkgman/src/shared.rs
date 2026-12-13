@@ -37,6 +37,7 @@ pub struct PkgDetail {
     pub size: u32,
     pub crc32: u32,
     pub caps: u32,
+    pub req_caps: u32,
     pub ver: [u8; 3],
     pub exec_type: u8,
     pub profile: u8,

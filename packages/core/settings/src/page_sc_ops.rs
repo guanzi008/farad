@@ -134,17 +134,16 @@ fn sc_pick_render(api: &KrxApiTable, st: &mut SharedState) {
             }
             prev_grp = grp;
             if y > -ROW_STEP_Y && y < 64 {
-                let fl = u8::from(row == sel);
-                let val: &[u8] = if h == cur_act {
-                    b"*"
-                } else if grp == 1 {
-                    b"Act"
-                } else if grp == 2 {
-                    b"App"
-                } else {
-                    b""
-                };
-                draw_row(api, y, lbl, val, (aic as u16) | ((fl as u16) << 8), st.anim_tick);
+                let is_sel = row == sel;
+                let fl = u8::from(is_sel);
+                draw_row(api, y, lbl, b"", (aic as u16) | ((fl as u16) << 8), st.anim_tick);
+                // Crisp radio button on the right (rounded ring + filled center dot when active)
+                let col = if is_sel { kern_sdk::COLOR_CLEAR } else { kern_sdk::COLOR_FILL };
+                api.draw_rect(114, y + 3, 6, 6, col);
+                api.clear_corners(114, y + 3, 6, 6);
+                if h == cur_act {
+                    api.fill_rect(116, y + 5, 2, 2, col);
+                }
             }
         }
         row += 1;

@@ -197,6 +197,19 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
                     redraw = true;
                 }
             }
+            if st.cur_dir != 0 {
+                if st.cur_rep_ms > dt {
+                    st.cur_rep_ms -= dt;
+                } else {
+                    let next = (st.cursor as i16 + st.cur_dir as i16).clamp(0, st.len as i16) as u8;
+                    if next != st.cursor {
+                        st.cursor = next;
+                        let _ = call_paged(api, PAGE_DICT, st, 0);
+                        redraw = true;
+                    }
+                    st.cur_rep_ms = if api.prop_get(prop::FAST_SCROLL) != 0 { 45 } else { 95 };
+                }
+            }
             if st.exit_pressed != 0 {
                 st.exit_hold_ms = st.exit_hold_ms.saturating_add(dt);
                 let hd = api.prop_get(prop::HOLD_DELAY).min(3) as usize;
@@ -280,6 +293,7 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
                 return 0;
             }
             if ev.payload == key::STATE_RELEASED {
+                st.cur_dir = 0;
                 if ev.key == key::EXIT && st.exit_pressed != 0 {
                     st.exit_pressed = 0;
                     // Short EXIT while cycling T9 -> confirm active char immediately!
@@ -335,17 +349,15 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
                     };
                     1
                 }
-                key::UP => {
+                key::UP | key::DOWN => {
                     commit_tap(st);
-                    let d = if flip { 1i16 } else { -1i16 };
-                    st.cursor = (st.cursor as i16 + d).clamp(0, st.len as i16) as u8;
-                    let _ = call_paged(api, PAGE_DICT, st, 0);
-                    1
-                }
-                key::DOWN => {
-                    commit_tap(st);
-                    let d = if flip { -1i16 } else { 1i16 };
-                    st.cursor = (st.cursor as i16 + d).clamp(0, st.len as i16) as u8;
+                    let mut d = if k == key::UP { -1i8 } else { 1i8 };
+                    if flip {
+                        d = -d;
+                    }
+                    st.cur_dir = d;
+                    st.cur_rep_ms = 240;
+                    st.cursor = (st.cursor as i16 + d as i16).clamp(0, st.len as i16) as u8;
                     let _ = call_paged(api, PAGE_DICT, st, 0);
                     1
                 }

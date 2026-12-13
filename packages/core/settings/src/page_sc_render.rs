@@ -74,34 +74,36 @@ fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
         let mut found_act = false;
         let hdr = subslice_mut(&mut st.sheet_buf, 0, 192);
         let rlen = api.read_file_at(full, 0, hdr);
-        if rlen >= 56 && rd16(hdr, 0) == 0xDEC0 {
-            if rd16(hdr, 24) == 1 {
-                let ic = byte_at(hdr, 51);
-                if ic != 0 {
-                    aicon = ic;
-                }
-            }
-            let nsec = (rd16(hdr, 20) as usize).min(14);
+        if rlen >= 28 && rd16(hdr, 0) == 0xDEC0 {
             let mut act_off = 0u32;
             let mut act_sz = 0usize;
-            let mut s = 0usize;
-            while s < nsec && 24 + (s + 1) * 12 <= rlen as usize {
-                let b = 24 + s * 12;
-                if rd16(hdr, b) == 0x000B {
-                    act_off = rd16(hdr, b + 4) as u32;
-                    act_sz = rd16(hdr, b + 8) as usize;
+            let mut soff = 24usize;
+            let lim = (rlen as usize).min(192);
+            while soff + 4 <= lim {
+                let sid = rd16(hdr, soff);
+                let slen = rd16(hdr, soff + 2) as usize;
+                if slen < 4 {
                     break;
                 }
-                s += 1;
+                if sid == 1 && soff + 29 <= lim {
+                    let ic = byte_at(hdr, soff + 27);
+                    if ic != 0 {
+                        aicon = ic;
+                    }
+                } else if sid == 0x000B {
+                    act_off = (soff + 4) as u32;
+                    act_sz = slen - 4;
+                }
+                soff += slen;
             }
-            if act_sz >= 20 {
-                let abuf = subslice_mut(&mut st.sheet_buf, 0, act_sz.min(196));
+            if act_sz >= 16 {
+                let abuf = subslice_mut(&mut st.sheet_buf, 0, act_sz.min(192));
                 let alen = api.read_file_at(full, act_off, abuf) as usize;
-                if alen >= 20 {
-                    let cnt = (rd16(abuf, 0) as usize).min((alen - 4) >> 4);
+                if alen >= 16 {
+                    let cnt = alen >> 4;
                     let mut k = 0usize;
                     while k < cnt && n < MAX_SC_APPS {
-                        let eb = 4 + k * 16;
+                        let eb = k * 16;
                         if (byte_at(abuf, eb + 2) & 1) != 0 {
                             let lbl = cstr_slice(subslice(abuf, eb + 4, eb + 16));
                             let sc = unsafe { &mut st.cache.sc };

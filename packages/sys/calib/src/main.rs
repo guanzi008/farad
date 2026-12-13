@@ -195,6 +195,13 @@ fn on_confirm(api: &KrxApiTable, st: &mut CalibState) {
         if st.view == VIEW_AUTOSQL && st.sql_lvl == 0 {
             st.sql_lvl = 3;
         }
+        if st.view == VIEW_AUDIO {
+            // Enable BK4829 mic ADC + VOX detector so REG_64 mic level updates live
+            let r30 = rf_reg_read(api, 0x30);
+            rf_reg_write(api, 0x30, r30 | 0x0800);
+            let r46 = rf_reg_read(api, 0x46);
+            rf_reg_write(api, 0x46, r46 | 0x8000);
+        }
         update_title(api, st.view);
     } else if st.view == VIEW_AUTOSQL {
         if st.cap_mode == 0 {

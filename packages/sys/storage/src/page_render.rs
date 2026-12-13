@@ -40,9 +40,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let sy = st.cur_y;
     let total_kb = (st.total_sec as u32) << 2;
     let file_kb = (st.total_file_bytes + 512) >> 10;
-    let used_kb = ((st.used_sec as u32) << 2).max(file_kb).min(total_kb);
-    let recl_kb = (st.recl_sec as u32) << 2;
-    let free_kb = (st.free_sec as u32) << 2;
+    let used_kb = if st.scanned >= 10 && file_kb > 0 {
+        file_kb.min(total_kb)
+    } else {
+        ((st.used_sec as u32) << 2).max(file_kb).min(total_kb)
+    };
+    let avail_kb = total_kb.saturating_sub(used_kb);
     let pct10 = if total_kb > 0 {
         udiv32(api, used_kb.saturating_mul(1000), total_kb).min(1000) as u16
     } else {
@@ -78,7 +81,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         api.draw_text(120, y0, subslice(&st.fmt_buf, 0, pp), FONT_MUMATRIX, COLOR_FILL, ALIGN_RIGHT);
     }
 
-    // Sleek borderless 6 px bar: 25% dither track, solid=Used, 50% dither=Cache
+    // Sleek borderless 6 px bar: 25% dither track, solid=Used
     let ybar = 20 - sy;
     if ybar >= 8 && ybar <= 48 {
         dither_rect(api, 4, ybar, 116, 6, 4);
@@ -87,31 +90,18 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             if used_kb > 0 && u_px < 2 {
                 u_px = 2;
             }
-            let rem_px = 116 - u_px;
-            let mut r_px = udiv32(api, recl_kb * 116, total_kb).min(rem_px as u32) as i16;
-            if recl_kb > 0 && r_px < 2 && rem_px >= 2 {
-                r_px = 2;
-            }
             if u_px > 0 {
                 api.fill_rect(4, ybar, u_px as u8, 6, COLOR_FILL);
-            }
-            if r_px > 0 {
-                dither_rect(api, 4 + u_px, ybar, r_px, 6, 10);
             }
         }
     }
 
-    // Clean, human-readable legend with solid / dither / free labels
+    // Clean legend: Used vs Free
     let yleg = 34 - sy;
     if vis(yleg) {
         api.fill_rect(4, yleg - 4, 4, 4, COLOR_FILL);
-        api.draw_text(10, yleg, b"Used", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-
-        dither_rect(api, 34, yleg - 4, 4, 4, 10);
-        api.draw_rect(34, yleg - 4, 4, 4, COLOR_FILL);
-        draw_num_sfx(api, st, 40, yleg, recl_kb as u16, b"K cache", ALIGN_LEFT);
-
-        draw_num_sfx(api, st, 120, yleg, free_kb as u16, b"K free", ALIGN_RIGHT);
+        draw_num_sfx(api, st, 10, yleg, used_kb as u16, b"K used", ALIGN_LEFT);
+        draw_num_sfx(api, st, 120, yleg, avail_kb as u16, b"K free", ALIGN_RIGHT);
     }
 
     // Clear status bar band + fixed bottom action bar with 50% dithered top divider & 3px padding

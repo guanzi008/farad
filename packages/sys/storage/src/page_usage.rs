@@ -42,9 +42,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut StorageState) };
     let sy = st.cur_y;
 
-    // ── Section 2: USAGE Horizontal Bar Chart (y = 46..118) ─────────────────
+    // ── Section 2: STORAGE USAGE Horizontal Bar Chart (y = 46..118) ─────────
     let yhdr1 = 46 - sy;
-    sec_hdr(api, yhdr1, b"PARTITIONS");
+    sec_hdr(api, yhdr1, b"STORAGE USAGE");
     if yhdr1 >= 8 && yhdr1 <= 52 {
         let fc = st.scanned_files.max(st.active_files);
         draw_num_sfx(api, st, 120, yhdr1, fc, b" files", ALIGN_RIGHT);
@@ -78,27 +78,8 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         b += 1;
     }
 
-    // ── Section 3: Top 3 Largest Files (y = 124..160) ───────────────────────
-    sec_hdr(api, 124 - sy, b"LARGEST FILES");
-    let mut ti = 0usize;
-    while ti < 3 {
-        let sz = unsafe { *st.top_sizes.get_unchecked(ti) };
-        let yt = 135 + (ti as i16) * 9 - sy;
-        if sz > 0 && vis(yt) {
-            let nm = unsafe { st.top_names.get_unchecked(ti) };
-            let mut nlen = 0usize;
-            while nlen < 16 && byte_at(nm, nlen) != 0 {
-                nlen += 1;
-            }
-            txt_l(api, yt, subslice(nm, 0, nlen));
-            let sn = fmt_size(api, &mut st.fmt_buf, sz);
-            api.draw_text(120, yt, subslice(&st.fmt_buf, 0, sn), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-        }
-        ti += 1;
-    }
-
-    // ── Section 4: Flash Health & Friendly Endurance Guide (y = 166..214) ───
-    let yhl = 166 - sy;
+    // ── Section 3: Flash Health & Endurance (y = 124..166) ──────────────────
+    let yhl = 124 - sy;
     let avg_cyc = if st.total_sec > 0 {
         udiv32(api, st.wear, st.total_sec as u32)
     } else {
@@ -115,12 +96,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         api.draw_text(120, yhl, subslice(&st.fmt_buf, 0, p + 1), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
     }
 
-    let yw1 = 177 - sy;
+    let yw1 = 135 - sy;
     if vis(yw1) {
         draw_num_sfx(api, st, 4, yw1, avg_cyc.min(65535) as u16, b" avg cycles", ALIGN_LEFT);
         draw_num_sfx(api, st, 120, yw1, st.wear.min(65535) as u16, b" erases", ALIGN_RIGHT);
     }
-    let yw2 = 186 - sy;
+    let yw2 = 144 - sy;
     if vis(yw2) {
         let mfr = ((st.jedec >> 16) & 0xFF) as u8;
         let mb = ((st.total_sec as u32) >> 8).max(1) as u16;
@@ -132,11 +113,14 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             p += 1;
         }
         p = push_u16_dec(&mut st.fmt_buf, p, mb, 1);
-        p = copy_bytes(&mut st.fmt_buf, p, b"MB (100k life)");
+        p = copy_bytes(&mut st.fmt_buf, p, b"MB NOR Flash");
         txt_l(api, yw2, subslice(&st.fmt_buf, 0, p));
     }
-    txt_l(api, 195 - sy, b"KernFS spreads writes evenly");
-    txt_l(api, 204 - sy, b"and auto-reclaims old blocks.");
+    let yw3 = 153 - sy;
+    if vis(yw3) {
+        let recl_kb = ((st.recl_sec as u32) << 2).min(65535) as u16;
+        draw_num_sfx(api, st, 4, yw3, recl_kb, b"K reclaimable", ALIGN_LEFT);
+    }
     0
 }
 

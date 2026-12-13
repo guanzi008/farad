@@ -45,7 +45,7 @@ fn log_temp_lut(api: &KrxApiTable, st: &mut CalibState) {
 }
 
 fn finish_afc_zero(api: &KrxApiTable, st: &mut CalibState) {
-    if st.carrier == 0 {
+    if st.carrier == 0 && st.rssi_dbm <= -110 {
         api.show_toast(b"Tune carrier first!", 1200);
         return;
     }
@@ -64,7 +64,7 @@ fn finish_afc_zero(api: &KrxApiTable, st: &mut CalibState) {
     // Stability check across middle 8 samples (indices 2..10)
     let lo = st.cap_afc[2] as i32;
     let hi = st.cap_afc[9] as i32;
-    if hi - lo > 64 {
+    if hi - lo > 120 {
         api.show_toast(b"Unstable carrier!", 1200);
         return;
     }

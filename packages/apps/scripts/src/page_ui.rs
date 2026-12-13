@@ -21,6 +21,7 @@ fn draw_toggle_pill(api: &KrxApiTable, x: i16, y: i16, on: bool, fg: u8, bg: u8)
         api.fill_rect(x + 8, y + 2, 3, 3, bg);
     } else {
         api.draw_rect(x, y, 13, 7, fg);
+        api.clear_corners(x, y, 13, 7);
         api.fill_rect(x + 2, y + 2, 3, 3, fg);
     }
 }

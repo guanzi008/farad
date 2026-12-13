@@ -35,7 +35,7 @@ pub struct State {
     pub mark_active: u8,
     pub held_key: u8,
     pub repeat_steps: u8,
-    pub _pad: u8,
+    pub exit_down: u8,
     pub cur_y: i16,
     pub target_y: i16,
     pub repeat_ms: u16,

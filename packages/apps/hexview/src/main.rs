@@ -235,6 +235,10 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             if ev.payload == key::STATE_RELEASED {
                 st.held_key = 0;
                 if ev.key == key::EXIT {
+                    if st.exit_down == 0 {
+                        return 1;
+                    }
+                    st.exit_down = 0;
                     if st.view == 1 {
                         if st.inspector != 0 {
                             st.inspector = 0;
@@ -262,6 +266,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             let k = ev.key;
             if k == key::EXIT {
                 st.held_key = 0;
+                st.exit_down = 1;
                 return u32::from(st.view == 1);
             }
             if step_key(api, st, k) {

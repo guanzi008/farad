@@ -104,7 +104,7 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             } else {
                 step_sel(api, st, st.held_key as i8);
                 dirty = true;
-                st.repeat_ms = if api.prop_get(prop::FAST_SCROLL) != 0 { 45 } else { 95 };
+                st.repeat_ms = 55;
             }
         }
 
@@ -116,13 +116,17 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
                     let _ = run_pg(api, st, PAGE_SCAN, 0);
                     dirty = true;
                 }
-            } else if st.thumb_cursor < st.count {
-                // Pace thumbnail decoding (1 every 2 ticks) so navigation never lags!
+            } else {
                 st.hud_div = st.hud_div.wrapping_add(1);
-                if (st.hud_div & 1) == 0 {
-                    let idx = st.thumb_cursor;
-                    st.thumb_cursor += 1;
-                    let _ = run_pg(api, st, PAGE_DECODE, idx.wrapping_add(1));
+                if st.thumb_cursor < st.count {
+                    if (st.hud_div & 1) == 0 {
+                        let idx = st.thumb_cursor;
+                        st.thumb_cursor += 1;
+                        let _ = run_pg(api, st, PAGE_DECODE, idx.wrapping_add(1));
+                        dirty = true;
+                    }
+                } else if st.hud_div == 0 && st.held_key == 0 {
+                    let _ = run_pg(api, st, PAGE_SCAN, 0);
                     dirty = true;
                 }
             }
@@ -166,6 +170,8 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
         if ev.key == MODAL_ACTIONS && ev.flags == MODAL_RESULT_SHEET_SELECTED {
             match ev.payload as u8 {
                 0 => {
+                    // Decode the pure selected image (no modal/HUD overlay) before encoding boot splash!
+                    let _ = run_pg(api, st, PAGE_DECODE, 0);
                     let _ = run_pg(api, st, PAGE_OPS, CMD_OPS_SPLASH);
                 }
                 1 => st.invert ^= 1,

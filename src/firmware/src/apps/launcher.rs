@@ -170,10 +170,11 @@ pub fn load_entries_window<D: kernfs::BlockDevice>(
     }
 }
 
-/// Mark package catalog dirty and reload in-memory Launcher entries.
+/// Mark package catalog dirty and reload in-memory Launcher entries preserving the active page window.
 pub fn reload_launcher<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, D>) {
+    let cur_off = crate::apps::AppRegistry::launcher_mut().window_offset;
     catalog::get_catalog().mark_dirty();
-    let entries = load_entries(Some(storage));
+    let entries = load_entries_window(Some(storage), cur_off);
     crate::apps::AppRegistry::launcher_mut().set_entries(entries);
 }
 

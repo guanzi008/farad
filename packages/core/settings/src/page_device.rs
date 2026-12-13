@@ -66,6 +66,13 @@ fn dev_apply(api: &KrxApiTable, st: &mut SharedState, is_model_pick: bool, arg: 
         set_byte(cfg, 1, m);
         st.dev_model_idx = m;
         copy_trimmed(&mut st.str_fields[4], nth_packed_slice(b"UV-K1\0UV-K5 V3\0\0UV-K10 Pro\0", m));
+        // Auto-select matching Nav Layout: UV-K5 V3 -> Up/Down (1), UV-K1/K10 Pro -> Left/Right (0)
+        let _ = api.call_op(
+            kern_sdk::Op::SysProp,
+            kern_sdk::sub::sys_prop::PREF as usize,
+            kern_sdk::prop::NAV_LAYOUT as usize,
+            usize::from(m == 1),
+        );
     } else {
         let n = (st.modal_res as usize).min(16);
         let txt = unsafe { &*(st.fmt_buf.as_ptr() as *const [u8; 16]) };

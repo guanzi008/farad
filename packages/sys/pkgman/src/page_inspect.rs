@@ -93,18 +93,23 @@ fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 let x = if col == 0 { 4i16 } else { 64i16 };
                 let bit = unsafe { *CAP_BITS.get_unchecked(ci) };
                 let ok = (it.caps & (1u32 << bit)) != 0;
+                let req = (it.req_caps & (1u32 << bit)) != 0;
                 let focused = st.btn == (2 + ci as u8);
                 let fg = if focused {
                     api.fill_rect(x - 1, y, 58, 9, COLOR_FILL);
                     api.clear_corners(x - 1, y, 58, 9);
                     COLOR_CLEAR
                 } else {
+                    if req && !ok {
+                        api.draw_rect(x - 1, y, 58, 9, COLOR_FILL);
+                        api.clear_corners(x - 1, y, 58, 9);
+                    }
                     COLOR_FILL
                 };
                 draw_status_mark(api, x + 1, y + 2, ok, fg);
                 api.draw_text(
                     x + 9,
-                    y + 7,
+                    y + 6,
                     nth_packed_slice(CAP_SHORT, ci as u8),
                     FONT_TOMTHUMB,
                     fg,

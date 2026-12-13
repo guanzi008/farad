@@ -29,6 +29,16 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
                 let _ = call_paged(api, PAGE_SCAN, st, step);
                 dirty = 1;
             }
+            if st.held_dir != 0 {
+                let dt = (ev.payload as u16).max(16);
+                if st.repeat_ms > dt {
+                    st.repeat_ms -= dt;
+                } else {
+                    scroll_by(st, (st.held_dir as i16) * 18);
+                    st.repeat_ms = if api.prop_get(prop::FAST_SCROLL) != 0 { 45 } else { 95 };
+                    dirty = 1;
+                }
+            }
             let diff = st.target_y - st.cur_y;
             if diff != 0 {
                 st.cur_y += if diff > 0 { (diff + 3) >> 2 } else { (diff - 3) >> 2 };
@@ -42,6 +52,7 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
         }
         KRX_EV_KEY => {
             if ev.payload == key::STATE_RELEASED {
+                st.held_dir = 0;
                 return 0;
             }
             if ev.payload != key::STATE_PRESSED {
@@ -50,20 +61,16 @@ fn on_event(api: &KrxApiTable, st: &mut StorageState, ev: &KrxEvent) -> u32 {
             let flip = api.prop_get(prop::NAV_LAYOUT) != 0;
             match ev.key {
                 key::EXIT => 0,
-                key::UP => {
-                    scroll_by(st, if flip { 18 } else { -18 });
-                    1
-                }
-                key::DOWN => {
-                    scroll_by(st, if flip { -18 } else { 18 });
-                    1
-                }
-                key::KEY2 => {
-                    scroll_by(st, -18);
-                    1
-                }
-                key::KEY8 => {
-                    scroll_by(st, 18);
+                key::UP | key::DOWN | key::KEY2 | key::KEY8 => {
+                    let d: i8 = match ev.key {
+                        key::UP => if flip { 1 } else { -1 },
+                        key::DOWN => if flip { -1 } else { 1 },
+                        key::KEY2 => -1,
+                        _ => 1,
+                    };
+                    st.held_dir = d;
+                    st.repeat_ms = 240;
+                    scroll_by(st, (d as i16) * 18);
                     1
                 }
                 key::STAR => {
