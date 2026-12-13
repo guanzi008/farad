@@ -671,14 +671,16 @@ impl Py32Soc {
                 self.has_external_bootloader = false;
                 self.enter_stock_dfu();
             }
-            "recovery" | "safe" => {
+            "recovery" | "safe" | "dfu_mod" => {
                 self.stock_dfu_active = false;
                 self.gpio[2].odr &= !(1 << 13);
-                let now_ms = self.virtual_us / 1000;
-                self.keypad.press_for_ms(0, 1500, now_ms); // side1
-                self.keypad.press_for_ms(1, 1500, now_ms); // side2
+                // Arm RTC backup domain tag (`IDENT_BYTE=0xA5`, `FLAG_BOOTLOADER_HOLD=0x08`)
+                // so firmware `boot::recovery::run()` boots directly into `/apps/dfu.mod`
+                // on both UV-K1 and UV-K10 Pro with zero held physical keys.
+                self.rtc_bkp[8] = 0xA500;
+                self.rtc_bkp[9] = 0x0800;
                 self.scb_vtor = self.boot_vector_base;
-                self.serial_lines.push_back("[EMU] Cold boot into Safe Recovery (Side1+Side2)".to_string());
+                self.serial_lines.push_back("[EMU] Cold boot into Kern DFU (/apps/dfu.mod)".to_string());
             }
             _ => {
                 self.stock_dfu_active = false;
@@ -2701,6 +2703,8 @@ mod tests {
             "dfu_hook.bin must render Kern Page-4 rounded progress bar cap at col 12"
         );
         assert_eq!(soc.sram[0x35F0], 4, "KBHP live status must report 4 (Flashing)");
+        assert_eq!(soc.sram[0x35F1], 0, "KBHP live_err must be 0 when healthy");
+        assert_ne!(soc.sram[0x35F3] & 0x04, 0, "KBHP live_flags must set FLASH_DIRTY (0x04)");
         assert_eq!(u16::from_le_bytes([soc.sram[0x35F4], soc.sram[0x35F5]]), 2, "KBHP flashed_pages = 2");
         assert_eq!(u16::from_le_bytes([soc.sram[0x35F6], soc.sram[0x35F7]]), 4, "KBHP total_pages = 4");
         assert_eq!(soc.gpio[1].moder, saved_pb_moder, "K10Pro PB6/PB8/PB9 MODER must never be clobbered");
@@ -2709,6 +2713,20 @@ mod tests {
             saved_pb_i2c_rled,
             "K10Pro PB6 RLED & PB8/PB9 I2C1 must never be clobbered"
         );
+
+        // Flash final page (page 3 of 4) -> state=3 (Done) -> KBHP live_flags sets VERIFY_OK (0x08)
+        let mut pkt_done = vec![0xAB, 0xCD, 0x10, 0x01, 0xC1, 0x02, 0x0C, 0x01];
+        pkt_done.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+        pkt_done.extend_from_slice(&3u16.to_le_bytes()); // page 3 (4th of 4)
+        pkt_done.extend_from_slice(&4u16.to_le_bytes()); // total 4
+        pkt_done.extend_from_slice(&0u32.to_le_bytes());
+        pkt_done.extend_from_slice(&[0xDDu8; 256]);
+        pkt_done.extend_from_slice(&[0x00, 0x00, 0xDC, 0xBA]);
+        soc.uart_rx_fifo.extend(pkt_done);
+        let _ = soc.step_stock_bootloader(1000);
+        fire_systick(&mut cpu, &mut soc);
+        assert_eq!(soc.sram[0x35F0], 5, "KBHP live status must report 5 (Done)");
+        assert_eq!(soc.sram[0x35F3] & 0x0C, 0x08, "KBHP live_flags must set VERIFY_OK (0x08) and clear FLASH_DIRTY on Done");
     }
 
     #[test]
@@ -2770,6 +2788,8 @@ mod tests {
         assert_eq!(cpu.hardfault_count, 0);
         assert_eq!(soc.lcd.gram[4 * 128 + 12], 0x78, "UV-K1 hook must render Page-4 progress bar via PA6 A0");
         assert_eq!(soc.sram[0x35F0], 4, "UV-K1 KBHP status = Flashing");
+        assert_eq!(soc.sram[0x35F1], 0, "UV-K1 KBHP live_err = 0");
+        assert_ne!(soc.sram[0x35F3] & 0x04, 0, "UV-K1 KBHP live_flags must set FLASH_DIRTY (0x04)");
         assert_eq!(u16::from_le_bytes([soc.sram[0x35F4], soc.sram[0x35F5]]), 3, "UV-K1 KBHP flashed_pages = 3");
         assert_eq!(u16::from_le_bytes([soc.sram[0x35F6], soc.sram[0x35F7]]), 8, "UV-K1 KBHP total_pages = 8");
         assert!(soc.dfu_telemetry_json().contains("\"bl_profile\":\"uv-k1-7.02\""));

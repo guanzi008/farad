@@ -11,24 +11,26 @@
  */
 #include "dfu_shared.h"
 
-/* 5 agnostic, zero-descender Page-4 titles (baseline y=39, strictly inside X=32..95) */
-static const u8 DFU_TITLES_PACKED[] =
-    "\x08" "DFU Mode"
-    "\x0d" "USB connected"
-    "\x0b" "Host linked"
-    "\x0b" "Link active"
-    "\x0d" "Serial linked";
-
 /* 8 agnostic, zero-descender Page-5 subtitles (baseline y=47, strictly inside X=24..103) */
-static const u8 DFU_BANNERS_PACKED[] =
-    "\x12" "Connect USB/serial"
-    "\x10" "Wait for host..."
-    "\x0e" "Ready to flash"
-    "\x12" "Data in transit..."
-    "\x0c" "Write block "
-    "\x0d" "Transfer done"
-    "\x0b" "Serial link"
-    "\x10" "Halted-reconnect";
+#define DFU_BANNERS_DATA \
+    "\x12" "Connect USB/serial" \
+    "\x10" "Wait for host..." \
+    "\x0e" "Ready to flash" \
+    "\x12" "Data in transit..." \
+    "\x0c" "Write block " \
+    "\x0d" "Transfer done" \
+    "\x0b" "Serial link" \
+    "\x10" "Halted-reconnect"
+
+/* 5 agnostic, zero-descender Page-4 titles (baseline y=39, strictly inside X=32..95) */
+#define DFU_TITLES_DATA \
+    "\x08" "DFU Mode" \
+    "\x0d" "USB connected" \
+    "\x0b" "Host linked" \
+    "\x0b" "Link active" \
+    "\x0d" "Serial linked"
+
+static const u8 DFU_STRIPS_PACKED[] = DFU_BANNERS_DATA DFU_TITLES_DATA;
 
 __attribute__((noinline))
 static void copy_s(u8* d, const u8* s, u32 n) {
@@ -36,8 +38,13 @@ static void copy_s(u8* d, const u8* s, u32 n) {
 }
 
 __attribute__((noinline))
+static void zero_s(u8* d, u32 n) {
+    while (n--) *d++ = 0u;
+}
+
+__attribute__((noinline))
 static void draw_page_line(const KrxApiTable* api, u8* fb, u8 page, i16 x, u8 align, const char* s, u16 len) {
-    dfu_zero_bytes(fb + ((u32)page << 7), 128u);
+    zero_s(fb + ((u32)page << 7), 128u);
     krx_draw_str_align(api, x, (i16)((page << 3) + 7u), (const u8*)s, len, KRX_FONT_TOMTHUMB, 1u, align);
 }
 
@@ -50,24 +57,26 @@ u32 leaf3_entry(u32 op, const KrxApiTable* api, void* param) {
     u8* fb = krx_get_framebuffer(api);
     st->fb_ptr = fb;
 
-    st->ui.softbar(api, st->has_recovery ? "MENU" : "", st->has_recovery ? "Tools" : "", "EXIT", "Reboot");
-    draw_page_line(api, fb, 4u, 64, KRX_ALIGN_CENTER, (const char*)(DFU_TITLES_PACKED + 1), 8u);
+    u8 bk = st->kbhp.bl_kind;
+    u8 k10 = (bk == KBHP_BL_STOCK_K10PRO);
+    u8 tools = (!k10 && st->has_recovery);
+    st->ui.softbar(api, tools ? "MENU" : "", tools ? "Tools" : "", k10 ? "PWR" : "EXIT", "Reboot");
+    draw_page_line(api, fb, 4u, 64, KRX_ALIGN_CENTER, (const char*)(DFU_STRIPS_PACKED + sizeof(DFU_BANNERS_DATA)), 8u);
 
     if (st->keys_held) {
         static const char rel[] = "Release keys...";
         draw_page_line(api, fb, 5u, 64, KRX_ALIGN_CENTER, rel, sizeof(rel) - 1u);
         krx_commit_frame(api);
-        while (((*(const volatile u32*)0x50000410u) & 0xC000u) != 0xC000u) {
+        for (u32 t = 0u; t < 300u && krx_poll_key(api) != 0u; t++) {
             krx_delay_ms(api, 10u);
         }
         krx_delay_ms(api, 20u);
     }
 
-    draw_page_line(api, fb, 5u, 64, KRX_ALIGN_CENTER, (const char*)(DFU_BANNERS_PACKED + 1), 18u);
+    draw_page_line(api, fb, 5u, 64, KRX_ALIGN_CENTER, (const char*)(DFU_STRIPS_PACKED + 1), 18u);
     krx_commit_frame(api);
 
-    u8 bk = st->kbhp.bl_kind;
-    if (bk == KBHP_BL_STOCK_K1 || bk == KBHP_BL_STOCK_K10PRO) {
+    if (bk == KBHP_BL_STOCK_K1 || k10) {
         for (u32 page = 0u; page < 2u; page++) {
             copy_s(st->sram_arrow + page * 19u, fb + ((2u + page) << 7) + 49u, 19u);
         }
@@ -84,28 +93,21 @@ u32 leaf3_entry(u32 op, const KrxApiTable* api, void* param) {
             }
         }
         u8* vp_dst = fb + 204u;
-        dfu_zero_bytes(vp_dst, 40u);
+        zero_s(vp_dst, 40u);
         krx_draw_str_align(api, 96, 13, (const u8*)vp, 9u, KRX_FONT_TOMTHUMB, 1u, KRX_ALIGN_CENTER);
         copy_s(st->sram_vidpid, vp_dst, 40u);
 
-        const u8* p = DFU_BANNERS_PACKED;
-        for (u8 idx = 0u; idx < 8u; idx++) {
+        const u8* p = DFU_STRIPS_PACKED;
+        u8* dst = fb;
+        for (u8 idx = 0u; idx < 13u; idx++) {
             u32 len = *p++;
-            draw_page_line(
-                api, fb, 7u,
-                (idx == 4u) ? (i16)DFU_FLASH_PREFIX_X : 64,
-                (idx == 4u) ? KRX_ALIGN_LEFT : KRX_ALIGN_CENTER,
-                (const char*)p, (u16)len
-            );
+            u8 l = (idx == 4u);
+            u32 w = (idx < 8u) ? 80u : 64u;
+            u32 col = (idx < 8u) ? 24u : 32u;
+            draw_page_line(api, fb, 7u, l ? (i16)DFU_FLASH_PREFIX_X : 64, l ? KRX_ALIGN_LEFT : KRX_ALIGN_CENTER, (const char*)p, (u16)len);
             p += len;
-            copy_s(fb + (u32)idx * 80u, fb + (7u << 7) + 24u, 80u);
-        }
-        p = DFU_TITLES_PACKED;
-        for (u8 idx = 0u; idx < 5u; idx++) {
-            u32 len = *p++;
-            draw_page_line(api, fb, 7u, 64, KRX_ALIGN_CENTER, (const char*)p, (u16)len);
-            p += len;
-            copy_s(fb + DFU_BANNERS_BYTES + ((u32)idx << 6), fb + (7u << 7) + 32u, 64u);
+            copy_s(dst, fb + (7u << 7) + col, w);
+            dst += w;
         }
         st->has_stage = 1u;
         st->kbhp.flags |= KBHP_FLAG_STAGE_ASSETS_OK;

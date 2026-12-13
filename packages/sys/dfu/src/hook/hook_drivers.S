@@ -186,9 +186,8 @@ bk4829_set_led:
     str r4, [r2, #0x28]         // SCL = 0
     lsls r5, r4, #1             // PB9 = BK_SDA / PF9 = BK_CSN
     str r5, [r1, #0x28]         // CSN = 0
-    movs r3, #8
-201: subs r3, r3, #1
-    bne 201b
+    nop
+    nop
 
     ldr r3, =0x33900000         // (REG 0x33 << 24) | (0x9000 << 8)
     lsls r0, r0, #8
@@ -202,9 +201,8 @@ bk4829_set_led:
 203:
     str r5, [r2, #0x18]         // SDA = 1
 204:
-    movs r3, #4
-205: subs r3, r3, #1
-    bne 205b
+    nop
+    nop
     str r4, [r2, #0x18]         // SCL = 1
     movs r3, #8
 206: subs r3, r3, #1

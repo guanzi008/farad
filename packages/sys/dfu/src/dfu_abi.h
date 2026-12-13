@@ -58,8 +58,8 @@ static inline u8 dfu_is_k10pro(void) {
 #define DFU_SRAM_CODE        0x20003600u /* 2,560 B max, dual-target dfu_hook.bin */
 #define DFU_SRAM_CODE_MAX    0x00000A00u /* 2,560 B */
 
-/* Staging window inside TRANSIENT_ARENA[4608..5120): 512 B PackBits RLE K10Pro splash */
-#define DFU_STAGE_OFFSET     4608u
+/* Staging window inside TRANSIENT_ARENA[5632..6144): top 512 B PackBits RLE K10Pro splash (above root + leaf3 code) */
+#define DFU_STAGE_OFFSET     5632u
 #define DFU_BANNERS_BYTES    (8u * 80u)
 #define DFU_TITLES_BYTES     (5u * 64u)
 

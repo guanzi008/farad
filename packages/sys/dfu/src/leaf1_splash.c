@@ -90,7 +90,7 @@ u32 leaf1_entry(u32 op, const KrxApiTable* api, void* param) {
         *(volatile u32*)0x50001418u = 1u << 8; /* UV-K1 PF8 backlight ON */
     }
 
-    st->keys_held = ((*(const volatile u32*)0x50000410u) & 0xC000u) != 0xC000u;
+    st->keys_held = (krx_poll_key(api) != 0u) ? 1u : 0u;
 
     u8* fb = krx_get_framebuffer(api);
     decode_rle_1024(fb, DFU_SPLASH_RLE, sizeof(DFU_SPLASH_RLE));

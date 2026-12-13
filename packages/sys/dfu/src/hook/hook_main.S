@@ -86,9 +86,8 @@ dfu_systick_isr:
     orrs r5, r5, r0
     str r5, [r4, #ST_FLAGS]
 13:
-    movs r0, #FLAG_KEY_SEEN_HI
-    tst r5, r0
-    beq 3f
+    lsrs r0, r5, #2             // bit 1 = FLAG_KEY_SEEN_HI
+    bcc 3f
 
     // Block reboot/tools when Flash busy (SR_BSY==1), unlocked (CR_LOCK==0), flashing (state==2), or aborted
     ldr r6, =FLASH_REGS_BASE
@@ -98,16 +97,14 @@ dfu_systick_isr:
     ldr r0, [r6, #4]            // FLASH->CR
     cmp r0, #0
     bge 3f
-    movs r0, #FLAG_STOCK_K1
-    tst r5, r0
-    beq 2f
+    lsrs r0, r5, #1             // bit 0 = FLAG_STOCK_K1
+    bcc 2f
     ldr r0, =STOCK_BL_STATE
     ldrb r0, [r0, #4]
     cmp r0, #2
     beq 3f
-    movs r0, #FLAG_WAS_FLASH
-    tst r5, r0
-    bne 3f
+    lsrs r0, r5, #4             // bit 3 = FLAG_WAS_FLASH
+    bcs 3f
 2:
     ldr r0, [r4, #ST_KEY_HOLD]
     adds r0, r0, #1
@@ -160,9 +157,8 @@ dfu_systick_isr:
     bics r1, r1, r2
     ldr r1, [r1, #0]
     adds r2, r1, #1
-    beq 3f
-    cmp r1, #0
-    beq 3f
+    cmp r2, #1                  // rejects both 0xFFFF_FFFF (r2==0) and 0x0000_0000 (r2==1)
+    bls 3f
 
     // Valid firmware verified: MENU opens DFU Tools via RTC_ALR, EXIT/Side1 reboots to OS
     cmp r7, #2
@@ -178,9 +174,8 @@ dfu_systick_isr:
     cmp r0, #FLAG_KEY_SEEN_HI
     bne 30f
     ldr r0, [r4, #ST_KEY_HOLD]
-    cmp r0, #1
-    blo 30f
-    cmp r0, #15
+    subs r0, r0, #1
+    cmp r0, #14
     bhs 30f
     movs r0, #FLAG_BL_OFF
     eors r5, r5, r0             // toggle BL_OFF
@@ -203,10 +198,9 @@ dfu_systick_isr:
     movs r0, #0
     str r0, [r4, #ST_KEY_HOLD]
 4:
-    // 3. Require verified stock K1 DFU state struct before touching USB/UART/LCD state
-    movs r0, #FLAG_STOCK_K1
-    tst r5, r0
-    bne 11f
+    // 3. Require verified stock DFU state struct before touching USB/UART/LCD state
+    lsrs r0, r5, #1             // bit 0 = FLAG_STOCK_K1
+    bcs 11f
     pop {r4, r5, r6, r7, pc}
 11:
     ldr r6, [r4, #ST_TICK]
@@ -253,9 +247,8 @@ dfu_systick_isr:
     bhs 42f
     adds r0, r0, #1
     strb r0, [r4, #ST_USB_MISS]
-    lsrs r7, r5, #2
-    movs r0, #1
-    ands r7, r7, r0
+    lsls r7, r5, #29
+    lsrs r7, r7, #31            // bit 2 = FLAG_USB_ACTIVE
     b 43f
 42:
     movs r0, #4
@@ -445,9 +438,8 @@ dfu_systick_isr:
     strh r1, [r4, #ST_STALL_TICKS]
 58:
     movs r2, #100
-    movs r1, #32
-    tst r6, r1
-    beq 59f
+    lsrs r1, r6, #6             // bit 5 (32) -> alternate every ~1.06 s
+    bcc 59f
     ldrh r2, [r4, #ST_FLASH_ELAPSED]
     movs r1, #4
     lsls r1, r1, #8             // 0x400 marker -> "<N>s"
@@ -462,9 +454,8 @@ dfu_systick_isr:
 6:
     // Check mid-flash abort (FLAG_WAS_FLASH latched while state != 2 && state != 3)
     ldr r0, [r4, #ST_FLAGS]
-    movs r1, #FLAG_WAS_FLASH
-    tst r0, r1
-    beq 66f
+    lsrs r0, r0, #4             // bit 3 = FLAG_WAS_FLASH
+    bcc 66f
     movs r0, #0
     strh r0, [r4, #ST_STALL_TICKS]
     ldrh r0, [r2, #6]
@@ -507,12 +498,33 @@ dfu_systick_isr:
     movs r7, #0                 // banner 0: "Plug in cable"
 
 7:
-    // 5b. Mirror live status, pages, total_pages, and elapsed_sec into KBHP v1.0 [0x30..0x3F]
+    // 5b. Mirror live status, error_code, flags_live, pages, total_pages, and elapsed_sec into KBHP v1.0 [0x30..0x3F]
     ldr r3, [r4, #ST_KBHP_ADDR]
     cmp r3, #0
     beq 700f
     adds r3, #KBHP_LIVE_BASE
     strb r7, [r3, #KBHP_LIVE_STATUS]
+    movs r0, #0
+    cmp r7, #7
+    bne 702f
+    movs r0, #1                 // KBHP_ERR_STALLED
+702:
+    strb r0, [r3, #KBHP_LIVE_ERR]
+    ldr r0, [sp, #12]           // bit 0 = KBHP_LIVE_USB
+    ldrb r1, [r4, #ST_UART_TIMER]
+    cmp r1, #0
+    beq 703f
+    adds r0, #2                 // bit 1 = KBHP_LIVE_UART
+703:
+    cmp r7, #4
+    bne 7031f
+    adds r0, #4                 // bit 2 = KBHP_LIVE_FLASH_DIRTY
+7031:
+    cmp r7, #5
+    bne 7032f
+    adds r0, #8                 // bit 3 = KBHP_LIVE_VERIFY_OK
+7032:
+    strb r0, [r3, #KBHP_LIVE_FLAGS]
     ldr r0, [sp, #0]
     cmp r0, #0
     beq 701f
@@ -535,12 +547,11 @@ dfu_systick_isr:
     ldr r1, =GPIOB_BASE
     ldr r1, [r1, #0x10]         // GPIOB->IDR
     lsrs r1, r1, #3             // bit 2 = PB2 (LCD_CS)
-    bcs 706f
-    b 99f                       // CS LOW -> stock BL busy on SPI1, skip LCD this tick
-706:
+    bcc 7061f                   // CS LOW -> stock BL busy on SPI1, skip LCD this tick
     ldr r2, [r4, #ST_TICK]
     cmp r2, #15                 // wait ~500 ms for stock BL 0x08000A10/0x08000998 init to finish
     bhs 707f
+7061:
     b 99f
 707:
     ldr r1, =STOCK_BL_STATE
@@ -665,8 +676,8 @@ dfu_systick_isr:
 
     adds r5, #46
     movs r2, #0
-75:
     mov r0, sp
+75:
     ldrb r3, [r0, r2]           // raw 3x5 glyph byte (bits 2..6) -> shift << 1 to y=43..47
     lsls r3, r3, #1
     strb r3, [r5, r2]
@@ -825,12 +836,13 @@ dfu_systick_isr:
     mov r4, sp
     movs r0, r5
     bl stamp_dec
-    movs r0, #12                // 'b'
+    movs r5, #12                // 'b', 'p', 's' (glyphs 12..14)
+816:
+    movs r0, r5
     bl stamp_glyph_3x5
-    movs r0, #13                // 'p'
-    bl stamp_glyph_3x5
-    movs r0, #14                // 's'
-    bl stamp_glyph_3x5
+    adds r5, #1
+    cmp r5, #15
+    blo 816b
     mov r0, sp
     subs r1, r4, r0             // len = 4 * n_chars
     movs r5, #42
@@ -890,19 +902,16 @@ dfu_systick_isr:
 972:
     eors r6, r6, r0
 97:
-    movs r1, #1
-    ands r6, r6, r1
-    lsrs r0, r5, #4
-    ands r0, r0, r1             // previous arrow_vis (FLAG_ARROW_VIS)
-    cmp r0, r6
-    beq 900f
+    lsrs r0, r5, #4             // previous arrow_vis (FLAG_ARROW_VIS)
+    eors r0, r0, r6
+    lsrs r0, r0, #1
+    bcc 900f
     movs r0, #FLAG_ARROW_VIS
     eors r5, r5, r0
     str r5, [r4, #ST_FLAGS]
-
     movs r5, #0
-    cmp r6, #0
-    beq 98f
+    lsrs r6, r6, #1
+    bcc 98f
     ldr r5, =DFU_SRAM_ARROW     // P2 +0, P3 +19
 98:
     movs r6, #0xB2
@@ -927,11 +936,9 @@ dfu_systick_isr:
     cmp r7, #7
     bne 901f
     ldr r1, [r4, #ST_TICK]      // Aborted / stalled -> fast Red blink (~3.7 Hz)
-    movs r0, #0
-    movs r2, #4
-    tst r1, r2
-    beq 905f
-    movs r0, #1
+    lsrs r0, r1, #2
+    movs r2, #1
+    ands r0, r0, r2
     b 905f
 901:
     cmp r7, #4
