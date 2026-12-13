@@ -282,6 +282,7 @@ impl ModalCompositor {
 
 pub static mut ACTIVE_MODAL: ModalCompositor = ModalCompositor::new();
 
+#[inline(never)]
 pub fn active_modal_mut() -> &'static mut ModalCompositor {
     unsafe { &mut *core::ptr::addr_of_mut!(ACTIVE_MODAL) }
 }
@@ -433,22 +434,25 @@ impl OsCompositor {
         sb_cfg_in: &kernel::app::StatusBarConfig<'_>,
     ) {
         let mut sb_cfg = *sb_cfg_in;
-        let mut native_center_icons =
-            [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 4];
-        let mut merged = [kernel::ui::StatusGlyph::Builtin(kernel::ui::Icon::Antenna); 6];
+        let mut native_center_uninit =
+            core::mem::MaybeUninit::<[kernel::ui::StatusGlyph; 2]>::uninit();
+        let mut merged_uninit = core::mem::MaybeUninit::<[kernel::ui::StatusGlyph; 4]>::uninit();
+        let native_center_icons = unsafe { native_center_uninit.assume_init_mut() };
+        let merged = unsafe { merged_uninit.assume_init_mut() };
         let mut n = sb_cfg.left_icons.len().min(merged.len());
         unsafe {
             core::ptr::copy_nonoverlapping(sb_cfg.left_icons.as_ptr(), merged.as_mut_ptr(), n);
         }
         #[cfg(feature = "krx_native")]
         if active_app_id >= crate::apps::AppRegistry::count() {
-            let ln = crate::runtime::native_runner::apply_slot_status_icons(
-                &mut sb_cfg,
-                &mut merged,
-                &mut native_center_icons,
-            );
-            if ln > 0 {
-                n = ln;
+            let (ln, cn, has_custom) =
+                crate::runtime::native_runner::apply_slot_status_icons(merged, native_center_icons);
+            if has_custom {
+                sb_cfg.center_icons =
+                    unsafe { core::slice::from_raw_parts(native_center_icons.as_ptr(), cn) };
+                if ln > 0 {
+                    n = ln;
+                }
             }
         }
         if !sb_cfg.partial
@@ -536,7 +540,8 @@ impl OsCompositor {
     }
 }
 
-/// Slide-up `[F]` key shortcut quick-glance HUD: 2x3 grid of `[key]` inverted badges + 8x8 icons.
+/// Slide-up `[F]` key shortcut quick-glance HUD: context-aware title bar + 2x3 grid of
+/// `[key]` badges + 8x8 icons, prioritizing screen-local overrides and showing `+N` overflow.
 #[inline(never)]
 fn render_f_shortcut_drawer(
     canvas: &mut Canvas,
@@ -545,38 +550,39 @@ fn render_f_shortcut_drawer(
     y_offset: i8,
 ) {
     use crate::apps::shortcut::{
-        F_DRAWER_START_SLOT, KEY_SHORTCUT_COUNT, TARGET_NONE, active_context, describe_into,
-        drawer_badge, resolve_slot,
+        active_context, collect_drawer_slots, context_label, describe_into, drawer_badge,
+        resolve_slot,
     };
 
     const DRAWER_H: u8 = 40;
-    let sheet_y = gfx::elements::draw_sheet_slide_up(canvas, "F Shortcuts", DRAWER_H, y_offset);
+    let cur_ctx = active_context(active_app_id);
+    let (slots, shown, total) = collect_drawer_slots(keys, cur_ctx);
+
+    let mut label = ShortString::empty();
+    label.push_str("F: ");
+    label.push_str(context_label(cur_ctx));
+    if total > shown {
+        label.push_str(" +");
+        label.push_byte(b'0' + (total - shown).min(9));
+    }
+    let sheet_y = gfx::elements::draw_sheet_slide_up(canvas, label.as_str(), DRAWER_H, y_offset);
     if sheet_y >= 64 {
         return;
     }
 
     let cat = crate::apps::launcher::catalog::get_catalog();
-    let cur_ctx = active_context(active_app_id);
-    let mut shown = 0usize;
     let base_y = sheet_y + 10;
-    let mut label = ShortString::empty();
 
-    for slot in F_DRAWER_START_SLOT..KEY_SHORTCUT_COUNT {
+    for idx in 0..(shown as usize) {
+        let raw = slots[idx];
+        let slot = (raw & 0x7F) as usize;
+        let overridden = (raw & 0x80) != 0;
         let target_id = resolve_slot(keys, slot, cur_ctx);
-        if target_id == TARGET_NONE {
-            continue;
-        }
-        if shown >= 6 {
-            break;
-        }
-        let col = shown & 1;
-        let row = shown >> 1;
-        let cell_x = if col == 0 { 4i16 } else { 65i16 };
-        let cell_y = base_y + (row as i16 * 10);
+        let cell_x = if (idx & 1) == 0 { 4i16 } else { 65i16 };
+        let cell_y = base_y + ((idx >> 1) as i16 * 10);
         if cell_y >= 64 {
             break;
         }
-
         let box_w = gfx::elements::draw_key_badge_box(
             canvas,
             cell_x,
@@ -584,7 +590,7 @@ fn render_f_shortcut_drawer(
             drawer_badge(slot),
             false,
         );
-        let icon = describe_into(target_id, cat, false, &mut label);
+        let icon = describe_into(target_id, cat, overridden, &mut label);
         let icon_x = cell_x + box_w as i16 + 2;
         gfx::icons::draw_icon_8(canvas, icon_x, cell_y, icon, gfx::Color::Fill);
         gfx::text::draw_str_max_x(
@@ -596,7 +602,6 @@ fn render_f_shortcut_drawer(
             gfx::Color::Fill,
             cell_x + 59,
         );
-        shown += 1;
     }
 
     if shown == 0 {

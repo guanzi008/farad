@@ -29,8 +29,8 @@ pub const INLINE_BMAP_CAP: usize = 12;
 #[cfg(feature = "krx_paged")]
 #[repr(C)]
 pub(crate) struct PagedWindowState {
-    pub(crate) cache: StreamedWindowCache<8>,
-    pub(crate) shadow_stack: ShadowReturnStack<8, PageReturnFrame>,
+    pub(crate) cache: StreamedWindowCache<4>,
+    pub(crate) shadow_stack: ShadowReturnStack<4, PageReturnFrame>,
 }
 
 #[repr(C, align(4))]
@@ -146,6 +146,7 @@ pub(crate) fn slot_ref() -> &'static NativeExecSlot {
     slot_mut()
 }
 
+#[inline(never)]
 pub(crate) fn slot_mut() -> &'static mut NativeExecSlot {
     unsafe { (*core::ptr::addr_of_mut!(NATIVE_SLOT)).assume_init_mut() }
 }
@@ -180,30 +181,48 @@ pub(crate) fn flush_instruction_pipeline() {
     }
 }
 
-/// 0-wait-state SRAM fast-path way tags (`WAY_TAGS[way] == page_id`), loaded sizes,
+/// 0-wait-state SRAM fast-path way cache (`tags[way] == page_id`), loaded sizes,
 /// and true-LRU access ticks for the `P1 v2` `.data.ramfunc` hit veneer.
+/// Packed in one struct so Thumb-1 accesses share a single base pointer literal.
 #[cfg(feature = "krx_paged")]
-static mut WAY_TAGS: [u16; 8] = [0xFFFF; 8];
+#[repr(C, align(4))]
+struct WayFastCache {
+    base_vma: usize,
+    clock: u16,
+    page_shift: u8,
+    last_slot: u8,
+    tags: [u16; 4],
+    sizes: [u16; 4],
+    ticks: [u16; 4],
+}
+
 #[cfg(feature = "krx_paged")]
-static mut WAY_SIZES: [u16; 8] = [0; 8];
+impl WayFastCache {
+    const fn zeroed() -> Self {
+        Self {
+            base_vma: 0,
+            clock: 0,
+            page_shift: 0,
+            last_slot: 0,
+            tags: [0; 4],
+            sizes: [0; 4],
+            ticks: [0; 4],
+        }
+    }
+
+    fn clear_ways(&mut self) {
+        self.tags = [0xFFFF; 4];
+        self.sizes = [0; 4];
+        self.ticks = [0; 4];
+    }
+}
+
 #[cfg(feature = "krx_paged")]
-static mut WAY_TICKS: [u16; 8] = [0; 8];
-#[cfg(feature = "krx_paged")]
-static mut WAY_CLOCK: u16 = 0;
-#[cfg(feature = "krx_paged")]
-static mut WAY_LAST_SLOT: u8 = 0;
-#[cfg(feature = "krx_paged")]
-static mut WAY_BASE_VMA: usize = 0;
-#[cfg(feature = "krx_paged")]
-static mut WAY_PAGE_SHIFT: u8 = 9;
+static mut WAY_FAST: WayFastCache = WayFastCache::zeroed();
 
 #[cfg(feature = "krx_paged")]
 pub(crate) fn invalidate_paged_cache() {
-    unsafe {
-        WAY_TAGS = [0xFFFF; 8];
-        WAY_SIZES = [0; 8];
-        WAY_TICKS = [0; 8];
-    }
+    unsafe { (*core::ptr::addr_of_mut!(WAY_FAST)).clear_ways() };
     if let Some(w) = slot_mut().window_mut() {
         for s in 0..(w.cache.active_slots as usize) {
             w.cache.invalidate_way(s);
@@ -213,34 +232,30 @@ pub(crate) fn invalidate_paged_cache() {
 
 #[cfg(feature = "krx_paged")]
 pub(crate) fn reset_way_tags(base_vma: usize, page_size: u16) {
-    unsafe {
-        WAY_TAGS = [0xFFFF; 8];
-        WAY_SIZES = [0; 8];
-        WAY_TICKS = [0; 8];
-        WAY_CLOCK = 0;
-        WAY_LAST_SLOT = 0;
-        WAY_BASE_VMA = base_vma;
-        WAY_PAGE_SHIFT = if page_size >= 2048 {
-            11
-        } else if page_size >= 1024 {
-            10
-        } else {
-            9
-        };
-    }
+    let wf = unsafe { &mut *core::ptr::addr_of_mut!(WAY_FAST) };
+    wf.clear_ways();
+    wf.clock = 0;
+    wf.last_slot = 0;
+    wf.base_vma = base_vma;
+    wf.page_shift = if page_size >= 2048 {
+        11
+    } else if page_size >= 1024 {
+        10
+    } else {
+        9
+    };
 }
 
 #[cfg(feature = "krx_paged")]
 #[inline(always)]
 pub(crate) fn set_way_tag(way: usize, page_id: u16, loaded_size: u16, tick: u16) {
-    if way < 8 {
-        unsafe {
-            WAY_TAGS[way] = page_id;
-            WAY_SIZES[way] = loaded_size;
-            WAY_TICKS[way] = tick;
-            if tick != 0 {
-                WAY_CLOCK = tick;
-            }
+    if way < 4 {
+        let wf = unsafe { &mut *core::ptr::addr_of_mut!(WAY_FAST) };
+        wf.tags[way] = page_id;
+        wf.sizes[way] = loaded_size;
+        wf.ticks[way] = tick;
+        if tick != 0 {
+            wf.clock = tick;
         }
     }
 }
@@ -257,23 +272,18 @@ pub fn krx_paged_hit_fast(page_id: u16, func_offset: u16) -> usize {
     if page_id == kernel::runtime::EMPTY_PAGE_ID || (func_offset & 1) != 0 {
         return 0;
     }
-    let tags = unsafe { &*core::ptr::addr_of!(WAY_TAGS) };
-    let sizes = unsafe { &*core::ptr::addr_of!(WAY_SIZES) };
+    let wf = unsafe { &mut *core::ptr::addr_of_mut!(WAY_FAST) };
     let mut w = 0usize;
-    while w < 8 {
-        if unsafe { *tags.get_unchecked(w) } == page_id {
-            if func_offset >= unsafe { *sizes.get_unchecked(w) } {
+    while w < 4 {
+        if unsafe { *wf.tags.get_unchecked(w) } == page_id {
+            if func_offset >= unsafe { *wf.sizes.get_unchecked(w) } {
                 return 0;
             }
-            let clk = unsafe { WAY_CLOCK }.wrapping_add(1);
-            unsafe {
-                WAY_CLOCK = clk;
-                *(&mut *core::ptr::addr_of_mut!(WAY_TICKS)).get_unchecked_mut(w) = clk;
-                WAY_LAST_SLOT = w as u8;
-            }
-            let base = unsafe { WAY_BASE_VMA };
-            let shift = unsafe { WAY_PAGE_SHIFT } as usize;
-            return (base + (w << shift) + (func_offset as usize)) | 1;
+            let clk = wf.clock.wrapping_add(1);
+            wf.clock = clk;
+            unsafe { *wf.ticks.get_unchecked_mut(w) = clk };
+            wf.last_slot = w as u8;
+            return (wf.base_vma + (w << (wf.page_shift as usize)) + (func_offset as usize)) | 1;
         }
         w += 1;
     }
@@ -307,13 +317,13 @@ fn read_slot_pkg_bytes(
     offset: usize,
     dst: &mut [u8],
 ) -> bool {
-    let slot = slot_mut();
-    if slot.pkg_ino >= 2 {
-        storage.read_ino_at(slot.pkg_ino, offset, dst) == Ok(dst.len())
+    let slot = slot_ref();
+    let res = if slot.pkg_ino >= 2 {
+        storage.read_ino_at(slot.pkg_ino, offset, dst)
     } else {
-        let path_copy = slot.pkg_path;
-        storage.read_file_at(path_copy.as_str(), offset, dst) == Ok(dst.len())
-    }
+        storage.read_file_at(slot.pkg_path.as_str(), offset, dst)
+    };
+    res == Ok(dst.len())
 }
 
 #[cfg(feature = "krx_paged")]
@@ -369,33 +379,22 @@ fn stream_paged_way(
     let slot_slice = unsafe { core::slice::from_raw_parts_mut(slot_vma as *mut u8, page_size) };
     let is_lzss = (desc.flags & BLOCK_FLAG_LZSS) != 0;
     let read_start = if is_lzss { page_size - raw_len } else { 0 };
-    if !read_slot_pkg_bytes(
+    let actual_len = if !read_slot_pkg_bytes(
         crate::kern_fs(),
         desc.flash_offset as usize,
         &mut slot_slice[read_start..read_start + raw_len],
     ) {
-        trap_fill_page_tail(slot_slice, 0);
-        flush_instruction_pipeline();
-        return None;
-    }
-    let actual_len = if is_lzss {
-        let Ok(n) = utils::codec::lzss_decompress_inplace(slot_slice, read_start, page_size) else {
-            trap_fill_page_tail(slot_slice, 0);
-            flush_instruction_pipeline();
-            return None;
-        };
-        if n == 0 || n > page_size {
-            trap_fill_page_tail(slot_slice, 0);
-            flush_instruction_pipeline();
-            return None;
-        }
-        n
+        None
+    } else if is_lzss {
+        utils::codec::lzss_decompress_inplace(slot_slice, read_start, page_size)
+            .ok()
+            .filter(|&n| n > 0 && n <= page_size)
     } else {
-        raw_len
+        Some(raw_len)
     };
-    trap_fill_page_tail(slot_slice, actual_len);
+    trap_fill_page_tail(slot_slice, actual_len.unwrap_or(0));
     flush_instruction_pipeline();
-    Some(actual_len as u16)
+    actual_len.map(|n| n as u16)
 }
 
 #[cfg(feature = "krx_paged")]
@@ -404,9 +403,8 @@ fn fault_in_way(page_id: u16, is_demand: bool) -> Option<(usize, StreamedPageDes
     let slot_pid = slot.pid;
     let win = slot.window_mut()?;
     // Sync 0-wait-state `.data.ramfunc` fast-hit timestamps before LRU victim selection.
-    win.cache.sync_lru_ticks(unsafe { WAY_CLOCK }, unsafe {
-        &*core::ptr::addr_of!(WAY_TICKS)
-    });
+    let wf = unsafe { &*core::ptr::addr_of!(WAY_FAST) };
+    win.cache.sync_lru_ticks(wf.clock, &wf.ticks);
     let page_size = win.cache.page_size() as usize;
     let (s, mut desc) = win
         .cache
@@ -447,7 +445,7 @@ pub fn krx_page_fault(page_id: u16, func_offset: u16) -> usize {
     if fast_addr != 0 {
         let slot = slot_mut();
         slot.current_page = page_id;
-        slot.current_slot = unsafe { WAY_LAST_SLOT };
+        slot.current_slot = unsafe { (*core::ptr::addr_of!(WAY_FAST)).last_slot };
         return fast_addr;
     }
     let slot = slot_mut();
@@ -874,18 +872,10 @@ pub unsafe fn native_on_modal_result(r: &ModalResult<'_>) -> EventResult {
 }
 
 fn c_str_to_str(buf: &[u8]) -> Option<&str> {
-    let mut len = 0;
-    while len < buf.len() && buf[len] != 0 {
-        if buf[len] < 0x20 || buf[len] > 0x7E {
-            return None;
-        }
-        len += 1;
-    }
-    if len == 0 {
-        None
-    } else {
-        Some(unsafe { core::str::from_utf8_unchecked(&buf[..len]) })
-    }
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    (len > 0)
+        .then(|| utils::format::ascii_str(&buf[..len]))
+        .flatten()
 }
 
 fn apply_slot_status_bar<'a>(slot: &'a NativeExecSlot, status_bar: &mut StatusBarConfig<'a>) {
@@ -916,20 +906,18 @@ fn apply_slot_status_bar<'a>(slot: &'a NativeExecSlot, status_bar: &mut StatusBa
 }
 
 /// Decode active KRX custom status-bar icon IDs into stack-local glyph buffers (saving ~80 B static BSS).
-pub(crate) fn apply_slot_status_icons<'a>(
-    status_bar: &mut StatusBarConfig<'a>,
+pub(crate) fn apply_slot_status_icons(
     left_out: &mut [kernel::ui::StatusGlyph],
-    center_out: &'a mut [kernel::ui::StatusGlyph; 4],
-) -> usize {
+    center_out: &mut [kernel::ui::StatusGlyph],
+) -> (usize, usize, bool) {
     let slot = slot_ref();
     if slot.status_bar_has_custom {
         let sb = &slot.status_bar;
         let ln = decode_icon_list(sb, &sb.left_icons, sb.left_icon_count, left_out) as usize;
         let cn = decode_icon_list(sb, &sb.center_icons, sb.center_icon_count, center_out) as usize;
-        status_bar.center_icons = &center_out[..cn];
-        return ln;
+        return (ln, cn, true);
     }
-    0
+    (0, 0, false)
 }
 
 pub(crate) fn decode_status_glyph(
@@ -1006,7 +994,6 @@ pub unsafe fn native_on_render(_canvas: &mut Canvas, status_bar: &mut StatusBarC
 }
 
 pub(crate) fn teardown_slot_and_hw(pid: kernel::proc::Pid, persist_tray: bool) {
-    let slot = slot_mut();
     crate::audio_capture_mut().stop_capture();
     #[cfg(feature = "usb")]
     if let Some(usb) = crate::hardware::active_usb_driver_mut() {
@@ -1030,19 +1017,9 @@ pub(crate) fn teardown_slot_and_hw(pid: kernel::proc::Pid, persist_tray: bool) {
             radio.request_tx_stop();
         }
     }
-    slot.is_loaded = false;
-    slot.is_paged = false;
-    slot.entry_point = 0;
-    slot.inline_bmap_len = 0;
-    slot.pkg_ino = 0;
-    slot.file_size = 0;
-    slot.status_bar_has_custom = false;
-    slot.pkg_path.clear();
+    init_native_slot();
     #[cfg(feature = "krx_paged")]
-    {
-        slot.window.shadow_stack.clear();
-        reset_way_tags(0, 512);
-    }
+    reset_way_tags(0, 512);
     set_live_api_caps(0);
     #[cfg(feature = "filesystem")]
     crate::services::lang::unbind_app();
@@ -1136,9 +1113,10 @@ mod tests {
                 krx_paged_hit_fast(5, 0x40),
                 (0x2000_1000 + (2 << 10) + 0x40) | 1
             );
-            assert_eq!(unsafe { WAY_LAST_SLOT }, 2);
-            assert_eq!(unsafe { WAY_CLOCK }, 2);
-            assert_eq!(unsafe { WAY_TICKS[2] }, 2);
+            let wf = unsafe { &*core::ptr::addr_of!(WAY_FAST) };
+            assert_eq!(wf.last_slot, 2);
+            assert_eq!(wf.clock, 2);
+            assert_eq!(wf.ticks[2], 2);
             assert_eq!(krx_paged_hit_fast(5, 600), 0); // out-of-bounds offset rejected
             assert_eq!(krx_paged_hit_fast(6, 0), 0); // miss
 

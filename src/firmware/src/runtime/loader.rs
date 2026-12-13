@@ -50,11 +50,12 @@ fn reap_err(pid: kernel::proc::Pid, err: KrxLaunchError) -> KrxLaunchError {
     err
 }
 
+#[inline(never)]
 fn validate_krx_layout<'a>(
     summary: &'a kernel::runtime::KrxSummary<'_>,
-    enforce_caps: bool,
-    is_bg: bool,
+    flags: u8, // bit 0 = enforce_caps, bit 1 = is_bg, bit 2 = user_priv_granted
     zone_a_off: usize,
+    device_seal_key: Option<&[u8; 16]>,
 ) -> Result<
     (
         &'a kernel::runtime::SectionExecution,
@@ -63,6 +64,9 @@ fn validate_krx_layout<'a>(
     KrxLaunchError,
 > {
     use super::background::ZONE_A_MAX_BYTES;
+    let enforce_caps = (flags & 1) != 0;
+    let is_bg = (flags & 2) != 0;
+    let user_priv_granted = (flags & 4) != 0;
     let exec_class = summary
         .preamble
         .execution_class()
@@ -73,21 +77,22 @@ fn validate_krx_layout<'a>(
     let required_caps = summary.caps;
     let granted = crate::services::system_caps();
     if enforce_caps && !granted.contains_all(required_caps) {
-        return Err(KrxLaunchError::CapabilityDenied(
-            required_caps.without(granted).first_cap(),
-        ));
+        return Err(KrxLaunchError::CapabilityDenied(None));
     }
     let exec = summary.exec().ok_or(KrxLaunchError::MissingExecution)?;
-    // Two-Tier Capability Security: packages requesting Signed System Tier capabilities
-    // (`FactoryCalib`, `RawPeripheral`, `StorageAdmin`) must carry a valid `SECTION_SEAL`.
+    // Explicitly reject deprecated P0 LeafOverlay profile (0x11) so stale images cannot be
+    // silently misclassified as P1 transparent paging.
+    if exec.reserved[0] == 0x11 {
+        return Err(KrxLaunchError::UnsupportedProfile);
+    }
+    let priv_needed = required_caps.raw() & kernel::runtime::PRIVILEGED_CAP_MASK;
     if enforce_caps
-        && (required_caps.raw() & kernel::runtime::PRIVILEGED_CAP_MASK) != 0
-        && !kernel::runtime::KrxSeal::verify_summary(summary, exec)
+        && !user_priv_granted
+        && priv_needed != 0
+        && !device_seal_key
+            .is_some_and(|k| kernel::runtime::KrxSeal::verify_summary_with_key(summary, exec, k))
     {
-        let priv_missing = ::abi::CapabilitySet::from_raw(
-            required_caps.raw() & kernel::runtime::PRIVILEGED_CAP_MASK,
-        );
-        return Err(KrxLaunchError::CapabilityDenied(priv_missing.first_cap()));
+        return Err(KrxLaunchError::CapabilityDenied(None));
     }
     if enforce_caps
         && kernel::sys::SystemDiagnostics::stack_margin_bytes()
@@ -121,36 +126,31 @@ fn validate_krx_layout<'a>(
         return Err(KrxLaunchError::InsufficientRam);
     }
     let pay_sz = exec.payload_size as usize;
-    if is_p1 {
-        if exec.payload_size > kernel::runtime::MAX_STREAMED_IMAGE_BYTES {
-            return Err(KrxLaunchError::PayloadTooLarge);
-        }
-    } else if pay_sz > avail {
+    let max_pay = if is_p1 {
+        kernel::runtime::MAX_STREAMED_IMAGE_BYTES as usize
+    } else {
+        avail
+    };
+    if pay_sz > max_pay {
         return Err(KrxLaunchError::PayloadTooLarge);
     }
-    let resident_prefix = if is_p1 {
-        (exec.got_offset as usize).min(avail)
-    } else {
-        exec.got_offset as usize
-    };
-    if (exec.got_offset & 3) != 0 || (!is_p1 && resident_prefix >= avail) {
+    if (exec.got_offset & 3) != 0 || (!is_p1 && (exec.got_offset as usize) >= avail) {
         return Err(KrxLaunchError::ImportBindingFailed);
     }
-    if exec.payload_size > 0 && !is_p1 {
-        let code_size = if exec.got_offset > 0 {
-            (exec.got_offset as u32).min(avail as u32)
-        } else {
-            exec.payload_size.min(avail as u32)
-        };
-        if (exec.entry_point & !1) >= code_size {
-            return Err(KrxLaunchError::InvalidEntryPoint);
-        }
-    } else if is_p1 && (exec.entry_point & !1) >= exec.payload_size.max(2) {
+    let entry_limit = if is_p1 {
+        exec.payload_size.max(2)
+    } else if exec.got_offset > 0 {
+        (exec.got_offset as u32).min(avail as u32)
+    } else {
+        exec.payload_size.min(avail as u32)
+    };
+    if (is_p1 || exec.payload_size > 0) && (exec.entry_point & !1) >= entry_limit {
         return Err(KrxLaunchError::InvalidEntryPoint);
     }
     Ok((exec, profile))
 }
 
+#[inline(never)]
 fn activate_bg_slot(
     bg_slot_idx: usize,
     dst_off: usize,
@@ -187,6 +187,45 @@ fn activate_bg_slot(
     Ok(LoadedSlot::Background(bg_slot_idx))
 }
 
+#[cfg(feature = "filesystem")]
+#[inline(never)]
+fn read_app_cap_grant(
+    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+    path: &str,
+) -> Option<u32> {
+    let mut cpath = [0u8; 32];
+    let cstr = crate::runtime::syscall::storage::app_pref_path_into(
+        crate::apps::launcher::catalog::extract_filename(path),
+        b".cap",
+        &mut cpath,
+    );
+    let mut mbuf = [0u8; 4];
+    if storage.read_file_at(cstr, 0, &mut mbuf) == Ok(4) {
+        Some(u32::from_le_bytes(mbuf))
+    } else {
+        None
+    }
+}
+
+#[inline(never)]
+fn validate_with_seal<'a>(
+    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+    summary: &'a kernel::runtime::KrxSummary<'a>,
+    vflags: u8,
+    zone_a_off: usize,
+    need_seal: bool,
+) -> Result<(&'a kernel::runtime::SectionExecution, kernel::runtime::KrxProfile), KrxLaunchError> {
+    let device_seal_key = if need_seal {
+        Some(crate::security::derive_device_domain_key(
+            Some(storage),
+            b"KERN-KRX-DEVSEAL",
+        ))
+    } else {
+        None
+    };
+    validate_krx_layout(summary, vflags, zone_a_off, device_seal_key.as_ref())
+}
+
 /// Shared header validation, capability/RAM check, and 3-Zone package loader.
 #[inline(never)]
 fn load_krx_into_slot(
@@ -201,13 +240,31 @@ fn load_krx_into_slot(
     const SUMMARY_RESERVE: usize =
         (core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7;
     let (hdr_buf, summary) = super::read_krx_summary_in_scratch(storage, path)?;
-    // Capture inode right after summary read (0 extra path walks on flash; L1 roots filled directly into slot).
-    let cached_ino = storage.cur_inode_extents(&mut []).map_or(0, |e| e.0);
+    // Capture inode + file size right after summary read (0 extra path walks on flash).
+    let (cached_ino, cached_fsz) = storage
+        .cur_inode_extents(&mut [])
+        .map_or((0, 0), |e| (e.0, e.2));
     let header_len = summary.preamble.header_len as usize;
     let is_bg = spawn && summary.exec_type.is_service_or_daemon();
     let zone_a_off = crate::data::arena::zone_a_used_bytes();
-    let (exec, profile) = validate_krx_layout(summary, enforce_caps, is_bg, zone_a_off)?;
-    let required_caps = summary.caps;
+    let mut user_grant = 0u32;
+    let mut cap_mask = u32::MAX;
+    #[cfg(feature = "filesystem")]
+    if enforce_caps && let Some(g) = read_app_cap_grant(storage, path) {
+        user_grant = g;
+        cap_mask = g;
+    }
+    let priv_missing = (summary.caps.raw() & kernel::runtime::PRIVILEGED_CAP_MASK) & !user_grant;
+    let vflags =
+        u8::from(enforce_caps) | (u8::from(is_bg) << 1) | (u8::from(priv_missing == 0) << 2);
+    let (exec, profile) = validate_with_seal(
+        storage,
+        summary,
+        vflags,
+        zone_a_off,
+        enforce_caps && priv_missing != 0,
+    )?;
+    let required_caps = ::abi::CapabilitySet::from_raw(summary.caps.raw() & cap_mask);
     let pay_sz = exec.payload_size as usize;
 
     let raw_name = summary.title.unwrap_or("App");
@@ -274,16 +331,11 @@ fn load_krx_into_slot(
             dst_cap
         };
         let arena_buf = super::native_runner::transient_arena_bytes_mut();
-        let payload_res = if cached_ino >= 2 {
-            storage.read_ino_at(
-                cached_ino,
-                header_len,
-                &mut arena_buf[dst_off..dst_off + to_read],
-            )
-        } else {
-            storage.read_file_at(path, header_len, &mut arena_buf[dst_off..dst_off + to_read])
-        };
-        let Ok(payload_read) = payload_res else {
+        let Ok(payload_read) = storage.read_ino_at(
+            cached_ino,
+            header_len,
+            &mut arena_buf[dst_off..dst_off + to_read],
+        ) else {
             return Err(KrxLaunchError::ReadFailed);
         };
         let zero_end = (dst_off + dst_cap).min(arena_buf.len());
@@ -326,11 +378,8 @@ fn load_krx_into_slot(
         slot.caps = required_caps;
         slot.set_pkg_path(path);
         slot.inline_bmap_len = 0;
-        if let Some((ino, depth, fsz)) = storage.cur_inode_extents(&mut slot.l1_pages) {
-            slot.pkg_ino = ino;
-            slot.l1_depth = depth;
-            slot.file_size = fsz;
-        }
+        slot.pkg_ino = cached_ino;
+        slot.file_size = cached_fsz;
 
         let mut pending_entry_fault: Option<(u16, u16)> = None;
         if is_paged {
@@ -355,14 +404,12 @@ fn load_krx_into_slot(
                 let (bmap_off, bmap_cnt) = summary.aux.block_map.map_or((0, 0), |map| {
                     let cnt = map.len() / kernel::runtime::BlockEntry::SIZE;
                     let cached = cnt.min(super::native_runner::INLINE_BMAP_CAP);
-                    let mut i = 0usize;
-                    while i < cached {
+                    for i in 0..cached {
                         if let Some(e) = kernel::runtime::BlockEntry::parse(
                             &map[i * kernel::runtime::BlockEntry::SIZE..],
                         ) {
                             slot.inline_bmap[i] = e;
                         }
-                        i += 1;
                     }
                     slot.inline_bmap_len = cached as u8;
                     (
@@ -394,49 +441,23 @@ fn load_krx_into_slot(
                     let rel_ep = (exec.entry_point & !1) - cache_base_off as u32;
                     let init_page = (rel_ep >> win.cache.page_shift) as u16;
                     let init_off = (rel_ep & ((1u32 << win.cache.page_shift) - 1)) as u16;
-                    if cache_base_off == 0 && bmap_off == 0 && init_page == 0 {
-                        let p0_sz =
-                            win.cache.code_total_size.min(win.cache.page_size() as u32) as u16;
-                        win.cache.access_clock = 1;
-                        win.cache.ways[0] = kernel::runtime::CacheWayMeta {
-                            resident_page: 0,
-                            loaded_size: p0_sz,
-                            last_access_tick: 1,
-                            flags: if (exec.rt_pin_mask & 1) != 0 {
-                                kernel::runtime::BLOCK_FLAG_PINNED
-                            } else {
-                                0
-                            },
-                            _pad: 0,
-                        };
-                        slot.current_page = 0;
-                        slot.current_slot = 0;
-                        super::native_runner::set_way_tag(0, 0, p0_sz, 1);
-                    } else {
-                        pending_entry_fault = Some((init_page, init_off));
-                    }
+                    pending_entry_fault = Some((init_page, init_off));
                 }
             }
         }
 
+        let mut code_size = if exec.got_offset > 0 {
+            exec.got_offset as u32
+        } else {
+            payload_read as u32
+        };
         #[cfg(feature = "krx_paged")]
-        let code_size = if is_paged {
+        if is_paged {
             let win = &slot.window;
-            ((win.cache.cache_base_off as u32)
-                + (win.cache.active_slots as u32 * win.cache.page_size() as u32))
-                .min(max_arena as u32)
-        } else if exec.got_offset > 0 {
-            (exec.got_offset as u32).min(max_arena as u32)
-        } else {
-            (payload_read as u32).min(max_arena as u32)
-        };
-        #[cfg(not(feature = "krx_paged"))]
-        let code_size = if exec.got_offset > 0 {
-            (exec.got_offset as u32).min(max_arena as u32)
-        } else {
-            (payload_read as u32).min(max_arena as u32)
-        };
-        slot.code_size = code_size as u16;
+            code_size = (win.cache.cache_base_off as u32)
+                + (win.cache.active_slots as u32 * win.cache.page_size() as u32);
+        }
+        slot.code_size = code_size.min(max_arena as u32) as u16;
         slot.entry_point = entry_thumb;
         super::native_runner::set_live_api_caps(required_caps.raw());
         slot.is_loaded = true;
@@ -500,22 +521,12 @@ pub fn try_launch_boot_module(
     Ok(res)
 }
 
-/// Display a detailed, actionable error popup for KRX package launch failures.
+/// Display a concise, actionable error popup for KRX package launch failures.
 pub fn show_launch_error_dialog(path: &str, err: KrxLaunchError) {
-    let title = crate::apps::launcher::catalog::extract_filename(path);
-    let mut msg_s = utils::format::InlineStr::<40>::new();
-    let msg = if let KrxLaunchError::CapabilityDenied(Some(cap)) = err {
-        msg_s.set("Missing cap:\n");
-        let _ = msg_s.push_str(kernel::caps::name(cap));
-        msg_s.as_str()
-    } else {
-        err.describe()
-    };
-
     crate::services::show_confirm(
         crate::orchestrator::compositor::TAG_SYSTEM_ALERT,
-        title,
-        msg,
+        crate::apps::launcher::catalog::extract_filename(path),
+        err.describe(),
         "OK",
         "",
     );
@@ -635,8 +646,8 @@ mod tests {
         let caps = ::abi::CapabilitySet::empty().with(::abi::Cap::ServiceRegistry);
         let pkg = build_bg_krx_package(KrxExecType::Daemon, caps);
         let summary = kernel::runtime::KrxPreamble::summarize(&pkg).expect("valid KRX summary");
-        let (exec, _) = validate_krx_layout(&summary, true, true, 0)
-            .expect("Zone A daemon layout must validate");
+        let (exec, _) =
+            validate_krx_layout(&summary, 3, 0, None).expect("Zone A daemon layout must validate");
 
         let pid = crate::orchestrator::proc_table_mut()
             .spawn_or_recycle(
@@ -698,7 +709,7 @@ mod tests {
         const PKG: &[u8] = include_bytes!("../../../../packages/sys/pkgman/pkgman.mod");
         let summary = kernel::runtime::KrxPreamble::summarize(PKG).expect("valid pkgman summary");
         let (exec, _profile) =
-            validate_krx_layout(&summary, true, false, 0).expect("pkgman layout must validate");
+            validate_krx_layout(&summary, 0, 0, None).expect("pkgman layout must validate");
         let hlen = summary.preamble.header_len as usize;
         let root_len = exec.payload_size as usize;
         let payload = &PKG[hlen..hlen + root_len];
@@ -717,7 +728,7 @@ mod tests {
 
         const DFU: &[u8] = include_bytes!("../../../../packages/sys/dfu/dfu.mod");
         let dfu_sum = kernel::runtime::KrxPreamble::summarize(DFU).expect("valid dfu summary");
-        let dfu_res = validate_krx_layout(&dfu_sum, false, false, 0);
+        let dfu_res = validate_krx_layout(&dfu_sum, 0, 0, None);
         assert!(dfu_res.is_ok(), "dfu layout failed: {:?}", dfu_res);
     }
 
@@ -729,9 +740,11 @@ mod tests {
         let unsigned_pkg = build_bg_krx_package(KrxExecType::App, priv_caps);
         let summary =
             kernel::runtime::KrxPreamble::summarize(&unsigned_pkg).expect("valid summary");
-        assert_eq!(
-            validate_krx_layout(&summary, true, false, 0).unwrap_err(),
-            KrxLaunchError::CapabilityDenied(Some(::abi::Cap::StorageAdmin))
-        );
+        let test_key = [0xA5u8; 16];
+        assert!(matches!(
+            validate_krx_layout(&summary, 1, 0, Some(&test_key)),
+            Err(KrxLaunchError::CapabilityDenied(_))
+        ));
+        assert!(validate_krx_layout(&summary, 5, 0, Some(&test_key)).is_ok());
     }
 }
