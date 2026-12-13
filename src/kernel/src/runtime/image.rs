@@ -631,16 +631,18 @@ pub struct KrxAuxSections<'a> {
     pub actions: Option<&'a [u8]>,
 }
 
-/// Canonical 128-bit SDK/System Package Signing Key for `SECTION_SEAL` (`0x0008`).
-pub const KRX_SEAL_KEY: [u8; 16] = *b"KERN-KRX-SEAL-V2";
 pub const KRX_SEAL_DOMAIN: &[u8] = b"KRX-SEAL-V1";
 
-/// Capabilities in the Signed System Tier requiring a valid `SECTION_SEAL` (`0x0008`).
+/// Capabilities in the Signed System Tier requiring a valid cryptographic seal (`SECTION_SEAL = 0x0008`).
 pub const PRIVILEGED_CAP_MASK: u32 = (1u32 << (::abi::Cap::FactoryCalib.bit() & 31))
     | (1u32 << (::abi::Cap::RawPeripheral.bit() & 31))
     | (1u32 << (::abi::Cap::StorageAdmin.bit() & 31));
 
 /// 32-byte ($2^5$) Cryptographic Capability & Payload Seal (`SECTION_SEAL = 0x0008`).
+///
+/// Never uses a compiled-in symmetric key: callers MUST supply either a per-device
+/// hardware-rooted secret key (`verify_summary_with_key`, `ALG_ASCON128_MAC`) or a
+/// pinned post-quantum `LmsPublicKey` (`verify_lms`, `ALG_LMS_ASCON`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct KrxSeal {
@@ -661,6 +663,7 @@ impl KrxSeal {
     pub const SIZE: usize = 32;
     pub const VERSION_V1: u8 = 1;
     pub const ALG_ASCON128_MAC: u8 = 1;
+    pub const ALG_LMS_ASCON: u8 = 2;
 
     pub fn nonce_for_title(title: &str) -> [u8; 16] {
         let mut nonce = [0u8; 16];
@@ -670,14 +673,8 @@ impl KrxSeal {
         nonce
     }
 
-    pub fn verify_summary(summary: &KrxSummary<'_>, exec: &SectionExecution) -> bool {
-        let Some(body) = summary.aux.seal else {
-            return false;
-        };
-        if body.len() < Self::SIZE
-            || body[0] != Self::VERSION_V1
-            || body[1] != Self::ALG_ASCON128_MAC
-        {
+    fn header_fields_match(summary: &KrxSummary<'_>, exec: &SectionExecution, body: &[u8]) -> bool {
+        if body.len() < 16 || body[0] != Self::VERSION_V1 {
             return false;
         }
         let cap_mask = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
@@ -685,21 +682,59 @@ impl KrxSeal {
         let min_abi = u16::from_le_bytes([body[12], body[13]]);
         let exec_type = body[14];
         let profile_raw = body[15];
-        if cap_mask != summary.caps.raw()
-            || payload_crc == 0
-            || payload_crc != summary.preamble.payload_crc32
-            || min_abi != summary.abi
-            || exec_type != (summary.exec_type as u8)
-            || profile_raw != summary.profile(exec).raw_code()
+        cap_mask == summary.caps.raw()
+            && payload_crc != 0
+            && payload_crc == summary.preamble.payload_crc32
+            && min_abi == summary.abi
+            && exec_type == (summary.exec_type as u8)
+            && profile_raw == summary.profile(exec).raw_code()
+    }
+
+    /// Verify a device-bound `Ascon-128-MAC` capability seal using a per-device hardware-rooted key.
+    #[inline(never)]
+    pub fn verify_summary_with_key(
+        summary: &KrxSummary<'_>,
+        exec: &SectionExecution,
+        device_seal_key: &[u8; 16],
+    ) -> bool {
+        let Some(body) = summary.aux.seal else {
+            return false;
+        };
+        if body.len() < Self::SIZE
+            || body[1] != Self::ALG_ASCON128_MAC
+            || !Self::header_fields_match(summary, exec, body)
         {
             return false;
         }
         let mut tag = [0u8; 16];
         tag.copy_from_slice(&body[16..32]);
         let nonce = Self::nonce_for_title(summary.title.unwrap_or("App"));
-        crypto::ascon::Ascon128::new(KRX_SEAL_KEY)
+        crypto::ascon::Ascon128::new(*device_seal_key)
             .verify_mac(&nonce, KRX_SEAL_DOMAIN, &body[..16], &tag)
             .is_ok()
+    }
+
+    /// Verify an asymmetric post-quantum `LMS-Ascon` capability seal (`ALG_LMS_ASCON = 2`)
+    /// against a pinned 32-byte `LmsPublicKey`.
+    pub fn verify_lms(
+        summary: &KrxSummary<'_>,
+        exec: &SectionExecution,
+        pinned_pk: &crypto::lms::LmsPublicKey,
+    ) -> bool {
+        let Some(body) = summary.aux.seal else {
+            return false;
+        };
+        if body.len() <= 16
+            || body[1] != Self::ALG_LMS_ASCON
+            || !Self::header_fields_match(summary, exec, body)
+        {
+            return false;
+        }
+        let mut h = crypto::ascon::AsconHash256::new_hasher();
+        h.update(KRX_SEAL_DOMAIN);
+        h.update(&body[..16]);
+        let digest = h.finalize();
+        crypto::lms::verify_lms_ascon(&body[16..], &digest, pinned_pk).is_some()
     }
 }
 
