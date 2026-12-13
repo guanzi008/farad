@@ -62,7 +62,7 @@ pub struct Orchestrator {
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct KrxReturnFrame {
-    path: [u8; 28],
+    path: [u8; 24],
     path_len: u8,
     nav_len: u8,
     nav: [u8; 12],
@@ -73,10 +73,13 @@ static mut KRX_RET_FRAMES: core::mem::MaybeUninit<[KrxReturnFrame; 3]> =
     core::mem::MaybeUninit::uninit();
 static mut KRX_RET_DEPTH: u8 = 0;
 
+#[unsafe(link_section = ".uninit")]
+static mut LAUNCH_PATH_SCRATCH: [u8; 32] = [0u8; 32];
+
 /// Push a caller KRX package path + optional `12 B` `NavFrame` bookmark onto the return stack.
 pub fn push_krx_return(path: &str, nav: &[u8]) {
     let pb = path.as_bytes();
-    if pb.is_empty() || pb.len() > 28 {
+    if pb.is_empty() || pb.len() > 24 {
         return;
     }
     unsafe {
@@ -116,7 +119,7 @@ fn pop_krx_return() -> Option<(&'static str, &'static [u8])> {
             .as_ptr()
             .cast::<KrxReturnFrame>();
         let slot = &*frames.add(KRX_RET_DEPTH as usize);
-        let pl = (slot.path_len as usize).min(28);
+        let pl = (slot.path_len as usize).min(24);
         let nl = (slot.nav_len as usize).min(12);
         let path =
             core::str::from_utf8_unchecked(core::slice::from_raw_parts(slot.path.as_ptr(), pl));
@@ -132,14 +135,12 @@ pub fn clear_krx_return_stack() {
 }
 
 pub(crate) fn launch_krx_shortcut_arg(path: &str, action_id: u32) -> bool {
-    let mut path_copy = [0u8; 32];
     let pb = path.as_bytes();
-    let plen = pb.len().min(path_copy.len());
-    unsafe {
-        core::ptr::copy_nonoverlapping(pb.as_ptr(), path_copy.as_mut_ptr(), plen);
-    }
+    let plen = pb.len().min(32);
     let safe_path = unsafe {
-        core::str::from_utf8_unchecked(core::slice::from_raw_parts(path_copy.as_ptr(), plen))
+        let dst = (*core::ptr::addr_of_mut!(LAUNCH_PATH_SCRATCH)).as_mut_ptr();
+        core::ptr::copy_nonoverlapping(pb.as_ptr(), dst, plen);
+        core::str::from_utf8_unchecked(core::slice::from_raw_parts(dst, plen))
     };
     if let Err(err) = crate::runtime::launch_krx_package(safe_path, action_id) {
         crate::runtime::show_launch_error_dialog(safe_path, err);
@@ -463,18 +464,16 @@ impl Orchestrator {
         }
     }
 
-    fn update_key_ownership(&mut self, event: &Event, status: EventResult, fault_handled: bool) {
-        if !fault_handled {
-            if let Event::Key { code, state } = *event {
-                if state == KeyState::Pressed {
-                    self.owned_key = if status == EventResult::Consumed {
-                        Some(code)
-                    } else {
-                        None
-                    };
-                } else if state == KeyState::Released && self.owned_key == Some(code) {
-                    self.owned_key = None;
-                }
+    fn update_key_ownership(&mut self, event: &Event, status: EventResult) {
+        if let Event::Key { code, state } = *event {
+            if state == KeyState::Pressed {
+                self.owned_key = if status == EventResult::Consumed {
+                    Some(code)
+                } else {
+                    None
+                };
+            } else if state == KeyState::Released && self.owned_key == Some(code) {
+                self.owned_key = None;
             }
         }
     }
@@ -600,20 +599,10 @@ impl Orchestrator {
         let status = crate::AppRegistry::on_event(self.active_app_id, event);
         record_proc_event_and_stack(self.active_app_id);
 
-        // Dynamic Fault & Error Interception
-        let mut fault_handled = false;
-        match status {
-            EventResult::Error(code) | EventResult::RecoverableFault(code) => {
-                fault_handled = true;
-                self.handle_dynamic_fault(code);
-            }
-            _ => {}
-        }
-
         // Track key ownership or release
-        self.update_key_ownership(event, status, fault_handled);
+        self.update_key_ownership(event, status);
 
-        // If foreground app consumed the event, owns this key, or fault was handled, it is sunk.
+        // If foreground app consumed the event or owns this key, it is sunk.
         // Exception: when an app consumes EXIT Pressed (so hold-to-close can arm) and then
         // returns Ignored on EXIT Released at its root page, allow global EXIT pop to fire.
         let exit_release_ignored = matches!(
@@ -623,45 +612,16 @@ impl Orchestrator {
                 state: KeyState::Released
             }
         ) && status != EventResult::Consumed;
-        if !exit_release_ignored
-            && (status == EventResult::Consumed || is_key_owned || fault_handled)
-        {
+        if !exit_release_ignored && (status == EventResult::Consumed || is_key_owned) {
             if is_key {
                 self.lock_mgr.reset_input_tracking();
             }
-            return FilterFlow::Stop(
-                status == EventResult::Consumed || fault_handled || self.active_app_id != prev_app,
-            );
+            return FilterFlow::Stop(status == EventResult::Consumed || self.active_app_id != prev_app);
         }
 
         // Global navigation shortcuts & hotkeys (only if foreground app ignored the event and does not own the key)
         self.handle_global_shortcuts(*event);
         FilterFlow::Stop(self.active_app_id != prev_app || exit_release_ignored)
-    }
-
-    #[cold]
-    fn handle_dynamic_fault(&mut self, code: u8) {
-        Self::quench_app_radio(self.active_app_id);
-        if let Some(pcb) = proc_table_mut().find_mut_by_app(self.active_app_id) {
-            pcb.restart_budget = pcb.restart_budget.saturating_sub(1);
-            if pcb.restart_budget == 0 {
-                pcb.set_state(ProcState::Stopped);
-            }
-        }
-
-        crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Error);
-
-        let err = kernel::error::KernelError::from_code(code);
-        let err_desc = err.as_str();
-
-        crate::orchestrator::compositor::active_modal_mut().show_confirm(
-            TAG_FAULT_CONFIRM,
-            "App Unresponsive",
-            err_desc,
-            "Retry",
-            "Close",
-        );
-        sink_modal_keys();
     }
 
     fn pop_active_app(&mut self) {

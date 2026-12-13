@@ -264,25 +264,172 @@ fn ui_cadence(
     (is_ui_live, (ui_animating && is_ui_live) || lock_animating)
 }
 
-pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -> ! {
+#[repr(C)]
+struct LoopState {
+    last_tick: u32,
+    last_battery_tick: u32,
+    last_key_tick: u32,
+    last_ui_tick: u32,
+    #[cfg(feature = "radio")]
+    last_radio_tick: u32,
+    #[cfg(feature = "radio")]
+    radio_poll_gov: kernel::service::radio::power_seq::RadioPollGovernor,
+    #[cfg(feature = "grayscale")]
+    last_subframe_tick: u32,
+    #[cfg(not(feature = "usb"))]
+    power_gov: kernel::sched::PowerGovernor,
+    #[cfg(not(feature = "usb"))]
+    clk_scaled_down: bool,
+    dirty_render: bool,
+    dimmed_dirty: bool,
+    krx_animating: bool,
+    crash_loop_cleared: bool,
+    low_batt_warning_timer: u8,
+}
+
+#[unsafe(link_section = ".uninit")]
+static mut LOOP_STATE: core::mem::MaybeUninit<LoopState> = core::mem::MaybeUninit::uninit();
+
+#[inline(never)]
+fn poll_periodic_services(
+    hw: &mut SystemHardware,
+    adc: &Adc,
+    ls: &mut LoopState,
+    now: u32,
+    boot_start_ms: u32,
+) -> (bool, bool) {
+    crate::services::tick_tones_on(&mut hw.radio, now);
+    poll_usb_and_wire(hw, now, &mut ls.dirty_render);
+    headless::service_deferred(hw, &mut ls.dirty_render);
+
+    #[cfg(feature = "radio")]
+    {
+        let pprof = crate::master_config_ref().battery.power_profile;
+        let radio_period = if pprof >= 2 {
+            10u32
+        } else {
+            ls.radio_poll_gov.next_interval_ms(
+                now,
+                hw.radio.is_tx(),
+                hw.radio.needs_fast_tick(),
+                false,
+                pprof == 0 && !hw.backlight.is_active(),
+            ) as u32
+        };
+        if timer_due(&mut ls.last_radio_tick, now, radio_period).is_some() {
+            hw.tick_radio_services();
+        }
+    }
+
+    if !ls.crash_loop_cleared && now.wrapping_sub(boot_start_ms) >= 10_000 {
+        crate::boot::clear_crash_strikes();
+        ls.crash_loop_cleared = true;
+    }
+
+    let key_period = if hw.backlight.is_active() || hw.key_scanner.is_any_key_down() {
+        5
+    } else {
+        20
+    };
+    if let Some(dt) = timer_due(&mut ls.last_key_tick, now, key_period) {
+        #[cfg(feature = "target_k10pro")]
+        power::poll_k10pro_power_switch(hw);
+        poll_keypad_tick(hw, dt.min(50) as u16);
+        headless::service_deferred(hw, &mut ls.dirty_render);
+    }
+
+    let is_display_awake = !is_headless() && hw.backlight.is_active();
+    let (is_ui_live, is_anim) = ui_cadence(
+        is_headless(),
+        is_display_awake,
+        hw.orchestrator.is_animating() || ls.krx_animating,
+        hw.orchestrator.is_lock_overlay_animating(),
+    );
+
+    {
+        let pwr = crate::power_service();
+        if is_display_awake {
+            pwr.state = kernel::power::PowerState::Active;
+        } else if pwr.state != kernel::power::PowerState::DeepSleep {
+            pwr.state = kernel::power::PowerState::Standby;
+        }
+    }
+
+    #[cfg(feature = "animations")]
+    let ui_tick_interval = if is_anim {
+        crate::config::display::anim_step_ms(crate::master_config_ref().display.refresh_rate)
+    } else if is_ui_live {
+        50u32
+    } else {
+        100u32
+    };
+    #[cfg(not(feature = "animations"))]
+    let ui_tick_interval = if is_ui_live { 50u32 } else { 100u32 };
+
+    if let Some(delta) = timer_due(&mut ls.last_ui_tick, now, ui_tick_interval) {
+        hw.backlight.tick(delta as u16);
+        hw.audio.tick(delta as u16);
+        gfx::views::repeater::set_tick_dt_ms(delta as u16);
+        enqueue_event(Event::Tick);
+    }
+
+    #[cfg(feature = "grayscale")]
+    if is_display_awake
+        && !is_anim
+        && !ls.dirty_render
+        && crate::master_config_ref().display.shading_mode == 0
+        && timer_due(&mut ls.last_subframe_tick, now, 2).is_some()
+    {
+        hw.refresh_subframe();
+    }
+
+    let batt_interval = if is_display_awake || hw.audio.is_active() {
+        200u32
+    } else {
+        1000u32
+    };
+    if timer_due(&mut ls.last_battery_tick, now, batt_interval).is_some() {
+        poll_battery_tick(hw, adc, &mut ls.dirty_render);
+        if !is_display_awake && !hw.audio.is_active() {
+            Adc::power_down();
+        }
+    }
+
+    if timer_due(&mut ls.last_tick, now, 1000).is_some() {
+        power::handle_one_second_tick(hw, &mut ls.low_batt_warning_timer);
+        ls.dirty_render = true;
+    }
+
+    (is_ui_live, is_anim)
+}
+
+pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, boot_start_ms: u32) -> ! {
     let t0 = py32_hal::delay::millis();
-    let mut last_tick = t0;
-    let mut last_battery_tick = t0;
-    let mut last_key_tick = t0;
-    let mut last_ui_tick = t0;
-    #[cfg(feature = "radio")]
-    let mut last_radio_tick = t0;
-    #[cfg(feature = "radio")]
-    let mut radio_poll_gov = kernel::service::radio::power_seq::RadioPollGovernor::new();
-    #[cfg(not(feature = "usb"))]
-    let mut power_gov = kernel::sched::PowerGovernor::new();
-    #[cfg(not(feature = "usb"))]
-    let mut clk_scaled_down = false;
-    let mut dirty_render = false;
-    let mut dimmed_dirty = false;
-    let mut krx_animating = false;
-    let mut crash_loop_cleared = false;
-    let mut low_batt_warning_timer = 0u8;
+    let ls = unsafe {
+        let p = (*core::ptr::addr_of_mut!(LOOP_STATE)).as_mut_ptr();
+        p.write(LoopState {
+            last_tick: t0,
+            last_battery_tick: t0,
+            last_key_tick: t0,
+            last_ui_tick: t0,
+            #[cfg(feature = "radio")]
+            last_radio_tick: t0,
+            #[cfg(feature = "radio")]
+            radio_poll_gov: kernel::service::radio::power_seq::RadioPollGovernor::new(),
+            #[cfg(feature = "grayscale")]
+            last_subframe_tick: t0,
+            #[cfg(not(feature = "usb"))]
+            power_gov: kernel::sched::PowerGovernor::new(),
+            #[cfg(not(feature = "usb"))]
+            clk_scaled_down: false,
+            dirty_render: false,
+            dimmed_dirty: false,
+            krx_animating: false,
+            crash_loop_cleared: false,
+            low_batt_warning_timer: 0,
+        });
+        &mut *p
+    };
 
     // Complete initial OS frame before entering the event loop so LCD never stays blank.
     hw.render_frame();
@@ -290,142 +437,27 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         hw.lcd.turn_on();
         hw.backlight.wake();
     }
-    #[cfg(feature = "grayscale")]
-    let mut last_subframe_tick = py32_hal::delay::millis();
 
     loop {
         py32_hal::wdt::Watchdog::feed();
-
         let now = py32_hal::delay::millis();
-        crate::services::tick_tones_on(&mut hw.radio, now);
-        poll_usb_and_wire(hw, now, &mut dirty_render);
-        headless::service_deferred(hw, &mut dirty_render);
-
-        // Adaptive Radio Coordinator tick driven by `RadioPollGovernor`:
-        // 10 ms when TX/carrier/burst/watch/claim active (+ 250 ms carrier hang),
-        // relaxing to 50 ms idle RX or 200 ms in Power Save with backlight off.
-        #[cfg(feature = "radio")]
-        {
-            let pprof = crate::master_config_ref().battery.power_profile;
-            let radio_period = if pprof >= 2 {
-                10u32
-            } else {
-                radio_poll_gov.next_interval_ms(
-                    now,
-                    hw.radio.is_tx(),
-                    hw.radio.needs_fast_tick(),
-                    false,
-                    pprof == 0 && !hw.backlight.is_active(),
-                ) as u32
-            };
-            if timer_due(&mut last_radio_tick, now, radio_period).is_some() {
-                hw.tick_radio_services();
-            }
-        }
-
-        // Clear crash-loop strike counter only after >= 10 s of healthy main loop execution (§38.4)
-        if !crash_loop_cleared && now.wrapping_sub(_boot_start_ms) >= 10_000 {
-            crate::boot::clear_crash_strikes();
-            crash_loop_cleared = true;
-        }
-
-        // 1. Poll hardware keyboard matrix (5 ms when awake/held, 20 ms when display asleep & idle)
-        let key_period = if hw.backlight.is_active() || hw.key_scanner.is_any_key_down() {
-            5
-        } else {
-            20
-        };
-        if let Some(dt) = timer_due(&mut last_key_tick, now, key_period) {
-            #[cfg(feature = "target_k10pro")]
-            power::poll_k10pro_power_switch(hw);
-            poll_keypad_tick(hw, dt.min(50) as u16);
-            headless::service_deferred(hw, &mut dirty_render);
-        }
-
-        let is_display_awake = !is_headless() && hw.backlight.is_active();
-        let (is_ui_live, is_anim) = ui_cadence(
-            is_headless(),
-            is_display_awake,
-            hw.orchestrator.is_animating() || krx_animating,
-            hw.orchestrator.is_lock_overlay_animating(),
-        );
-
-        // Keep microkernel PowerService state in sync with display activity
-        {
-            let pwr = crate::power_service();
-            if is_display_awake {
-                pwr.state = kernel::power::PowerState::Active;
-            } else if pwr.state != kernel::power::PowerState::DeepSleep {
-                pwr.state = kernel::power::PowerState::Standby;
-            }
-        }
-
-        // 2. Adaptive Refresh Rate & UI Tick
-        #[cfg(feature = "animations")]
-        let ui_tick_interval = if is_anim {
-            crate::config::display::anim_step_ms(crate::master_config_ref().display.refresh_rate)
-        } else if is_ui_live {
-            50u32
-        } else {
-            100u32
-        };
-        #[cfg(not(feature = "animations"))]
-        let ui_tick_interval = if is_ui_live { 50u32 } else { 100u32 };
-
-        if let Some(delta) = timer_due(&mut last_ui_tick, now, ui_tick_interval) {
-            hw.backlight.tick(delta as u16);
-            hw.audio.tick(delta as u16);
-            gfx::views::repeater::set_tick_dt_ms(delta as u16);
-            enqueue_event(Event::Tick);
-        }
-
-        // High-speed temporal FRC subframe refresh (Grayscale mode)
-        #[cfg(feature = "grayscale")]
-        if is_display_awake
-            && !is_anim
-            && !dirty_render
-            && crate::master_config_ref().display.shading_mode == 0
-            && timer_due(&mut last_subframe_tick, now, 2).is_some()
-        {
-            hw.refresh_subframe();
-        }
-
-        // 3. Periodic ADC battery/temp sampling (200ms awake/audio, 1000ms asleep)
-        let batt_interval = if is_display_awake || hw.audio.is_active() {
-            200u32
-        } else {
-            1000u32
-        };
-        if timer_due(&mut last_battery_tick, now, batt_interval).is_some() {
-            poll_battery_tick(hw, &adc, &mut dirty_render);
-            if !is_display_awake && !hw.audio.is_active() {
-                Adc::power_down();
-            }
-        }
-
-        // 4. 1-second system tick for uptime, telemetry, activity & Auto-Power-Off (APO)
-        if timer_due(&mut last_tick, now, 1000).is_some() {
-            power::handle_one_second_tick(hw, &mut low_batt_warning_timer);
-            dirty_render = true;
-        }
+        let (is_ui_live, is_anim) = poll_periodic_services(hw, &adc, ls, now, boot_start_ms);
 
         let rendered = drain_events_and_render(
             hw,
             is_anim,
             is_ui_live,
-            &mut dirty_render,
-            &mut dimmed_dirty,
-            &mut krx_animating,
+            &mut ls.dirty_render,
+            &mut ls.dimmed_dirty,
+            &mut ls.krx_animating,
         );
         #[cfg(feature = "grayscale")]
         if rendered {
-            last_subframe_tick = py32_hal::delay::millis();
+            ls.last_subframe_tick = py32_hal::delay::millis();
         }
         #[cfg(not(feature = "grayscale"))]
         let _ = rendered;
 
-        // USB IRQ (IRQ 31) wakes `wfi()` immediately on SOF/EP traffic; only skip `wfi()`
-        // when EP0/CDC work or buffered UART DMA RX bytes are actively pending.
         #[cfg(feature = "usb")]
         if hw.usb.has_pending_transfer() {
             continue;
@@ -436,18 +468,17 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         }
 
         #[cfg(feature = "grayscale")]
-        if is_display_awake && crate::master_config_ref().display.shading_mode == 0 {
+        if !is_headless()
+            && hw.backlight.is_active()
+            && crate::master_config_ref().display.shading_mode == 0
+        {
             continue;
         }
 
-        // Dynamic MCU clock scaling via `PowerGovernor` + `WakeLocks`:
-        // Only engage PLL-off 16 MHz HSI scaling on non-USB builds (PY32F071 native USBD
-        // requires the 48 MHz PLL to remain active for reliable USB-C hot-plug enumeration).
-        // On UART-only builds, also hold `SERIAL_WIRE` during any recent/pending UART traffic
-        // so RigWire frames are never dropped or corrupted.
         #[cfg(not(feature = "usb"))]
         {
             use kernel::sched::{PowerTarget, WakeLocks};
+            let is_display_awake = !is_headless() && hw.backlight.is_active();
             let cfg = crate::master_config_ref();
             let mut locks = WakeLocks::NONE;
             #[cfg(feature = "radio")]
@@ -471,18 +502,18 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
                 locks.acquire(WakeLocks::SERIAL_WIRE);
             }
             let want_low = !locks.any(WakeLocks::NO_STOP_MASK)
-                && power_gov.evaluate(now, locks, 0) == PowerTarget::ActiveLow;
-            if want_low && !clk_scaled_down {
+                && ls.power_gov.evaluate(now, locks, 0) == PowerTarget::ActiveLow;
+            if want_low && !ls.clk_scaled_down {
                 py32_hal::rcc::set_sysclk_16mhz();
-                clk_scaled_down = true;
-            } else if !want_low && clk_scaled_down {
+                ls.clk_scaled_down = true;
+            } else if !want_low && ls.clk_scaled_down {
                 let target_clk = if cfg!(feature = "overclock_72mhz") {
                     cfg.system.cpu_clock
                 } else {
                     cfg.system.cpu_clock.min(3)
                 };
                 py32_hal::rcc::set_sysclk_index(target_clk);
-                clk_scaled_down = false;
+                ls.clk_scaled_down = false;
             }
         }
 
