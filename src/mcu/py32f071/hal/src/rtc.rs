@@ -53,6 +53,10 @@ impl RealTimeClock {
         } else {
             crate::rcc::enable_pwr();
             crate::pwr::set_backup_write_enabled(true);
+            unsafe {
+                let apb1 = pac::rcc::RCC_APB1ENR.read_volatile();
+                pac::rcc::RCC_APB1ENR.write_volatile(apb1 | pac::rcc::APB1ENR_RTCAPB);
+            }
         }
         Self::wait_rtoff();
         unsafe {
@@ -114,7 +118,11 @@ impl RealTimeClock {
     pub fn read_alarm_raw() -> u32 {
         crate::rcc::enable_pwr();
         crate::pwr::set_backup_write_enabled(true);
-        unsafe { ((RTC_ALRH.read_volatile() & 0xFFFF) << 16) | (RTC_ALRL.read_volatile() & 0xFFFF) }
+        unsafe {
+            let apb1 = pac::rcc::RCC_APB1ENR.read_volatile();
+            pac::rcc::RCC_APB1ENR.write_volatile(apb1 | pac::rcc::APB1ENR_RTCAPB);
+            ((RTC_ALRH.read_volatile() & 0xFFFF) << 16) | (RTC_ALRL.read_volatile() & 0xFFFF)
+        }
     }
 
     /// Writes the 32-bit RTC alarm register (`ALRH/ALRL`).
