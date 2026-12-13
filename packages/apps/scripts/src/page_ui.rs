@@ -50,19 +50,6 @@ fn draw_footer(api: &KrxApiTable, lk: &[u8], ll: &[u8], rk: &[u8], rl: &[u8]) {
 }
 
 #[inline(never)]
-fn draw_toggle_pill(api: &KrxApiTable, x: i16, y: i16, on: bool, fg: u8, bg: u8) {
-    if on {
-        api.fill_rect(x, y, 13, 7, fg);
-        api.clear_corners(x, y, 13, 7);
-        api.fill_rect(x + 8, y + 2, 3, 3, bg);
-    } else {
-        api.draw_rect(x, y, 13, 7, fg);
-        api.clear_corners(x, y, 13, 7);
-        api.fill_rect(x + 2, y + 2, 3, 3, fg);
-    }
-}
-
-#[inline(never)]
 fn render_grid(api: &KrxApiTable, st: &ScriptState) {
     let mut i = 0u8;
     while i < st.count {
@@ -158,21 +145,46 @@ fn render_list(api: &KrxApiTable, st: &ScriptState) {
 
 #[inline(never)]
 fn render_perms(api: &KrxApiTable, st: &ScriptState) {
+    const PERM_ICONS: [u8; 5] = [
+        icon::FILE_LOG,
+        icon::MONITOR,
+        icon::KEYPAD,
+        icon::SPEAKER,
+        icon::APP_SETTINGS,
+    ];
+    let top = st.perm_sel.saturating_sub(3) as i16;
     let mut i = 0u8;
     while i < 5 {
-        let y = 10 + (i as i16) * 9;
-        let is_sel = i == st.perm_sel;
-        if is_sel {
-            api.fill_rect(2, y - 1, 124, 9, COLOR_FILL);
-            api.clear_corners(2, y - 1, 124, 9);
+        let y = 10 + ((i as i16) - top) * 11;
+        if y >= 9 && y < 54 {
+            let lbl = nth_packed_slice(PERM_NAMES, i);
+            let on = (st.active_perms & (1u8 << i)) != 0;
+            let flags = u8::from(i == st.perm_sel) | (1 << 3) | if on { 1 << 4 } else { 0 };
+            let w = KrxWidget {
+                p0: lbl.as_ptr(),
+                p1: core::ptr::null(),
+                x: 2,
+                y,
+                len0: lbl.len() as u16,
+                len1: 0,
+                extra: 0,
+                w: 120,
+                h: 11,
+                a: flags,
+                b: unsafe { *PERM_ICONS.get_unchecked(i as usize) },
+                _pad: [0; 2],
+            };
+            let _ = api.call_op(
+                Op::UiWidget,
+                KRX_WIDGET_MENU_ITEM as usize,
+                (&w as *const KrxWidget) as usize,
+                0,
+            );
         }
-        let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
-        let bg = if is_sel { COLOR_FILL } else { COLOR_CLEAR };
-        let on = (st.active_perms & (1u8 << i)) != 0;
-        txt(api, 6, y + 6, nth_packed_slice(PERM_NAMES, i), fg, ALIGN_LEFT);
-        draw_toggle_pill(api, 110, y, on, fg, bg);
         i += 1;
     }
+    api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
+    api.draw_scrollbar(125, 10, 44, (top as u16) * 11, 55, 44);
     draw_footer(api, b"EXIT", b"Back", b"M", b"Toggle");
 }
 
