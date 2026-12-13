@@ -12,7 +12,7 @@
 
 #define REC_FLASH_END      0x08020000u
 #define REC_MAX_FILES      12u
-#define REC_SCRATCH_OFFSET 3584u /* TRANSIENT_ARENA[3584..5120) = 1,536 B scratch */
+#define REC_SCRATCH_OFFSET 2560u /* TRANSIENT_ARENA[2560..4096) = 1,536 B scratch (strictly before 2,048 B leaf @ 4096) */
 
 static inline u32 rec_app_base(void) {
     u32 vtor = *(const volatile u32*)0xE000ED08u;
@@ -81,8 +81,8 @@ typedef struct {
     char        con_ring[18 * 32];    /* 576 B: live-streaming applet console */
 } RecScratch;                         /* 1,244 B <= 1,536 B scratch */
 
-_Static_assert(sizeof(RecScratch) <= (5120u - REC_SCRATCH_OFFSET),
-               "RecScratch must fit before 5120 B P0 leaf window");
+_Static_assert(sizeof(RecScratch) <= (4096u - REC_SCRATCH_OFFSET),
+               "RecScratch must fit before 4096 B P0 2 KiB leaf window");
 
 typedef struct {
     void        (*softbar)(const KrxApiTable* api, const char* lk, const char* ll, const char* rk, const char* rl);

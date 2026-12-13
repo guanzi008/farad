@@ -365,7 +365,7 @@ k10_restore_screen:
     cmp r0, #0
     bne 304f
     cmp r4, r5
-    bhs 309f                    // bounded SRAM guard: never overrun DFU_SRAM_SPLASH
+    bhs 308f                    // bounded SRAM guard: release CS cleanly before exit
     ldrb r0, [r4]
     adds r4, #1
     cmp r0, #128
@@ -397,6 +397,8 @@ k10_restore_screen:
     bl spi_tx
     adds r6, #1
     b 300b
+308:
+    bl st7565_end
 309:
     pop {r4, r5, r6, r7, pc}
 

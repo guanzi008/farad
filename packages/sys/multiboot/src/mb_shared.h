@@ -12,7 +12,7 @@
 
 #define MB_FLASH_END      0x08020000u
 #define MB_MAX_SLOTS      12u
-#define MB_SCRATCH_OFFSET 3584u /* TRANSIENT_ARENA[3584..5120) = 1,536 B scratch */
+#define MB_SCRATCH_OFFSET 2560u /* TRANSIENT_ARENA[2560..4096) = 1,536 B scratch (strictly before 2,048 B leaf @ 4096) */
 
 static inline u32 mb_app_base(void) {
     u32 vtor = *(const volatile u32*)0xE000ED08u;
@@ -75,8 +75,8 @@ typedef struct {
     MbFlashJob job;                 /* 292 B */
 } MbScratch;                        /* 620 B <= 1,536 B */
 
-_Static_assert(sizeof(MbScratch) <= (5120u - MB_SCRATCH_OFFSET),
-               "MbScratch must fit before 5120 B P0 leaf window");
+_Static_assert(sizeof(MbScratch) <= (4096u - MB_SCRATCH_OFFSET),
+               "MbScratch must fit before 4096 B P0 2 KiB leaf window");
 
 struct MbState;
 

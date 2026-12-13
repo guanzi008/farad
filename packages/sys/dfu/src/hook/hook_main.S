@@ -548,13 +548,13 @@ dfu_systick_isr:
     ldr r1, [r1, #0x10]         // GPIOB->IDR
     lsrs r1, r1, #3             // bit 2 = PB2 (LCD_CS)
     bcc 7061f                   // CS LOW -> stock BL busy on SPI1, skip LCD this tick
-    ldr r2, [r4, #ST_TICK]
-    cmp r2, #15                 // wait ~500 ms for stock BL 0x08000A10/0x08000998 init to finish
-    bhs 707f
+    ldr r1, =STOCK_BL_STATE
+    ldrb r2, [r1, #4]           // 0x2000_0020: wait until stock BL sets state != 0 (startup box done)
+    cmp r2, #0
+    bne 707f
 7061:
     b 99f
 707:
-    ldr r1, =STOCK_BL_STATE
     ldrb r2, [r1, #5]           // 0x2000_0021 (K10Pro last_bar_col on Page 3)
     lsrs r3, r0, #11            // bit 10 = FLAG_K10_SPLASH
     bcc 708f                    // first time after stock BL init -> overwrite entire screen!

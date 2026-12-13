@@ -8,8 +8,8 @@ icon = "SYSTEM"
 caps = ["STORAGE_READ", "STORAGE_WRITE", "DISPLAY_DIRECT", "POWER_MANAGE", "KEYPAD", "SERVICE_REGISTRY", "STORAGE_ADMIN"]
 src = "src"
 root = "recovery.c"
-# Resident root must end before REC_SCRATCH_OFFSET.
-root_max = 3584
+# Resident root must end before REC_SCRATCH_OFFSET (2560 B; scratch [2560..4096), leaf [4096..6144)).
+root_max = 2560
 blocks = [
     "leaf1_menu.c",
     "leaf2_info.c",

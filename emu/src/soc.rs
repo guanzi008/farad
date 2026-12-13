@@ -486,7 +486,7 @@ impl Py32Soc {
             bk1080: Bk1080Chip::new(),
             keypad: KeypadMatrix::new(),
             boot_vector_base,
-            is_k10pro: boot_vector_base == FLASH_BASE + 0x2000,
+            is_k10pro,
             watchpoints: Vec::new(),
             watchpoint_hit: None,
             active_cycles: 0,
@@ -737,7 +737,7 @@ impl Py32Soc {
     }
 
     pub fn boot_mode_str(&self) -> &'static str {
-        if self.stock_dfu_active {
+        if self.stock_dfu_active || (!self.has_external_bootloader && self.scb_vtor == 0x2000_3400) {
             "bootloader_dfu"
         } else if self.has_external_bootloader {
             "external_bootloader"
@@ -1032,6 +1032,18 @@ impl Py32Soc {
             self.gpio[5].pin_out_high(2) // PF2 on UV-K10 Pro
         } else {
             self.gpio[0].pin_out_high(6) // PA6 on UV-K1 / UV-K5v3
+        }
+    }
+
+    pub fn rgb_backlight(&self) -> (bool, bool, bool) {
+        if self.is_k10pro {
+            let r = (self.gpio[1].odr & (1 << 6)) != 0;
+            let g = (self.gpio[0].odr & (1 << 15)) != 0;
+            let b = (self.gpio[1].odr & (1 << 5)) != 0;
+            (r, g, b)
+        } else {
+            let on = self.backlight_on();
+            (on, on, on)
         }
     }
 
@@ -1607,8 +1619,16 @@ impl Py32Soc {
                 let mut idr = p.base_idr();
                 if port_idx == 1 {
                     // GPIOB: overlay keypad rows/PTT, PB7 power sense (K10 Pro), and PB9 SDA
-                    idr = self.keypad.overlay_gpiob_idr(idr, p.moder, p.odr);
                     if self.is_k10pro {
+                        let pin_low = |port: &GpioPort, pin: u32| -> bool {
+                            ((port.moder >> (pin * 2)) & 0b11) == 0b01 && ((port.odr >> pin) & 1) == 0
+                        };
+                        let mut col_low = 0u8;
+                        if pin_low(&self.gpio[5], 8) { col_low |= 1 << 0; } // PF8
+                        if pin_low(&self.gpio[1], 4) { col_low |= 1 << 1; } // PB4
+                        if pin_low(&self.gpio[1], 3) { col_low |= 1 << 2; } // PB3
+                        if pin_low(&self.gpio[0], 14) { col_low |= 1 << 3; } // PA14
+                        idr = self.keypad.overlay_k10pro_gpiob_idr(idr, col_low);
                         if self.powered {
                             idr |= 1 << 7; // PB7 POWER_SENSE = HIGH when knob ON
                         } else {
@@ -1621,16 +1641,19 @@ impl Py32Soc {
                                 idr &= !(1 << 9);
                             }
                         }
-                    } else if ((p.moder >> 18) & 0b11) == 0b00 {
-                        if self.bk4829.sda_level() {
-                            idr |= 1 << 9;
-                        } else {
-                            idr &= !(1 << 9);
+                    } else {
+                        idr = self.keypad.overlay_gpiob_idr(idr, p.moder, p.odr);
+                        if ((p.moder >> 18) & 0b11) == 0b00 {
+                            if self.bk4829.sda_level() {
+                                idr |= 1 << 9;
+                            } else {
+                                idr &= !(1 << 9);
+                            }
                         }
                     }
                 } else if port_idx == 2 && self.is_k10pro {
-                    // GPIOC: PC13 = active-low PTT on UV-K10 Pro
-                    if (self.keypad.held_mask & (1 << 20)) != 0 {
+                    // GPIOC: PC13 = active-low PTT (bit 18) on UV-K10 Pro
+                    if (self.keypad.held_mask & (1 << 18)) != 0 {
                         idr &= !(1 << 13);
                     } else {
                         idr |= 1 << 13;
@@ -2537,6 +2560,24 @@ mod tests {
         soc.powered = false;
         let idr_off = soc.read_u32(0x5000_0410);
         assert_eq!(idr_off & (1 << 7), 0, "PB7 must read LOW when power knob is OFF");
+
+        // PC13 active-low PTT (bit 18) and PF8/PB15 K10 Pro matrix column 0 (Menu = bit 2)
+        soc.keypad.set_held(18, true);
+        assert_eq!(soc.read_u32(0x5000_0810) & (1 << 13), 0, "PC13 must read LOW when PTT held");
+        soc.keypad.set_held(18, false);
+        assert_ne!(soc.read_u32(0x5000_0810) & (1 << 13), 0, "PC13 must read HIGH when PTT released");
+
+        // Drive PF8 LOW (col 0 output) and hold Menu (bit 2 -> row 0 = PB15)
+        soc.gpio[5].moder = (soc.gpio[5].moder & !(0b11 << 16)) | (0b01 << 16);
+        soc.gpio[5].odr &= !(1 << 8);
+        soc.keypad.set_held(2, true);
+        assert_eq!(soc.read_u32(0x5000_0410) & (1 << 15), 0, "PB15 must read LOW when PF8=0 and Menu held");
+        soc.keypad.set_held(2, false);
+        assert_ne!(soc.read_u32(0x5000_0410) & (1 << 15), 0, "PB15 must read HIGH when Menu released");
+
+        // dfu_hook VTOR (0x2000_3400) reports bootloader_dfu mode
+        soc.scb_vtor = 0x2000_3400;
+        assert_eq!(soc.boot_mode_str(), "bootloader_dfu");
     }
 
     #[test]
