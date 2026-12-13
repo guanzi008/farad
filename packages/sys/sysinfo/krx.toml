@@ -1,5 +1,5 @@
 name = "Info"
-output = "sysinfo.krx"
+output = "sysinfo.mod"
 author = "KERN-SYS"
 type = "module"
 runtime = "paged"

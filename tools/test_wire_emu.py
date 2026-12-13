@@ -118,10 +118,10 @@ def main() -> int:
             f"(sysclk={sys_t['sysclk_hz']}Hz, rx={rad_t['rx_freq_hz']}Hz, jedec={jedec_raw.hex()})"
         )
 
-        sysinfo_krx = ROOT_DIR / "packages" / "sys" / "sysinfo" / "sysinfo.krx"
-        if sysinfo_krx.is_file():
-            res = emu.sideload(sysinfo_krx, force=True)
-            print("  • Sideloaded sysinfo.krx:", res)
+        sysinfo_mod = ROOT_DIR / "packages" / "sys" / "sysinfo" / "sysinfo.mod"
+        if sysinfo_mod.is_file():
+            res = emu.sideload(sysinfo_mod, force=True)
+            print("  • Sideloaded sysinfo.mod:", res)
 
         fb0 = emu.framebuffer(direct=True)
         print(render_fb_ascii(fb0))
