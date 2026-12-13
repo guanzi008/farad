@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "kern-dock"
 version = "2.0.0"
-description = "Native GTK4 + Libadwaita Hardware Dock, OS Tray, Terminal & Plugin Host for Kern OS Radios"
+description = "Native GTK4 + Libadwaita Hardware Dock, OS Tray, Terminal & Plugin Host for Farad / RigWire Radios (Lattice Initiative)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "GPL-3.0-or-later" }
-authors = [{ name = "Kern Project" }]
-keywords = ["amateur-radio", "quansheng", "gtk4", "libadwaita", "kern-os", "rigwire"]
+authors = [{ name = "Lattice Initiative (Farad Project)" }]
+keywords = ["amateur-radio", "quansheng", "gtk4", "libadwaita", "farad", "lattice-initiative", "rigwire"]
 dependencies = [
     "PyGObject>=3.46",
     "pycairo>=1.24",
@@ -23,6 +23,7 @@ gif = ["Pillow>=10.0"]
 all = ["numpy>=1.24", "Pillow>=10.0"]
 
 [project.scripts]
+farad-dock = "kern_dock.cli:main"
 kern-dock = "kern_dock.cli:main"
 
 [project.entry-points."kern_dock.plugins"]

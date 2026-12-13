@@ -73,6 +73,7 @@ enum CtlReq {
     SetTurbo { turbo: bool },
     Peek { addr: u32, len: usize },
     Poke { addr: u32, data: Vec<u8> },
+    ResetFaults,
     SerialLog,
     Quit,
 }
@@ -314,7 +315,7 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
             "set_turbo" => CtlReq::SetTurbo {
                 turbo: json_bool(trimmed, "turbo").unwrap_or(false),
             },
-            "peek" => CtlReq::Peek {
+            "peek" | "read_mem" => CtlReq::Peek {
                 addr: json_addr(trimmed, "addr").unwrap_or(0x2000_0000),
                 len: json_i64(trimmed, "len").unwrap_or(64).clamp(1, 4096) as usize,
             },
@@ -322,6 +323,7 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
                 addr: json_addr(trimmed, "addr").unwrap_or(0x2000_0000),
                 data: hex_decode(json_str(trimmed, "hex").unwrap_or("")),
             },
+            "reset_faults" => CtlReq::ResetFaults,
             "serial_log" | "logs" => CtlReq::SerialLog,
             "quit" | "stop" => CtlReq::Quit,
             other => {
@@ -640,12 +642,14 @@ fn main() {
                 CtlReq::Framebuffer => {
                     let fb = soc.lcd.visible_framebuffer();
                     let lit: u32 = fb.iter().map(|b| b.count_ones()).sum();
+                    let (r, g, b) = soc.rgb_backlight();
                     format!(
-                        "{{\"ok\":true,\"display\":{},\"contrast\":{},\"invert\":{},\"backlight\":{},\"lit_pixels\":{},\"hex\":\"{}\"}}",
+                        "{{\"ok\":true,\"display\":{},\"contrast\":{},\"invert\":{},\"backlight\":{},\"rgb_backlight\":[{},{},{}],\"lit_pixels\":{},\"hex\":\"{}\"}}",
                         soc.lcd.display_on,
                         soc.lcd.contrast,
                         soc.lcd.inverted,
                         soc.backlight_on(),
+                        r, g, b,
                         lit,
                         hex_encode(&fb)
                     )
@@ -1242,6 +1246,11 @@ fn main() {
                         .map(|s| format!("\"{}\"", json_escape(s)))
                         .collect();
                     format!("{{\"ok\":true,\"lines\":[{}]}}", items.join(","))
+                }
+                CtlReq::ResetFaults => {
+                    cpu.hardfault_count = 0;
+                    cpu.last_fault_frame = None;
+                    "{\"ok\":true}".to_string()
                 }
                 CtlReq::Quit => {
                     running = false;

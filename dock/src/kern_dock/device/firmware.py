@@ -371,15 +371,16 @@ def flash_via_stock_bootloader(
         prog_cmd = _flasher.MSG_K10_PROG_FW if is_k10 else _flasher.MSG_PROG_FW
         resp_cmd = _flasher.MSG_K10_PROG_FW_RESP if is_k10 else _flasher.MSG_PROG_FW_RESP
         ver_payload = (
-            ((ver[:4] + ".99").encode("ascii", errors="ignore")[:15]).ljust(24, b"\x00")
+            ((ver[:4] + ".99").encode("ascii", errors="ignore")[:15]).ljust(16, b"\x00")
             if is_k10
             else ver[:4].encode("utf-8")
         )
+        ver_declared = 24 if is_k10 else None
         if progress_cb:
             progress_cb(0.08, f"Bootloader {ver} · Handshaking…")
 
         if is_tcp:
-            proto.send(ver_cmd, ver_payload)
+            proto.send(ver_cmd, ver_payload, declared_len=ver_declared)
             time.sleep(0.04)
         else:
             sent = 0
@@ -388,7 +389,7 @@ def flash_via_stock_bootloader(
                 msg = proto.fetch_message()
                 if msg and msg[0] == beacon_cmd:
                     if sent == 0:
-                        proto.send(ver_cmd, ver_payload)
+                        proto.send(ver_cmd, ver_payload, declared_len=ver_declared)
                     sent += 1
                     if sent >= 3:
                         break
@@ -404,9 +405,10 @@ def flash_via_stock_bootloader(
         for page in range(total_pages):
             chunk = fw_bytes[page * page_sz : (page + 1) * page_sz]
             if is_k10:
-                payload = bytearray(272)
-                struct.pack_into("<IHHHH", payload, 0, ts, page, total_pages, len(chunk), 0)
-                payload[16 : 16 + len(chunk)] = chunk
+                # 12 B sub-header + 256 B zero-padded page -> 272 B msg_body (data starts at body[16])
+                payload = bytearray(268)
+                struct.pack_into("<IHHHH", payload, 0, ts, page, total_pages, page_sz, 0)
+                payload[12 : 12 + len(chunk)] = chunk
             else:
                 payload = bytearray(268)
                 struct.pack_into("<IHH", payload, 0, ts, page, total_pages)
@@ -415,7 +417,7 @@ def flash_via_stock_bootloader(
             ok = False
             ack_timeout = 6.0 if (is_k10 and page == 0) else 3.0
             for _attempt in range(3):
-                proto.send(prog_cmd, payload)
+                proto.send(prog_cmd, payload, declared_len=(272 if is_k10 else None))
                 wait_end = time.monotonic() + ack_timeout
                 while time.monotonic() < wait_end:
                     resp = proto.fetch_message()
@@ -437,6 +439,8 @@ def flash_via_stock_bootloader(
                     break
             if not ok:
                 raise RuntimeError(f"Flash page {page + 1}/{total_pages} failed")
+            if is_k10 and not is_tcp:
+                time.sleep(0.08)
             if page_cb:
                 page_cb(page + 1, total_pages)
             if progress_cb:

@@ -1218,6 +1218,36 @@ impl KeypadMatrix {
         }
         idr
     }
+
+    /// Overlay UV-K10 Pro keypad rows (`PB15..PB12`) driven by `KB_COLS = [PF8, PB4, PB3, PA14]`.
+    /// `col_low_mask` bit `c` is 1 when column `c` is configured as output and driven LOW.
+    pub fn overlay_k10pro_gpiob_idr(&self, base_idr: u32, col_low_mask: u8) -> u32 {
+        let mut idr = base_idr | (0x0F << 12);
+        let mask = self.held_mask;
+        if mask == 0 {
+            return idr;
+        }
+        // Direct side keys (Side1 -> PB15, Side2 -> PB14)
+        if (mask & (1 << 0)) != 0 {
+            idr &= !(1 << 15);
+        }
+        if (mask & (1 << 1)) != 0 {
+            idr &= !(1 << 14);
+        }
+        for col in 0..4usize {
+            if (col_low_mask & (1 << col)) == 0 {
+                continue;
+            }
+            let base_bit = 2 + col * 4;
+            for row in 0..4usize {
+                if (mask & (1 << (base_bit + row))) != 0 {
+                    let row_pin = 15 - row;
+                    idr &= !(1 << row_pin);
+                }
+            }
+        }
+        idr
+    }
 }
 
 #[cfg(test)]

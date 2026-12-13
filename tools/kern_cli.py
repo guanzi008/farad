@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Cross-platform unified developer CLI for Kern (`./kern` on Linux/macOS, `kern.cmd` on Windows).
+Cross-platform unified developer CLI for Farad (`./farad` on Linux/macOS, `farad.cmd` on Windows; `./kern` compatibility alias).
 """
 
 from __future__ import annotations
@@ -99,8 +99,8 @@ def _run_exec(cmd: list[str], extra_env: dict[str, str] | None = None) -> int:
 
 
 def _print_help() -> int:
-    cli_ui.header(f"Kern Developer CLI v{CLI_VERSION}", "Cross-platform firmware, RigWire, KernFS & Dock toolchain")
-    print(f"\n  {cli_ui.bold('Usage:')}  ./kern <command> [options]   {cli_ui.gray('(or kern.cmd on Windows)')}")
+    cli_ui.header(f"Farad Developer CLI v{CLI_VERSION}", "Lattice Initiative · firmware, RigWire, KernFS & Dock toolchain")
+    print(f"\n  {cli_ui.bold('Usage:')}  ./farad <command> [options]   {cli_ui.gray('(or farad.cmd on Windows; ./kern alias)')}")
     for group, items in COMMAND_GROUPS:
         cli_ui.section(group)
         for cmd, desc in items:
@@ -124,7 +124,7 @@ def _run_ports(args: list[str]) -> int:
     as_json = "--json" in args
     show_all = "--all" in args or "-a" in args
     if "-h" in args or "--help" in args:
-        print("Usage: ./kern ports [--all] [--json]\n\nList connected USB and serial radio ports across Linux, macOS, and Windows.")
+        print("Usage: ./farad ports [--all] [--json]\n\nList connected USB and serial radio ports across Linux, macOS, and Windows.")
         return cli_ui.EXIT_OK
     try:
         from serial.tools import list_ports  # type: ignore[import-not-found]
@@ -180,7 +180,7 @@ def _check_cmd_ver(cmd: list[str]) -> tuple[bool, str]:
 def _run_doctor(args: list[str]) -> int:
     as_json = "--json" in args
     if "-h" in args or "--help" in args:
-        print("Usage: ./kern doctor [--json]\n\nVerify Rust, ARM GCC, Python, GTK4/Dock, and OS mount prerequisites.")
+        print("Usage: ./farad doctor [--json]\n\nVerify Rust, ARM GCC, Python, GTK4/Dock, and OS mount prerequisites.")
         return cli_ui.EXIT_OK
 
     checks: list[dict[str, object]] = []
@@ -219,7 +219,7 @@ def _run_doctor(args: list[str]) -> int:
         from gi.repository import Adw, Gtk  # noqa: F401
         add("GTK4 + Libadwaita", True, f"GTK {Gtk.get_major_version()}.{Gtk.get_minor_version()} / Adw {Adw.get_major_version()}.{Adw.get_minor_version()}", required=False)
     except Exception:
-        add("GTK4 + Libadwaita", False, "unavailable (optional, needed for ./kern dock GUI)", required=False)
+        add("GTK4 + Libadwaita", False, "unavailable (optional, needed for ./farad dock GUI)", required=False)
 
     sys_name = platform.system()
     if sys_name == "Linux":
@@ -236,7 +236,7 @@ def _run_doctor(args: list[str]) -> int:
         print(json.dumps({"host": platform.platform(), "checks": checks}, indent=2))
         return cli_ui.EXIT_OK if all(c["ok"] or not c["required"] for c in checks) else cli_ui.EXIT_ERR
 
-    cli_ui.header("Kern Toolchain Doctor", f"{platform.system()} {platform.release()} ({platform.machine()})")
+    cli_ui.header("Farad Toolchain Doctor", f"{platform.system()} {platform.release()} ({platform.machine()})")
     cli_ui.table(
         ("Component", "Status", "Details"),
         (
@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     if cmd in ("help", "--help", "-h"):
         return _print_help()
     if cmd in ("--version", "-V", "version"):
-        print(f"kern {CLI_VERSION}")
+        print(f"farad {CLI_VERSION}")
         return cli_ui.EXIT_OK
 
     if cmd == "build":
@@ -362,7 +362,7 @@ def main(argv: list[str] | None = None) -> int:
 
     known = [c for _, grp in COMMAND_GROUPS for c, _ in grp] + ["format", "devices", "monitor", "packages", "help", "version"]
     matches = difflib.get_close_matches(cmd, known, n=2, cutoff=0.6)
-    hint = f" Did you mean: {', '.join(matches)}?" if matches else " Run './kern help' to list commands."
+    hint = f" Did you mean: {', '.join(matches)}?" if matches else " Run './farad help' to list commands."
     cli_ui.err(f"Unknown command '{cmd}'.{hint}")
     return cli_ui.EXIT_USAGE
 

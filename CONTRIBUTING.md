@@ -1,6 +1,6 @@
-# Contributing to Kern (OpenTaiko)
+# Contributing to Farad (Lattice Initiative)
 
-Welcome to **Kern**, part of the [OpenTaiko (`qshosfw`)](https://github.com/qshosfw) project building a memory-safe, zero-heap `#![no_std]` Rust microkernel and package ecosystem for handheld amateur radio transceivers.
+Welcome to **Farad** (formerly *Kern*), developed under the [Lattice Initiative (`qshosfw`)](https://github.com/qshosfw) building a memory-safe, zero-heap `#![no_std]` Rust microkernel, open specification suite (`specs/`), and package ecosystem for handheld amateur radio transceivers.
 
 Support ongoing hardware and firmware development at [ko-fi.com/qshosfw](https://ko-fi.com/qshosfw).
 
@@ -25,38 +25,38 @@ To maintain code quality, memory safety invariants, and architectural decoupling
 5. **No Blocking Interrupts**:
    - Interrupt Service Routines (ISRs) must be short (under 10 microseconds). ISRs signal event flags; all processing occurs in the main thread event loop.
 6. **Zero Warnings**:
-   - We enforce a strict zero-tolerance policy for compiler warnings. Every commit must pass `./kern check` with 0 warnings.
+   - We enforce a strict zero-tolerance policy for compiler warnings. Every commit must pass `./farad check` with 0 warnings.
 
 ---
 
 ## 2. Developer Toolchain
 
-Always use the `./kern` CLI for common developer operations:
+Always use the `./farad` CLI (alias `./kern`) for common developer operations:
 
 ```bash
 # 1. Format code across the entire workspace
-./kern fmt
+./farad fmt
 
 # 2. Fast syntax and type verification (must pass with 0 warnings)
-./kern check --deny-warnings
+./farad check --deny-warnings
 
 # 3. Verify Rust ABI and C SDK header (sdk/c/krx_ops.h) match
-./kern abi --check
+./farad abi --check
 
 # 4. Execute host unit tests
-./kern test
+./farad test
 
 # 5. Build and verify KRX Rust & C packages under packages/
-./kern pkg all
+./farad pkg all
 
 # 6. Compile release firmware and check Flash/SRAM budgets
-./kern build --deny-warnings
+./farad build --deny-warnings
 
 # 7. Inspect Flash and SRAM memory section allocation
-./kern size
+./farad size
 
 # 8. Provision core + system packages to a radio over RigWire
-./kern provision --port /dev/ttyACM0 --bundle sys
+./farad provision --port /dev/ttyACM0 --bundle sys
 ```
 
 ---

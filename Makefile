@@ -3,64 +3,64 @@
 all: build
 
 build:
-	@./kern build
+	@./farad build
 
 check:
-	@./kern check
+	@./farad check
 
 test:
-	@./kern test
+	@./farad test
 
 pkg:
-	@./kern pkg
+	@./farad pkg
 
 abi:
-	@./kern abi --check
+	@./farad abi --check
 
 size:
-	@./kern size
+	@./farad size
 
 bloat:
-	@./kern bloat audit
+	@./farad bloat audit
 
 lint:
-	@./kern lint report
+	@./farad lint report
 
 fmt:
-	@./kern fmt
+	@./farad fmt
 
 flash:
-	@./kern flash
+	@./farad flash
 
 info:
-	@./kern info
+	@./farad info
 
 doctor:
-	@./kern doctor
+	@./farad doctor
 
 ports:
-	@./kern ports
+	@./farad ports
 
 dock:
-	@./kern dock
+	@./farad dock
 
 mount:
-	@./kern mount
+	@./farad mount
 
 wire:
-	@./kern wire
+	@./farad wire
 
 provision:
-	@./kern provision
+	@./farad provision
 
 media:
-	@./kern media
+	@./farad media
 
 clean:
-	@./kern clean
+	@./farad clean
 
 distclean:
-	@./kern distclean
+	@./farad distclean
 
 help:
-	@./kern help
+	@./farad help

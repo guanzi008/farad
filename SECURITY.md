@@ -2,7 +2,7 @@
 
 ## Supported Releases
 
-Kern is under active open-source development. Security updates are applied directly to the `master` branch.
+Farad (Lattice Initiative) is under active open-source development. Security updates are applied directly to the `master` branch.
 
 | Branch | Supported |
 |---|---|
@@ -10,7 +10,7 @@ Kern is under active open-source development. Security updates are applied direc
 
 ## Reporting a Vulnerability
 
-The Kern team takes the security and integrity of embedded firmware, hardware protection, and cryptographic implementations seriously.
+The Farad / Lattice Initiative team takes the security and integrity of embedded firmware, hardware protection, and cryptographic implementations seriously.
 
 If you discover a security issue concerning:
 - Memory safety or pointer bounds escapes

@@ -244,7 +244,7 @@ class PluginContext:
 
     def stop_emulator(self, *, on_done: Callable[[bool], None] | None = None) -> None:
         self._require("emu.debug")
-        self._runtime.stop_emulator_daemon(on_done=on_done)
+        self._runtime.stop_emulator_daemon_async(on_done=on_done)
 
     def set_emu_lcd_source(self, source: str) -> None:
         self._require("emu.debug")
