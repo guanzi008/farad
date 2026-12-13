@@ -15,6 +15,7 @@ pub const PAGE_EDIT: u8 = 4;
 pub const PAGE_EXPR: u8 = 5;
 pub const PAGE_CON_UI: u8 = 6;
 pub const PAGE_BI: u8 = 7;
+pub const PAGE_T9: u8 = 8;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -27,14 +28,14 @@ pub const MODAL_EDIT_LINE: u8 = 72;
 pub const MODAL_NEW_NAME: u8 = 73;
 
 pub const MAX_SCRIPTS: usize = 8;
-pub const MAX_SRC: usize = 432;
-pub const MAX_CODE: usize = 304;
-pub const MAX_STRS: usize = 128;
+pub const MAX_SRC: usize = 336;
+pub const MAX_CODE: usize = 224;
+pub const MAX_STRS: usize = 96;
 pub const MAX_VARS: usize = 20;
 pub const MAX_FUNCS: usize = 6;
 pub const MAX_CALL_DEPTH: usize = 6;
 pub const MAX_STACK: usize = 24;
-pub const MAX_CON_LINES: usize = 10;
+pub const MAX_CON_LINES: usize = 6;
 pub const CON_COLS: usize = 26;
 
 // Sandbox permission bits
@@ -103,6 +104,12 @@ pub const BI_MV: u8 = 19;
 pub const BI_RSSI: u8 = 20;
 pub const BI_TUNE: u8 = 21;
 pub const BI_ABS: u8 = 22;
+pub const BI_WAITKEY: u8 = 23;
+pub const BI_KEYS: u8 = 24;
+pub const BI_PIN_R: u8 = 25;
+pub const BI_PIN_W: u8 = 26;
+
+pub const MODAL_EDIT_ACT: u8 = 74;
 
 // Compiler trampoline phases & resume actions (zero nested call_paged!)
 pub const CMP_DONE: u8 = 0;
@@ -226,6 +233,20 @@ pub struct ScriptState {
     pub last_key: u8,
     pub con_count: u8,
     pub con_top: u8,
+    pub wait_key: u8,
+    pub layout_mode: u8,
+    pub sel_mask: u8,
+    pub m_down: u8,
+    pub edit_col: u8,
+    pub edit_sub: u8,
+    pub edit_t9_mode: u8,
+    pub tap_key: u8,
+    pub tap_idx: u8,
+    pub hud_y: i8,
+    pub hud_target: i8,
+    pub hud_timer: u8,
+    pub tap_ms: u16,
+    pub edit_key: u8,
     pub src_dirty: u8,
     pub active_perms: u8,
     pub sp: u8,
@@ -266,7 +287,7 @@ pub struct ScriptState {
     pub ret_pcs: [u16; MAX_CALL_DEPTH],
     pub stack: [i32; MAX_STACK],
     pub path_buf: [u8; 40],
-    pub scratch: [u8; 128],
+    pub scratch: [u8; 64],
     pub str_pool: [u8; MAX_STRS],
     pub code: [u8; MAX_CODE],
     pub src: [u8; MAX_SRC],

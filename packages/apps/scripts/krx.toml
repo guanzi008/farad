@@ -27,6 +27,7 @@ blocks = [
     "page_expr.rs",
     "page_con_ui.rs",
     "page_bi.rs",
+    "page_t9.rs",
 ]
 
 [[action]]

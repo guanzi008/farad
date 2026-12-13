@@ -5,13 +5,14 @@
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, KrxRadioState, Op, krx_entry, prop, sub,
+    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, KrxRadioState,
+    Op, krx_entry, nth_packed_slice, prop, sub,
 };
 use shared::*;
 
 const STR_TAG: i32 = 0x4000_0000;
 
-const BI_PERM: [u8; 23] = [
+const BI_PERM: [u8; 27] = [
     PERM_CONSOLE, PERM_CONSOLE,
     PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX,
     PERM_INPUT, 0,
@@ -19,6 +20,7 @@ const BI_PERM: [u8; 23] = [
     PERM_SYS, PERM_SYS, PERM_SYS, 0,
     PERM_SYS, PERM_SYS, PERM_SYS,
     PERM_SYS, PERM_SYS, PERM_SYS, 0,
+    PERM_INPUT, PERM_INPUT, PERM_SYS, PERM_SYS,
 ];
 
 #[inline(never)]
@@ -68,7 +70,7 @@ fn val_slice<'a>(api: &KrxApiTable, pool: &'a [u8], v: i32, tmp: &'a mut [u8; 12
 fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
     let bi = st.bi_id;
     let n = (st.bi_argc as usize).min(5);
-    if bi >= 23 {
+    if bi >= 27 {
         return;
     }
     let req = unsafe { *BI_PERM.get_unchecked(bi as usize) };
@@ -129,37 +131,6 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
             st.con_top = 0;
             st.gfx_mode = 0;
         }
-        BI_CLEAR => {
-            st.gfx_cnt = 0;
-        }
-        BI_PIXEL | BI_RECT | BI_FILL | BI_LINE | BI_TEXT => {
-            let idx = st.gfx_cnt as usize;
-            if idx < MAX_GFX_CMDS {
-                let (p2, p3, col) = if bi == BI_PIXEL {
-                    (1i16, 1i32, (a2 & 1) as u8)
-                } else if bi == BI_TEXT {
-                    (0i16, a2, COLOR_FILL)
-                } else {
-                    (a2 as i16, a3, (a4 & 1) as u8)
-                };
-                unsafe {
-                    *st.gfx_cmds.get_unchecked_mut(idx) = GfxCmd {
-                        op: bi,
-                        col,
-                        x: a0 as i16,
-                        y: a1 as i16,
-                        p2,
-                        p3,
-                    };
-                }
-                st.gfx_cnt = (idx + 1) as u8;
-            }
-        }
-        BI_KEY => {
-            ret = st.last_key as i32;
-            st.last_key = 0;
-        }
-        BI_WAIT => st.wait_ms = (a0 as u16).min(5000),
         BI_BEEP => api.play_beep(a0 as u8),
         BI_TORCH | BI_PROP_SET => {
             let (pid, val) = if bi == BI_TORCH {
@@ -201,6 +172,15 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
             let _ = api.call_op(Op::RfTune, (a0 as u32).saturating_mul(1000) as usize, 0, 12_500);
         }
         BI_ABS => ret = a0.abs(),
+        BI_PIN_R => ret = api.call_op(Op::IoBus, sub::io_bus::GPIO_GET as usize, a0 as usize, 0) as i32,
+        BI_PIN_W => {
+            let _ = api.call_op(
+                Op::IoBus,
+                sub::io_bus::GPIO_SET as usize,
+                a0 as usize,
+                usize::from(a1 != 0),
+            );
+        }
         _ => {}
     }
     let sp = st.sp as usize;
@@ -211,32 +191,57 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
 }
 
 #[inline(never)]
-fn replay_gfx(api: &KrxApiTable, st: &ScriptState) {
-    const DRAW_OPS: [u8; 4] = [
-        sub::gfx_draw::FILL_RECT,
-        sub::gfx_draw::RECT,
-        sub::gfx_draw::FILL_RECT,
-        sub::gfx_draw::LINE,
-    ];
-    let cnt = (st.gfx_cnt as usize).min(MAX_GFX_CMDS);
-    let mut i = 0usize;
-    while i < cnt {
-        let cmd = unsafe { *st.gfx_cmds.get_unchecked(i) };
-        if cmd.op == BI_TEXT {
-            let mut tmp = [0u8; 12];
-            let slice = val_slice(api, &st.str_pool, cmd.p3, &mut tmp);
-            api.draw_text(cmd.x, cmd.y, slice, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-        } else if cmd.op >= BI_PIXEL && cmd.op <= BI_LINE {
-            let s_op = unsafe { *DRAW_OPS.get_unchecked((cmd.op - BI_PIXEL) as usize) };
-            let _ = api.call_op(
-                Op::GfxDraw,
-                (s_op as usize) | ((cmd.col as usize) << 8),
-                (cmd.x as u16 as usize) | ((cmd.y as u16 as usize) << 16),
-                (cmd.p2 as u16 as usize) | ((cmd.p3 as u16 as usize) << 16),
+fn render_console(api: &KrxApiTable, st: &ScriptState) {
+    const VM_STATES: &[u8] = b"Ready\0Running\0Done\0Error\0";
+    if st.vm_state == VM_ERR && st.con_count == 0 {
+        api.draw_text(64, 32, b"Script Error", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+    } else if st.con_count == 0 {
+        api.draw_text(
+            64,
+            32,
+            if st.vm_state == VM_RUNNING { b"Running..." } else { b"(no output)" },
+            FONT_TOMTHUMB,
+            COLOR_FILL,
+            ALIGN_CENTER,
+        );
+    } else {
+        let top = (st.con_top as usize).min(st.con_count.saturating_sub(1) as usize);
+        let vis = (st.con_count as usize).saturating_sub(top).min(6);
+        let mut r = 0usize;
+        while r < vis {
+            let line = unsafe { st.con_lines.get_unchecked(top + r) };
+            let len = cstr_len(line);
+            api.draw_text(
+                3,
+                16 + (r as i16) * 7,
+                subslice(line, 0, len.min(26)),
+                FONT_TOMTHUMB,
+                COLOR_FILL,
+                ALIGN_LEFT,
             );
+            r += 1;
         }
-        i += 1;
+        if st.con_count > 6 {
+            api.draw_scrollbar(125, 10, 42, (top as u16) * 7, (st.con_count as u16) * 7, 42);
+        }
     }
+    api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
+    api.draw_line(0, 54, 127, 54, COLOR_FILL);
+    api.draw_text(
+        3,
+        61,
+        nth_packed_slice(VM_STATES, st.vm_state.min(3)),
+        FONT_TOMTHUMB,
+        COLOR_FILL,
+        ALIGN_LEFT,
+    );
+    draw_key_badge_right(
+        api,
+        126,
+        56,
+        b"EXIT",
+        if st.vm_state == VM_RUNNING { b"Stop" } else { b"Back" },
+    );
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -245,7 +250,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(arg as *mut ScriptState) };
     if cmd == 1 {
-        replay_gfx(api, st);
+        render_console(api, st);
     } else {
         exec_bi(api, st);
     }

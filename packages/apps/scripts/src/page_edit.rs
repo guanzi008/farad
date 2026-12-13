@@ -1,4 +1,4 @@
-//! P1 v2 Block 4 (`PAGE_EDIT`): Line Editor, Permission Header & TextInput Handoff.
+//! P1 v2 Block 4 (`PAGE_EDIT`): Script Save, Permission Header & Line Actions Sheet.
 #![no_std]
 #![no_main]
 
@@ -77,6 +77,7 @@ fn splice_src(st: &mut ScriptState, s: usize, e: usize, rep: &[u8]) {
     let _ = copy_bytes(&mut st.src, s, subslice(rep, 0, new_w));
     st.src_len = (len - old_w + new_w) as u16;
     st.edit_lines_total = count_lines(st);
+    st.src_dirty = 1;
 }
 
 #[inline(never)]
@@ -94,11 +95,21 @@ fn update_perm_header(st: &mut ScriptState, new_perm: u8) {
             end += 1;
         }
     }
-    let mut hdr = [0u8; 16];
-    let p = copy_bytes(&mut hdr, 0, b"--@perm ");
-    let p = push_u16_dec(&mut hdr, p, new_perm as u16, 1);
-    set_byte(&mut hdr, p, b'\n');
-    splice_src(st, 0, end, subslice(&hdr, 0, p + 1));
+    let mut hdr = [0u8; 12];
+    let mut p = copy_bytes(&mut hdr, 0, b"--@perm ");
+    let mut t = 0u8;
+    let mut r = new_perm;
+    while r >= 10 {
+        r -= 10;
+        t += 1;
+    }
+    if t > 0 {
+        set_byte(&mut hdr, p, b'0' + t);
+        p += 1;
+    }
+    set_byte(&mut hdr, p, b'0' + r);
+    set_byte(&mut hdr, p + 1, b'\n');
+    splice_src(st, 0, end, subslice(&hdr, 0, p + 2));
     st.active_perms = new_perm;
     let idx = (st.sel as usize).min(MAX_SCRIPTS - 1);
     unsafe { *st.perms.get_unchecked_mut(idx) = new_perm };
@@ -110,58 +121,33 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(arg as *mut ScriptState) };
     match cmd {
-        0 => {
-            save_selected(api, st);
-            1
-        }
+        0 => save_selected(api, st),
         1 => {
             let new_p = st.active_perms ^ (1u8 << (st.perm_sel & 7));
             update_perm_header(st, new_p);
             save_selected(api, st);
-            1
         }
-        2 => {
-            let (s, e) = line_bounds(st);
-            let _ = kern_sdk::textinput::launch_at_path(
-                api,
-                b"/apps/textinput.mod",
-                &mut st.scratch,
-                MODAL_EDIT_LINE,
-                b"Edit Line",
-                subslice(&st.src, s, e),
-                60,
-                kern_sdk::textinput::FLAG_SINGLE_LINE,
-                b"",
-            );
-            1
-        }
-        3 => {
-            let len = st.src_len as usize;
-            if len + 1 < MAX_SRC {
-                set_byte(&mut st.src, len, b'\n');
-                st.src_len = (len + 1) as u16;
-                st.edit_lines_total = count_lines(st);
-                st.edit_line = st.edit_lines_total.saturating_sub(1);
-                st.src_dirty = 1;
+        7 => match st.edit_key {
+            0 => {
+                let (_, e) = line_bounds(st);
+                splice_src(st, e, e, b"\n");
+                st.edit_line = st.edit_line.saturating_add(1).min(st.edit_lines_total.saturating_sub(1));
+                st.edit_col = 0;
             }
-            1
-        }
-        4 => {
-            let mut out = [0u8; 64];
-            if let Some((tag, confirmed, n)) =
-                kern_sdk::textinput::take_result_with_scratch(api, &mut st.scratch, &mut out)
-            {
-                if tag == MODAL_EDIT_LINE && confirmed {
-                    let (s, e) = line_bounds(st);
-                    splice_src(st, s, e, subslice(&out, 0, n));
-                    save_selected(api, st);
-                    return 1;
+            1 => {
+                let (s, e) = line_bounds(st);
+                let del_e = if e < st.src_len as usize { e + 1 } else { e };
+                splice_src(st, s, del_e, b"");
+                if st.edit_line >= st.edit_lines_total {
+                    st.edit_line = st.edit_lines_total.saturating_sub(1);
                 }
+                st.edit_col = 0;
             }
-            0
-        }
-        _ => 0,
+            _ => save_selected(api, st),
+        },
+        _ => return 0,
     }
+    1
 }
 
 krx_entry!(page_entry);

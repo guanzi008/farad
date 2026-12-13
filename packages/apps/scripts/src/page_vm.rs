@@ -202,6 +202,17 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                         st.last_key = 0;
                         push(st, k);
                     }
+                    BI_WAITKEY => {
+                        if st.last_key != 0 {
+                            let k = st.last_key as i32;
+                            st.last_key = 0;
+                            push(st, k);
+                        } else {
+                            st.wait_key = 1;
+                            return 1;
+                        }
+                    }
+                    BI_KEYS => push(st, api.call_op(Op::IoKey, sub::io_key::MATRIX as usize, 0, 0) as i32),
                     BI_TICK => push(st, st.tick_ctr as i32),
                     BI_ABS => push(st, st.bi_args[0].abs()),
                     _ => return 2,

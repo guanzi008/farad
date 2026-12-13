@@ -63,9 +63,9 @@ fn fail(st: &mut ScriptState, code: u8) {
         st.cmp_phase = CMP_DONE;
         st.vm_state = VM_ERR;
         let dst = unsafe { st.con_lines.get_unchecked_mut(0) };
-        let p = copy_bytes(dst, 0, b"Expr #");
-        set_byte(dst, p, b'0' + code);
-        set_byte(dst, p + 1, 0);
+        set_byte(dst, 0, b'E');
+        set_byte(dst, 1, b'0' + code);
+        set_byte(dst, 2, 0);
         st.con_count = 1;
     }
 }
@@ -142,7 +142,7 @@ fn lookup_var(st: &mut ScriptState, h: u16) -> u8 {
 #[inline(never)]
 fn lookup_builtin(st: &ScriptState, s: usize, e: usize) -> u8 {
     const BUILTINS: &[u8] =
-        b"print\0cls\0clear\0pixel\0rect\0fill\0line\0text\0key\0wait\0beep\0torch\0prop\0batt\0tick\0rand\0prop_set\0launch\0handoff\0mv\0rssi\0tune\0abs\0";
+        b"print\0cls\0clear\0pixel\0rect\0fill\0line\0text\0key\0wait\0beep\0torch\0prop\0batt\0tick\0rand\0prop_set\0launch\0handoff\0mv\0rssi\0tune\0abs\0waitkey\0keys\0pin_r\0pin_w\0";
     let mut id = 0u8;
     let mut p = 0usize;
     while p < BUILTINS.len() {

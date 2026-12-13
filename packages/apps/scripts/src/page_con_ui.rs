@@ -1,87 +1,46 @@
-//! P1 v2 Block 6 (`PAGE_CON_UI`): Clean Terminal Console & 5-Line Code Editor Renderer.
+//! P1 v2 Block 6 (`PAGE_CON_UI`): Native Inline Code Editor Renderer with Blinking Cursor & Sliding HUD.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB,
-    KrxApiTable, krx_entry, nth_packed_slice, util::draw_key_badge,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry,
+    nth_packed_slice, util::draw_key_badge,
 };
 use shared::*;
 
-const VM_STATES: &[u8] = b"Ready\0Running\0Done\0Error\0";
+const T9_MODES: &[u8] = b"abc\0ABC\0123\0sym\0";
 
 #[inline(never)]
-fn badge(api: &KrxApiTable, x: i16, y: i16, k: &[u8], l: &[u8]) {
-    draw_key_badge(api, x, y, k, l);
+fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], fg: u8, align: i16) {
+    api.draw_text(x, y, s, FONT_TOMTHUMB, fg, align);
 }
 
 #[inline(never)]
-fn render_console(api: &KrxApiTable, st: &ScriptState) {
-    if st.vm_state == VM_ERR && st.con_count == 0 {
-        api.draw_text(64, 32, b"Script Error", FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
-    } else if st.con_count == 0 {
-        api.draw_text(
-            64,
-            32,
-            if st.vm_state == VM_RUNNING { b"Running..." } else { b"(no output)" },
-            FONT_TOMTHUMB,
-            COLOR_FILL,
-            ALIGN_CENTER,
-        );
-    } else {
-        let top = (st.con_top as usize).min(st.con_count.saturating_sub(1) as usize);
-        let vis = (st.con_count as usize).saturating_sub(top).min(6);
-        let mut r = 0usize;
-        while r < vis {
-            let line = unsafe { st.con_lines.get_unchecked(top + r) };
-            let len = cstr_len(line);
-            api.draw_text(
-                3,
-                16 + (r as i16) * 7,
-                subslice(line, 0, len.min(26)),
-                FONT_TOMTHUMB,
-                COLOR_FILL,
-                ALIGN_LEFT,
-            );
-            r += 1;
-        }
-        if st.con_count > 6 {
-            api.draw_scrollbar(
-                125,
-                10,
-                42,
-                (top as u16) * 7,
-                (st.con_count as u16) * 7,
-                42,
-            );
-        }
+fn is_comment(src: &[u8], s: usize, e: usize) -> bool {
+    let mut p = s;
+    while p < e && byte_at(src, p) == b' ' {
+        p += 1;
     }
-    api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
-    api.draw_line(0, 54, 127, 54, COLOR_FILL);
-    let state_lbl = nth_packed_slice(VM_STATES, st.vm_state.min(3));
-    api.draw_text(3, 61, state_lbl, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    draw_key_badge_right(
-        api,
-        126,
-        56,
-        b"EXIT",
-        if st.vm_state == VM_RUNNING { b"Stop" } else { b"Back" },
-    );
+    p + 1 < e && byte_at(src, p) == b'-' && byte_at(src, p + 1) == b'-'
 }
 
-#[inline(never)]
-fn render_editor(api: &KrxApiTable, st: &ScriptState) {
+fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+    if arg.is_null() {
+        return 0;
+    }
+    let st = unsafe { &*(arg as *const ScriptState) };
+    let max_vis: i16 = if st.hud_y >= 8 { 6 } else { 5 };
     let top = st.edit_line.saturating_sub(2);
     let len = st.src_len as usize;
-    let has_sb = st.edit_lines_total > 5;
+    let has_sb = (st.edit_lines_total as i16) > max_vis;
     let code_w: u8 = if has_sb { 109 } else { 112 };
 
     let mut line_idx = 0u8;
     let mut pos = 0usize;
     let mut drawn = 0i16;
-    while pos <= len && drawn < 5 {
+    while pos <= len && drawn < max_vis {
         let s = pos;
         while pos < len && byte_at(&st.src, pos) != b'\n' {
             pos += 1;
@@ -102,28 +61,37 @@ fn render_editor(api: &KrxApiTable, st: &ScriptState) {
                     r -= 10;
                     t += 1;
                 }
-                set_byte(&mut lbuf, 0, b'0' + (t % 10));
+                if t >= 10 {
+                    t -= 10;
+                }
+                set_byte(&mut lbuf, 0, b'0' + t);
                 set_byte(&mut lbuf, 1, b'0' + r);
                 2
             } else {
                 set_byte(&mut lbuf, 0, b'0' + num);
                 1
             };
-            api.draw_text(11, y + 6, subslice(&lbuf, 0, llen), FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
+            txt(api, 11, y + 6, subslice(&lbuf, 0, llen), COLOR_FILL, ALIGN_RIGHT);
 
+            let line_s = subslice(&st.src, s, e.min(s + 24));
             if is_sel {
-                api.fill_rect(14, y, code_w, 8, COLOR_FILL);
+                if st.edit_sub != 0 {
+                    api.draw_rect(14, y, code_w, 8, COLOR_FILL);
+                } else {
+                    api.fill_rect(14, y, code_w, 8, COLOR_FILL);
+                }
                 api.clear_corners(14, y, code_w, 8);
+            } else if is_comment(&st.src, s, e) {
+                api.fill_rect(14, y + 2, 1, 4, COLOR_FILL);
             }
-            let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
-            api.draw_text(
-                16,
-                y + 6,
-                subslice(&st.src, s, e.min(s + 24)),
-                FONT_TOMTHUMB,
-                fg,
-                ALIGN_LEFT,
-            );
+            let fg = if is_sel && st.edit_sub == 0 { COLOR_CLEAR } else { COLOR_FILL };
+            txt(api, 16, y + 6, line_s, fg, ALIGN_LEFT);
+
+            if is_sel && st.edit_sub != 0 && (st.tick_ctr & 16) == 0 {
+                let col = (st.edit_col as usize).min(line_s.len());
+                let cx = 16 + api.measure_text(subslice(line_s, 0, col), FONT_TOMTHUMB);
+                api.fill_rect(cx.min(120), y + 1, 2, 6, COLOR_FILL);
+            }
             drawn += 1;
         }
         line_idx = line_idx.saturating_add(1);
@@ -132,25 +100,21 @@ fn render_editor(api: &KrxApiTable, st: &ScriptState) {
         }
     }
 
-    api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
     if has_sb {
         api.draw_scrollbar(125, 10, 43, (top as u16) * 9, (st.edit_lines_total as u16) * 9, 45);
     }
-    api.draw_line(0, 54, 127, 54, COLOR_FILL);
-    badge(api, 2, 56, b"*", b"Add");
-    badge(api, 40, 56, b"0", b"Run");
-    draw_key_badge_right(api, 126, 56, b"M", b"Edit");
-}
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
-    if arg.is_null() {
-        return 0;
-    }
-    let st = unsafe { &*(arg as *const ScriptState) };
-    if st.view == VIEW_EDIT {
-        render_editor(api, st);
-    } else {
-        render_console(api, st);
+    let fy = 54 + st.hud_y as i16;
+    if fy < 64 {
+        api.fill_rect(0, fy, 128, (64 - fy) as u8, COLOR_CLEAR);
+        api.draw_line(0, fy, 127, fy, COLOR_FILL);
+        if st.edit_sub != 0 {
+            draw_key_badge(api, 2, fy + 2, b"F", nth_packed_slice(T9_MODES, st.edit_t9_mode & 3));
+            draw_key_badge_right(api, 126, fy + 2, b"*", b"Done");
+        } else {
+            draw_key_badge(api, 2, fy + 2, b"*", b"Type");
+            draw_key_badge_right(api, 126, fy + 2, b"M", b"Menu");
+        }
     }
     1
 }
