@@ -7,9 +7,51 @@ use crate::board::{Bk1080Chip, Bk4829Chip, FlashInitMode, KeypadMatrix, Py25q16F
 
 pub const FLASH_BASE: u32 = 0x0800_0000;
 pub const FLASH_LEN: usize = 128 * 1024;
-pub const APP_FLASH_OFFSET: usize = 0x2800; // 0x0800_2800
+pub const APP_FLASH_OFFSET: usize = 0x2800; // 0x0800_2800 (UV-K1 / UV-K5v3)
+pub const K10PRO_APP_FLASH_OFFSET: usize = 0x2000; // 0x0800_2000 (UV-K10 Pro)
 pub const SRAM_BASE: u32 = 0x2000_0000;
 pub const SRAM_LEN: usize = 16 * 1024;
+
+/// Multi-architecture bootloader profiles supported natively by `kern-emu`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BootloaderProfile {
+    /// Quansheng UV-K1 / UV-K5v3 10 KiB stock 7.0x BL (`0x0518`/`0x0530`/`0x0519`/`0x051A`/`0x05DD`).
+    UvK1Stock702,
+    /// Quansheng UV-K10 Pro 8 KiB stock 8.0x BL (`0x02C0`/`0x02D8`/`0x02C1`/`0x02C2`, stock LCD bar).
+    UvK10ProStock802,
+    /// muzkr/moto 10 KiB UF2 MSC bootloader (`VID:PID 36B7:FFFF`, `"Moto"`).
+    MotoUf2,
+    /// External dumped bootloader ROM (`--bootloader <path>`) executing natively on ARMv6-M.
+    ExternalRom,
+}
+
+impl BootloaderProfile {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "uv-k1" | "uv-k1-7.02" | "k1" | "7.02" => Some(Self::UvK1Stock702),
+            "uv-k10pro" | "uv-k10pro-8.02" | "k10pro" | "8.02" => Some(Self::UvK10ProStock802),
+            "moto" | "moto-uf2" | "uf2" => Some(Self::MotoUf2),
+            "external" | "rom" => Some(Self::ExternalRom),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UvK1Stock702 => "uv-k1-7.02",
+            Self::UvK10ProStock802 => "uv-k10pro-8.02",
+            Self::MotoUf2 => "moto-uf2",
+            Self::ExternalRom => "external",
+        }
+    }
+
+    pub fn app_flash_offset(self) -> usize {
+        match self {
+            Self::UvK10ProStock802 => K10PRO_APP_FLASH_OFFSET,
+            _ => APP_FLASH_OFFSET,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Default)]
 pub struct GpioPort {
@@ -158,6 +200,7 @@ pub struct Py32Soc {
     pub flash_sr: u32,
     pub flash_key_step: u8,
     pub has_external_bootloader: bool,
+    pub bl_profile: BootloaderProfile,
     pub stock_dfu_active: bool,
     pub stock_dfu_packed_xor: bool,
     pub stock_dfu_last_beacon_us: u64,
@@ -288,15 +331,22 @@ impl Py32Soc {
         flash_mode: FlashInitMode,
     ) -> std::io::Result<Self> {
         let mut flash = vec![0xFFu8; FLASH_LEN];
-        populate_bootloader_stub(&mut flash);
         let mut boot_vector_base = load_firmware_into_flash(&mut flash, firmware_image)?;
-        let has_external_bootloader = if let Some(bl) = bootloader_image {
-            let n = bl.len().min(APP_FLASH_OFFSET);
+        let is_k10pro = boot_vector_base == FLASH_BASE + K10PRO_APP_FLASH_OFFSET as u32;
+        let (has_external_bootloader, bl_profile) = if let Some(bl) = bootloader_image {
+            let max_bl = if is_k10pro { K10PRO_APP_FLASH_OFFSET } else { APP_FLASH_OFFSET };
+            let n = bl.len().min(max_bl);
             flash[..n].copy_from_slice(&bl[..n]);
             boot_vector_base = FLASH_BASE;
-            true
+            (true, BootloaderProfile::ExternalRom)
         } else {
-            false
+            let prof = if is_k10pro {
+                BootloaderProfile::UvK10ProStock802
+            } else {
+                BootloaderProfile::UvK1Stock702
+            };
+            populate_bootloader_stub(&mut flash, prof);
+            (false, prof)
         };
 
         let mut uid_rom = [0xFFu8; 0x400];
@@ -353,6 +403,7 @@ impl Py32Soc {
             flash_sr: 0,
             flash_key_step: 0,
             has_external_bootloader,
+            bl_profile,
             stock_dfu_active: false,
             stock_dfu_packed_xor: false,
             stock_dfu_last_beacon_us: 0,
@@ -484,18 +535,114 @@ impl Py32Soc {
             if rtc_bl {
                 self.rtc_bkp[10] = 0;
             }
-            self.stock_dfu_active = true;
-            self.stock_dfu_packed_xor = false;
-            self.stock_dfu_last_beacon_us = 0;
-            self.stock_dfu_rx.clear();
-            self.uart_tx_fifo.clear();
-            // Turn on flashlight LED (PC13) just like stock Quansheng bootloader
-            self.gpio[2].odr |= 1 << 13;
-            self.lcd.reset();
-            self.serial_lines.push_back("[BL] Quansheng Stock Bootloader 7.02.02 DFU Mode".to_string());
+            self.enter_stock_dfu();
         } else {
             self.stock_dfu_active = false;
         }
+    }
+
+    /// Initialize behavioral stock bootloader DFU mode for the active `bl_profile`
+    /// (SRAM state struct at `0x2000_0020`, `PC13` flashlight on UV-K1, or stock LCD box on K10 Pro).
+    fn enter_stock_dfu(&mut self) {
+        self.stock_dfu_active = true;
+        self.stock_dfu_packed_xor = false;
+        self.stock_dfu_last_beacon_us = 0;
+        self.stock_dfu_pages_written = 0;
+        self.stock_dfu_last_write_us = 0;
+        self.stock_dfu_rx.clear();
+        self.uart_tx_fifo.clear();
+        // Mirror stock bootloader SRAM state at 0x2000_0020 (state=1 standby, hs=0, cur=0, tot=0)
+        self.sram[0x20..0x28].fill(0);
+        self.sram[0x20] = 1;
+        match self.bl_profile {
+            BootloaderProfile::UvK10ProStock802 => {
+                // Draw authentic K10 Pro 8.02.05 startup empty progress-bar box onto ST7565 (0x080011EE..0x0800121E)
+                self.lcd.reset();
+                self.lcd.display_on = true;
+                self.gpio[1].odr |= (1 << 2) | (1 << 5); // PB2 CS=HIGH, PB5 Blue BL ON
+                self.lcd.gram[2 * 128 + 3] = 0x80;
+                self.lcd.gram[3 * 128 + 3] = 0xFF;
+                self.lcd.gram[4 * 128 + 3] = 0x01;
+                self.lcd.gram[2 * 128 + 124] = 0x80;
+                self.lcd.gram[3 * 128 + 124] = 0xFF;
+                self.lcd.gram[4 * 128 + 124] = 0x01;
+                for x in 4..124 {
+                    self.lcd.gram[2 * 128 + x] = 0x80;
+                    self.lcd.gram[4 * 128 + x] = 0x01;
+                }
+                self.lcd.frame_seq = self.lcd.frame_seq.wrapping_add(1);
+                self.serial_lines.push_back("[BL] Quansheng UV-K10 Pro Bootloader 8.02.05 DFU Mode".to_string());
+            }
+            BootloaderProfile::MotoUf2 => {
+                self.lcd.reset();
+                self.serial_lines.push_back("[BL] Moto UF2 MSC Bootloader DFU Mode".to_string());
+            }
+            _ => {
+                // Turn on flashlight LED (PC13) just like stock UV-K1 bootloader
+                self.gpio[2].odr |= 1 << 13;
+                self.lcd.reset();
+                self.serial_lines.push_back("[BL] Quansheng Stock Bootloader 7.02.02 DFU Mode".to_string());
+            }
+        }
+    }
+
+    /// Switch simulated bootloader architecture/profile and rewrite the bootloader ROM stub.
+    pub fn set_bl_profile(&mut self, profile: BootloaderProfile) {
+        self.bl_profile = profile;
+        self.has_external_bootloader = profile == BootloaderProfile::ExternalRom;
+        if profile != BootloaderProfile::ExternalRom {
+            self.is_k10pro = profile == BootloaderProfile::UvK10ProStock802;
+            populate_bootloader_stub(&mut self.flash, profile);
+        }
+    }
+
+    /// Structured DFU + KBHP v1.0 telemetry snapshot for emulator studio / scripts.
+    pub fn dfu_telemetry_json(&self) -> String {
+        let bl_state = self.sram[0x20];
+        let (hs, cur, tot, k10_bar) = if self.bl_profile == BootloaderProfile::UvK10ProStock802 {
+            (
+                self.sram[0x22],
+                u16::from_le_bytes([self.sram[0x24], self.sram[0x25]]),
+                u16::from_le_bytes([self.sram[0x26], self.sram[0x27]]),
+                self.sram[0x21],
+            )
+        } else {
+            (
+                self.sram[0x21],
+                u16::from_le_bytes([self.sram[0x22], self.sram[0x23]]),
+                u16::from_le_bytes([self.sram[0x24], self.sram[0x25]]),
+                0,
+            )
+        };
+        let kbhp_ident = u32::from_le_bytes(self.sram[0x35C0..0x35C4].try_into().unwrap());
+        let kbhp_valid = kbhp_ident == 0x5048_424B;
+        let kbhp_status = if kbhp_valid { self.sram[0x35F0] } else { 0 };
+        let kbhp_pages = if kbhp_valid {
+            u16::from_le_bytes([self.sram[0x35F4], self.sram[0x35F5]])
+        } else {
+            0
+        };
+        let kbhp_total = if kbhp_valid {
+            u16::from_le_bytes([self.sram[0x35F6], self.sram[0x35F7]])
+        } else {
+            0
+        };
+        let hook_active = self.scb_vtor == 0x2000_3400 && (self.syst_csr & 1) != 0;
+        format!(
+            "{{\"bl_profile\":\"{}\",\"stock_dfu\":{},\"hook_active\":{},\"bl_state\":{},\"handshake\":{},\"cur_page\":{},\"tot_pages\":{},\"k10_bar_col\":{},\"kbhp_valid\":{},\"kbhp_status\":{},\"kbhp_pages\":{},\"kbhp_total\":{}}}",
+            self.bl_profile.as_str(),
+            self.stock_dfu_active,
+            hook_active,
+            bl_state,
+            hs,
+            cur,
+            tot,
+            k10_bar,
+            kbhp_valid,
+            kbhp_status,
+            kbhp_pages,
+            kbhp_total,
+        )
     }
 
     /// Deterministically switch emulator boot mode (`"firmware"`, `"bootloader"`, or `"recovery"`).
@@ -522,10 +669,7 @@ impl Py32Soc {
         match mode {
             "bootloader" | "bl" | "dfu" => {
                 self.has_external_bootloader = false;
-                self.stock_dfu_active = true;
-                self.stock_dfu_last_beacon_us = 0;
-                self.gpio[2].odr |= 1 << 13;
-                self.serial_lines.push_back("[BL] Quansheng Stock Bootloader 7.02.02 DFU Mode".to_string());
+                self.enter_stock_dfu();
             }
             "recovery" | "safe" => {
                 self.stock_dfu_active = false;
@@ -568,8 +712,14 @@ impl Py32Soc {
         self.flash[0x2000..FLASH_LEN].fill(0xFF);
         let vtor = load_firmware_into_flash(&mut self.flash, src)?;
         self.boot_vector_base = vtor;
-        self.is_k10pro = vtor == FLASH_BASE + 0x2000;
+        self.is_k10pro = vtor == FLASH_BASE + K10PRO_APP_FLASH_OFFSET as u32;
         self.has_external_bootloader = false;
+        self.bl_profile = if self.is_k10pro {
+            BootloaderProfile::UvK10ProStock802
+        } else {
+            BootloaderProfile::UvK1Stock702
+        };
+        populate_bootloader_stub(&mut self.flash, self.bl_profile);
         self.force_boot_mode("firmware");
         Ok(vtor)
     }
@@ -618,27 +768,46 @@ impl Py32Soc {
         }
     }
 
-    /// Behavioral Quansheng Stock Bootloader (`0x0518` beacon, `0x0530`/`0x0514` handshake,
-    /// `0x0519`/`0x051A` page program + ACK, `0x05DD` reboot).
-    /// Uses authentic Quansheng XOR obfuscation + CRC-16 XMODEM so `tools/flasher.py` and
-    /// Kern Dock work identically against both physical radios and `kern-emu`.
+    /// Behavioral Quansheng Stock Bootloader supporting both:
+    /// - **UV-K1 / UV-K5v3 (`7.02.02`)**: `0x0518` beacon, `0x0530`/`0x0514` -> `0x0515`,
+    ///   `0x0519` -> `0x051A` (app base `0x0800_2800`), `0x05DD` reboot, `PC13` activity blink,
+    ///   and live SRAM mirroring at `0x2000_0020..0x2000_0026`.
+    /// - **UV-K10 Pro (`8.02.05`)**: `0x02C0` beacon, `0x02D8` handshake, `0x02C1` -> `0x02C2`
+    ///   (app base `0x0800_2000`), authentic ST7565 Page-3 progress stripe (`x = 4..123`),
+    ///   and live SRAM mirroring at `0x2000_0020..0x2000_0028`.
+    ///
     /// Returns `true` when the bootloader requests a CPU reboot into newly flashed firmware.
     pub fn step_stock_bootloader(&mut self, step_us: u64) -> bool {
         self.virtual_us = self.virtual_us.wrapping_add(step_us);
-        // Emit periodic 0x0518 beacon every 200 ms virtual time (matches stock UV-K1/UV-K5 cadence)
+        let is_k10 = self.bl_profile == BootloaderProfile::UvK10ProStock802;
+        let app_off = self.bl_profile.app_flash_offset();
+
+        // Emit periodic ready beacon every 200 ms virtual time
         if self.stock_dfu_last_beacon_us == 0
             || self.virtual_us.saturating_sub(self.stock_dfu_last_beacon_us) >= 200_000
         {
             self.stock_dfu_last_beacon_us = self.virtual_us.max(1);
-            // Authentic 0x0518 MSG_NOTIFY_DEV_INFO: 4B header + 16B UID + 16B version = 36B body
-            let mut body = [0u8; 36];
-            body[0] = 0x18;
-            body[1] = 0x05;
-            body[2] = 0x20;
-            body[3] = 0x00;
-            body[4..20].copy_from_slice(b"KERNEMU000000001");
-            body[20..27].copy_from_slice(b"7.02.02");
-            self.emit_qs_bl_frame(&body);
+            if is_k10 {
+                // Authentic K10 Pro 0x02C0 ready beacon: 4B header + 16B UID + 16B version = 36B body
+                let mut body = [0u8; 36];
+                body[0] = 0xC0;
+                body[1] = 0x02;
+                body[2] = 0x20;
+                body[3] = 0x00;
+                body[4..20].copy_from_slice(b"KERNK10PRO000001");
+                body[20..27].copy_from_slice(b"8.02.05");
+                self.emit_qs_bl_frame(&body);
+            } else {
+                // Authentic UV-K1 0x0518 MSG_NOTIFY_DEV_INFO: 4B header + 16B UID + 16B version = 36B body
+                let mut body = [0u8; 36];
+                body[0] = 0x18;
+                body[1] = 0x05;
+                body[2] = 0x20;
+                body[3] = 0x00;
+                body[4..20].copy_from_slice(b"KERNEMU000000001");
+                body[20..27].copy_from_slice(b"7.02.02");
+                self.emit_qs_bl_frame(&body);
+            }
         }
 
         // Drain incoming UART bytes into stock_dfu_rx and parse AB CD ... DC BA frames
@@ -674,14 +843,15 @@ impl Py32Soc {
             // Support both authentic XOR-obfuscated Quansheng frames and raw unobfuscated test frames
             let mut body = pkt[4..4 + plen].to_vec();
             let raw_cmd = u16::from_le_bytes([body[0], body[1]]);
-            let is_known_raw = matches!(raw_cmd, 0x0514 | 0x0519 | 0x0530 | 0x05DD);
+            let is_known_raw = matches!(raw_cmd, 0x0514 | 0x0519 | 0x0530 | 0x05DD | 0x02D8 | 0x02C1);
             if !is_known_raw {
                 qs_bl_obfuscate(&mut body);
             }
             let cmd = u16::from_le_bytes([body[0], body[1]]);
             match cmd {
                 0x0514 | 0x0530 => {
-                    // Handshake / BL version confirmation -> reply 0x0515
+                    // UV-K1 Handshake / BL version confirmation -> set hs=1 at 0x2000_0021, reply 0x0515
+                    self.sram[0x21] = 1;
                     let mut rep = [0u8; 20];
                     rep[0] = 0x15;
                     rep[1] = 0x05;
@@ -690,19 +860,21 @@ impl Py32Soc {
                     rep[4..11].copy_from_slice(b"7.02.02");
                     self.emit_qs_bl_frame(&rep);
                 }
-                0x0519 if plen >= 16 => {
-                    // Program 256-byte page into app flash (0x0800_2800+)
-                    // Payload layout after 4B (cmd, inner_len):
-                    //   [4..8]  u32 timestamp
-                    //   [8..10] u16 page_idx
-                    //   [10..12] u16 total_pages
-                    //   [16..]  page bytes (up to 256B; body[16..plen])
+                0x02D8 => {
+                    // UV-K10 Pro 8.0x handshake: matches 4-char prefix ("8.02") or wildcard '*'
+                    if body.len() >= 8 && (body[4] == b'*' || &body[4..8] == b"8.02") {
+                        self.sram[0x22] = 1; // 0x2000_0022 handshake_ok
+                    }
+                }
+                0x0519 | 0x02C1 if plen >= 16 => {
+                    // Program 256-byte page into app flash (0x0800_2800 K1 or 0x0800_2000 K10Pro)
                     let page_idx = u16::from_le_bytes([body[8], body[9]]) as usize;
+                    let total_pages = u16::from_le_bytes([body[10], body[11]]);
                     let mut page_buf = body[16..plen].to_vec();
                     if page_idx == 0 {
                         // Erase app flash region before programming page 0 so trailing stale bytes never survive
-                        self.flash[APP_FLASH_OFFSET..FLASH_LEN].fill(0xFF);
-                        self.boot_vector_base = FLASH_BASE + APP_FLASH_OFFSET as u32;
+                        self.flash[app_off..FLASH_LEN].fill(0xFF);
+                        self.boot_vector_base = FLASH_BASE + app_off as u32;
                         self.has_external_bootloader = false;
                         // Auto-detect `pack.py` XOR-obfuscated firmware (`firmware_packed.bin`) vs raw binary
                         self.stock_dfu_packed_xor = false;
@@ -719,27 +891,50 @@ impl Py32Soc {
                     if self.stock_dfu_packed_xor {
                         qs_bl_obfuscate(&mut page_buf);
                     }
-                    let dst = APP_FLASH_OFFSET + page_idx * 256;
+                    let dst = app_off + page_idx * 256;
                     if dst + page_buf.len() <= FLASH_LEN {
                         self.flash[dst..dst + page_buf.len()].copy_from_slice(&page_buf);
                     }
-                    // Physical Quansheng bootloader blinks PC13 flashlight during active page writes
                     self.stock_dfu_pages_written = self.stock_dfu_pages_written.wrapping_add(1);
                     self.stock_dfu_last_write_us = self.virtual_us.max(1);
-                    if (self.stock_dfu_pages_written & 3) == 0 {
-                        self.gpio[2].odr ^= 1 << 13;
+
+                    // Update authentic bootloader SRAM state struct at 0x2000_0020
+                    let done = total_pages > 0 && (page_idx as u16 + 1) >= total_pages;
+                    self.sram[0x20] = if done { 3 } else { 2 };
+                    if is_k10 || cmd == 0x02C1 {
+                        self.sram[0x24..0x26].copy_from_slice(&(page_idx as u16).to_le_bytes());
+                        self.sram[0x26..0x28].copy_from_slice(&total_pages.to_le_bytes());
+                        // Authentic K10 Pro stock BL Page-3 progress stripe (0x0800044A..0x0800046A)
+                        if total_pages > 0 {
+                            let col = ((((page_idx as u32 + 1) * 119) / total_pages as u32) + 4).min(123) as u8;
+                            if col != self.sram[0x21] {
+                                self.lcd.gram[3 * 128 + col as usize] = 0xFF;
+                                self.lcd.frame_seq = self.lcd.frame_seq.wrapping_add(1);
+                                self.sram[0x21] = col;
+                            }
+                        }
+                        // Authentic K10 Pro 0x02C2 ACK (<IHB = timestamp, page_idx, err=0)
+                        let rep = [
+                            0xC2, 0x02, 0x07, 0x00,
+                            body[4], body[5], body[6], body[7],
+                            body[8], body[9], 0x00,
+                        ];
+                        self.emit_qs_bl_frame(&rep);
+                    } else {
+                        self.sram[0x22..0x24].copy_from_slice(&(page_idx as u16).to_le_bytes());
+                        self.sram[0x24..0x26].copy_from_slice(&total_pages.to_le_bytes());
+                        // Physical UV-K1 bootloader blinks PC13 flashlight during active page writes
+                        if (self.stock_dfu_pages_written & 3) == 0 {
+                            self.gpio[2].odr ^= 1 << 13;
+                        }
+                        // Authentic 0x051A MSG_PROG_FW_RESP
+                        let rep = [
+                            0x1A, 0x05, 0x08, 0x00,
+                            body[4], body[5], body[6], body[7],
+                            body[8], body[9], 0x00, 0x00,
+                        ];
+                        self.emit_qs_bl_frame(&rep);
                     }
-                    // Authentic 0x051A MSG_PROG_FW_RESP:
-                    //   [0..4]  cmd=0x051A, inner_len=8
-                    //   [4..8]  echo timestamp
-                    //   [8..10] u16 page_idx
-                    //   [10..12] u16 err (0 = OK)
-                    let rep = [
-                        0x1A, 0x05, 0x08, 0x00,
-                        body[4], body[5], body[6], body[7],
-                        body[8], body[9], 0x00, 0x00,
-                    ];
-                    self.emit_qs_bl_frame(&rep);
                 }
                 0x05DD => {
                     // Clean reboot out of stock DFU into newly flashed application firmware
@@ -751,8 +946,9 @@ impl Py32Soc {
             }
         }
 
-        // Restore PC13 solid ON once flash write burst finishes (>300 ms idle)
-        if self.stock_dfu_last_write_us != 0
+        // Restore PC13 solid ON once flash write burst finishes (>300 ms idle) on UV-K1
+        if !is_k10
+            && self.stock_dfu_last_write_us != 0
             && self.virtual_us.saturating_sub(self.stock_dfu_last_write_us) >= 300_000
         {
             self.gpio[2].odr |= 1 << 13;
@@ -1945,19 +2141,88 @@ fn qs_bl_crc16_xmodem(data: &[u8]) -> u16 {
     crc
 }
 
-fn populate_bootloader_stub(flash: &mut [u8]) {
-    // Version string at 0x0800_1F80 ("7.02.02\0") + synthetic factory cert at 0x0800_2700
-    flash[0x1F80..0x1F88].copy_from_slice(b"7.02.02\0");
-    let cert: [u8; 104] = [
-        0x2C, 0x40, 0xC8, 0x9B, 0x27, 0x88, 0xF2, 0xDE, 0x48, 0x11, 0x51, 0x34, 0x73, 0x26, 0xFC,
-        0xEE, 0x8C, 0xC4, 0xF8, 0xB4, 0x44, 0xB9, 0xAD, 0xA1, 0x8B, 0x1D, 0x6D, 0x34, 0xBD, 0xC0,
-        0xBB, 0xC6, 0x32, 0x14, 0x3F, 0x19, 0x81, 0x26, 0x17, 0xFC, 0x4A, 0x33, 0xF1, 0x49, 0x30,
-        0x1F, 0xEF, 0x7C, 0x6A, 0xB1, 0xEC, 0x90, 0x45, 0x30, 0xEB, 0x0C, 0xC2, 0xD3, 0x10, 0x05,
-        0xF4, 0x56, 0x15, 0x73, 0x02, 0xC7, 0xC6, 0x9B, 0x5F, 0xBC, 0xFD, 0xAB, 0x40, 0x76, 0x87,
-        0x9F, 0xFE, 0x24, 0x78, 0x0F, 0x31, 0x2D, 0x73, 0x71, 0x43, 0x31, 0x31, 0x31, 0x35, 0x32,
-        0x30, 0x32, 0x32, 0x32, 0x39, 0x30, 0x39, 0x31, 0x36, 0x31, 0x40, 0xA4, 0x38, 0x34,
+fn populate_bootloader_stub(flash: &mut [u8], profile: BootloaderProfile) {
+    let bl_len = profile.app_flash_offset();
+    flash[..bl_len].fill(0xFF);
+
+    // Authentic ARMv6-M RVCT vector table + trampoline at 0x0800_0000:
+    //   Reset (0x0800_00D4): ldr r0, [pc, #16] (SystemInit); blx r0; ldr r0, [pc, #16] (__main); bx r0
+    //   SystemInit (0x0800_0100): bx lr
+    //   __main     (0x0800_0104): wfi; b .-2
+    let msp: u32 = match profile {
+        BootloaderProfile::UvK10ProStock802 => 0x2000_2D80,
+        _ => 0x2000_2C00,
+    };
+    flash[0x00..0x04].copy_from_slice(&msp.to_le_bytes());
+    flash[0x04..0x08].copy_from_slice(&0x0800_00D5u32.to_le_bytes());
+    // Default infinite-loop vectors for NMI..SysTick
+    for i in 2..16 {
+        flash[i * 4..i * 4 + 4].copy_from_slice(&0x0800_00DDu32.to_le_bytes());
+    }
+    if profile != BootloaderProfile::MotoUf2 {
+        // RVCT trampoline at 0x0800_00D4
+        let tramp: [u16; 6] = [0x4804, 0x4780, 0x4804, 0x4700, 0xE7FE, 0xE7FE];
+        for (idx, w) in tramp.iter().enumerate() {
+            flash[0xD4 + idx * 2..0xD6 + idx * 2].copy_from_slice(&w.to_le_bytes());
+        }
+        flash[0xE8..0xEC].copy_from_slice(&0x0800_0101u32.to_le_bytes()); // SystemInit
+        flash[0xEC..0xF0].copy_from_slice(&0x0800_0105u32.to_le_bytes()); // __main
+        flash[0x100..0x102].copy_from_slice(&0x4770u16.to_le_bytes()); // bx lr
+        flash[0x104..0x106].copy_from_slice(&0xBF30u16.to_le_bytes()); // wfi
+        flash[0x106..0x108].copy_from_slice(&0xE7FDu16.to_le_bytes()); // b 0x104
+    } else {
+        // Moto UF2 non-RVCT reset loop + "Moto" tag
+        flash[0xD4..0xD6].copy_from_slice(&0xE7FEu16.to_le_bytes());
+        flash[0x120..0x124].copy_from_slice(b"Moto");
+    }
+
+    // Authentic USB Device Descriptor (18 B: bLength=0x12, bDescriptorType=0x01, bcdUSB=0x0200, bMaxPacket=0x40)
+    let (vid, pid): (u16, u16) = match profile {
+        BootloaderProfile::MotoUf2 => (0x36B7, 0xFFFF),
+        _ => (0x36B7, 0x0001),
+    };
+    let usb_desc_off = match profile {
+        BootloaderProfile::UvK10ProStock802 => 0x1E00,
+        _ => 0x1F20,
+    };
+    let usb_desc: [u8; 18] = [
+        0x12, 0x01, 0x00, 0x02, 0x00, 0x00, 0x00, 0x40,
+        (vid & 0xFF) as u8, (vid >> 8) as u8,
+        (pid & 0xFF) as u8, (pid >> 8) as u8,
+        0x00, 0x01, 0x01, 0x02, 0x03, 0x01,
     ];
-    flash[0x2700..0x2700 + cert.len()].copy_from_slice(&cert);
+    flash[usb_desc_off..usb_desc_off + 18].copy_from_slice(&usb_desc);
+
+    match profile {
+        BootloaderProfile::UvK10ProStock802 => {
+            // Version "8.02.05\0" at 0x1EBA + synthetic factory cert at 0x1F00
+            flash[0x1EBA..0x1EC2].copy_from_slice(b"8.02.05\0");
+            flash[0x1F00..0x1F10].copy_from_slice(&[
+                0x2C, 0x40, 0xC8, 0x9B, 0x27, 0x88, 0xF2, 0xDE,
+                0x48, 0x11, 0x51, 0x34, 0x73, 0x26, 0xFC, 0xEE,
+            ]);
+            flash[0x1F55..0x1F64].copy_from_slice(b"888620240115461");
+        }
+        BootloaderProfile::UvK1Stock702 | BootloaderProfile::MotoUf2 | BootloaderProfile::ExternalRom => {
+            // Version "7.02.02\0" at 0x1F80, 16 B XOR key at 0x1FA0, factory cert ("1-sq") at 0x2700
+            if profile == BootloaderProfile::UvK1Stock702 {
+                flash[0x1F80..0x1F88].copy_from_slice(b"7.02.02\0");
+                let mut xor_key = [0u8; 16];
+                qs_bl_obfuscate(&mut xor_key);
+                flash[0x1FA0..0x1FB0].copy_from_slice(&xor_key);
+            }
+            let cert: [u8; 104] = [
+                0x2C, 0x40, 0xC8, 0x9B, 0x27, 0x88, 0xF2, 0xDE, 0x48, 0x11, 0x51, 0x34, 0x73, 0x26, 0xFC,
+                0xEE, 0x8C, 0xC4, 0xF8, 0xB4, 0x44, 0xB9, 0xAD, 0xA1, 0x8B, 0x1D, 0x6D, 0x34, 0xBD, 0xC0,
+                0xBB, 0xC6, 0x32, 0x14, 0x3F, 0x19, 0x81, 0x26, 0x17, 0xFC, 0x4A, 0x33, 0xF1, 0x49, 0x30,
+                0x1F, 0xEF, 0x7C, 0x6A, 0xB1, 0xEC, 0x90, 0x45, 0x30, 0xEB, 0x0C, 0xC2, 0xD3, 0x10, 0x05,
+                0xF4, 0x56, 0x15, 0x73, 0x02, 0xC7, 0xC6, 0x9B, 0x5F, 0xBC, 0xFD, 0xAB, 0x40, 0x76, 0x87,
+                0x9F, 0xFE, 0x24, 0x78, 0x0F, 0x31, 0x2D, 0x73, 0x71, 0x43, 0x31, 0x31, 0x31, 0x35, 0x32,
+                0x30, 0x32, 0x32, 0x32, 0x39, 0x30, 0x39, 0x31, 0x36, 0x31, 0x40, 0xA4, 0x38, 0x34,
+            ];
+            flash[0x2700..0x2700 + cert.len()].copy_from_slice(&cert);
+        }
+    }
 }
 
 /// Load either a 32-bit Little-Endian ARM ELF (`\x7FELF`) or a raw `.bin` image into internal Flash.
@@ -2270,5 +2535,241 @@ mod tests {
         soc.powered = false;
         let idr_off = soc.read_u32(0x5000_0410);
         assert_eq!(idr_off & (1 << 7), 0, "PB7 must read LOW when power knob is OFF");
+    }
+
+    #[test]
+    fn k10pro_stock_bootloader_02c0_protocol_lcd_bar_and_moto_profile() {
+        let mut k10_img = vec![0xFFu8; 256];
+        k10_img[0..4].copy_from_slice(&0x2000_3F00u32.to_le_bytes());
+        k10_img[4..8].copy_from_slice(&0x0800_2101u32.to_le_bytes());
+        let mut soc = Py32Soc::new(&k10_img, None, true, FlashInitMode::BlankWithCalib).unwrap();
+        assert_eq!(soc.bl_profile, BootloaderProfile::UvK10ProStock802);
+
+        // Force DFU -> authentic K10 Pro startup box on ST7565 & state=1 at 0x2000_0020
+        soc.force_boot_mode("bootloader");
+        assert!(soc.stock_dfu_active);
+        assert_eq!(soc.sram[0x20], 1);
+        assert_eq!(soc.lcd.gram[2 * 128 + 4], 0x80, "stock K10Pro startup box top edge");
+        assert_eq!(soc.lcd.gram[4 * 128 + 4], 0x01, "stock K10Pro startup box bottom edge");
+
+        // Beacon emits 0x02C0 with "8.02.05"
+        assert!(!soc.step_stock_bootloader(1000));
+        let beacon: Vec<u8> = soc.uart_tx_fifo.drain(..).collect();
+        assert!(beacon.len() >= 44 && beacon[0] == 0xAB && beacon[1] == 0xCD);
+        let mut body = beacon[4..40].to_vec();
+        qs_bl_obfuscate(&mut body);
+        assert_eq!(u16::from_le_bytes([body[0], body[1]]), 0x02C0);
+        assert_eq!(&body[20..27], b"8.02.05");
+
+        // 0x02D8 handshake sets 0x2000_0022 = 1
+        let mut hs_pkt = vec![0xAB, 0xCD, 0x08, 0x00, 0xD8, 0x02, 0x04, 0x00];
+        hs_pkt.extend_from_slice(b"8.02");
+        hs_pkt.extend_from_slice(&[0x00, 0x00, 0xDC, 0xBA]);
+        soc.uart_rx_fifo.extend(hs_pkt);
+        assert!(!soc.step_stock_bootloader(1000));
+        assert_eq!(soc.sram[0x22], 1, "K10Pro 0x02D8 handshake must set 0x2000_0022 = 1");
+
+        // 0x02C1 page 0 of 4 writes to 0x0800_2000, emits 0x02C2 ACK, and draws Page-3 progress stripe
+        let mut pg0 = vec![0x5Au8; 256];
+        pg0[0..4].copy_from_slice(&0x2000_3E00u32.to_le_bytes());
+        pg0[4..8].copy_from_slice(&0x0800_20D5u32.to_le_bytes());
+        let mut pkt = vec![0xAB, 0xCD, 0x10, 0x01, 0xC1, 0x02, 0x0C, 0x01];
+        pkt.extend_from_slice(&0x1122_3344u32.to_le_bytes()); // ts
+        pkt.extend_from_slice(&0u16.to_le_bytes()); // page 0
+        pkt.extend_from_slice(&4u16.to_le_bytes()); // total 4
+        pkt.extend_from_slice(&0u32.to_le_bytes()); // pad
+        pkt.extend_from_slice(&pg0);
+        pkt.extend_from_slice(&[0x00, 0x00, 0xDC, 0xBA]);
+        soc.uart_rx_fifo.extend(pkt);
+        assert!(!soc.step_stock_bootloader(1000));
+        assert_eq!(soc.sram[0x20], 2, "state=2 while flashing");
+        assert_eq!(u16::from_le_bytes([soc.sram[0x26], soc.sram[0x27]]), 4);
+        assert_eq!(&soc.flash[K10PRO_APP_FLASH_OFFSET..K10PRO_APP_FLASH_OFFSET + 8], &pg0[0..8]);
+        let bar_col = soc.sram[0x21] as usize;
+        assert!((4..=123).contains(&bar_col));
+        assert_eq!(soc.lcd.gram[3 * 128 + bar_col], 0xFF, "stock BL drew Page-3 progress stripe");
+
+        // Verify Moto UF2 profile switches bootloader ROM cleanly
+        soc.set_bl_profile(BootloaderProfile::MotoUf2);
+        assert_eq!(soc.bl_profile, BootloaderProfile::MotoUf2);
+        assert_eq!(&soc.flash[0x120..0x124], b"Moto");
+    }
+
+    #[test]
+    fn real_compiled_dfu_hook_overwrites_k10pro_stock_lcd_and_tracks_progress() {
+        let hook_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/packages/sys/dfu/dfu_hook.bin");
+        let Ok(hook_bin) = std::fs::read(&hook_path) else {
+            // Skip gracefully if `dfu.mod` has not been built yet in a clean checkout
+            return;
+        };
+        assert!(hook_bin.len() <= 2560, "dfu_hook.bin must fit in 2560 B window");
+
+        let mut k10_img = vec![0xFFu8; 256];
+        k10_img[0..4].copy_from_slice(&0x2000_3F00u32.to_le_bytes());
+        k10_img[4..8].copy_from_slice(&0x0800_2101u32.to_le_bytes());
+        let mut soc = Py32Soc::new(&k10_img, None, true, FlashInitMode::BlankWithCalib).unwrap();
+        soc.force_boot_mode("bootloader");
+        // Verify stock K10Pro startup box is currently on LCD
+        assert_eq!(soc.lcd.gram[2 * 128 + 4], 0x80);
+
+        // Stage DFU hook runtime in Upper SRAM exactly as `dfu.c::handoff_to_bootloader` does:
+        // - DFU_SRAM_SPLASH (0x2000_2E00): PackBits RLE for 1024 B of 0x55 (8 x (0x81, 0x55))
+        for p in 0..8 {
+            soc.sram[0x2E00 + p * 2] = 129; // 257 - 129 = 128 copies
+            soc.sram[0x2E00 + p * 2 + 1] = 0x55;
+        }
+        // - DFU_SRAM_VTOR (0x2000_3400): vector[15] = 0x2000_3601 (dfu_systick_isr)
+        soc.sram[0x3400..0x3404].copy_from_slice(&0x2000_2D80u32.to_le_bytes());
+        soc.sram[0x3404..0x3408].copy_from_slice(&0x0800_0105u32.to_le_bytes()); // __main wfi loop
+        soc.sram[0x343C..0x3440].copy_from_slice(&0x2000_3601u32.to_le_bytes()); // SysTick
+        // - KBHP_SRAM_ADDR (0x2000_35C0): valid KBHP envelope for UV-K10 Pro
+        soc.sram[0x35C0..0x35C4].copy_from_slice(&0x5048_424Bu32.to_le_bytes()); // "KBHP"
+        soc.sram[0x35CC..0x35D0].copy_from_slice(&0x5153_0102u32.to_le_bytes()); // UV-K10 Pro
+        soc.sram[0x35E8..0x35EC].copy_from_slice(&0x0800_2000u32.to_le_bytes()); // app_flash_base
+        // - DFU_SRAM_STATE (0x2000_34C0): FLAG_STOCK_K1(1) | FLAG_ARROW_VIS(0x10) | FLAG_KBHP_VALID(0x80) | FLAG_K10PRO(0x200)
+        let flags: u32 = 0x01 | 0x10 | 0x80 | 0x200;
+        soc.sram[0x34C0..0x34C4].copy_from_slice(&flags.to_le_bytes());
+        soc.sram[0x34CC..0x34D0].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // last_capsule
+        soc.sram[0x34D4..0x34D8].copy_from_slice(&0x2000_35C0u32.to_le_bytes()); // kbhp_addr
+        soc.sram[0x34DC..0x34E0].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes()); // last_banner/led
+        soc.sram[0x34E4..0x34E8].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // elapsed/cutout
+        // - DFU_SRAM_CODE (0x2000_3600): actual compiled dfu_hook.bin
+        soc.sram[0x3600..0x3600 + hook_bin.len()].copy_from_slice(&hook_bin);
+
+        // Configure hardware state as after `SystemInit()` + `SCB->VTOR = DFU_SRAM_VTOR`
+        soc.scb_vtor = 0x2000_3400;
+        soc.rcc_apb2enr |= 1 << 12; // SPI1EN
+        soc.gpio[1].odr = (1 << 2) | (1 << 6) | (1 << 8) | (1 << 9); // PB2 CS=HI, PB6 RLED, PB8/PB9 I2C1
+        soc.gpio[1].moder = (1 << 12) | (2 << 16) | (2 << 18); // sentinel MODER for PB6/PB8/PB9
+        let saved_pb_moder = soc.gpio[1].moder;
+        let saved_pb_i2c_rled = soc.gpio[1].odr & ((1 << 6) | (1 << 8) | (1 << 9));
+
+        let mut cpu = crate::cpu::CortexM0Plus::new(&mut soc);
+        // Simulate `handoff_to_bootloader()` jumping into __main with VTOR relocated to DFU_SRAM_VTOR
+        soc.scb_vtor = 0x2000_3400;
+        cpu.msp = 0x2000_2D80;
+        cpu.pc = 0x0800_0104; // __main wfi loop
+        cpu.primask = 0;
+
+        let fire_systick = |cpu: &mut crate::cpu::CortexM0Plus, soc: &mut Py32Soc| {
+            soc.systick_pending = true;
+            cpu.halted_wfi = false;
+            for _ in 0..80_000 {
+                cpu.step(soc, true);
+                if (cpu.xpsr & 0x3F) == 0 && cpu.halted_wfi {
+                    break;
+                }
+            }
+            assert_eq!(cpu.hardfault_count, 0, "dfu_hook.bin must execute with zero HardFaults");
+        };
+
+        // Fire 16 SysTick ticks -> at tick 15, hook overwrites stock K10Pro startup box with Kern RLE screen!
+        for _ in 0..16 {
+            fire_systick(&mut cpu, &mut soc);
+        }
+        let latched_flags = u32::from_le_bytes(soc.sram[0x34C0..0x34C4].try_into().unwrap());
+        assert_ne!(latched_flags & 0x400, 0, "FLAG_K10_SPLASH must latch once stock box is overwritten");
+        assert_eq!(soc.lcd.gram[2 * 128 + 4], 0x55, "stock startup box must be completely overwritten");
+        assert_eq!(soc.lcd.gram[7 * 128 + 120], 0x55, "full 8-page Kern DFU screen restored via PF2 A0");
+
+        // Now simulate stock K10Pro BL flashing page 1 of 4 via 0x02C1 -> draws stock 0xFF stripe on Page 3!
+        let mut pkt = vec![0xAB, 0xCD, 0x10, 0x01, 0xC1, 0x02, 0x0C, 0x01];
+        pkt.extend_from_slice(&0x0102_0304u32.to_le_bytes());
+        pkt.extend_from_slice(&1u16.to_le_bytes()); // page 1 (2nd page, 50%)
+        pkt.extend_from_slice(&4u16.to_le_bytes()); // total 4
+        pkt.extend_from_slice(&0u32.to_le_bytes());
+        pkt.extend_from_slice(&[0xCCu8; 256]);
+        pkt.extend_from_slice(&[0x00, 0x00, 0xDC, 0xBA]);
+        soc.uart_rx_fifo.extend(pkt);
+        assert!(!soc.step_stock_bootloader(1000));
+        let bar_col = soc.sram[0x21] as usize;
+        assert_eq!(soc.lcd.gram[3 * 128 + bar_col], 0xFF, "stock BL wrote Page-3 stripe");
+
+        // Fire 1 more SysTick -> hook immediately scrubs stock Page-3 stripe, draws Kern Page-4 bar, and mirrors KBHP!
+        fire_systick(&mut cpu, &mut soc);
+        assert_eq!(
+            soc.lcd.gram[3 * 128 + bar_col],
+            0x55,
+            "dfu_hook.bin must immediately scrub stock BL Page-3 progress stripe"
+        );
+        assert_eq!(
+            soc.lcd.gram[4 * 128 + 12],
+            0x78,
+            "dfu_hook.bin must render Kern Page-4 rounded progress bar cap at col 12"
+        );
+        assert_eq!(soc.sram[0x35F0], 4, "KBHP live status must report 4 (Flashing)");
+        assert_eq!(u16::from_le_bytes([soc.sram[0x35F4], soc.sram[0x35F5]]), 2, "KBHP flashed_pages = 2");
+        assert_eq!(u16::from_le_bytes([soc.sram[0x35F6], soc.sram[0x35F7]]), 4, "KBHP total_pages = 4");
+        assert_eq!(soc.gpio[1].moder, saved_pb_moder, "K10Pro PB6/PB8/PB9 MODER must never be clobbered");
+        assert_eq!(
+            soc.gpio[1].odr & ((1 << 6) | (1 << 8) | (1 << 9)),
+            saved_pb_i2c_rled,
+            "K10Pro PB6 RLED & PB8/PB9 I2C1 must never be clobbered"
+        );
+    }
+
+    #[test]
+    fn real_compiled_dfu_hook_tracks_uv_k1_0519_flashing_and_kbhp() {
+        let hook_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../target/packages/sys/dfu/dfu_hook.bin");
+        let Ok(hook_bin) = std::fs::read(&hook_path) else {
+            return;
+        };
+
+        let mut soc = Py32Soc::new(&dummy_fw(), None, true, FlashInitMode::BlankWithCalib).unwrap();
+        assert_eq!(soc.bl_profile, BootloaderProfile::UvK1Stock702);
+        soc.force_boot_mode("bootloader");
+        soc.lcd.display_on = true;
+
+        // Stage DFU hook for UV-K1 (FLAG_K10PRO = 0, PA6 LCD_A0, 0x0800_2800 app base)
+        soc.sram[0x3400..0x3404].copy_from_slice(&0x2000_2C00u32.to_le_bytes());
+        soc.sram[0x3404..0x3408].copy_from_slice(&0x0800_0105u32.to_le_bytes());
+        soc.sram[0x343C..0x3440].copy_from_slice(&0x2000_3601u32.to_le_bytes());
+        soc.sram[0x35C0..0x35C4].copy_from_slice(&0x5048_424Bu32.to_le_bytes());
+        soc.sram[0x35CC..0x35D0].copy_from_slice(&0x5153_0101u32.to_le_bytes()); // UV-K1
+        soc.sram[0x35E8..0x35EC].copy_from_slice(&0x0800_2800u32.to_le_bytes());
+        let flags: u32 = 0x01 | 0x10 | 0x80; // FLAG_STOCK_K1 | FLAG_ARROW_VIS | FLAG_KBHP_VALID
+        soc.sram[0x34C0..0x34C4].copy_from_slice(&flags.to_le_bytes());
+        soc.sram[0x34CC..0x34D0].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        soc.sram[0x34D4..0x34D8].copy_from_slice(&0x2000_35C0u32.to_le_bytes());
+        soc.sram[0x34DC..0x34E0].copy_from_slice(&0x00FF_FFFFu32.to_le_bytes());
+        soc.sram[0x34E4..0x34E8].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        soc.sram[0x3600..0x3600 + hook_bin.len()].copy_from_slice(&hook_bin);
+
+        soc.rcc_apb2enr |= 1 << 12; // SPI1EN
+        soc.gpio[1].odr |= 1 << 2;  // PB2 CS=HI
+        let mut cpu = crate::cpu::CortexM0Plus::new(&mut soc);
+        soc.scb_vtor = 0x2000_3400;
+        cpu.msp = 0x2000_2C00;
+        cpu.pc = 0x0800_0104;
+        cpu.primask = 0;
+
+        // Flash UV-K1 page 2 of 8 via 0x0519
+        let mut pkt = vec![0xAB, 0xCD, 0x10, 0x01, 0x19, 0x05, 0x0C, 0x01];
+        pkt.extend_from_slice(&0x5566_7788u32.to_le_bytes());
+        pkt.extend_from_slice(&2u16.to_le_bytes()); // page 2 (3rd page)
+        pkt.extend_from_slice(&8u16.to_le_bytes()); // total 8
+        pkt.extend_from_slice(&0u32.to_le_bytes());
+        pkt.extend_from_slice(&[0xBBu8; 256]);
+        pkt.extend_from_slice(&[0x00, 0x00, 0xDC, 0xBA]);
+        soc.uart_rx_fifo.extend(pkt);
+        assert!(!soc.step_stock_bootloader(1000));
+
+        // Fire SysTick -> UV-K1 hook renders Page-4 bar via PA6 A0 and updates KBHP telemetry
+        soc.systick_pending = true;
+        cpu.halted_wfi = false;
+        for _ in 0..80_000 {
+            cpu.step(&mut soc, true);
+            if (cpu.xpsr & 0x3F) == 0 && cpu.halted_wfi {
+                break;
+            }
+        }
+        assert_eq!(cpu.hardfault_count, 0);
+        assert_eq!(soc.lcd.gram[4 * 128 + 12], 0x78, "UV-K1 hook must render Page-4 progress bar via PA6 A0");
+        assert_eq!(soc.sram[0x35F0], 4, "UV-K1 KBHP status = Flashing");
+        assert_eq!(u16::from_le_bytes([soc.sram[0x35F4], soc.sram[0x35F5]]), 3, "UV-K1 KBHP flashed_pages = 3");
+        assert_eq!(u16::from_le_bytes([soc.sram[0x35F6], soc.sram[0x35F7]]), 8, "UV-K1 KBHP total_pages = 8");
+        assert!(soc.dfu_telemetry_json().contains("\"bl_profile\":\"uv-k1-7.02\""));
     }
 }

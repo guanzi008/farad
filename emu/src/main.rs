@@ -32,6 +32,7 @@ enum CtlReq {
     ReleaseAll,
     Reset { warm: bool, chord: Option<String>, chord_ms: u64 },
     SetBootMode { mode: String },
+    SetBlProfile { profile: String },
     LoadFirmware { path: String },
     Halt,
     Resume,
@@ -199,6 +200,9 @@ fn handle_ctl_client(stream: TcpStream, tx: Sender<(CtlReq, Sender<String>)>) {
             },
             "set_boot_mode" | "boot_mode" => CtlReq::SetBootMode {
                 mode: json_str(trimmed, "mode").unwrap_or("firmware").to_string(),
+            },
+            "set_bl_profile" | "bl_profile" => CtlReq::SetBlProfile {
+                profile: json_str(trimmed, "profile").unwrap_or("uv-k1-7.02").to_string(),
             },
             "load_firmware" => CtlReq::LoadFirmware {
                 path: json_str(trimmed, "path").unwrap_or("").to_string(),
@@ -707,7 +711,15 @@ fn main() {
                     dbg_halted = false;
                     dbg_halt_reason = "";
                     cpu.reset(&mut soc);
-                    format!("{{\"ok\":true,\"boot_mode\":\"{}\"}}", soc.boot_mode_str())
+                    format!("{{\"ok\":true,\"boot_mode\":\"{}\",\"bl_profile\":\"{}\"}}", soc.boot_mode_str(), soc.bl_profile.as_str())
+                }
+                CtlReq::SetBlProfile { profile } => {
+                    if let Some(prof) = soc::BootloaderProfile::parse(&profile) {
+                        soc.set_bl_profile(prof);
+                        format!("{{\"ok\":true,\"bl_profile\":\"{}\",\"is_k10pro\":{}}}", soc.bl_profile.as_str(), soc.is_k10pro)
+                    } else {
+                        format!("{{\"ok\":false,\"error\":\"unknown bootloader profile '{}'\"}}", json_escape(&profile))
+                    }
                 }
                 CtlReq::LoadFirmware { path } => {
                     if path.is_empty() {
@@ -869,13 +881,14 @@ fn main() {
                         .map(|l| format!("\"{}\"", json_escape(l)))
                         .collect();
                     format!(
-                        "{{\"ok\":true,\"target\":\"{}\",\"is_k10pro\":{},\"powered\":{},\"halted\":{},\"halt_reason\":\"{}\",\"boot_mode\":\"{}\",\"turbo\":{},\"virtual_ms\":{},\"mips\":{:.1},\"cpu_load_pct\":{},\"stack_peak_used\":{},\"hardfault_count\":{},\"wp_hit\":{},\"regs\":{{\"r\":[{}],\"sp\":{},\"lr\":{},\"pc\":{},\"xpsr\":{},\"primask\":{},\"ipsr\":{},\"wfi\":{}}},\"bk4829\":{{\"tuned_hz\":{},\"rssi_dbm\":{},\"noise\":{},\"glitch\":{},\"af_amp\":{},\"pa_bias\":{},\"tx_power_mw\":{},\"mod\":\"{}\",\"bw_khz\":{},\"qsb_fading\":{},\"spi_ops\":{},\"dtmf_nibble\":{},\"fsk_rx_words\":{},\"fsk_tx_words\":{},\"carrier\":{},\"tx_active\":{},\"tx_audio_muted\":{},\"tone1_hz\":{},\"led\":\"{}\"}},\"bk1080\":{{\"tuned_khz\":{},\"rssi\":{},\"stereo\":{}}},\"st7565\":{{\"display\":{},\"contrast\":{},\"invert\":{},\"frame_seq\":{}}},\"spiflash\":{{\"erases\":{},\"program_bytes\":{},\"power_cut_triggered\":{}}},\"nvic\":{{\"iser\":{},\"ispr\":{},\"syst_csr\":{},\"syst_rvr\":{},\"sysclk_hz\":{}}},\"iwdg\":{{\"enabled\":{},\"feeds\":{}}},\"gpio\":{{\"backlight\":{},\"backlight_pwm_pct\":{},\"flashlight\":{},\"audio_pa\":{},\"keypad_mask\":{}}},\"power\":{{\"battery_mv\":{},\"effective_battery_mv\":{},\"tx_sag_mv\":{},\"mcu_temp_deci_c\":{},\"usb_vbus\":{},\"charging\":{},\"brownout\":{}}},\"breakpoints\":[{}],\"watchpoints\":[{}],\"stations\":[{}],\"snapshots\":[{}],\"trace\":[{}],\"fault_frame\":{},\"logs\":[{}]}}",
+                        "{{\"ok\":true,\"target\":\"{}\",\"is_k10pro\":{},\"powered\":{},\"halted\":{},\"halt_reason\":\"{}\",\"boot_mode\":\"{}\",\"dfu\":{},\"turbo\":{},\"virtual_ms\":{},\"mips\":{:.1},\"cpu_load_pct\":{},\"stack_peak_used\":{},\"hardfault_count\":{},\"wp_hit\":{},\"regs\":{{\"r\":[{}],\"sp\":{},\"lr\":{},\"pc\":{},\"xpsr\":{},\"primask\":{},\"ipsr\":{},\"wfi\":{}}},\"bk4829\":{{\"tuned_hz\":{},\"rssi_dbm\":{},\"noise\":{},\"glitch\":{},\"af_amp\":{},\"pa_bias\":{},\"tx_power_mw\":{},\"mod\":\"{}\",\"bw_khz\":{},\"qsb_fading\":{},\"spi_ops\":{},\"dtmf_nibble\":{},\"fsk_rx_words\":{},\"fsk_tx_words\":{},\"carrier\":{},\"tx_active\":{},\"tx_audio_muted\":{},\"tone1_hz\":{},\"led\":\"{}\"}},\"bk1080\":{{\"tuned_khz\":{},\"rssi\":{},\"stereo\":{}}},\"st7565\":{{\"display\":{},\"contrast\":{},\"invert\":{},\"frame_seq\":{}}},\"spiflash\":{{\"erases\":{},\"program_bytes\":{},\"power_cut_triggered\":{}}},\"nvic\":{{\"iser\":{},\"ispr\":{},\"syst_csr\":{},\"syst_rvr\":{},\"sysclk_hz\":{}}},\"iwdg\":{{\"enabled\":{},\"feeds\":{}}},\"gpio\":{{\"backlight\":{},\"backlight_pwm_pct\":{},\"flashlight\":{},\"audio_pa\":{},\"keypad_mask\":{}}},\"power\":{{\"battery_mv\":{},\"effective_battery_mv\":{},\"tx_sag_mv\":{},\"mcu_temp_deci_c\":{},\"usb_vbus\":{},\"charging\":{},\"brownout\":{}}},\"breakpoints\":[{}],\"watchpoints\":[{}],\"stations\":[{}],\"snapshots\":[{}],\"trace\":[{}],\"fault_frame\":{},\"logs\":[{}]}}",
                         if soc.is_k10pro { "UV-K10Pro" } else { "UV-K1" },
                         soc.is_k10pro,
                         soc.powered,
                         dbg_halted,
                         dbg_halt_reason,
                         if soc.powered { soc.boot_mode_str() } else { "powered_off" },
+                        soc.dfu_telemetry_json(),
                         turbo,
                         soc.virtual_us / 1000,
                         mips,
@@ -1265,6 +1278,20 @@ fn main() {
                 cpu.reset(&mut soc);
             }
         } else {
+            // If `dfu.mod` handed off into our stub bootloader ROM (0x0800_0000..app_base),
+            // drive the behavioral Quansheng DFU protocol concurrently while Armv6mCpu executes
+            // the real 30 Hz `dfu_hook.bin` SysTick ISR in Upper SRAM!
+            let in_stub_bl = !soc.has_external_bootloader
+                && cpu.pc >= soc::FLASH_BASE
+                && cpu.pc < soc::FLASH_BASE + soc.bl_profile.app_flash_offset() as u32;
+            if in_stub_bl {
+                if soc.sram[0x20] == 0 {
+                    soc.sram[0x20] = 1; // enter standby once __main starts
+                }
+                if soc.step_stock_bootloader(0) {
+                    cpu.reset(&mut soc);
+                }
+            }
             let mut guard = 0u32;
             let has_bps = !breakpoints.is_empty();
             while soc.virtual_us < target_us && guard < 300_000 {

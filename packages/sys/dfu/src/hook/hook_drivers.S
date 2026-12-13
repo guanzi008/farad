@@ -305,7 +305,7 @@ st7565_write_strip:
 
 // r0=page_cmd, r1=hw_col; sets r3=SPI1_BASE, CS=0, A0=1 (spi_tx preserves r2, r4..r7)
 st7565_begin_page:
-    push {r4, r5, r6, lr}
+    push {r4, r5, r6, r7, lr}
     movs r4, r0
     lsrs r5, r1, #4
     movs r0, #0x10
@@ -322,14 +322,14 @@ st7565_begin_page:
     lsrs r2, r2, #10            // bit 9 = FLAG_K10PRO
     bcc 801f
     ldr r2, =GPIOF_BASE         // K10Pro: A0 = PF2 (mask 4)
-    movs r1, #4
+    movs r7, #4
     b 802f
 801:
     lsls r2, r0, #8             // 0x400
     subs r2, r1, r2             // UV-K1: A0 = GPIOA PA6 (mask 64)
-    movs r1, #64
+    movs r7, #64
 802:
-    str r1, [r2, #0x28]         // A0 = 0
+    str r7, [r2, #0x28]         // A0 = 0
     movs r0, r4
     bl spi_tx
     movs r0, r5
@@ -339,8 +339,8 @@ st7565_begin_page:
 80: ldr r0, [r3, #0x08]
     lsls r0, r0, #24
     bmi 80b
-    str r1, [r2, #0x18]         // A0 = 1
-    pop {r4, r5, r6, pc}
+    str r7, [r2, #0x18]         // A0 = 1 (r7 preserved across spi_tx)
+    pop {r4, r5, r6, r7, pc}
 
 // PackBits-RLE full-screen restorer for UV-K10 Pro (streams 1,024 B = 8 x 128 B to ST7565)
 k10_restore_screen:
