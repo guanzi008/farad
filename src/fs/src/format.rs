@@ -38,6 +38,10 @@ pub const BLOCK_KIND_ACTIVE: u8 = 0x7F;
 pub const BLOCK_KIND_BAD: u8 = 0x00;
 
 pub const TAG_STATE_FREE: u8 = 0xFF;
+/// Pre-commit intent state (`0xFF -> 0x7F -> 0x3F -> 0x00` pure NOR 1->0 transitions).
+/// Written to the tag's `state` byte before programming the 256 B data page so a power cut
+/// mid-page never leaves a dirty page with `TAG_STATE_FREE` that remount would re-allocate.
+pub const TAG_STATE_WRITING: u8 = 0x7F;
 pub const TAG_STATE_COMMITTED: u8 = 0x3F;
 pub const TAG_STATE_OBSOLETE: u8 = 0x00;
 

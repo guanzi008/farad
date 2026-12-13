@@ -218,14 +218,26 @@ pub fn set_radio_xtal_trim(
     radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
     trim: i16,
 ) {
-    radio.chip_mut().set_xtal_freq_trim(trim);
+    radio.set_xtal_freq_trim(trim);
 }
+
+pub fn apply_active_calibration(
+    radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
+) {
+    let calib = crate::calibration_mut();
+    radio.chip_mut().attach_calibration(calib);
+    crate::power_service()
+        .battery_driver
+        .load_calibration_curve(calib.battery_curve());
+}
+
+pub const HAS_FLASHLIGHT: bool = bsp::pins::HAS_FLASHLIGHT;
 
 #[inline(always)]
 pub fn is_torch_on() -> bool {
     #[cfg(target_arch = "arm")]
     {
-        bsp::pins::FLASHLIGHT.is_high()
+        bsp::pins::HAS_FLASHLIGHT && bsp::pins::FLASHLIGHT.is_high()
     }
     #[cfg(not(target_arch = "arm"))]
     {
@@ -332,10 +344,7 @@ impl<'a> SystemHardware<'a> {
         let prev_sql = cal.squelch_lvl;
         crate::services::calibration::refresh_active_band(cal, self.filesystem, freq_hz, sql);
         if cal.band_idx != prev_band || cal.squelch_lvl != prev_sql {
-            <Bk4829<'_, bsp::RadioBus> as kernel::service::radio::RfSquelch>::set_squelch_level(
-                self.radio.chip_mut(),
-                sql,
-            );
+            self.radio.refresh_squelch_hw(sql);
         }
     }
 

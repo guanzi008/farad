@@ -309,8 +309,12 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         };
         if self
             .dev
-            .program(page_flash_offset(phys), &self.page_buf)
+            .program(tag_flash_offset(block, slot) + 8, &[TAG_STATE_WRITING])
             .is_err()
+            || self
+                .dev
+                .program(page_flash_offset(phys), &self.page_buf)
+                .is_err()
             || self
                 .dev
                 .program(tag_flash_offset(block, slot), self.cur_tag.as_bytes())

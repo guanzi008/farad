@@ -1,0 +1,49 @@
+# NEGATIVE TEST FIXTURE — this file MUST fail validation (SPEC-0004 conformance).
+# Each violation is tagged with the normative layer that must catch it.
+# Expected: exit code 1, at least 7 errors.
+
+[meta]
+format = "universal-codeplug"
+version = "1.0"
+name = "Broken Codeplug"
+region = "ITU-R1"
+
+[[channels]]
+name = "Dup Name"                 # L3 duplicate (see below)
+rx_freq = 145.5000
+tx_freq = 145.5000
+mode = "FM"
+
+[[channels]]
+name = "Dup Name"                 # L3 duplicate
+rx_freq = 145.6000
+tx_freq = 145.6000
+mode = "FMX"                      # L1 schema: invalid mode
+
+[[channels]]
+name = "Illegal TX"
+rx_freq = 100.0000
+tx_freq = 100.0000                # L5 band plan: 100 MHz is not an amateur allocation
+mode = "FM"
+
+[[channels]]
+name = "Bad Contact"
+rx_freq = 430.5000
+tx_freq = 438.1000
+mode = "DMR"
+dmr = { contact = "NOSUCHTG", timeslot = 1, colorcode = 1 }   # L2 integrity
+
+[[channels]]
+name = "Ghost Zone"
+rx_freq = 145.7000
+tx_freq = 145.7000
+mode = "FM"
+zone = "NoSuchZone"               # L2 integrity
+
+[zones]
+Genova = ["Dup Name", "Missing Channel"]   # L2: unknown channel reference
+
+[[dmr.contacts]]
+name = "TG 222"
+id = 222
+type = "group"

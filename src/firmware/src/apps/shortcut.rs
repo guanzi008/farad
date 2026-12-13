@@ -19,8 +19,7 @@ pub const F_DRAWER_START_SLOT: usize = 5;
 /// Packed trigger slot labels shared by settings lists, rule picker, and F-key drawer.
 pub const SLOT_OPTIONS: &str = "S1\0S1+\0S2\0S2+\0M+\0F+1\0F+2\0F+3\0F+4\0F+5\0F+6\0F+7\0F+8\0F+9\0F+0\0F+*\0F+M\0F+S1\0F+S2\0";
 
-/// Packed context scope labels shared by settings selector and shortcut engine.
-#[cfg(test)]
+/// Packed context scope labels shared by settings selector, shortcut engine, and F-key drawer.
 pub const CTX_OPTIONS: &str = "Global\0VFO\0Home\0Prefs\0App\0";
 
 pub fn slot_label(slot: usize) -> &'static str {
@@ -55,6 +54,47 @@ pub const fn active_context(app_id: usize) -> u8 {
         APP_ID_SETTINGS => CTX_SETTINGS,
         _ => CTX_APP,
     }
+}
+
+/// Context scope label from `CTX_OPTIONS` shown in the contextual F-key drawer header.
+#[inline(always)]
+pub fn context_label(ctx: u8) -> &'static str {
+    utils::format::nth_cstr(CTX_OPTIONS.as_bytes(), ctx.min(CTX_APP))
+}
+
+/// Collect up to 6 F-drawer slot bytes (`bit 7 = context override`, `bits 0..6 = slot index`)
+/// in a single pass, placing screen-local overrides first. Returns `(slots, shown, total)`.
+#[inline(never)]
+pub fn collect_drawer_slots(keys: &KeyConfig, cur_ctx: u8) -> ([u8; 6], u8, u8) {
+    let mut out = [0u8; 6];
+    let mut prio = 0usize;
+    let mut shown = 0usize;
+    let mut total = 0u8;
+
+    for slot in F_DRAWER_START_SLOT..KEY_SHORTCUT_COUNT {
+        let (id, overridden) = resolve_slot_override(keys, slot, cur_ctx);
+        if id == TARGET_NONE {
+            continue;
+        }
+        total += 1;
+        let entry = (slot as u8) | if overridden { 0x80 } else { 0 };
+        if overridden && prio < 6 {
+            let mut j = shown.min(5);
+            while j > prio {
+                out[j] = out[j - 1];
+                j -= 1;
+            }
+            out[prio] = entry;
+            prio += 1;
+            if shown < 6 {
+                shown += 1;
+            }
+        } else if shown < 6 {
+            out[shown] = entry;
+            shown += 1;
+        }
+    }
+    (out, shown as u8, total)
 }
 
 /// Internal Microkernel IPC Command Enum (`SysEvent`).
@@ -505,5 +545,30 @@ mod tests {
         assert_eq!(picker_target_at(sheet.selected), Some(id_act));
         assert_eq!(drawer_badge(5), "1");
         assert_eq!(drawer_badge(0), "S1");
+    }
+
+    #[test]
+    fn drawer_prioritizes_context_overrides_and_reports_overflow() {
+        let mut keys = KeyConfig::default();
+        keys.actions = [TARGET_NONE; KEY_SHORTCUT_COUNT];
+        // Bind 8 global F-key slots (F+1..=F+8)
+        for slot in F_DRAWER_START_SLOT..(F_DRAWER_START_SLOT + 8) {
+            keys.actions[slot] = TARGET_FLASHLIGHT;
+        }
+        // Add a VFO contextual override on slot F+9 (slot 13, normally off the 6-cell page!)
+        keys.ctx_rules[0] = crate::config::keys::CtxRule {
+            ctx: CTX_VFO,
+            slot: (F_DRAWER_START_SLOT + 8) as u8,
+            action: TARGET_SLEEP,
+        };
+        let (slots, shown, total) = collect_drawer_slots(&keys, CTX_VFO);
+        assert_eq!(shown, 6);
+        assert_eq!(total, 9);
+        // Context override on F+9 must appear first with bit 7 (override) set!
+        assert_eq!(slots[0], ((F_DRAWER_START_SLOT + 8) as u8) | 0x80);
+        assert_eq!(slots[1] & 0x80, 0);
+        assert_eq!(context_label(CTX_VFO), "VFO");
+        assert_eq!(context_label(CTX_HOME), "Home");
+        assert_eq!(context_label(CTX_SETTINGS), "Prefs");
     }
 }

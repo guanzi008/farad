@@ -17,11 +17,18 @@ int main(void) {
     uint8_t ihex[20] = ":1028000000400020";
     uint8_t srec[20] = "S315080028000040";
     uint8_t raw[32];
-    uint8_t qs[16] = { 0x47,0x22,0xC0,0x52, 0x5D,0x57,0x48,0x94 };
+    uint8_t qs[16];
+    uint8_t garbage[16] = { 0x47,0x22,0xC0,0x52, 0x5D,0x57,0x48,0x94 };
+    static const uint8_t qs_xor8[8] = { 0x16u,0x6Cu,0x14u,0xE6u,0x2Eu,0x91u,0x0Du,0x40u };
+    size_t qi;
 
     memset(raw, 0, sizeof(raw));
     wr32(raw + 0, 0x20004000u);
     wr32(raw + 4, 0x08002841u);
+    memset(qs, 0, sizeof(qs));
+    for (qi = 0u; qi < 8u; ++qi) {
+        qs[qi] = (uint8_t)(raw[qi] ^ qs_xor8[qi]);
+    }
 
     assert(fc_detect_format(kfw, sizeof(kfw)) == FC_FMT_KFW);
     assert(fc_detect_format(uf2, sizeof(uf2)) == FC_FMT_UF2);
@@ -29,6 +36,7 @@ int main(void) {
     assert(fc_detect_format(srec, sizeof(srec)) == FC_FMT_SREC);
     assert(fc_detect_format(raw, sizeof(raw)) == FC_FMT_RAW_BIN);
     assert(fc_detect_format(qs, sizeof(qs)) == FC_FMT_QS_PACK);
+    assert(fc_detect_format(garbage, sizeof(garbage)) == FC_FMT_UNKNOWN);
 
     /* 2. Target-parameterized bounds: UV-K1 (0x2800, 112KB guest) vs UV-K10Pro (0x2000, 114KB guest) */
     {

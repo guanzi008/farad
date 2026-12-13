@@ -11,7 +11,7 @@
 [![Build](https://img.shields.io/badge/CLI-.%2Fkern%20pkg-22c55e)](#building--sideloading)
 
 <sub>
-  <a href="../README.md">← Back to Kern</a> ·
+  <a href="../README.md">← Back to Farad</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#package-catalog">Package Catalog</a> ·
   <a href="#building--sideloading">Building &amp; Sideloading</a> ·
@@ -142,5 +142,5 @@ Start from [`examples/README.md`](examples/README.md) (`hello_rust` or `hello_c`
 ---
 
 <div align="center">
-  <sub>Part of the <a href="../README.md">Kern</a> microkernel ecosystem · See also <a href="../sdk/README.md">SDK</a> · <a href="../dock/README.md">Kern Dock</a> · <a href="../emu/README.md">kern-emu</a> · <a href="../tools/README.md">Tools</a></sub>
+  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../sdk/README.md">SDK</a> · <a href="../dock/README.md">Kern Dock</a> · <a href="../emu/README.md">kern-emu</a> · <a href="../tools/README.md">Tools</a></sub>
 </div>

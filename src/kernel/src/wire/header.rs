@@ -30,6 +30,7 @@ pub const CH_CORE: u8 = 0x00;
 pub const CH_CONTROL: u8 = 0x01;
 pub const CH_EVENTS: u8 = 0x02;
 pub const CH_DATA: u8 = 0x03;
+pub const CH_DEBUG: u8 = 0x04;
 
 /// Naturally aligned 8-byte RigWire v2 frame envelope (zero padding, Cortex-M0+ `ldrh`-friendly).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,5 +89,62 @@ impl WireHeader {
         dst[5] = q1;
         dst[6] = l0;
         dst[7] = l1;
+    }
+}
+
+#[cfg(test)]
+mod fuzz_tests {
+    extern crate std;
+    use super::*;
+    use crypto::cobs::Cobs;
+
+    #[test]
+    fn fuzz_rigwire_header_and_cobs_framing() {
+        let scale: usize = std::env::var("KERN_FUZZ_SCALE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1)
+            .clamp(1, 200);
+        let iters = 2_000 * scale;
+        let mut rng: u64 = 0x5257_0002_CAFE_BABE;
+        let mut next_u64 = || {
+            rng ^= rng >> 12;
+            rng ^= rng << 25;
+            rng ^= rng >> 27;
+            rng.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        };
+
+        let mut raw = [0u8; MAX_PAYLOAD_LEN + HEADER_LEN + CRC_LEN];
+        let mut enc = [0u8; MAX_PAYLOAD_LEN + HEADER_LEN + CRC_LEN + 8];
+        let mut dec = [0u8; MAX_PAYLOAD_LEN + HEADER_LEN + CRC_LEN + 8];
+
+        for _ in 0..iters {
+            let len = (next_u64() as usize) % (raw.len() + 1);
+            for b in raw[..len].iter_mut() {
+                // Bias toward 0x00 delimiters to stress COBS overhead/run boundaries
+                let v = next_u64();
+                *b = if (v & 7) == 0 { 0 } else { (v & 0xFF) as u8 };
+            }
+
+            // 1. WireHeader roundtrip & malformed-length safety
+            if let Some(hdr) = WireHeader::from_bytes(&raw[..len]) {
+                let mut hbuf = [0u8; HEADER_LEN];
+                hdr.write_to(&mut hbuf);
+                assert_eq!(WireHeader::from_bytes(&hbuf), Some(hdr));
+            } else {
+                assert!(len < HEADER_LEN);
+            }
+
+            // 2. COBS encode -> decode exact bijectivity (zero panics, exact byte equality)
+            if let Ok(enc_len) = Cobs::encode(&raw[..len], &mut enc) {
+                assert!(!enc[..enc_len].contains(&0));
+                let dec_len = Cobs::decode(&enc[..enc_len], &mut dec).expect("valid COBS decode");
+                assert_eq!(dec_len, len);
+                assert_eq!(&dec[..dec_len], &raw[..len]);
+            }
+
+            // 3. Adversarial arbitrary-byte COBS decode (must never panic on any corrupted frame)
+            let _ = Cobs::decode(&raw[..len], &mut dec);
+        }
     }
 }

@@ -27,10 +27,6 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
     let Some(r) = (unsafe { ptr_ref(req) }) else {
         return;
     };
-    if r.kind == 2 {
-        // TextInput is modularized in /apps/textinput.mod (hook = "os.textinput").
-        return;
-    }
     if r.kind == 3 {
         let opts_len = (r.m_len as usize) | ((r.o_len as usize) << 8);
         let t_str = unsafe { str_or_default(r.title, r.t_len as usize, "Select") };
@@ -61,7 +57,7 @@ unsafe fn widget_str(p: *const u8, len: u16) -> &'static str {
 }
 
 /// Smooth toggle-thumb slide state for the active selected menu row: `(row_y, thumb_pos 0..=7)`.
-static mut TOGGLE_ANIM_Y: i16 = -1;
+static mut TOGGLE_ANIM_Y: i16 = 0;
 static mut TOGGLE_ANIM_POS: u8 = 0;
 
 unsafe fn draw_menu_item_widget(canvas: &mut gfx::Canvas, d: &KrxWidget) {

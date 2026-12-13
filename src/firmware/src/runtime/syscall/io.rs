@@ -45,12 +45,17 @@ fn hw_spi_transfer(cs_pin: u8, tx: &[u8], rx: &mut [u8]) -> Result<(), ()> {
     if ok { Ok(()) } else { Err(()) }
 }
 
+#[inline(always)]
+fn hw_gpio_pin(pin: u8) -> Option<py32_hal::gpio::Pin> {
+    let idx = if pin >= 5 { (pin - 1) as usize } else { pin as usize };
+    HW_GPIO_PINS.get(idx).copied()
+}
+
 fn hw_gpio_read(pin: u8) -> bool {
     if pin == 4 {
         return crate::services::power().is_charging();
     }
-    let idx = if pin >= 5 { (pin - 1) as usize } else { pin as usize };
-    if let Some(&p) = HW_GPIO_PINS.get(idx) {
+    if let Some(p) = hw_gpio_pin(pin) {
         if pin >= 5 {
             p.set_mode(0);
             p.set_pull(1);
@@ -65,14 +70,15 @@ fn hw_gpio_write(pin: u8, high: bool) {
     if !matches!(pin, 0 | 2 | 3 | 5 | 6) {
         return;
     }
-    let p = HW_GPIO_PINS[if pin >= 5 { (pin - 1) as usize } else { pin as usize }];
-    if pin >= 5 {
-        p.set_mode(1);
-    }
-    if high {
-        p.set_high();
-    } else {
-        p.set_low();
+    if let Some(p) = hw_gpio_pin(pin) {
+        if pin >= 5 {
+            p.set_mode(1);
+        }
+        if high {
+            p.set_high();
+        } else {
+            p.set_low();
+        }
     }
 }
 
@@ -186,16 +192,12 @@ pub unsafe fn op_io_bus(a0: usize, a1: usize, a2: usize) -> usize {
         }
         io_bus::GPIO_GET => return hw_gpio_read(a1 as u8) as usize,
         io_bus::RF_RD => {
-            return crate::services::radio_mut().chip_mut().read_reg(a1 as u8) as usize;
+            return crate::services::radio_mut().read_diag_reg(a1 as u8) as usize;
         }
         io_bus::RF_WR => {
-            let reg = a1 as u8;
-            let r = crate::services::radio_mut();
-            if matches!(reg, 0x30 | 0x36) && !r.is_tx() {
-                return 1;
-            }
-            r.chip_mut().write_reg(reg, a2 as u16);
-            return 0;
+            return usize::from(
+                !crate::services::radio_mut().write_diag_reg(a1 as u8, a2 as u16),
+            );
         }
         _ => {}
     }

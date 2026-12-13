@@ -110,7 +110,7 @@ fn flush_write_stage<D: kernfs::BlockDevice, H: WireDataHost>(
         .map_err(map_fs_err)
 }
 
-#[inline(always)]
+#[inline(never)]
 fn stat_or_root<D: kernfs::BlockDevice>(
     fs: &mut kernfs::KernFS<'_, D>,
     path: &str,
@@ -123,7 +123,7 @@ fn stat_or_root<D: kernfs::BlockDevice>(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 fn require_active_transfer(t: &mut ActiveTransfer, tid: u16, now: u32) -> Result<(), Status> {
     if !t.active || t.transfer_id != tid {
         return Err(Status::BadSession);
@@ -165,12 +165,12 @@ fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
         host.require_write_auth()?;
     }
     let existing = validate_regular_file(fs, path, is_write, is_write)?;
+    let is_calib = is_write && path == CALIB_PATH;
     let open_ino = if is_write {
         let req_sz = total_size as usize;
         if req_sz > MAX_WIRE_FILE_SIZE {
             return Err(Status::BadLength);
         }
-        let is_calib = path == CALIB_PATH;
         if is_calib {
             if !host.is_authenticated() {
                 return Err(Status::PermissionDenied);
@@ -194,7 +194,7 @@ fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
     *next_tid = tid.wrapping_add(1).max(1);
     let max_c = c.max_out.saturating_sub(8).min(256) as u16;
     let chunk_size = req_chunk.max(16).min(max_c);
-    *t = ActiveTransfer::empty();
+    unsafe { core::ptr::write_bytes(t as *mut ActiveTransfer, 0, 1) };
     t.active = true;
     t.mode = mode;
     t.transfer_id = tid;
@@ -202,6 +202,7 @@ fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
     t.ino = open_ino;
     t.total_size = total_size;
     t.last_activity_ms = now;
+    t.is_calib = is_calib;
     t.path.set(path);
 
     c.wr_u16(tid);
@@ -228,7 +229,7 @@ fn op_transfer_chunk<D: kernfs::BlockDevice, H: WireDataHost>(
         if end > MAX_WIRE_FILE_SIZE {
             return Err(Status::BadLength);
         }
-        if t.path_str() == CALIB_PATH {
+        if t.is_calib {
             let staging = host.staging_buf();
             if end > staging.len() {
                 return Err(Status::BadLength);
@@ -301,8 +302,7 @@ fn op_transfer_close<D: kernfs::BlockDevice, H: WireDataHost>(
     let mut actual_crc = 0u32;
     if t.mode == TRANSFER_MODE_WRITE {
         let total_len = t.current_len as usize;
-        let is_calib = t.path_str() == CALIB_PATH;
-        if is_calib {
+        if t.is_calib {
             if total_len != 512 {
                 return Err(Status::SafetyBlocked);
             }
@@ -398,7 +398,7 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
                 t.active = false;
                 t.stage_len = 0;
                 let path = t.path_str();
-                if t.mode == TRANSFER_MODE_WRITE && path != CALIB_PATH {
+                if t.mode == TRANSFER_MODE_WRITE && !t.is_calib {
                     let _ = fs.remove(path);
                     host.on_path_mutated(path);
                 }

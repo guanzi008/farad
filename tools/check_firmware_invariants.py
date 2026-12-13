@@ -71,18 +71,7 @@ KNOWN_DRIVER_MCU_DEBT = set()
 # Shrinking allowlist of firmware files with legacy direct RF chip/TX calls (Blueprint Rev 2 §C).
 # Any NEW file in src/firmware/src/ calling chip_mut() or direct TX-capable chip methods fails CI.
 KNOWN_RF_BYPASS_DEBT = {
-    "src/firmware/src/boot.rs",
-    "src/firmware/src/boot/orchestration.rs",
-    "src/firmware/src/boot/security.rs",
     "src/firmware/src/hardware.rs",
-    "src/firmware/src/main.rs",
-    "src/firmware/src/runtime/syscall/io.rs",
-    "src/firmware/src/runtime/syscall/radio.rs",
-    "src/firmware/src/runtime/syscall/service.rs",
-    "src/firmware/src/services.rs",
-    "src/firmware/src/services/wire.rs",
-    "src/firmware/src/system.rs",
-    "src/firmware/src/system/power.rs",
 }
 
 
@@ -185,17 +174,20 @@ def check_elf_sections(elf_path, strict_80k=False):
     out = subprocess.check_output(["arm-none-eabi-readelf", "-S", "-W", elf_path], text=True)
     flash_bytes = 0
     sram_bytes = 0
+    vtor_addr = 0x08002800
     for line in out.splitlines():
         m = re.match(r"\s*\[\s*\d+\]\s+(\.\S+)\s+\S+\s+([0-9a-fA-F]+)\s+[0-9a-fA-F]+\s+([0-9a-fA-F]+)", line)
         if not m:
             continue
         sec, addr_hex, size_hex = m.group(1), int(m.group(2), 16), int(m.group(3), 16)
+        if sec == ".vector_table":
+            vtor_addr = addr_hex
         if sec in (".vector_table", ".text", ".rodata", ".data"):
             flash_bytes += size_hex
         if 0x20000000 <= addr_hex < 0x20004000 and sec in (".data", ".bss", ".uninit"):
             sram_bytes += size_hex
 
-    hard_limit = 120_832
+    hard_limit = 0x08020000 - vtor_addr if 0x08000000 <= vtor_addr < 0x08020000 else 120_832
     soft_target = 81_920  # 80 KB architectural goal
     if flash_bytes > hard_limit:
         errors.append(f"ELF Flash {flash_bytes} B exceeds physical bootloader limit {hard_limit} B")

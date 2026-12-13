@@ -38,7 +38,8 @@ pub struct WireSession {
     pub session_salt: [u8; 8],
     pub auth_key: [u8; 16],
     pub session_key: [u8; 16],
-    _pad: [u8; 4],
+    /// Monotonic device-side challenge counter + hardware UID/boot entropy mix (zero SRAM growth).
+    auth_nonce_seq: u32,
 }
 
 const _: () = assert!(core::mem::size_of::<WireSession>() == 64);
@@ -58,8 +59,17 @@ impl WireSession {
             session_salt: [0; 8],
             auth_key: [0; 16],
             session_key: [0; 16],
-            _pad: [0; 4],
+            auth_nonce_seq: 0,
         }
+    }
+
+    /// Mix immutable hardware UID and persistent boot counter into the device-side nonce ratchet
+    /// so post-reboot challenges remain unpredictable even when the µs timer starts near zero.
+    pub fn mix_hardware_entropy(&mut self, hw_uid_word: u32, boot_epoch: u32) {
+        let mixed = hw_uid_word
+            .wrapping_mul(0x9E37_79B1)
+            ^ boot_epoch.rotate_left(13);
+        self.auth_nonce_seq = self.auth_nonce_seq.wrapping_add(mixed | 1);
     }
 
     #[inline(always)]
@@ -128,11 +138,19 @@ impl WireSession {
         let step = *payload.first().ok_or(Status::BadLength)?;
         match step {
             0 => {
+                // Advance monotonic device-side nonce ratchet & chain previous salt so repeated
+                // peer inputs + boot-zeroed µs timers can never reproduce a prior challenge.
+                self.auth_nonce_seq = self.auth_nonce_seq.wrapping_add(1);
+                let dev_ent = entropy ^ self.auth_nonce_seq.wrapping_mul(0x85EB_CA6B);
                 let mut seed = [0u8; 16];
                 seed[..4].copy_from_slice(&self.session_epoch.to_le_bytes());
-                seed[4..8].copy_from_slice(&entropy.to_le_bytes());
+                seed[4..8].copy_from_slice(&dev_ent.to_le_bytes());
                 if let Some(cn) = payload.get(1..9) {
-                    seed[8..16].copy_from_slice(cn);
+                    for i in 0..8 {
+                        seed[8 + i] = cn[i] ^ self.session_salt[i];
+                    }
+                } else {
+                    seed[8..16].copy_from_slice(&self.session_salt);
                 }
                 let tag = ascon_mac(&self.auth_key, &seed, b"RW2-SALT");
                 self.session_salt.copy_from_slice(&tag[..8]);
@@ -596,5 +614,31 @@ mod tests {
             dev.validate_record(&mut wire_buf[..dec_replay], &mut hdr),
             Status::PermissionDenied
         );
+    }
+
+    #[test]
+    fn auth_challenge_never_repeats_under_identical_peer_inputs_and_zero_timer() {
+        let key = [0xA5u8; 16];
+        let mut s1 = WireSession::new();
+        s1.set_auth_key(key, true);
+        s1.mix_hardware_entropy(0x1234_5678, 1);
+        s1.begin_session(1, 264);
+
+        let peer_req = [0u8, 1, 2, 3, 4, 5, 6, 7, 8];
+        let mut c1 = [0u8; 20];
+        let mut c2 = [0u8; 20];
+        assert_eq!(s1.handle_auth_step(&peer_req, 0, &mut c1), Ok(9));
+        assert_eq!(s1.handle_auth_step(&peer_req, 0, &mut c2), Ok(9));
+        // Even with identical peer inputs & zero µs timer, challenges must strictly differ!
+        assert_ne!(&c1[1..9], &c2[1..9]);
+
+        // After reboot with incremented boot_epoch, challenge must also differ from boot 1!
+        let mut s_reboot = WireSession::new();
+        s_reboot.set_auth_key(key, true);
+        s_reboot.mix_hardware_entropy(0x1234_5678, 2);
+        s_reboot.begin_session(1, 264);
+        let mut c_reboot = [0u8; 20];
+        assert_eq!(s_reboot.handle_auth_step(&peer_req, 0, &mut c_reboot), Ok(9));
+        assert_ne!(&c1[1..9], &c_reboot[1..9]);
     }
 }

@@ -194,6 +194,7 @@ MODELS: dict[str, HandsetSpec] = {
         size=(316, 594),
         pixel_aspect=1.517,
         description="Slate navy · Titanium · Amber LCD",
+        has_torch=False,
     ),
     "k10-pro-green": HandsetSpec(
         id="k10-pro-green",
@@ -206,6 +207,7 @@ MODELS: dict[str, HandsetSpec] = {
         size=(316, 594),
         pixel_aspect=1.517,
         description="Green shell · Titanium · Green LCD",
+        has_torch=False,
     ),
     "k10-pro-orange": HandsetSpec(
         id="k10-pro-orange",
@@ -218,6 +220,7 @@ MODELS: dict[str, HandsetSpec] = {
         size=(316, 594),
         pixel_aspect=1.517,
         description="Orange shell · Titanium · Amber LCD",
+        has_torch=False,
     ),
     "k10-pro-clear": HandsetSpec(
         id="k10-pro-clear",
@@ -230,6 +233,7 @@ MODELS: dict[str, HandsetSpec] = {
         size=(316, 594),
         pixel_aspect=1.517,
         description="Clear shell · Titanium · Ice LCD",
+        has_torch=False,
     ),
     # --- Developer Bench Hardware Views ---
     "k1-naked": HandsetSpec(

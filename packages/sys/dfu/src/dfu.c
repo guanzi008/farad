@@ -108,21 +108,29 @@ static void handoff_to_bootloader(void) {
     u32 bl_limit = g_state.kbhp.app_flash_base - 0x100u;
     u8 k10pro = (u8)((g_state.kbhp.target_id >> 1) & 1u);
     u32 hook_len = (u32)(dfu_hook_end - dfu_hook_start);
+    u32 tramp0 = g_state.tramp[0];
+    u32 tramp1 = g_state.tramp[1];
+    u32 tramp2 = g_state.tramp[2];
+    const u8* stage_src = g_state.stage_buf;
+    u8 has_recovery = g_state.has_recovery;
+    u8 has_stage = g_state.has_stage;
     u8 use_hook = g_state.use_hook && (hook_len <= DFU_SRAM_CODE_MAX) &&
-                  dfu_vectors_sane(g_state.tramp[0], g_state.tramp[1], bl_limit) &&
-                  dfu_vectors_sane(g_state.tramp[0], g_state.tramp[2], bl_limit);
+                  dfu_vectors_sane(tramp0, tramp1, bl_limit) &&
+                  dfu_vectors_sane(tramp0, tramp2, bl_limit);
     u8 is_stock = (g_state.kbhp.bl_kind == KBHP_BL_STOCK_K1 ||
                    g_state.kbhp.bl_kind == KBHP_BL_STOCK_K10PRO) ? 1u : 0u;
 
     dfu_move_bytes((u8*)KBHP_SRAM_ADDR, (const u8*)&g_state.kbhp, sizeof(KbhpEnvelope));
 
-    if (use_hook && is_stock && g_state.has_stage) {
+    if (use_hook && is_stock && has_stage) {
         dfu_move_bytes((u8*)DFU_SRAM_VIDPID, g_state.sram_vidpid, sizeof(g_state.sram_vidpid));
         dfu_move_bytes((u8*)DFU_SRAM_ARROW, g_state.sram_arrow, sizeof(g_state.sram_arrow));
-        dfu_move_bytes((u8*)DFU_SRAM_BANNERS, g_state.fb_ptr, DFU_BANNERS_BYTES + DFU_TITLES_BYTES);
+        /* Copy K10Pro RLE splash BEFORE DFU_SRAM_BANNERS (0x20003000) overwrites stage_buf tail,
+         * and cache tramp[]/flags in stack locals first since 0x20002E00 may overlap root .bss. */
         if (k10pro) {
-            dfu_move_bytes((u8*)DFU_SRAM_SPLASH, g_state.stage_buf, DFU_SRAM_SPLASH_MAX);
+            dfu_move_bytes((u8*)DFU_SRAM_SPLASH, stage_src, DFU_SRAM_SPLASH_MAX);
         }
+        dfu_move_bytes((u8*)DFU_SRAM_BANNERS, g_state.fb_ptr, DFU_BANNERS_BYTES + DFU_TITLES_BYTES);
     }
 
     dfu_quiesce_hw(use_hook ? (1u << 12) : 0u, k10pro);
@@ -138,7 +146,7 @@ static void handoff_to_bootloader(void) {
         DfuHookState* hs = (DfuHookState*)DFU_SRAM_STATE;
         dfu_zero_bytes((u8*)hs, sizeof(DfuHookState));
         hs->flags = (u32)is_stock | HOOK_FLAG_ARROW_VIS | HOOK_FLAG_KBHP_VALID |
-                    (g_state.has_recovery ? HOOK_FLAG_HAS_RECOVERY : 0u) |
+                    (has_recovery ? HOOK_FLAG_HAS_RECOVERY : 0u) |
                     (k10pro ? HOOK_FLAG_K10PRO : 0u);
         hs->last_capsule     = 0xFFFFFFFFu;
         hs->usb_miss_cnt     = 4u;
@@ -150,15 +158,15 @@ static void handoff_to_bootloader(void) {
 
         dfu_move_bytes((u8*)DFU_SRAM_CODE, dfu_hook_start, hook_len);
 
-        void (*sys_init_fn)(void) = (void (*)(void))(g_state.tramp[1]);
+        void (*sys_init_fn)(void) = (void (*)(void))(tramp1);
         sys_init_fn();
 
         scs[0xD08 / 4] = DFU_SRAM_VTOR;
         scs[0x014 / 4] = 1599999u;
         scs[0x018 / 4] = 0u;
         scs[0x010 / 4] = 0b111u;
-        final_msp   = g_state.tramp[0];
-        final_entry = g_state.tramp[2];
+        final_msp   = tramp0;
+        final_entry = tramp2;
     } else {
         scs[0xD08 / 4] = DFU_BL_FLASH_BASE;
         final_msp   = *(const volatile u32*)(DFU_BL_FLASH_BASE + 0u);

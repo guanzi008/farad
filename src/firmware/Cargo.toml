@@ -37,6 +37,7 @@ default = [
 
 # ⚙️ Optional Tuning
 overclock_72mhz = []
+debug_wire = []
 
 # ⚙️ Execution Runtime Engines
 krx_native = ["filesystem"]

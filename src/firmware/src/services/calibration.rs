@@ -4,86 +4,8 @@
 //! The full 512-byte `/sys/calib.dat` is read into `KERNEL_IO_SCRATCH` (`staging_buf()`)
 //! only on boot, band-boundary crossing, or calibration commit/reformat.
 
-use calib::{ActiveCalib, CalibrationBlock};
+use calib::{ActiveCalib, CalibState, CalibrationBlock};
 use kernfs::{ATTR_READ_ONLY, ATTR_SYSTEM, BlockDevice, FsError, KernFS};
-
-const DEFAULT_CALIB_RAW: &[u8; 512] = include_bytes!("calib_default.dat");
-
-const fn packbits_len_calib() -> usize {
-    let bytes = DEFAULT_CALIB_RAW;
-    let mut r = 0usize;
-    let mut w = 0usize;
-    while r < bytes.len() {
-        let b = bytes[r];
-        let mut run = 1usize;
-        while r + run < bytes.len() && run < 128 && bytes[r + run] == b {
-            run += 1;
-        }
-        if run >= 2 {
-            w += 2;
-            r += run;
-        } else {
-            let start = r;
-            while r < bytes.len()
-                && r - start < 128
-                && !(r + 2 < bytes.len() && bytes[r] == bytes[r + 1] && bytes[r] == bytes[r + 2])
-            {
-                r += 1;
-            }
-            w += 1 + (r - start);
-        }
-    }
-    w
-}
-
-const DEFAULT_CALIB_PB_LEN: usize = packbits_len_calib();
-
-const fn encode_default_calib_packbits() -> [u8; DEFAULT_CALIB_PB_LEN] {
-    let bytes = DEFAULT_CALIB_RAW;
-    let mut out = [0u8; DEFAULT_CALIB_PB_LEN];
-    let mut r = 0usize;
-    let mut w = 0usize;
-    while r < bytes.len() {
-        let b = bytes[r];
-        let mut run = 1usize;
-        while r + run < bytes.len() && run < 128 && bytes[r + run] == b {
-            run += 1;
-        }
-        if run >= 2 {
-            out[w] = (257 - run) as u8;
-            out[w + 1] = b;
-            w += 2;
-            r += run;
-        } else {
-            let start = r;
-            while r < bytes.len()
-                && r - start < 128
-                && !(r + 2 < bytes.len() && bytes[r] == bytes[r + 1] && bytes[r] == bytes[r + 2])
-            {
-                r += 1;
-            }
-            let len = r - start;
-            out[w] = (len - 1) as u8;
-            w += 1;
-            let mut k = 0;
-            while k < len {
-                out[w + k] = bytes[start + k];
-                k += 1;
-            }
-            w += len;
-        }
-    }
-    out
-}
-
-/// PackBits-compressed factory calibration fallback (expands to 512 B).
-static DEFAULT_CALIB_PB: [u8; DEFAULT_CALIB_PB_LEN] = encode_default_calib_packbits();
-
-/// Expand the PackBits-compressed default calibration image into a 512-byte buffer.
-#[inline(always)]
-pub fn fill_default_calibration(dst: &mut [u8; 512]) {
-    utils::codec::packbits_decompress_clamped(&DEFAULT_CALIB_PB, dst);
-}
 
 pub const CALIB_FILE_PATH: &str = "/sys/calib.dat";
 pub const CALIB_BAK_PATH: &str = "/sys/calib.bak";
@@ -135,8 +57,9 @@ impl CalibSignature {
     }
 }
 
-/// Compute a 32-byte silicon binding signature linking calibration data to the MCU UID.
-pub fn compute_device_signature(calib: &[u8; 512], mcu_uid: &[u8; 12]) -> CalibSignature {
+/// Compute a 32-byte silicon binding signature directly into `out`.
+#[inline(never)]
+fn compute_sig_into(calib: &[u8; 512], mcu_uid: &[u8; 12], out: &mut [u8; 32]) {
     static NONCE: [u8; 16] = [0x5Au8; 16];
     let hw_serial = bsp::uid::get_hardware_serial64();
     #[cfg(feature = "secure_fs")]
@@ -149,14 +72,11 @@ pub fn compute_device_signature(calib: &[u8; 512], mcu_uid: &[u8; 12]) -> CalibS
         key16[4..16].copy_from_slice(mcu_uid);
         crypto::ascon::Ascon128::new(key16).compute_mac(&NONCE, CALIB_SIG_IDENT, calib)
     };
-
-    CalibSignature {
-        ident: *CALIB_SIG_IDENT,
-        version: 1,
-        _reserved: [0; 3],
-        hardware_serial: hw_serial,
-        auth_tag,
-    }
+    out[0..4].copy_from_slice(CALIB_SIG_IDENT);
+    out[4] = 1;
+    out[5..8].fill(0);
+    out[8..16].copy_from_slice(&hw_serial.to_le_bytes());
+    out[16..32].copy_from_slice(&auth_tag);
 }
 
 /// Constant-time byte-slice equality to prevent timing side-channels on MAC tags.
@@ -171,49 +91,30 @@ fn ct_eq_bytes(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Strict semantic validation of calibration memory block.
+/// Fast structural validation of a 512-byte calibration block (rejects erased `0x00`/`0xFF`
+/// pages and non-monotonic battery curves; per-field safety repairs run in `sanitize_in_place`).
 pub fn is_valid_calibration(calib: &[u8]) -> bool {
     if calib.len() < 512 {
         return false;
     }
-
     let first = calib[0];
-    if first == 0x00 || first == 0xFF {
-        let mut same = true;
-        let mut i = 1;
-        while i < 64 {
-            if calib[i] != first {
-                same = false;
-                break;
-            }
-            i += 1;
-        }
-        if same {
-            return false;
-        }
-    }
-
-    let read_u16 = |off: usize| unsafe {
-        u16::from_le_bytes([*calib.get_unchecked(off), *calib.get_unchecked(off + 1)])
-    };
-
-    if read_u16(0x146).wrapping_sub(1800) > 800 {
+    if (first == 0x00 || first == 0xFF) && calib[1..64].iter().all(|&b| b == first) {
         return false;
     }
-
-    for i in 0..5 {
-        if read_u16(0x142 + i * 2) <= read_u16(0x140 + i * 2) {
+    let b = CalibrationBlock::from_bytes(unsafe { &*(calib.as_ptr() as *const [u8; 512]) });
+    if b.battery_curve[3].wrapping_sub(1800) > 800 {
+        return false;
+    }
+    let mut i = 0;
+    while i < 5 {
+        if b.battery_curve[i + 1] <= b.battery_curve[i] {
             return false;
         }
+        i += 1;
     }
-
-    (read_u16(0x188) as i16).unsigned_abs() <= 1000
-        && calib[0x18E] <= 63
-        && calib[0x18F] <= 15
-        && ((read_u16(0x18A) | read_u16(0x18C)) & !0x01FF) == 0
+    true
 }
 
-#[inline(never)]
 pub(crate) fn read_valid_calib<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     path: &str,
@@ -222,7 +123,6 @@ pub(crate) fn read_valid_calib<D: BlockDevice>(
     matches!(vfs.read_file(path, buf), Ok(512) if is_valid_calibration(buf))
 }
 
-#[inline(never)]
 pub(crate) fn read_valid_calib_any<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     buf: &mut [u8; 512],
@@ -242,13 +142,6 @@ fn write_protected_sys_file<D: BlockDevice>(
     res
 }
 
-#[inline(never)]
-fn compute_sig_into(data: &[u8; 512], mcu_uid: &[u8; 12], out: &mut [u8; 32]) {
-    let sig = compute_device_signature(data, mcu_uid);
-    out.copy_from_slice(sig.as_bytes());
-}
-
-#[inline(never)]
 fn sign_and_save_sig<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     data: &[u8; 512],
@@ -260,12 +153,16 @@ fn sign_and_save_sig<D: BlockDevice>(
 }
 
 #[inline(never)]
-pub(crate) fn persist_calib_bundle<D: BlockDevice>(vfs: &mut KernFS<'_, D>, raw_calib: &[u8; 512]) {
+pub(crate) fn persist_calib_bundle<D: BlockDevice>(
+    vfs: &mut KernFS<'_, D>,
+    raw_calib: &[u8; 512],
+) -> Result<(), FsError> {
     let _ = vfs.create_dir("/sys");
-    let _ = write_protected_sys_file(vfs, CALIB_FILE_PATH, raw_calib);
+    write_protected_sys_file(vfs, CALIB_FILE_PATH, raw_calib)?;
     let _ = write_protected_sys_file(vfs, CALIB_BAK_PATH, raw_calib);
     let mcu_uid = bsp::uid::read_mcu_uid();
     sign_and_save_sig(vfs, raw_calib, &mcu_uid);
+    Ok(())
 }
 
 #[cfg(feature = "filesystem")]
@@ -276,79 +173,83 @@ pub fn reformat_storage<D: BlockDevice>(
     let Some(staging) = crate::data::arena::try_staging_buf() else {
         return Err(());
     };
-    if keep_calib && !read_valid_calib_any(vfs, staging) {
-        fill_default_calibration(staging);
-    }
+    let has_valid = keep_calib && read_valid_calib_any(vfs, staging);
     if vfs.format(None).is_err() {
         return Err(());
     }
-    if keep_calib {
-        persist_calib_bundle(vfs, staging);
+    if has_valid {
+        let _ = persist_calib_bundle(vfs, staging);
     }
     Ok(())
 }
 
-/// Populate `ActiveCalib` with compiled factory defaults using `staging_buf()`.
+/// Populate `ActiveCalib` with honest `TrimState::Nominal` defaults (`specs/CALIBRATION.md`).
+#[inline(always)]
 pub fn init_active_defaults(active: &mut ActiveCalib) {
-    let Some(staging) = crate::data::arena::try_staging_buf() else {
-        return;
-    };
-    fill_default_calibration(staging);
-    active.load_from_block(
-        CalibrationBlock::from_bytes(staging),
-        145_500_000,
-        3,
-        0,
-        false,
-    );
+    active.load_nominal(145_500_000, 3, 0);
+}
+
+#[inline(never)]
+fn apply_staging_calib(
+    active: &mut ActiveCalib,
+    staging: &mut [u8; 512],
+    freq_hz: u32,
+    squelch_lvl: u8,
+    vox_lvl: u8,
+    bound: bool,
+) {
+    let block = CalibrationBlock::from_bytes_mut(staging);
+    let repaired = block.sanitize_in_place();
+    active.load_from_block(block, freq_hz, squelch_lvl, vox_lvl, bound, repaired);
 }
 
 /// Load `/sys/calib.dat` via `KERNEL_IO_SCRATCH`, verify silicon binding, and populate `ActiveCalib`.
+/// If no valid calibration exists on flash, enters honest `CalibState::Nominal` without fabricating
+/// a fake factory file on disk (`specs/CALIBRATION.md`).
 pub fn load_active_calib<D: BlockDevice>(
     active: &mut ActiveCalib,
     vfs: &mut KernFS<'_, D>,
     mcu_uid: &[u8; 12],
 ) {
     let Some(staging) = crate::data::arena::try_staging_buf() else {
+        active.load_nominal(145_500_000, 3, 0);
         return;
     };
-    let loaded = read_valid_calib(vfs, CALIB_FILE_PATH, staging);
-    let loaded = if loaded {
+    let loaded = if read_valid_calib(vfs, CALIB_FILE_PATH, staging) {
+        true
+    } else if read_valid_calib(vfs, CALIB_BAK_PATH, staging) {
+        let _ = write_protected_sys_file(vfs, CALIB_FILE_PATH, staging);
         true
     } else {
-        let from_bak = read_valid_calib(vfs, CALIB_BAK_PATH, staging);
-        if !from_bak {
-            fill_default_calibration(staging);
-        }
-        let _ = write_protected_sys_file(vfs, CALIB_FILE_PATH, staging);
-        from_bak
+        false
     };
+
+    if !loaded {
+        active.load_nominal(145_500_000, 3, 0);
+        return;
+    }
 
     const _: () = {
         assert!(core::mem::offset_of!(CalibSignature, hardware_serial) == 8);
         assert!(core::mem::offset_of!(CalibSignature, auth_tag) == 16);
     };
     let mut bound = false;
-    if loaded {
-        let mut sig_buf = [0u8; 32];
-        let mut sig_present = false;
-        if let Ok(n) = vfs.read_file(CALIB_SIG_PATH, &mut sig_buf) {
-            sig_present = true;
-            if n >= 32 && &sig_buf[..4] == CALIB_SIG_IDENT {
-                let mut computed = [0u8; 32];
-                compute_sig_into(staging, mcu_uid, &mut computed);
-                bound = ct_eq_bytes(&sig_buf[8..32], &computed[8..32]);
-            }
-        }
-        if !sig_present {
-            sign_and_save_sig(vfs, staging, mcu_uid);
-            bound = true;
+    let mut sig_buf = [0u8; 32];
+    let mut sig_present = false;
+    if let Ok(n) = vfs.read_file(CALIB_SIG_PATH, &mut sig_buf) {
+        sig_present = true;
+        if n >= 32 && &sig_buf[..4] == CALIB_SIG_IDENT {
+            let mut computed = [0u8; 32];
+            compute_sig_into(staging, mcu_uid, &mut computed);
+            bound = ct_eq_bytes(&sig_buf[8..32], &computed[8..32]);
         }
     }
+    if !sig_present {
+        sign_and_save_sig(vfs, staging, mcu_uid);
+        bound = true;
+    }
 
-    let block = CalibrationBlock::from_bytes_mut(staging);
-    let _ = block.sanitize_in_place();
-    active.load_from_block(block, 145_500_000, 3, 0, bound);
+    apply_staging_calib(active, staging, 145_500_000, 3, 0, bound);
 }
 
 /// Reload `ActiveCalib` when crossing into a new calibration frequency band or squelch level.
@@ -362,45 +263,24 @@ pub fn refresh_active_band<D: BlockDevice>(
     if active.is_valid() && active.band_idx == band && active.squelch_lvl == squelch_lvl.min(9) {
         return;
     }
+    let vox_lvl = active.vox_lvl;
+    if active.state() == CalibState::Nominal {
+        active.load_nominal(freq_hz, squelch_lvl, vox_lvl);
+        return;
+    }
     let Some(staging) = crate::data::arena::try_staging_buf() else {
         return;
     };
     if !read_valid_calib(vfs, CALIB_FILE_PATH, staging) {
-        fill_default_calibration(staging);
+        active.load_nominal(freq_hz, squelch_lvl, vox_lvl);
+        return;
     }
     let bound = active.is_device_bound();
-    let vox_lvl = active.vox_lvl;
-    let block = CalibrationBlock::from_bytes_mut(staging);
-    let _ = block.sanitize_in_place();
-    active.load_from_block(block, freq_hz, squelch_lvl, vox_lvl, bound);
-}
-
-/// Stream-copy a 512-byte protected `/sys/*` file in 32-byte chunks without allocating a 512 B stack copy.
-#[inline(never)]
-fn copy_protected_calib_file<D: BlockDevice>(
-    vfs: &mut KernFS<'_, D>,
-    src: &str,
-    dst: &str,
-    chunk: &mut [u8; 32],
-) -> bool {
-    if vfs.file_size(src) != Ok(512) {
-        return false;
-    }
-    let _ = vfs.set_permission(dst, 0);
-    let mut off = 0usize;
-    let mut ok = true;
-    while off < 512 {
-        if vfs.read_file_at(src, off, chunk) != Ok(32) || vfs.write_at(dst, off, chunk).is_err() {
-            ok = false;
-            break;
-        }
-        off += 32;
-    }
-    let _ = vfs.set_permission(dst, ATTR_SYSTEM | ATTR_READ_ONLY);
-    ok
+    apply_staging_calib(active, staging, freq_hz, squelch_lvl, vox_lvl, bound);
 }
 
 /// Atomically commit a validated 512-byte calibration slice, update backup & signature, and refresh `ActiveCalib`.
+/// Relies on KernFS copy-on-write atomic page commits (old inode remains intact if power fails mid-write).
 #[inline(never)]
 pub fn commit_calib_slice<D: BlockDevice>(
     active: &mut ActiveCalib,
@@ -411,36 +291,9 @@ pub fn commit_calib_slice<D: BlockDevice>(
         return Err(());
     }
     let new_calib: &[u8; 512] = unsafe { &*(data.as_ptr() as *const [u8; 512]) };
-    let mut chunk = [0u8; 32];
-
-    // Stream-backup existing valid calib to `/sys/calib.bak` using the 32 B scratch chunk
-    // instead of holding a 512 B copy on the Cortex-M0+ call stack across KernFS GC.
-    let backed_up = copy_protected_calib_file(vfs, CALIB_FILE_PATH, CALIB_BAK_PATH, &mut chunk);
-
-    let write_ok = write_protected_sys_file(vfs, CALIB_FILE_PATH, new_calib).is_ok();
-    let mut read_ok = write_ok;
-    if read_ok {
-        let mut off = 0usize;
-        while off < 512 {
-            if vfs.read_file_at(CALIB_FILE_PATH, off, &mut chunk) != Ok(32)
-                || chunk != new_calib[off..off + 32]
-            {
-                read_ok = false;
-                break;
-            }
-            off += 32;
-        }
-    }
-
-    if !read_ok {
-        if backed_up {
-            let _ = copy_protected_calib_file(vfs, CALIB_BAK_PATH, CALIB_FILE_PATH, &mut chunk);
-        }
+    if persist_calib_bundle(vfs, new_calib).is_err() {
         return Err(());
     }
-
-    let mcu_uid = bsp::uid::read_mcu_uid();
-    sign_and_save_sig(vfs, new_calib, &mcu_uid);
     let freq_hz = calib::CALIB_BAND_LIMITS[(active.band_idx as usize).min(6)].1;
     let sql = active.squelch_lvl;
     let vox = active.vox_lvl;
@@ -450,6 +303,7 @@ pub fn commit_calib_slice<D: BlockDevice>(
         sql,
         vox,
         true,
+        0,
     );
     unsafe {
         (*core::ptr::addr_of_mut!(crate::POWER_SERVICE))
@@ -484,12 +338,5 @@ mod tests {
         bad[0] = b'X';
         assert!(CalibSignature::from_bytes(&bad).is_none());
         assert!(CalibSignature::from_bytes(&encoded[..31]).is_none());
-    }
-
-    #[test]
-    fn default_calibration_packbits_matches_reference_image() {
-        let mut decoded = [0u8; 512];
-        fill_default_calibration(&mut decoded);
-        assert_eq!(&decoded, DEFAULT_CALIB_RAW);
     }
 }

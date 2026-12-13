@@ -88,10 +88,8 @@ pub fn push_krx_return(path: &str, nav: &[u8]) {
             .cast::<KrxReturnFrame>();
         let mut idx = KRX_RET_DEPTH as usize;
         if idx >= 3 {
-            // Shift oldest out without pulling in generic memmove.
             for i in 0..2 {
-                let frame = core::ptr::read_volatile(frames.add(i + 1));
-                core::ptr::write_volatile(frames.add(i), frame);
+                core::ptr::copy_nonoverlapping(frames.add(i + 1), frames.add(i), 1);
             }
             idx = 2;
         } else {
@@ -1007,10 +1005,12 @@ impl Orchestrator {
                 }
             }
             Shortcut::Flashlight => {
-                if bsp::pins::FLASHLIGHT.is_high() {
-                    bsp::pins::FLASHLIGHT.set_low();
-                } else {
-                    bsp::pins::FLASHLIGHT.set_high();
+                if bsp::pins::HAS_FLASHLIGHT {
+                    if bsp::pins::FLASHLIGHT.is_high() {
+                        bsp::pins::FLASHLIGHT.set_low();
+                    } else {
+                        bsp::pins::FLASHLIGHT.set_high();
+                    }
                 }
             }
             Shortcut::LockKeypad => self.toggle_keypad_lock(),

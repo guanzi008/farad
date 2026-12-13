@@ -122,6 +122,7 @@ pub enum PixelFormat {
     Mono1 = 0,
     Gray2 = 1,
     Rgb565 = 2,
+    Rgb888 = 3,
 }
 
 /// Logical semantic palette tokens resolved by each display backend.
@@ -175,6 +176,21 @@ impl DisplayCaps {
         safe_left: 0,
         safe_right: 0,
         format: PixelFormat::Mono1,
+        flags: Self::FLAG_ASYNC_DMA | Self::FLAG_HAS_BACKLIGHT_PWM,
+        _reserved: [0; 2],
+    };
+
+    /// Canonical 320×240 RGB565 TFT descriptor for next-gen color handheld targets.
+    pub const RGB565_320X240: Self = Self {
+        width: 320,
+        height: 240,
+        tile_width: 32,
+        tile_height: 16,
+        safe_top: 20,
+        safe_bottom: 0,
+        safe_left: 0,
+        safe_right: 0,
+        format: PixelFormat::Rgb565,
         flags: Self::FLAG_ASYNC_DMA | Self::FLAG_HAS_BACKLIGHT_PWM,
         _reserved: [0; 2],
     };

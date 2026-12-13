@@ -96,3 +96,9 @@ build = "verified"
 emu = "verified"
 hil_rx = "community-tested"
 hil_tx_dummy_load = "pending-scope-capture"
+
+[rf_physics]
+sysclk_nominal_hz = 48_000_000
+rf_xtal_hz = 26_000_000
+beat_shift_clocks_hz = [44_240_000]
+cal_protect_ranges = [[0x010000, 0x010200], [0x1E0000, 0x1E0200]]

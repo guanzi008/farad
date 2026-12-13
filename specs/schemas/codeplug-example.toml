@@ -1,0 +1,99 @@
+# Universal Open Codeplug — Source v1.0 (reference example)
+# Canonical TOML encoding. Compile with: kcp compile codeplug.toml --target ht-1
+
+[meta]
+format = "universal-codeplug"
+version = "1.0"
+name = "Genova Repeater Net"
+author = "IZ1XXX"
+created = "2026-12-07"
+region = "ITU-R1"
+license = "CC0-1.0"
+
+[[channels]]
+name = "RU1 Monte Fasce"
+rx_freq = 145.7500
+tx_freq = 145.1500
+mode = "FM"
+bandwidth = "narrow"
+tx_ctcss = 67.0
+rx_ctcss = 67.0
+power = 5.0
+zone = "Genova"
+scan = true
+comment = "Primary regional repeater"
+
+[[channels]]
+name = "RU2 Righi"
+rx_freq = 145.6500
+tx_freq = 145.0500
+mode = "FM"
+bandwidth = "narrow"
+tx_ctcss = 88.5
+rx_ctcss = 88.5
+power = 5.0
+zone = "Genova"
+scan = true
+
+[[channels]]
+name = "Calling 2m"
+rx_freq = 145.5000
+tx_freq = 145.5000
+mode = "FM"
+bandwidth = "wide"
+power = 5.0
+zone = "Emergency"
+scan = true
+comment = "Simplex calling frequency R1"
+
+[[channels]]
+name = "SAT AO-07 A"
+rx_freq = 145.9750
+tx_freq = 435.3250
+mode = "FM"
+bandwidth = "narrow"
+power = 5.0
+zone = "Genova"
+scan = false
+satellite = { name = "AO-07", downlink = "145.975", uplink = "435.325", doppler = true }
+
+# DMR channels are ordinary channels with a dmr sub-table — there is no
+# separate DMR channel list. This keeps zone assignment and scanning uniform.
+[[channels]]
+name = "DMR RU1"
+rx_freq = 430.5000
+tx_freq = 438.1000
+mode = "DMR"
+bandwidth = "narrow"
+power = 5.0
+zone = "DMR"
+dmr = { contact = "TG 222", timeslot = 1, colorcode = 1 }
+
+[zones]
+Genova = ["RU1 Monte Fasce", "RU2 Righi", "SAT AO-07 A"]
+Emergency = ["Calling 2m", "RU1 Monte Fasce"]
+DMR = ["DMR RU1"]
+
+[scan_lists]
+Genova = ["RU1 Monte Fasce", "RU2 Righi"]
+
+[dtmf]
+emergency = "112#"
+home = "0111234567#"
+
+[aprs]
+profile = "default"
+path = "WIDE1-1"
+symbol = "/r"
+comment = "HT Genova"
+beacon_interval_s = 300
+
+[[dmr.contacts]]
+name = "TG 222"
+id = 222
+type = "group"
+
+[[dmr.contacts]]
+name = "IZ1XXX"
+id = 2221234
+type = "private"

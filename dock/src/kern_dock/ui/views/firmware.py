@@ -547,7 +547,7 @@ class FirmwareView:
         self.bl_tools_row.set_visible(bool(in_bl))
         self.bl_probe_btn.set_visible(bool(in_bl))
         self.bl_k8_bak_btn.set_visible(bool(in_bl and not lk.emu_ctl_port))
-        self.bl_torch_btn.set_visible(bool(in_bl and lk.emu_ctl_port))
+        self.bl_torch_btn.set_visible(bool(in_bl and lk.emu_ctl_port and lk.has_torch))
         self.bl_rec_btn.set_visible(bool(in_bl and lk.emu_ctl_port))
         self.bl_emu_btn.set_visible(bool(in_bl and lk.emu_ctl_port and self._on_open_tab))
 

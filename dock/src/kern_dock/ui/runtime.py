@@ -532,8 +532,11 @@ class DockRuntime:
         ]
 
         if lk.connected:
+            if lk.has_torch:
+                items.append(
+                    {"label": "Flashlight", "enabled": online, "checked": lk.torch_on, "handler": lambda: lk.set_flashlight(not lk.torch_on)}
+                )
             items += [
-                {"label": "Flashlight", "enabled": online, "checked": lk.torch_on, "handler": lambda: lk.set_flashlight(not lk.torch_on)},
                 {"label": "Keypad Lock", "enabled": online, "checked": lk.keypad_locked, "handler": lambda: lk.set_keypad_lock(not lk.keypad_locked)},
                 {"label": "Disconnect", "handler": lk.disconnect},
             ]

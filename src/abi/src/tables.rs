@@ -1,8 +1,8 @@
-//! Open Radio Table Format (`ORTF v1.0`) — Agnostic Power-of-Two Codeplug & Record Contracts.
+//! CPX (`Codeplug Exchange v1.0`) — Truly Protocol-Agnostic Power-of-Two Radio Record Contracts.
 //!
 //! Zero-dependency, zero-heap, naturally aligned `#[repr(C)]` formats shared identically across
-//! the microkernel, firmware, `.krx` SDKs, `kern-emu`, `RigWire v2`, and external C89 firmwares
-//! (`sdk/open/ortf.h`).
+//! the microkernel, firmware, `.krx` SDKs, `kern-emu`, `RigWire`, and external C89 firmwares
+//! (`sdk/open/cpx.h`).
 //!
 //! Geometry Invariants:
 //! - Exact power-of-two record strides (`16 B`, `32 B`, `64 B`) so records never straddle
@@ -287,15 +287,23 @@ impl FileType {
     }
 }
 
-/// Canonical unbranded FourCC format identifiers for native ORTF filesystem tables.
+/// Canonical unbranded FourCC format identifiers for native CPX filesystem tables.
 pub const TABLE_ID_CHANNELS: u32 = u32::from_be_bytes(*b"CHAN");
+pub const TABLE_ID_PROFILES: u32 = u32::from_be_bytes(*b"PROF");
 pub const TABLE_ID_CONTACTS: u32 = u32::from_be_bytes(*b"CONT");
 pub const TABLE_ID_BANDPLAN: u32 = u32::from_be_bytes(*b"BNDP");
 pub const TABLE_ID_HITS: u32 = u32::from_be_bytes(*b"HITS");
 pub const TABLE_ID_ZONE: u32 = u32::from_be_bytes(*b"ZONE");
+pub const TABLE_ID_LISTS: u32 = u32::from_be_bytes(*b"LIST");
+pub const TABLE_ID_RANGES: u32 = u32::from_be_bytes(*b"RFSC");
 pub const TABLE_ID_FM_STATION: u32 = u32::from_be_bytes(*b"FMBC");
+pub const TABLE_ID_GEO: u32 = u32::from_be_bytes(*b"GEO ");
+pub const TABLE_ID_IDENTITY: u32 = u32::from_be_bytes(*b"IDEN");
+pub const TABLE_ID_KEYS: u32 = u32::from_be_bytes(*b"KEYS");
+pub const TABLE_ID_EXT: u32 = u32::from_be_bytes(*b"XREC");
+pub const TABLE_ID_META: u32 = u32::from_be_bytes(*b"META");
 pub const TABLE_ID_CAPABILITIES: u32 = u32::from_be_bytes(*b"RCAP");
-pub const TABLE_ID_CODEPLUG_MANIFEST: u32 = u32::from_be_bytes(*b"ORTF");
+pub const TABLE_ID_CODEPLUG_MANIFEST: u32 = u32::from_be_bytes(*b"CPX1");
 pub const FILE_ID_VFO: u32 = u32::from_be_bytes(*b"VFO ");
 pub const FILE_ID_APP_BUNDLE: u32 = 0x58524B7F;
 pub const FILE_ID_KRX: u32 = FILE_ID_APP_BUNDLE;
@@ -331,6 +339,8 @@ impl TableFileHeader {
     pub const FLAG_READ_ONLY: u8 = 1 << 1;
     pub const FLAG_HAS_EXT_TAGS: u8 = 1 << 2;
     pub const FLAG_DIRTY: u8 = 1 << 3;
+    pub const FLAG_FREQ_X10: u8 = 1 << 4;
+    pub const FLAG_LZ4_WIRE: u8 = 1 << 5;
 
     pub const fn new_table(ident: u32, record_stride: u16, max_records: u16) -> Self {
         Self {
@@ -462,13 +472,12 @@ impl TableFileHeader {
     }
 }
 
-// ── 2. CodeplugManifest (64 B, 2^6, FourCC "ORTF") ──────────────────────────
+// ── 2. CodeplugManifest (64 B, 2^6, FourCC "CPX1") ──────────────────────────
 
-/// 64-byte zero-archive Codeplug Summary Descriptor (`"ORTF"`).
+/// 64-byte CPX Codeplug Manifest & Single-File `.cpx` Bundle Header (`"CPX1"`).
 ///
-/// Summarizes the exact set of flat `/user/*.{ch,ct,zn,bnd,fm}` tables for 1-packet
-/// delta sync over RigWire, `buddy.krx` radio-to-radio cloning, and universal CHIRP/Web
-/// programmers without introducing any monolithic `.cplg` archive container.
+/// Summarizes flat `/user/*.{ch,prf,ct,zn,lst,bnd,fm,geo,key,ox}` tables for 1-packet
+/// delta sync over RigWire, radio-to-radio cloning, and zero-translation `.cpx` interchange.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct CodeplugManifest {
@@ -476,19 +485,19 @@ pub struct CodeplugManifest {
     pub version: u16,
     pub flags: u16,
     pub channel_count: u16,
+    pub profile_count: u16,
     pub contact_count: u16,
     pub zone_count: u16,
-    pub bandplan_count: u16,
-    pub fm_count: u16,
+    pub list_count: u16,
     pub schema_caps: u16,
     pub channels_crc32: u32,
+    pub profiles_crc32: u32,
     pub contacts_crc32: u32,
     pub zones_crc32: u32,
-    pub bandplans_crc32: u32,
     pub modified_utc: u32,
     pub label: [u8; 16],
     pub region_tag: [u8; 4],
-    pub fm_crc16: u16,
+    pub section_count: u16,
     pub header_crc16: u16,
 }
 
@@ -501,11 +510,15 @@ impl CodeplugManifest {
     pub const SIZE: usize = 64;
 
     pub const CAP_CHANNELS: u16 = 1 << 0;
-    pub const CAP_CONTACTS: u16 = 1 << 1;
-    pub const CAP_ZONES: u16 = 1 << 2;
-    pub const CAP_BANDPLANS: u16 = 1 << 3;
-    pub const CAP_FM_STATIONS: u16 = 1 << 4;
-    pub const CAP_USER_TAGS: u16 = 1 << 5;
+    pub const CAP_PROFILES: u16 = 1 << 1;
+    pub const CAP_CONTACTS: u16 = 1 << 2;
+    pub const CAP_ZONES: u16 = 1 << 3;
+    pub const CAP_LISTS: u16 = 1 << 4;
+    pub const CAP_BANDPLANS: u16 = 1 << 5;
+    pub const CAP_FM_STATIONS: u16 = 1 << 6;
+    pub const CAP_GEO: u16 = 1 << 7;
+    pub const CAP_KEYS: u16 = 1 << 8;
+    pub const CAP_EXT: u16 = 1 << 9;
 
     pub const fn empty() -> Self {
         Self {
@@ -513,24 +526,25 @@ impl CodeplugManifest {
             version: 0x0100,
             flags: 0,
             channel_count: 0,
+            profile_count: 0,
             contact_count: 0,
             zone_count: 0,
-            bandplan_count: 0,
-            fm_count: 0,
+            list_count: 0,
             schema_caps: Self::CAP_CHANNELS
+                | Self::CAP_PROFILES
                 | Self::CAP_CONTACTS
                 | Self::CAP_ZONES
+                | Self::CAP_LISTS
                 | Self::CAP_BANDPLANS
-                | Self::CAP_FM_STATIONS
-                | Self::CAP_USER_TAGS,
+                | Self::CAP_FM_STATIONS,
             channels_crc32: 0,
+            profiles_crc32: 0,
             contacts_crc32: 0,
             zones_crc32: 0,
-            bandplans_crc32: 0,
             modified_utc: 0,
             label: [0; 16],
             region_tag: *b"IARU",
-            fm_crc16: 0,
+            section_count: 0,
             header_crc16: 0,
         }
     }
@@ -897,14 +911,16 @@ impl ContactRecord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct ZoneRecord {
-    pub zone_id: u8,
-    pub channel_count: u8,
+    pub zone_id: u16,
     pub flags: u16,
-    pub home_channel: u16,
-    pub priority_channel: u16,
-    pub default_contact: u16,
-    pub pinned_channels: [u16; 5],
-    pub name: [u8; 12],
+    pub home_uid: u16,
+    pub pri1_uid: u16,
+    pub pri2_uid: u16,
+    pub list_head: u16,
+    pub resume_mode: u8,
+    pub dwell_100ms: u8,
+    pub name: [u8; 16],
+    pub record_crc: u16,
 }
 
 const _: () = {
@@ -922,26 +938,30 @@ impl ZoneRecord {
     pub const FLAG_TX_INHIBIT: u16 = 1 << 3;
     pub const FLAG_LOCKED: u16 = 1 << 4;
     pub const FLAG_DUAL_WATCH: u16 = 1 << 5;
+    pub const FLAG_BY_DISTANCE: u16 = 1 << 6;
 
     pub const fn empty() -> Self {
         Self {
             zone_id: 0,
-            channel_count: 0,
             flags: 0,
-            home_channel: 0,
-            priority_channel: 0xFFFF,
-            default_contact: 0,
-            pinned_channels: [0xFFFF; 5],
-            name: [0; 12],
+            home_uid: 0,
+            pri1_uid: 0xFFFF,
+            pri2_uid: 0xFFFF,
+            list_head: 0xFFFF,
+            resume_mode: 0,
+            dwell_100ms: 20,
+            name: [0; 16],
+            record_crc: 0,
         }
     }
 
-    pub fn new(zone_id: u8, name: &str, home_channel: u16) -> Self {
+    pub fn new(zone_id: u16, name: &str, home_uid: u16) -> Self {
         let mut rec = Self::empty();
         rec.zone_id = zone_id;
         rec.flags = Self::FLAG_OCCUPIED | Self::FLAG_SCAN_INCLUDED;
-        rec.home_channel = home_channel;
+        rec.home_uid = home_uid;
         rec.set_name(name);
+        rec.seal();
         rec
     }
 
@@ -955,7 +975,17 @@ impl ZoneRecord {
     }
 
     pub fn set_name(&mut self, s: &str) {
-        write_fixed_str(&mut self.name, s, 12);
+        write_fixed_str(&mut self.name, s, 16);
+    }
+
+    #[inline]
+    pub fn seal(&mut self) {
+        self.record_crc = crc16_ccitt(&self.as_bytes()[..30]);
+    }
+
+    #[inline]
+    pub fn verify_crc(&self) -> bool {
+        self.record_crc == crc16_ccitt(&self.as_bytes()[..30])
     }
 
     #[inline(always)]
@@ -968,6 +998,205 @@ impl ZoneRecord {
         unsafe { core::ptr::read_unaligned(bytes.as_ptr() as *const Self) }
     }
 }
+
+// ── 4b. ListBlockRecord (64 B, 2^6, `/user/lists.lst`, Header `LIST`) ──────
+
+/// Unified chained membership block for Multi-Zone, ScanLists, RX Group Lists, and Roaming Zones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct ListBlockRecord {
+    pub list_id: u16,
+    pub kind: u8,
+    pub count: u8,
+    pub next_block: u16,
+    pub aux_ref: u16,
+    pub items: [u16; 27],
+    pub record_crc: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<ListBlockRecord>() == 64);
+    assert!(core::mem::align_of::<ListBlockRecord>() == 2);
+};
+
+impl ListBlockRecord {
+    pub const SIZE: usize = 64;
+    pub const STRIDE_SHIFT: u32 = 6;
+
+    pub const KIND_ZONE_CH: u8 = 0;
+    pub const KIND_SCAN_LIST: u8 = 1;
+    pub const KIND_RX_GROUP: u8 = 2;
+    pub const KIND_ROAM_ZONE: u8 = 3;
+    pub const KIND_ZONE_CH_B: u8 = 4;
+    pub const KIND_SKIP_REF: u8 = 5;
+
+    pub const fn empty(list_id: u16, kind: u8) -> Self {
+        Self {
+            list_id,
+            kind,
+            count: 0,
+            next_block: 0xFFFF,
+            aux_ref: 0xFFFF,
+            items: [0xFFFF; 27],
+            record_crc: 0,
+        }
+    }
+
+    #[inline]
+    pub fn seal(&mut self) {
+        self.record_crc = crc16_ccitt(&self.as_bytes()[..62]);
+    }
+
+    #[inline(always)]
+    pub fn as_bytes(&self) -> &[u8; 64] {
+        unsafe { &*(self as *const Self as *const [u8; 64]) }
+    }
+}
+
+// ── 4c. GeoRecord (16 B, 2^4, `/user/geo.geo`, Header `GEO `) ──────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct GeoRecord {
+    pub lat_e7: i32,
+    pub lon_e7: i32,
+    pub alt_m: i16,
+    pub radius_km: u16,
+    pub ch_uid: u16,
+    pub flags: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<GeoRecord>() == 16);
+    assert!(core::mem::align_of::<GeoRecord>() == 4);
+};
+
+// ── 4d. RangePresetRecord (32 B, 2^5, `/user/ranges.rng`, Header `RFSC`) ───
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct RangePresetRecord {
+    pub start_freq_hz: u32,
+    pub end_freq_hz: u32,
+    pub step_x10: u16,
+    pub skip_list_head: u16,
+    pub modulation: u8,
+    pub bw_50hz_div2: u8,
+    pub resume_mode: u8,
+    pub flags: u8,
+    pub name: [u8; 14],
+    pub record_crc: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<RangePresetRecord>() == 32);
+    assert!(core::mem::align_of::<RangePresetRecord>() == 4);
+};
+
+// ── 4e. ProfileRecord (64 B, 2^6, `/user/profiles.prf`, Header `PROF`) ────
+
+/// Reusable Layer-2 Modem & Protocol Profile (`"PROF"`, 48 B naturally aligned payload).
+///
+/// Decouples Layer-1 RF channels from Layer-2/3 framing: AX.25/APRS/FX.25/IL2P,
+/// LoRa/RNode/Meshtastic, FreeDV/FT8/WSPR, DMR/M17/P25/NXDN/D-STAR/YSF/TETRA, or future FourCCs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct ProfileRecord {
+    pub phy_tag: u32,
+    pub profile_id: u16,
+    pub flags: u16,
+    pub cfg: [u8; 48],
+    pub name: [u8; 6],
+    pub record_crc: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<ProfileRecord>() == 64);
+    assert!(core::mem::align_of::<ProfileRecord>() == 4);
+};
+
+// ── 4e2. IdentityRecord (64 B, 2^6, `/user/identity.id`, Header `IDEN`) ───
+
+/// Separated operator identity record (`"IDEN"`). Omitted from shared community `.cpx`
+/// bundles so importing a club/RepeaterBook codeplug never clobbers own callsign/DMR ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct IdentityRecord {
+    pub dmr_id: u32,
+    pub p25_id: u32,
+    pub nxdn_id: u16,
+    pub aprs_ssid: u8,
+    pub m17_can: u8,
+    pub callsign: [u8; 12],
+    pub grid: [u8; 8],
+    pub owner_name: [u8; 24],
+    pub country_iso: [u8; 2],
+    pub itu_region: u8,
+    pub flags: u8,
+    pub reserved: u16,
+    pub record_crc: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<IdentityRecord>() == 64);
+    assert!(core::mem::align_of::<IdentityRecord>() == 4);
+};
+
+/// 16-byte O(1) section directory entry in `.cpx` interchange bundles (`64 + (i << 4)`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct CpxSectionEntry {
+    pub fourcc: u32,
+    pub offset: u32,
+    pub stored_len: u32,
+    pub flags: u16,
+    pub crc16: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<CpxSectionEntry>() == 16);
+    assert!(core::mem::align_of::<CpxSectionEntry>() == 4);
+};
+
+// ── 4f. KeyRecord (64 B, 2^6, `/user/keys.key`, Header `KEYS`) ─────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct KeyRecord {
+    pub key_id: u16,
+    pub alg: u8,
+    pub key_len: u8,
+    pub sys_id: u16,
+    pub flags: u16,
+    pub key_bytes: [u8; 32],
+    pub label: [u8; 22],
+    pub record_crc: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<KeyRecord>() == 64);
+    assert!(core::mem::align_of::<KeyRecord>() == 2);
+};
+
+// ── 4g. ExtRecord (64 B, 2^6, `/user/ext.ox`, Header `XREC`) ───────────────
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C)]
+pub struct ExtRecord {
+    pub fourcc: u32,
+    pub parent_uid: u16,
+    pub parent_crc16: u16,
+    pub next_ext: u16,
+    pub flags: u8,
+    pub payload_len: u8,
+    pub payload: [u8; 50],
+    pub record_crc: u16,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<ExtRecord>() == 64);
+    assert!(core::mem::align_of::<ExtRecord>() == 4);
+};
 
 // ── 5. BandPlanRecord (32 B, 2^5, `/user/bandplans.bnd`, Header `BNDP`) ─────
 
@@ -1313,10 +1542,10 @@ mod tests {
     fn codeplug_manifest_64b_roundtrip_and_crc() {
         let mut mf = CodeplugManifest::empty();
         mf.channel_count = 128;
+        mf.profile_count = 10;
         mf.contact_count = 32;
         mf.zone_count = 8;
-        mf.bandplan_count = 6;
-        mf.fm_count = 12;
+        mf.list_count = 12;
         mf.channels_crc32 = 0xDEAD_BEEF;
         mf.set_label("IU2AAA EU-2M");
         mf.seal();
@@ -1328,10 +1557,19 @@ mod tests {
     }
 
     #[test]
-    fn ortf_records_roundtrip_and_geometry() {
-        let mut zn = ZoneRecord::new(2, "AIR & RPT", 10);
-        zn.priority_channel = 15;
+    fn rtab_records_roundtrip_and_geometry() {
+        let mut zn = ZoneRecord::new(512, "AIR & RPT", 10);
+        zn.pri1_uid = 15;
+        zn.flags |= ZoneRecord::FLAG_BY_DISTANCE;
+        zn.seal();
+        assert!(zn.verify_crc());
         assert_eq!(ZoneRecord::from_bytes(zn.as_bytes()), zn);
+
+        let mut lst = ListBlockRecord::empty(1, ListBlockRecord::KIND_RX_GROUP);
+        lst.items[0] = 100;
+        lst.count = 1;
+        lst.seal();
+        assert_eq!(lst.as_bytes().len(), 64);
 
         let bnd = BandPlanRecord::new(118_000_000, 136_991_660, 833, 1, false, "AIRBAND");
         assert!(bnd.contains_freq(121_500_000));

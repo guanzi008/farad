@@ -3,11 +3,10 @@
 
 use super::{ptr_ref, ptr_ref_mut, ptr_slice, ptr_slice_mut};
 use crate::data::ChannelRecord;
-use drivers::bk4829::AfType;
 use kernel::proc::abi::{KrxRadioState, KrxSweepReq, KrxSymbol};
 use kernel::service::radio::{
-    Actor, ClaimIntent, CssTailMode, ModulationMode, RfPowerLevel, RfRes, RfSquelch, RfSubaudible,
-    RfToneGenerator, SubaudibleTone, TxPayload, VfoSlot, claim_flags, tier,
+    Actor, ClaimIntent, CssTailMode, ModulationMode, RfPowerLevel, RfRes, SubaudibleTone,
+    TxPayload, VfoSlot, claim_flags, tier,
 };
 
 #[cfg(feature = "fm_radio")]
@@ -57,6 +56,11 @@ fn decode_subaudible(kind: u8, value: u16) -> SubaudibleTone {
     }
 }
 
+#[inline(always)]
+fn sync_tx_irq(tx: bool) {
+    crate::TX_ACTIVE_IRQ.store(tx, core::sync::atomic::Ordering::Release);
+}
+
 /// Read any live radio scalar (`0xE0..=0xF8`) through `Radio`.
 pub fn radio_prop_get(id: u8) -> usize {
     use ::abi::prop;
@@ -66,24 +70,28 @@ pub fn radio_prop_get(id: u8) -> usize {
         prop::RF_BANDWIDTH => r.active().bandwidth().in_hz() as usize,
         prop::RF_MODULATION => r.active().modulation as usize,
         prop::RF_TX => r.is_tx() as usize,
-        prop::RF_CHIP_ID => r
-            .chip_mut()
-            .read_reg(drivers::bk4829::registers::REG_CHIP_ID) as usize,
-        prop::RF_RSSI => r.chip_mut().get_rssi_dbm() as i32 as u32 as usize,
-        prop::RF_CARRIER => usize::from(r.carrier_open || r.chip_mut().is_carrier_open()),
+        prop::RF_RSSI => r.rssi_dbm() as i32 as u32 as usize,
+        prop::RF_CARRIER => usize::from(r.is_carrier_open()),
         prop::RF_MONITOR => r.monitor as usize,
-        prop::RF_GLITCH..=prop::RF_NOISE => {
-            const REG_LUT: [u8; 3] = [0x63, 0x66, 0x65];
-            (r.chip_mut()
-                .read_reg(REG_LUT[(id - prop::RF_GLITCH) as usize])
-                & 0xFF) as usize
-        }
-        prop::RF_AFC..=prop::RF_CTCSS_SCAN => {
-            const EXT_LUT: [u8; 4] = [0x6D, 0x6E, 0x6F, 0x68];
-            let reg = EXT_LUT[(id - prop::RF_AFC) as usize];
-            let raw = r.chip_mut().read_reg(reg);
+        prop::RF_CHIP_ID
+        | prop::AUD_MIC_LEVEL
+        | prop::RF_GLITCH..=prop::RF_NOISE
+        | prop::RF_AFC..=prop::RF_CTCSS_SCAN => {
+            const REG_LUT: [u8; 7] = [0x63, 0x66, 0x65, 0x6D, 0x6E, 0x6F, 0x68];
+            let reg = if id == prop::RF_CHIP_ID {
+                drivers::bk4829::registers::REG_CHIP_ID
+            } else if id == prop::AUD_MIC_LEVEL {
+                drivers::bk4829::registers::REG_AUDIO_AMP
+            } else if id <= prop::RF_NOISE {
+                REG_LUT[(id - prop::RF_GLITCH) as usize]
+            } else {
+                REG_LUT[3 + (id - prop::RF_AFC) as usize]
+            };
+            let raw = r.read_diag_reg(reg);
             if id == prop::RF_CTCSS_SCAN {
                 drivers::bk4829::subaudible::reg_to_ctcss_deci_hz(raw) as usize
+            } else if (prop::RF_GLITCH..=prop::RF_NOISE).contains(&id) {
+                (raw & 0xFF) as usize
             } else {
                 raw as usize
             }
@@ -103,16 +111,6 @@ pub fn radio_prop_get(id: u8) -> usize {
 /// Write any live radio scalar (`0xE4..=0xF8`) through `Radio`.
 pub fn radio_prop_set(id: u8, val: usize) -> usize {
     use ::abi::prop;
-    const AF_LUT: [AfType; 8] = [
-        AfType::Mute,
-        AfType::Fm,
-        AfType::Mute,
-        AfType::Mute,
-        AfType::Baseband1,
-        AfType::Baseband2,
-        AfType::Mute,
-        AfType::Am,
-    ];
     let r = crate::services::radio_mut();
     let slot = r.active_vfo;
     match id {
@@ -129,16 +127,15 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
             0
         }
         prop::RF_AF_MODE => {
-            r.chip_mut()
-                .set_af(AF_LUT.get(val).copied().unwrap_or(AfType::Mute));
+            r.set_af_mode_raw(val as u8);
             0
         }
         prop::RF_MIC_MUTE => {
-            r.chip_mut().mute_mic(val != 0);
+            r.mute_mic(val != 0);
             0
         }
         prop::RF_AGC => {
-            r.chip_mut().set_agc(val != 0);
+            r.set_agc_enabled(val != 0);
             0
         }
         prop::RF_TX => {
@@ -154,7 +151,7 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
                 r.request_tx_stop();
                 0
             };
-            crate::TX_ACTIVE_IRQ.store(r.is_tx(), core::sync::atomic::Ordering::Release);
+            sync_tx_irq(r.is_tx());
             res
         }
         prop::RF_MONITOR => {
@@ -164,7 +161,7 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
         }
         prop::RF_WATCH_MODE => usize::from(!r.apply_watch_packed(val as u32)),
         prop::RF_TAIL => {
-            r.chip_mut().send_css_tail(CssTailMode::Tone55Hz);
+            r.send_css_tail(CssTailMode::Tone55Hz);
             0
         }
         prop::RF_UNLOCK_VFO => {
@@ -231,10 +228,14 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
             let dur = a2 as u16;
             if dur == 0 {
                 r.stop_1750hz();
+                sync_tx_irq(r.is_tx());
                 0
             } else {
                 let env = crate::services::radio::radio_env();
-                usize::from(!r.trigger_1750hz(caller_actor(), dur, &env))
+                sync_tx_irq(true);
+                let ok = r.trigger_1750hz(caller_actor(), dur, &env);
+                sync_tx_irq(r.is_tx());
+                usize::from(!ok)
             }
         }
         rf_tune::TONES_RAW | rf_tune::TONES_HZ => {
@@ -243,7 +244,7 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
             if sub == rf_tune::TONES_HZ {
                 r.set_dual_tones_hz(t1, g1, t2, g2);
             } else {
-                r.chip_mut().set_dual_tones_raw(t1, g1, t2, g2);
+                r.set_dual_tones_raw(t1, g1, t2, g2);
             }
             0
         }
@@ -327,20 +328,29 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             r.sweep_rssi(req.start_hz, req.step_hz, slice)
         }
         rf_bulk::SYMBOLS => {
-            if r.is_tx() && !super::has_cap(::abi::Cap::RadioTx) {
+            if !super::has_cap(::abi::Cap::RadioTx) || !r.is_tx() {
                 return RF_TX_DENIED;
             }
-            let count = a2 as u16;
-            let Some(bytes) = (unsafe { ptr_slice(a1 as *const u8, (count as usize) * 4) }) else {
+            let count = (a2 as u16).min(64) as usize;
+            let Some(bytes) = (unsafe { ptr_slice(a1 as *const u8, count << 2) }) else {
                 return 1;
             };
             let slice = unsafe {
-                core::slice::from_raw_parts(bytes.as_ptr() as *const KrxSymbol, count as usize)
+                core::slice::from_raw_parts(bytes.as_ptr() as *const KrxSymbol, count)
             };
-            let chip = r.chip_mut();
+            let mut total_us = 0u32;
             for sym in slice {
-                chip.set_tone1_freq_word(sym.freq_word);
-                py32_hal::delay::delay_us(sym.duration_us as u32);
+                if crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire) {
+                    r.stop_tx_now();
+                    sync_tx_irq(false);
+                    return RF_TX_DENIED;
+                }
+                let dur = (sym.duration_us as u32).min(25_000);
+                total_us = total_us.saturating_add(dur);
+                if total_us > 250_000 || !r.emit_symbol_word(sym.freq_word) {
+                    break;
+                }
+                py32_hal::delay::delay_us(dur);
             }
             0
         }
@@ -355,10 +365,13 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
                 return 1;
             };
             let env = crate::services::radio::radio_env();
-            match r.fsk_send(caller_actor(), slice, &env) {
+            sync_tx_irq(true);
+            let res = match r.fsk_send(caller_actor(), slice, &env) {
                 Ok(()) => 0,
                 Err(perm) => (perm as usize) + 1,
-            }
+            };
+            sync_tx_irq(r.is_tx());
+            res
         }
         #[cfg(feature = "rf_fsk")]
         rf_bulk::FSK_RECV => {

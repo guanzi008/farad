@@ -17,12 +17,6 @@ pub(crate) fn read_cstr(buf: &[u8]) -> &str {
     utils::format::ascii_str(&buf[..len]).unwrap_or("")
 }
 
-pub(crate) fn write_cstr(buf: &mut [u8], path: &str) {
-    buf.fill(0);
-    let copy_len = path.len().min(buf.len());
-    buf[..copy_len].copy_from_slice(&path.as_bytes()[..copy_len]);
-}
-
 pub fn update_raw_crc(buf: &mut [u8]) {
     let len = buf.len();
     if len > 4 {

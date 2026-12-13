@@ -1,0 +1,12 @@
+Lattice Initiative Open Specifications & Reference Codecs
+Dual-Licensed under MIT OR Apache-2.0
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of these specifications, schemas, conformance test suites, and reference codec
+implementations in `specs/` and `sdk/open/`, to deal in them without
+restriction, including without limitation the rights to use, copy, modify,
+merge, publish, distribute, sublicense, and/or sell copies, subject to the
+standard MIT License or Apache License, Version 2.0, at your option.
+
+THE SPECIFICATIONS AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED.

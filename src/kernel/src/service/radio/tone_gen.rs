@@ -131,6 +131,22 @@ pub trait RfToneGenerator {
     fn set_cp_afsk_bit(&mut self, bit: bool, mark_word: u16, space_word: u16) {
         self.set_tone1_freq_word(if bit { mark_word } else { space_word });
     }
+
+    // --- Non-blocking ToneSequencer hardware hooks (optional defaults) ---
+
+    fn seq_tone_gain(&self) -> u8 {
+        0
+    }
+    fn seq_capture_rx_pwr(&mut self) -> u16 {
+        0
+    }
+    fn seq_begin_sequence(&mut self) -> bool {
+        false
+    }
+    fn seq_step_note(&mut self, _freq_hz: u16) {}
+    fn seq_mute_note(&mut self) {}
+    fn seq_prepare_teardown(&mut self) {}
+    fn seq_finish_teardown(&mut self, _rx_pwr: u16) {}
 }
 
 #[cfg(test)]

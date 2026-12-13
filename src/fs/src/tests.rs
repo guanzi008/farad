@@ -643,3 +643,99 @@ fn test_coalesced_direct_dma_reads_and_cur_inode_extents() {
     assert_eq!(fs.read_ino_at(ino, 137, &mut unaligned).unwrap(), 2777);
     assert_eq!(&unaligned[..], &payload[137..137 + 2777]);
 }
+
+#[test]
+fn fuzz_kernfs_power_cut_gc_and_mount_replay() {
+    let scale: usize = std::env::var("KERN_FUZZ_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
+        .clamp(1, 200);
+    let rounds = 40 * scale;
+    let mut rng: u64 = 0x4B46_5332_9988_7766;
+    let mut next_u64 = || {
+        rng ^= rng >> 12;
+        rng ^= rng << 25;
+        rng ^= rng >> 27;
+        rng.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    };
+
+    const PATHS: [&str; 4] = ["/user/a.bin", "/user/b.bin", "/pref/c.cfg", "/user/d.dat"];
+    let mut sflash = SmallFlash::new();
+    {
+        let mut fs = KernFS::new(&mut sflash);
+        fs.format(None).unwrap();
+    }
+    let mut shadow: [Option<Vec<u8>>; 4] = [None, None, None, None];
+
+    for round in 0..rounds {
+        let slot = (next_u64() as usize) % PATHS.len();
+        let op = next_u64() % 10;
+        let len = (next_u64() as usize) % 700;
+        let mut payload = vec![0u8; len];
+        for b in payload.iter_mut() {
+            *b = (next_u64() & 0xFF) as u8;
+        }
+
+        // Inject simulated power cut every 7th round and verify crash consistency on remount
+        let inject_cut = round % 7 == 6;
+        if inject_cut {
+            sflash.program_ops = 0;
+            sflash.fail_on_op = Some(1 + ((next_u64() as usize) % 4));
+        } else {
+            sflash.fail_on_op = None;
+        }
+
+        let res = {
+            let mut fs = KernFS::new(&mut sflash);
+            fs.mount().expect("mount must survive all prior power cuts");
+            if op < 7 {
+                fs.write_file(PATHS[slot], &payload)
+            } else {
+                fs.remove(PATHS[slot])
+            }
+        };
+
+        // Clear fault injection and remount to verify atomic all-or-nothing durability
+        sflash.fail_on_op = None;
+        let mut fs = KernFS::new(&mut sflash);
+        fs.mount().expect("remount after power cut must succeed");
+
+        let intended = if op < 7 { Some(payload) } else { None };
+        let mut rbuf = [0u8; 768];
+        if res.is_ok() {
+            shadow[slot] = intended;
+        } else {
+            // Power cut during write/remove must be strictly atomic: either old state OR new state!
+            let on_flash = match fs.read_file(PATHS[slot], &mut rbuf) {
+                Ok(n) => Some(rbuf[..n].to_vec()),
+                Err(_) => None,
+            };
+            assert!(
+                on_flash == shadow[slot] || on_flash == intended,
+                "torn/corrupted file after power cut on {}",
+                PATHS[slot]
+            );
+            shadow[slot] = on_flash;
+        }
+
+        // Every file in the filesystem must match its exact committed shadow content.
+        for (idx, path) in PATHS.iter().enumerate() {
+            match &shadow[idx] {
+                Some(expected) => {
+                    let n = fs.read_file(path, &mut rbuf).unwrap_or_else(|e| {
+                        let st = fs.stats();
+                        panic!(
+                            "round={round} slot={slot} op={op} inject={inject_cut} res={res:?} path={path} err={e:?} stats={st:?} meta={:?}",
+                            fs.meta_pages
+                        );
+                    });
+                    assert_eq!(&rbuf[..n], expected.as_slice());
+                }
+                None => {
+                    assert!(fs.read_file(path, &mut rbuf).is_err());
+                }
+            }
+        }
+    }
+}

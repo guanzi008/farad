@@ -34,7 +34,11 @@ impl KeyConfig {
 
     pub const fn new() -> Self {
         let mut actions = [TARGET_NONE; KEY_SHORTCUT_COUNT];
-        actions[0] = TARGET_FLASHLIGHT; // S1 short
+        actions[0] = if bsp::pins::HAS_FLASHLIGHT {
+            TARGET_FLASHLIGHT
+        } else {
+            TARGET_NONE
+        }; // S1 short
         actions[1] = TARGET_LOCK_KEYPAD; // S1 long
         actions[2] = hash_app("/apps/explorer.krx"); // S2 short
         actions[3] = TARGET_SETTINGS; // S2 long

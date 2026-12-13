@@ -217,6 +217,82 @@ def suite_budget(**opts: object) -> SuiteResult:
     )
 
 
+def suite_fuzz(**opts: object) -> SuiteResult:
+    t0 = time.monotonic()
+    target = _host_target()
+    scale = str(opts.get("fuzz_scale") or os.environ.get("KERN_FUZZ_SCALE") or "25")
+    env = cli_ui.cargo_env()
+    env["KERN_FUZZ_SCALE"] = scale
+    cmd = [
+        "cargo",
+        "test",
+        "--release",
+        "--target",
+        target,
+        "-p",
+        "calib",
+        "-p",
+        "kernel",
+        "-p",
+        "kernfs",
+        "fuzz_",
+    ]
+    proc = subprocess.run(
+        cmd,
+        cwd=str(REPO_ROOT),
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    out = ((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+    dt = time.monotonic() - t0
+    passed, failed, ignored, suites, failed_names = _parse_cargo_tests(out)
+    metrics = {"passed": passed, "failed": failed, "scale": int(scale), "binaries": suites}
+    if proc.returncode != 0 or failed > 0 or passed == 0:
+        return SuiteResult(
+            name="fuzz",
+            status=FAIL,
+            summary=f"{passed} passed · {failed} failed (scale={scale}x)",
+            duration_s=dt,
+            metrics=metrics,
+            details=failed_names[:10],
+            output=out,
+        )
+    return SuiteResult(
+        name="fuzz",
+        status=PASS,
+        summary=f"{passed} adversarial fuzz harnesses passed ({scale}x release)",
+        duration_s=dt,
+        metrics=metrics,
+        output=out,
+    )
+
+
+def suite_specs(**_opts: object) -> SuiteResult:
+    t0 = time.monotonic()
+    script = REPO_ROOT / "specs" / "impl" / "run_lattice_checks.py"
+    if not script.exists():
+        return SuiteResult(name="specs", status=SKIP, summary="specs/impl/run_lattice_checks.py not found")
+    rc, out = _run([sys.executable, str(script)])
+    dt = time.monotonic() - t0
+    if rc != 0:
+        return SuiteResult(
+            name="specs",
+            status=FAIL,
+            summary="Lattice Initiative spec & conformance checks failed",
+            duration_s=dt,
+            output=out,
+        )
+    return SuiteResult(
+        name="specs",
+        status=PASS,
+        summary="Lattice Groups 50-54 passed (NOR, BOOT, RigWire, BRD1, 17-dump TRIM)",
+        duration_s=dt,
+        output=out,
+    )
+
+
 def suite_sdk(**_opts: object) -> SuiteResult:
     t0 = time.monotonic()
     script = TOOLS_DIR / "test_rigwire_sdk.py"
@@ -246,6 +322,8 @@ SUITES: tuple[SuiteSpec, ...] = (
     SuiteSpec("unit", "Workspace host unit tests (all crates)", True, suite_unit),
     SuiteSpec("emu", "kern-emu ARMv6-M + PY32F071 silicon twin tests", True, suite_emu),
     SuiteSpec("budget", "Release build check, SRAM & nested-IRQ static stack margin", True, suite_budget),
+    SuiteSpec("fuzz", "High-volume adversarial fuzzing (calib, scan/watch/birdie, RigWire, KernFS)", False, suite_fuzz),
+    SuiteSpec("specs", "Lattice Initiative open-spec conformance (NOR, BOOT, RigWire, BRD1, 17-dump TRIM)", True, suite_specs),
     SuiteSpec("sdk", "Cross-language RigWire v2 & KRX SDK verification", False, suite_sdk),
 )
 

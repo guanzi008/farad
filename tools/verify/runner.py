@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unified, modular verification runner for Kern (`./kern verify`)."""
+"""Unified, modular verification runner for Farad / Lattice Initiative (`./farad verify`)."""
 
 from __future__ import annotations
 
@@ -28,8 +28,8 @@ def _fmt_status(status: str) -> str:
 
 
 def _print_help() -> int:
-    cli_ui.header("Kern Verification Suite", "Standardized modular checks for architecture, tests, silicon twin & stack budget")
-    print(f"\n  {cli_ui.bold('Usage:')}  ./kern verify [options]\n")
+    cli_ui.header("Farad Verification Suite", "Lattice Initiative · architecture, unit tests, silicon twin, specs & fuzzing")
+    print(f"\n  {cli_ui.bold('Usage:')}  ./farad verify [options]\n")
     cli_ui.section("Options")
     for flag, desc in (
         ("--all", "Run all suites including opt-in cross-language SDK tests"),

@@ -71,3 +71,64 @@ pub trait SampleStream {
     fn poll_event(&mut self) -> Result<Option<SampleEvent>, SampleError>;
     fn stop(&mut self);
 }
+
+/// Canonical audio/voice codec identifiers for built-in or loadable `.mod` codecs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+pub enum CodecKind {
+    Pcm16 = 0,
+    ImaAdpcm = 1,
+    Codec2 = 2,
+    M17 = 3,
+    Opus = 4,
+    G729 = 5,
+    Ambe = 6,
+}
+
+/// Capability flags for [`CodecDescriptor::flags`].
+pub mod codec_flag {
+    pub const CAN_ENCODE: u8 = 1 << 0;
+    pub const CAN_DECODE: u8 = 1 << 1;
+    pub const FIXED_FRAME: u8 = 1 << 2;
+    pub const REQUIRES_FPU: u8 = 1 << 3;
+}
+
+/// 16-byte ($2^4$) universal audio codec descriptor.
+///
+/// Costs 0 bytes of Flash when unused; allows constrained Cortex-M0+ targets to load
+/// codecs on demand as `.mod` kernel modules while larger targets (M3/M4F/RISC-V/Linux)
+/// can link them directly behind the exact same [`AudioCodec`] contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(C, align(4))]
+pub struct CodecDescriptor {
+    pub kind: u16,
+    pub frame_samples: u16,
+    pub encoded_bytes: u16,
+    pub flags: u8,
+    pub channels: u8,
+    pub rate_hz: u32,
+    pub bitrate_bps: u32,
+}
+
+const _: () = {
+    assert!(core::mem::size_of::<CodecDescriptor>() == 16);
+    assert!(core::mem::align_of::<CodecDescriptor>() == 4);
+};
+
+/// Typed error returned by [`AudioCodec`] encode/decode operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CodecError {
+    Unsupported = 1,
+    BadFrameLen = 2,
+    OutputTooSmall = 3,
+    CorruptStream = 4,
+}
+
+/// Zero-heap, target-agnostic audio/voice codec contract for kernel modules & DSP pipelines.
+pub trait AudioCodec {
+    fn descriptor(&self) -> CodecDescriptor;
+    fn reset(&mut self);
+    fn encode(&mut self, pcm_in: &[i16], out: &mut [u8]) -> Result<usize, CodecError>;
+    fn decode(&mut self, encoded_in: &[u8], pcm_out: &mut [i16]) -> Result<usize, CodecError>;
+}

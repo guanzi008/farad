@@ -44,34 +44,40 @@ pub trait ToneHardware {
     fn finish_tone_teardown(&mut self, rx_pwr: u16);
 }
 
-impl<'a, B: drivers::bk4829::Bk4829Bus> ToneHardware for drivers::bk4829::Bk4829<'a, B> {
+impl<R: kernel::service::radio::RadioService> ToneHardware for kernel::service::radio::Radio<R> {
     #[inline(always)]
     fn tone_gain(&self) -> u8 {
-        drivers::bk4829::Bk4829::tone_gain(self)
+        self.chip().seq_tone_gain()
     }
     #[inline(always)]
     fn capture_rx_pwr(&mut self) -> u16 {
-        drivers::bk4829::Bk4829::capture_rx_pwr(self)
+        use kernel::service::radio::RfToneGenerator;
+        self.tone_gen_mut().seq_capture_rx_pwr()
     }
     #[inline(always)]
     fn begin_tone_sequence(&mut self) -> bool {
-        drivers::bk4829::Bk4829::begin_tone_sequence(self)
+        use kernel::service::radio::RfToneGenerator;
+        self.tone_gen_mut().seq_begin_sequence()
     }
     #[inline(always)]
     fn step_tone_note(&mut self, freq_hz: u16) {
-        drivers::bk4829::Bk4829::step_tone_note(self, freq_hz);
+        use kernel::service::radio::RfToneGenerator;
+        self.tone_gen_mut().seq_step_note(freq_hz);
     }
     #[inline(always)]
     fn mute_tone_note(&mut self) {
-        drivers::bk4829::Bk4829::mute_tone_note(self);
+        use kernel::service::radio::RfToneGenerator;
+        self.tone_gen_mut().seq_mute_note();
     }
     #[inline(always)]
     fn prepare_tone_teardown(&mut self) {
-        drivers::bk4829::Bk4829::prepare_tone_teardown(self);
+        use kernel::service::radio::RfToneGenerator;
+        self.tone_gen_mut().seq_prepare_teardown();
     }
     #[inline(always)]
     fn finish_tone_teardown(&mut self, rx_pwr: u16) {
-        drivers::bk4829::Bk4829::finish_tone_teardown(self, rx_pwr);
+        use kernel::service::radio::RfToneGenerator;
+        self.tone_gen_mut().seq_finish_teardown(rx_pwr);
     }
 }
 

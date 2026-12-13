@@ -367,20 +367,91 @@ impl AsconHash256 {
     /// Ascon-Hash IV: 0x0040_0c00_0000_0100
     pub const HASH_IV: u64 = 0x0040_0c00_0000_0100;
 
+    /// Start a streaming `AsconHash256Hasher` (zero heap, 56 B state).
+    pub fn new_hasher() -> AsconHash256Hasher {
+        AsconHash256Hasher::new()
+    }
+
     /// Compute 256-bit Ascon-Hash over input data.
     pub fn hash(data: &[u8]) -> [u8; HASH_SIZE] {
-        let mut s = AsconPermutation::from_words([Self::HASH_IV, 0, 0, 0, 0]);
-        s.permute(12);
-        absorb_bytes(&mut s, data, 12, true);
+        let mut h = AsconHash256Hasher::new();
+        h.update(data);
+        h.finalize()
+    }
 
+    /// Compute truncated 128-bit Ascon-Hash over input data (used by LMS-Ascon N=16).
+    pub fn hash16(data: &[u8]) -> [u8; 16] {
+        let mut h = AsconHash256Hasher::new();
+        h.update(data);
+        h.finalize_16()
+    }
+}
+
+/// Streaming Ascon-Hash256 sponge hasher (rate = 8 B, zero heap allocation).
+pub struct AsconHash256Hasher {
+    s: AsconPermutation,
+    buf: [u8; 8],
+    len: usize,
+}
+
+impl AsconHash256Hasher {
+    pub fn new() -> Self {
+        let mut s = AsconPermutation::from_words([AsconHash256::HASH_IV, 0, 0, 0, 0]);
+        s.permute(12);
+        Self {
+            s,
+            buf: [0u8; 8],
+            len: 0,
+        }
+    }
+
+    pub fn update(&mut self, data: &[u8]) {
+        for &b in data {
+            self.buf[self.len] = b;
+            self.len += 1;
+            if self.len == 8 {
+                self.s.x[0] ^= u64::from_be_bytes(self.buf);
+                self.s.permute(12);
+                self.len = 0;
+            }
+        }
+    }
+
+    fn finish_absorb(&mut self) {
+        let mut xb = self.s.x[0].to_be_bytes();
+        for i in 0..self.len {
+            xb[i] ^= self.buf[i];
+        }
+        xb[self.len] ^= 0x80;
+        self.s.x[0] = u64::from_be_bytes(xb);
+        self.s.permute(12);
+    }
+
+    pub fn finalize(mut self) -> [u8; HASH_SIZE] {
+        self.finish_absorb();
         let mut out = [0u8; HASH_SIZE];
         for i in 0..4 {
-            write_be64(s.x[0], &mut out[i * 8..(i + 1) * 8]);
+            write_be64(self.s.x[0], &mut out[i * 8..(i + 1) * 8]);
             if i < 3 {
-                s.permute(12);
+                self.s.permute(12);
             }
         }
         out
+    }
+
+    pub fn finalize_16(mut self) -> [u8; 16] {
+        self.finish_absorb();
+        let mut out = [0u8; 16];
+        write_be64(self.s.x[0], &mut out[0..8]);
+        self.s.permute(12);
+        write_be64(self.s.x[0], &mut out[8..16]);
+        out
+    }
+}
+
+impl Default for AsconHash256Hasher {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

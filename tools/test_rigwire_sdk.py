@@ -343,6 +343,41 @@ def main():
         assert 0 < bin_sz <= 1024, f"Unexpected Luau AOT binary size: {bin_sz}"
         verified.append(f"Luau --!strict AOT -> Cortex-M0+ .krx Thumb-1 binary (tools/luau_krx.py -> {bin_sz} B!)")
 
+    if shutil.which("gcc"):
+        open_src = """
+#include "sdk/open/cpx.h"
+#include "sdk/open/bbox.h"
+#include "sdk/open/bhop.h"
+#include "sdk/open/kfw.h"
+#include "sdk/open/rigwire_min.h"
+int main(void) {
+    const uint8_t v[] = "123456789";
+    uint8_t enc[32], dec[32];
+    size_t n;
+    if (cpx_crc16_ccitt(v, 9) != 0x29B1u) return 1;
+    if (rw_crc16_ccitt(v, 9) != 0x29B1u) return 2;
+    if (cpx_record_offset(64, 5) != 16u + (5u << 6)) return 3;
+    if (!BHOP_RET_VALID(BHOP_RET_PACK(2, BHOP_STATE_TRIAL, BHOP_FLAG_DRY_TX, 1))) return 4;
+    n = rw_cobs_encode(v, 9, enc, sizeof(enc));
+    if (n == 0 || enc[n - 1] != 0) return 5;
+    if (rw_cobs_decode(enc, n - 1, dec, sizeof(dec)) != 9) return 6;
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as td:
+            cfile = os.path.join(td, "open_std_test.c")
+            ofile = os.path.join(td, "open_std_test")
+            with open(cfile, "w", encoding="utf-8") as f:
+                f.write(open_src)
+            subprocess.check_call(
+                ["gcc", "-std=c89", "-Wall", "-Wextra", "-Werror", "-pedantic", f"-I{ROOT}", cfile, "-o", ofile]
+            )
+            subprocess.check_call([ofile])
+        verified.append("ANSI C89 -pedantic Open Standards Suite (sdk/open/{cpx,bbox,bhop,kfw,rigwire_min}.h)")
+
+    subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "cpx.py"), "--self-test"], stdout=subprocess.DEVNULL)
+    verified.append("CPX v1.0 Protocol-Agnostic Codec & Converters (tools/cpx.py)")
+
     # Ensure zero __pycache__ clutter inside sdk/
     for root_dir, dirs, _ in os.walk(os.path.join(ROOT, "sdk")):
         assert "__pycache__" not in dirs, f"Found __pycache__ inside {root_dir}!"

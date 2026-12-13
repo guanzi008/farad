@@ -2,8 +2,8 @@
 
 pub use kernel::service::radio::*;
 
-/// Lock-free 32-byte live RF telemetry snapshot published every 10 ms tick.
-pub static RADIO_VIEW: SeqLock<RadioView> = SeqLock::new(RadioView::empty());
+/// Lock-free 32-byte live RF telemetry snapshot published every 10 ms tick (`.bss`, 0 B Flash).
+pub static RADIO_VIEW: SeqLock<RadioView> = SeqLock::new(RadioView::zeroed());
 
 #[inline(always)]
 pub fn radio_view() -> RadioView {
@@ -11,12 +11,11 @@ pub fn radio_view() -> RadioView {
 }
 
 /// Build the pure `RadioEnv` snapshot from live power, calibration, and PVD guards.
+/// Strictly read-only: `PVD_TX_QUENCHED` remains latched until `tick_radio_services`
+/// confirms `Radio::tick_10ms` has converged to `!is_tx()`.
 pub fn radio_env() -> RadioEnv {
     let pwr = crate::power_service();
     let pvd = crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire);
-    if pvd {
-        crate::PVD_TX_QUENCHED.store(false, core::sync::atomic::Ordering::Release);
-    }
     RadioEnv {
         mcu_temp_deci_c: pwr.mcu_temp_deci_c,
         vdda_mv: pwr.vdda_mv,

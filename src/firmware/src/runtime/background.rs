@@ -27,7 +27,7 @@ pub enum BgError {
 #[repr(C, align(4))]
 pub struct BgSlot {
     pub pid: Pid,
-    pub exec_type: KrxExecType,
+    pub exec_type: u8,
     pub priority: Priority,
     pub active: bool,
     pub arena_off: u16,
@@ -50,7 +50,7 @@ impl BgSlot {
     pub const fn empty() -> Self {
         Self {
             pid: Pid(0),
-            exec_type: KrxExecType::Daemon,
+            exec_type: 0,
             priority: Priority::Idle,
             active: false,
             arena_off: 0,
@@ -166,7 +166,7 @@ impl BgManager {
         for (idx, slot) in slots_mut().iter_mut().enumerate() {
             if !slot.active {
                 slot.pid = pid;
-                slot.exec_type = exec_type;
+                slot.exec_type = exec_type as u8;
                 slot.priority = priority;
                 slot.active = true;
                 slot.arena_off = base_off as u16;

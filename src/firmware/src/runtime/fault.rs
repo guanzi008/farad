@@ -25,32 +25,50 @@ pub static mut FAULT_HOST_SP: u32 = 0;
 #[unsafe(no_mangle)]
 pub static mut GUEST_GOT_BASE: u32 = 0;
 
-/// Last captured application exception (all-zero in `.bss` when idle).
-static mut ACTIVE_FAULT: AppFault = AppFault::NONE;
+#[repr(C)]
+struct FaultState {
+    active: AppFault,
+    loaded_pid: u8,
+    fault_pkg: utils::format::InlineStr<31>,
+    loaded_pkg: utils::format::InlineStr<31>,
+}
 
-/// Package path & PID of the currently loaded / most recently faulted KRX app.
-/// Stored in `.bss` (far below `_stack_end`) so a stack overflow that clobbers `NATIVE_SLOT`
-/// cannot lose recovery identity or trigger an out-of-bounds panic in `finish_fault_cleanup`.
-static mut FAULT_PKG: utils::format::InlineStr<31> = utils::format::InlineStr::new();
-static mut LOADED_PKG: utils::format::InlineStr<31> = utils::format::InlineStr::new();
-static mut LOADED_PKG_PID: u8 = 0;
+/// Consolidated `.bss` fault & recovery identity (far below `_stack_end` so a stack overflow
+/// that clobbers `NATIVE_SLOT` cannot lose recovery identity; single base pointer on Thumb-1).
+static mut FAULT_STATE: FaultState = FaultState {
+    active: AppFault::NONE,
+    loaded_pid: 0,
+    fault_pkg: utils::format::InlineStr::new(),
+    loaded_pkg: utils::format::InlineStr::new(),
+};
+
+#[inline(always)]
+fn fault_state_mut() -> &'static mut FaultState {
+    unsafe { &mut *core::ptr::addr_of_mut!(FAULT_STATE) }
+}
+
+fn current_fault_pid(st: &FaultState) -> kernel::proc::Pid {
+    if st.loaded_pid != 0 {
+        kernel::proc::Pid(st.loaded_pid)
+    } else {
+        super::native_runner::slot_ref().pid
+    }
+}
 
 /// Snapshot package path and PID when a KRX package loads into `NATIVE_SLOT`.
 #[inline(never)]
 pub fn note_loaded_pkg(pid: kernel::proc::Pid, path: &str) {
-    unsafe {
-        (*core::ptr::addr_of_mut!(LOADED_PKG)).set(path);
-        LOADED_PKG_PID = pid.0;
-    }
+    let st = fault_state_mut();
+    st.loaded_pkg.set(path);
+    st.loaded_pid = pid.0;
 }
 
 /// Clear loaded package metadata on clean guest unload.
 #[inline(always)]
 pub fn clear_loaded_pkg() {
-    unsafe {
-        (*core::ptr::addr_of_mut!(LOADED_PKG)).clear();
-        LOADED_PKG_PID = 0;
-    }
+    let st = fault_state_mut();
+    st.loaded_pkg.clear();
+    st.loaded_pid = 0;
 }
 
 /// Returns true when executing in Thread mode inside a fault-guarded KRX guest trampoline.
@@ -74,25 +92,16 @@ pub unsafe fn unwind_guest_fault(kind: Exception, op: u8) -> ! {
         GUEST_IN_FLIGHT = 0;
     }
     <bsp::BspSafety as bsp::BoardSafety>::emergency_tx_off(&mut bsp::BspSafety);
-    let pid = unsafe {
-        let p = LOADED_PKG_PID;
-        if p != 0 {
-            kernel::proc::Pid(p)
-        } else {
-            super::native_runner::slot_ref().pid
-        }
+    let st = fault_state_mut();
+    st.active = AppFault {
+        pid: current_fault_pid(st),
+        kind,
+        op,
+        _pad: 0,
+        pc_off: 0,
+        _pad2: 0,
+        addr: 0,
     };
-    unsafe {
-        ACTIVE_FAULT = AppFault {
-            pid,
-            kind,
-            op,
-            _pad: 0,
-            pc_off: 0,
-            _pad2: 0,
-            addr: 0,
-        };
-    }
     // Rewind MSP to `FAULT_HOST_SP` first so `paint_stack` paints safely below the host frame.
     unsafe {
         core::arch::asm!(
@@ -112,41 +121,32 @@ pub unsafe fn unwind_guest_fault(kind: Exception, op: u8) -> ! {
 /// Record a synchronous runtime contract violation (e.g. capability denied, bad pointer).
 #[inline(never)]
 pub fn raise_contract_fault(kind: Exception, op: u8, addr: u32) {
-    let slot = super::native_runner::slot_ref();
-    unsafe {
-        ACTIVE_FAULT = AppFault {
-            pid: slot.pid,
-            kind,
-            op,
-            _pad: 0,
-            pc_off: 0,
-            _pad2: 0,
-            addr,
-        };
-    }
+    fault_state_mut().active = AppFault {
+        pid: super::native_runner::slot_ref().pid,
+        kind,
+        op,
+        _pad: 0,
+        pc_off: 0,
+        _pad2: 0,
+        addr,
+    };
 }
 
 /// Returns true if an unconsumed app fault is pending.
 #[inline(always)]
 pub fn has_pending_fault() -> bool {
-    unsafe { (*core::ptr::addr_of!(ACTIVE_FAULT)).is_active() }
+    fault_state_mut().active.is_active()
 }
 
 /// Returns the saved package path for the last faulted app, if any.
 pub fn fault_pkg_path() -> Option<&'static str> {
-    let pkg = unsafe { &*core::ptr::addr_of!(FAULT_PKG) };
-    if pkg.is_empty() {
-        None
-    } else {
-        Some(pkg.as_str())
-    }
+    let pkg = &fault_state_mut().fault_pkg;
+    (!pkg.is_empty()).then_some(pkg.as_str())
 }
 
 /// Clears the saved fault package path after handling `[Retry]` or `[Close]`.
 pub fn clear_fault_pkg() {
-    unsafe {
-        (*core::ptr::addr_of_mut!(FAULT_PKG)).clear();
-    }
+    fault_state_mut().fault_pkg.clear();
 }
 
 /// Called from `HardFault` (Handler mode, interrupts masked) when `GUEST_IN_FLIGHT != 0`.
@@ -174,28 +174,21 @@ pub unsafe extern "C" fn try_contain_app_fault(frame: *mut u32, is_stack_ovf: u3
         (Exception::Fault, unsafe { *frame.add(6) })
     };
     let arena_base = crate::data::arena::arena_base_ptr() as u32;
-    let pid = unsafe {
-        let p = LOADED_PKG_PID;
-        if p != 0 {
-            kernel::proc::Pid(p)
+    let st = fault_state_mut();
+    st.active = AppFault {
+        pid: current_fault_pid(st),
+        kind,
+        op: 0,
+        _pad: 0,
+        pc_off: if fault_pc != 0 {
+            fault_pc.wrapping_sub(arena_base) as u16
         } else {
-            super::native_runner::slot_ref().pid
-        }
+            0
+        },
+        _pad2: 0,
+        addr: fault_pc,
     };
     unsafe {
-        ACTIVE_FAULT = AppFault {
-            pid,
-            kind,
-            op: 0,
-            _pad: 0,
-            pc_off: if fault_pc != 0 {
-                fault_pc.wrapping_sub(arena_base) as u16
-            } else {
-                0
-            },
-            _pad2: 0,
-            addr: fault_pc,
-        };
         // Rewrite stacked PC (Thumb bit cleared per ARMv6-M exception return) & clean xPSR.
         *frame.add(6) = (krx_fault_landing as *const () as usize as u32) & !1;
         *frame.add(7) = 0x0100_0000;
@@ -300,11 +293,9 @@ fn show_fault_dialog(fault: &AppFault, app_name: &str) {
 /// held by the faulted process, unload the slot, and open the firmware Exception Dialog.
 #[inline(never)]
 pub fn finish_fault_cleanup() {
-    let fault = unsafe {
-        let f = ACTIVE_FAULT;
-        ACTIVE_FAULT = AppFault::NONE;
-        f
-    };
+    let st = fault_state_mut();
+    let fault = st.active;
+    st.active = AppFault::NONE;
     if !fault.is_active() {
         return;
     }
@@ -312,22 +303,17 @@ pub fn finish_fault_cleanup() {
     let slot = super::native_runner::slot_mut();
     let pid = if fault.pid.0 != 0 {
         fault.pid
-    } else if unsafe { LOADED_PKG_PID } != 0 {
-        kernel::proc::Pid(unsafe { LOADED_PKG_PID })
     } else {
-        slot.pid
+        current_fault_pid(st)
     };
     let app_name = super::native_runner::active_native_app_name();
 
     // Prefer the `.bss` load-time path snapshot (immune to stack overflow into `NATIVE_SLOT`),
     // falling back to `slot.pkg_path_str()` only when not snapshotted (e.g. unit tests).
-    unsafe {
-        let loaded = &*core::ptr::addr_of!(LOADED_PKG);
-        if !loaded.is_empty() {
-            FAULT_PKG = *loaded;
-        } else {
-            (*core::ptr::addr_of_mut!(FAULT_PKG)).set(slot.pkg_path_str());
-        }
+    if !st.loaded_pkg.is_empty() {
+        st.fault_pkg = st.loaded_pkg;
+    } else {
+        st.fault_pkg.set(slot.pkg_path_str());
     }
     clear_loaded_pkg();
 
@@ -362,12 +348,9 @@ mod tests {
         assert_eq!(slot.pkg_path_str(), "");
 
         // `.bss` load-time snapshot stays intact far below `_stack_end`.
-        unsafe {
-            let pid = *core::ptr::addr_of!(LOADED_PKG_PID);
-            let loaded = &*core::ptr::addr_of!(LOADED_PKG);
-            assert_eq!(pid, 7);
-            assert_eq!(loaded.as_str(), "/apps/settings.krx");
-        }
+        let st = fault_state_mut();
+        assert_eq!(st.loaded_pid, 7);
+        assert_eq!(st.loaded_pkg.as_str(), "/apps/settings.krx");
         clear_loaded_pkg();
         super::super::native_runner::init_native_slot();
     }

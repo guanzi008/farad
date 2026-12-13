@@ -13,7 +13,10 @@ pub fn read_passcode_key(
     let n = filesystem
         .read_struct(PATH_PASSCODE_KEY, key)
         .map_err(|_| PasscodeError::StorageError)?;
-    if n >= min_len && key.ident == *FILE_ID_PASSCODE_KEY {
+    if n >= min_len
+        && key.ident == *FILE_ID_PASSCODE_KEY
+        && key.version == super::super::keychain::KEY_CONTAINER_VERSION
+    {
         Ok(())
     } else {
         Err(PasscodeError::StorageError)
@@ -64,12 +67,21 @@ pub fn set_passcode_options(
     max_tries: u8,
 ) -> Result<(), PasscodeError> {
     let mut key = PackedPasscodeKey::empty();
-    read_passcode_key(filesystem, &mut key, 8)?;
+    read_passcode_key(
+        filesystem,
+        &mut key,
+        core::mem::size_of::<PackedPasscodeKey>(),
+    )?;
 
     const OPT_MASK: u8 =
         PASSCODE_FLAG_EXPOSE_LEN | PASSCODE_FLAG_STEALTH | PASSCODE_FLAG_DIGITS_ONLY;
     key.flags = (key.flags & !OPT_MASK) | (opt_flags & OPT_MASK);
+    if (key.flags & PASSCODE_FLAG_EXPOSE_LEN) == 0 {
+        key.passcode_len = 0;
+    }
     key.max_tries = max_tries.clamp(3, 50);
+    let uid = bsp::uid::read_mcu_uid();
+    key.seal(&uid);
     filesystem
         .write_struct(PATH_PASSCODE_KEY, &key)
         .map_err(|_| PasscodeError::StorageError)?;
@@ -90,8 +102,10 @@ pub fn reset_lockout_penalty(
     max_tries: u8,
 ) {
     let mut key = PackedPasscodeKey::empty();
-    if read_passcode_key(filesystem, &mut key, 8).is_ok() {
+    if read_passcode_key(filesystem, &mut key, core::mem::size_of::<PackedPasscodeKey>()).is_ok() {
         key.failed_attempts = max_tries.saturating_sub(1);
+        let uid = bsp::uid::read_mcu_uid();
+        key.seal(&uid);
         let _ = filesystem.write_struct(PATH_PASSCODE_KEY, &key);
     }
 }

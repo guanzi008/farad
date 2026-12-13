@@ -23,3 +23,4 @@ class HandsetSpec:
     antenna_label: str = "A1"
     tagline: str = "UHF/VHF Transceiver"
     description: str = ""
+    has_torch: bool = True                    # Physical top flashlight LED (False on UV-K10 Pro)

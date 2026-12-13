@@ -117,14 +117,12 @@ pub fn wake_display() {
     crate::kern_hw().backlight.wake();
 }
 
-/// Enqueue notes onto an owned `Radio` instance without exposing `chip_mut()` to callers.
+/// Enqueue notes onto an owned `Radio` instance via its tone-generator facet.
 pub fn enqueue_tones_on(
     radio: &mut kernel::service::radio::Radio<drivers::bk4829::Bk4829<'_, bsp::RadioBus>>,
     notes: &[melody::ToneNote],
 ) {
-    crate::radio_state()
-        .tone_seq
-        .enqueue(radio.chip_mut(), notes);
+    crate::radio_state().tone_seq.enqueue(radio, notes);
 }
 
 /// Advance the non-blocking `ToneSequencer` on an owned `Radio` instance.
@@ -132,17 +130,17 @@ pub fn tick_tones_on(
     radio: &mut kernel::service::radio::Radio<drivers::bk4829::Bk4829<'_, bsp::RadioBus>>,
     now_ms: u32,
 ) {
-    crate::radio_state().tone_seq.tick(radio.chip_mut(), now_ms);
+    crate::radio_state().tone_seq.tick(radio, now_ms);
 }
 
 /// Abort any active tone sequence on an owned `Radio` instance.
 pub fn abort_tones_on(
     radio: &mut kernel::service::radio::Radio<drivers::bk4829::Bk4829<'_, bsp::RadioBus>>,
 ) {
-    crate::radio_state().tone_seq.abort(radio.chip_mut());
+    crate::radio_state().tone_seq.abort(radio);
 }
 
-/// Enqueue a boot jingle onto an owned `Radio` instance without exposing `chip_mut()`.
+/// Enqueue a boot jingle onto an owned `Radio` instance via its tone-generator facet.
 pub fn enqueue_jingle_on(
     radio: &mut kernel::service::radio::Radio<drivers::bk4829::Bk4829<'_, bsp::RadioBus>>,
     fs: &mut KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
@@ -151,7 +149,7 @@ pub fn enqueue_jingle_on(
 ) {
     crate::radio_state()
         .tone_seq
-        .enqueue_jingle(radio.chip_mut(), fs, mode, path);
+        .enqueue_jingle(radio, fs, mode, path);
 }
 
 /// Enqueue notes and block until playback completes (used by sleep/boot lockout paths).
@@ -161,9 +159,8 @@ pub fn play_tones_blocking(
     notes: &[melody::ToneNote],
 ) {
     let seq = &mut crate::radio_state().tone_seq;
-    let chip = radio.chip_mut();
-    seq.enqueue(chip, notes);
-    seq.drain_blocking(chip);
+    seq.enqueue(radio, notes);
+    seq.drain_blocking(radio);
 }
 
 /// Play single keypress or system feedback beep (non-blocking via `ToneSequencer`).
@@ -182,7 +179,7 @@ pub fn play_dialog_sound(sound: melody::DialogSoundType) {
 pub fn play_roger_path(path: &str) {
     crate::radio_state()
         .tone_seq
-        .enqueue_roger_file(radio_mut().chip_mut(), storage_mut(), path);
+        .enqueue_roger_file(radio_mut(), storage_mut(), path);
 }
 
 /// Play currently configured active roger beep (non-blocking).
@@ -196,9 +193,7 @@ pub fn play_active_roger() {
 /// Play customized frequency tone note (non-blocking via `ToneSequencer`).
 pub fn play_tone(freq_hz: u16, duration_ms: u16) {
     let note = [melody::ToneNote::new(freq_hz, duration_ms)];
-    crate::radio_state()
-        .tone_seq
-        .enqueue(radio_mut().chip_mut(), &note);
+    enqueue_tones_on(radio_mut(), &note);
 }
 
 /// System-wide PTT key event handler (`Momentary`, `Toggle`, `DoublePressLatch`),
@@ -221,7 +216,7 @@ pub fn handle_system_ptt(state: kernel::event::KeyState) {
     let outcome = {
         let r = radio_mut();
         if pressed {
-            crate::radio_state().tone_seq.abort(r.chip_mut());
+            abort_tones_on(r);
         }
         let out = r.handle_ptt(mode, pressed, now_ms, Actor::INPUT, &env);
         crate::TX_ACTIVE_IRQ.store(r.is_tx(), core::sync::atomic::Ordering::Release);
@@ -318,7 +313,7 @@ pub fn draw_status_bar_cfg(canvas: &mut gfx::Canvas, config: &kernel::app::Statu
 
 static mut STATUS_BAR_TRACKER: kernel::shell::status_bar::StatusBarDirtyTracker =
     kernel::shell::status_bar::StatusBarDirtyTracker::new();
-static mut STATUS_BAR_LAST_LIMIT: i16 = 126;
+static mut STATUS_BAR_LAST_LIMIT: u8 = 0;
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
@@ -351,14 +346,15 @@ pub fn draw_status_bar_right_raw(
     let tracker = unsafe { &mut *core::ptr::addr_of_mut!(STATUS_BAR_TRACKER) };
     if cfg.is_partial() {
         if !tracker.check_digest(digest) {
-            return unsafe { STATUS_BAR_LAST_LIMIT };
+            let last = unsafe { STATUS_BAR_LAST_LIMIT };
+            return if last == 0 { 126 } else { last as i16 };
         }
     } else {
         tracker.invalidate();
         let _ = tracker.check_digest(digest);
     }
     let limit = cfg.render(canvas);
-    unsafe { STATUS_BAR_LAST_LIMIT = limit };
+    unsafe { STATUS_BAR_LAST_LIMIT = limit.clamp(1, 128) as u8 };
     limit
 }
 

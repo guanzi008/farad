@@ -32,16 +32,16 @@ pub fn has_cap(cap: Cap) -> bool {
 }
 
 /// Pure address-range validator for `GuestBounds` sandboxing.
+/// Guests may only reference their own SRAM execution arena or active stack window —
+/// never kernel BSS/globals, MMIO, or internal Flash ROM (`0x0800_0000..`).
 pub const fn check_guest_range_bounds(
     addr: usize,
     len: usize,
-    writable: bool,
+    _writable: bool,
     actor_start: usize,
     actor_end: usize,
     stack_floor: usize,
     stack_top: usize,
-    flash_start: usize,
-    flash_end: usize,
 ) -> bool {
     if addr == 0 || len == 0 {
         return false;
@@ -51,10 +51,7 @@ pub const fn check_guest_range_bounds(
     };
     let in_actor = addr >= actor_start && end <= actor_end;
     let in_stack = addr >= stack_floor && end <= stack_top;
-    if in_actor || in_stack {
-        return true;
-    }
-    !writable && addr >= flash_start && end <= flash_end
+    in_actor || in_stack
 }
 
 /// Cached per-syscall guest memory sandbox bounds, computed once at `kern_call` entry.
@@ -132,8 +129,6 @@ pub fn guest_range_valid(addr: usize, len: usize, writable: bool) -> bool {
         b.actor_end,
         b.stack_floor,
         0x2000_4000,
-        0x0800_0000,
-        0x0802_0000,
     )
 }
 
@@ -141,18 +136,11 @@ fn guest_sig_ptrs_valid(sig: ::abi::Sig, a0: usize, a1: usize, a2: usize) -> boo
     let args = [a0, a1, a2];
     let mut i = 0u8;
     while i < 3 {
-        match sig.arg(i) {
-            ::abi::ArgKind::Val => {}
-            ::abi::ArgKind::Out => {
-                if !guest_range_valid(args[i as usize], 1, true) {
-                    return false;
-                }
-            }
-            ::abi::ArgKind::In | ::abi::ArgKind::Str => {
-                if !guest_range_valid(args[i as usize], 1, false) {
-                    return false;
-                }
-            }
+        let k = sig.arg(i);
+        if k != ::abi::ArgKind::Val
+            && !guest_range_valid(args[i as usize], 1, k == ::abi::ArgKind::Out)
+        {
+            return false;
         }
         i += 1;
     }
@@ -215,26 +203,6 @@ pub unsafe fn parse_str<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
 
 pub unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
     unsafe { ptr_slice(ptr, len) }.unwrap_or(&[])
-}
-
-pub unsafe fn parse_user_path<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
-    let path = unsafe { parse_str(ptr, len)? };
-    if !utils::path::is_clean_path(path.as_bytes()) {
-        return None;
-    }
-    let caps = super::native_runner::active_native_caps();
-    if utils::path::root_bit(path.as_bytes()) == utils::path::ROOT_SYS {
-        return if caps.contains(Cap::FactoryCalib) {
-            Some(path)
-        } else {
-            None
-        };
-    }
-    if caps.contains(Cap::StorageWrite) || caps.contains(Cap::StorageAdmin) {
-        Some(path)
-    } else {
-        None
-    }
 }
 
 pub unsafe fn str_or_default<'a>(ptr: *const u8, len: usize, default: &'a str) -> &'a str {
@@ -366,13 +334,11 @@ mod tests {
     }
 
     #[test]
-    fn guest_bounds_sandbox_rejects_kernel_bss_zone_a_and_mmio() {
+    fn guest_bounds_sandbox_rejects_kernel_bss_zone_a_flash_and_mmio() {
         let actor_start = 0x2000_1200usize;
         let actor_end = 0x2000_2A00usize;
         let stack_floor = 0x2000_3A00usize;
         let stack_top = 0x2000_4000usize;
-        let flash_start = 0x0800_0000usize;
-        let flash_end = 0x0802_0000usize;
 
         let check = |addr, len, wr| {
             check_guest_range_bounds(
@@ -383,14 +349,12 @@ mod tests {
                 actor_end,
                 stack_floor,
                 stack_top,
-                flash_start,
-                flash_end,
             )
         };
 
         assert!(check(0x2000_1200, 64, true));
         assert!(check(0x2000_3C00, 128, true));
-        assert!(check(0x0800_4000, 16, false));
+        assert!(!check(0x0800_4000, 16, false));
         assert!(!check(0x0800_4000, 16, true));
         assert!(!check(0x2000_0100, 4, true));
         assert!(!check(0x2000_0100, 4, false));

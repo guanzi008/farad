@@ -25,3 +25,4 @@ keys/*.key.json
 keys/*.private.json
 keys/private/
 *.lms-key.json
+*.kcal.json

@@ -1,19 +1,22 @@
 //! Storage & Filesystem System Call Dispatcher (`Op::Fs*`, domain `0x3`).
 
-use super::{parse_str, parse_user_path, ptr_ref, ptr_slice, ptr_slice_mut, str_or_default};
+use super::{parse_str, ptr_ref, ptr_slice, ptr_slice_mut, str_or_default};
 use kernel::proc::abi::{KrxDirEntry, KrxFsReq};
 
 #[inline(never)]
-fn app_config_path_into<'a>(app_name: &str, buf: &'a mut [u8; 32]) -> &'a str {
+pub(crate) fn app_pref_path_into<'a>(
+    app_name: &str,
+    sfx: &[u8; 4],
+    buf: &'a mut [u8; 32],
+) -> &'a str {
     const PFX: &[u8] = b"/pref/app/";
-    const SFX: &[u8] = b".cfg";
-    let n = app_name.len().min(buf.len() - PFX.len() - SFX.len());
+    let n = app_name.len().min(buf.len() - PFX.len() - 4);
     let p = buf.as_mut_ptr();
     unsafe {
         core::ptr::copy_nonoverlapping(PFX.as_ptr(), p, PFX.len());
         core::ptr::copy_nonoverlapping(app_name.as_ptr(), p.add(PFX.len()), n);
-        core::ptr::copy_nonoverlapping(SFX.as_ptr(), p.add(PFX.len() + n), SFX.len());
-        core::str::from_utf8_unchecked(core::slice::from_raw_parts(p, PFX.len() + n + SFX.len()))
+        core::ptr::copy_nonoverlapping(sfx.as_ptr(), p.add(PFX.len() + n), 4);
+        core::str::from_utf8_unchecked(core::slice::from_raw_parts(p, PFX.len() + n + 4))
     }
 }
 
@@ -24,7 +27,7 @@ pub fn load_app_config<D: kernfs::BlockDevice>(
 ) -> Result<usize, ()> {
     let mut pbuf = [0u8; 32];
     storage
-        .read_file(app_config_path_into(app_name, &mut pbuf), buf)
+        .read_file(app_pref_path_into(app_name, b".cfg", &mut pbuf), buf)
         .map_err(|_| ())
 }
 
@@ -34,8 +37,12 @@ pub fn save_app_config(
     data: &[u8],
 ) -> Result<(), ()> {
     let mut pbuf = [0u8; 32];
-    crate::security::write_classified_file(storage, app_config_path_into(app_name, &mut pbuf), data)
-        .map_err(|_| ())
+    crate::security::write_classified_file(
+        storage,
+        app_pref_path_into(app_name, b".cfg", &mut pbuf),
+        data,
+    )
+    .map_err(|_| ())
 }
 
 pub fn list_krx_dir_at<D: kernfs::BlockDevice>(
@@ -122,17 +129,17 @@ fn proc_remove(path: &str) -> Option<u8> {
     Some(0)
 }
 
-#[inline(always)]
-fn is_writable_user_path(path: &str) -> bool {
+#[inline(never)]
+fn is_writable_non_sys_path(path: &str) -> bool {
     let b = path.as_bytes();
     utils::path::is_clean_path(b)
-        && utils::path::root_bit(b) != 0
         && utils::path::root_bit(b) != utils::path::ROOT_SYS
+        && (super::has_cap(::abi::Cap::StorageWrite) || super::has_cap(::abi::Cap::StorageAdmin))
 }
 
 fn parse_non_sys_user_path<'a>(path: *const u8, path_len: u8) -> Option<&'a str> {
-    let p_str = unsafe { parse_user_path(path, path_len as usize) }?;
-    (utils::path::root_bit(p_str.as_bytes()) != utils::path::ROOT_SYS).then_some(p_str)
+    let p_str = unsafe { parse_str(path, path_len as usize) }?;
+    is_writable_non_sys_path(p_str).then_some(p_str)
 }
 
 fn file_stat_size(
@@ -199,6 +206,7 @@ fn fs_read_stats(
     0
 }
 
+#[inline(never)]
 unsafe fn dispatch_fs_read(
     st: &mut kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
     sub: u8,
@@ -280,6 +288,7 @@ unsafe fn dispatch_fs_read(
     }
 }
 
+#[inline(never)]
 unsafe fn dispatch_fs_write(
     st: &mut kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
     sub: u8,
@@ -291,28 +300,27 @@ unsafe fn dispatch_fs_write(
     };
     match sub {
         fs_write::FILE | fs_write::APPEND => {
-            let Some(raw_path) = (unsafe { parse_str(r.path, r.path_len as usize) }) else {
-                return 1;
-            };
-            if sub == fs_write::FILE
-                && src.len() == 512
-                && raw_path == crate::services::calibration::CALIB_FILE_PATH
-                && super::has_cap(::abi::Cap::FactoryCalib)
-            {
-                return usize::from(
-                    crate::services::calibration::commit_calib_slice(
-                        crate::calibration_mut(),
-                        st,
-                        src,
-                    )
-                    .is_err(),
-                );
+            if sub == fs_write::FILE && src.len() == 512 {
+                if let Some(raw_path) = unsafe { parse_str(r.path, r.path_len as usize) } {
+                    if raw_path == crate::services::calibration::CALIB_FILE_PATH
+                        && super::has_cap(::abi::Cap::FactoryCalib)
+                    {
+                        return usize::from(
+                            crate::services::calibration::commit_calib_slice(
+                                crate::calibration_mut(),
+                                st,
+                                src,
+                            )
+                            .is_err(),
+                        );
+                    }
+                }
             }
-            if is_writable_user_path(raw_path) {
+            if let Some(path_str) = parse_non_sys_user_path(r.path, r.path_len) {
                 let ok = if sub == fs_write::APPEND {
-                    st.append_file(raw_path, src).is_ok()
+                    st.append_file(path_str, src).is_ok()
                 } else {
-                    crate::security::write_classified_file(st, raw_path, src).is_ok()
+                    crate::security::write_classified_file(st, path_str, src).is_ok()
                 };
                 return usize::from(!ok);
             }
@@ -359,20 +367,18 @@ pub unsafe fn op_fs_meta(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(raw) = (unsafe { parse_str(path, plen as usize) }) else {
                 return 1;
             };
-            if !create_dir
-                && let Some(rc) = proc_remove(raw)
-            {
+            if !create_dir && let Some(rc) = proc_remove(raw) {
                 return rc as usize;
             }
-            if is_writable_user_path(raw) {
-                let res = if create_dir {
-                    st.create_dir(raw)
-                } else {
-                    st.remove(raw)
-                };
-                return usize::from(res.is_err());
+            if !is_writable_non_sys_path(raw) {
+                return 1;
             }
-            1
+            let res = if create_dir {
+                st.create_dir(raw)
+            } else {
+                st.remove(raw)
+            };
+            usize::from(res.is_err())
         }
         fs_meta::FORMAT => {
             let mode = a1 as u8;

@@ -11,8 +11,9 @@ FcImageFormat fc_detect_format(const uint8_t *head, size_t len) {
     if (!head || len < 8u) {
         return FC_FMT_UNKNOWN;
     }
-    /* 1. KFW v1.x ("KFW1") */
-    if (fc_rd32_le(head) == KFW_FOURCC) {
+    /* 1. BACKPLANE (.xfw "XFW2") or KFW container (\x89KFW\r\n\x1a\n or "KFW1") */
+    if (fc_rd32_le(head) == 0x32574658u || fc_rd32_le(head) == 0x3157464Bu ||
+        (head[0] == 0x89u && head[1] == 0x4Bu && head[2] == 0x46u && head[3] == 0x57u)) {
         return FC_FMT_KFW;
     }
     /* 2. UF2 (0x0A324655, 0x9E5D5157) */
@@ -36,8 +37,27 @@ FcImageFormat fc_detect_format(const uint8_t *head, size_t len) {
             return FC_FMT_RAW_BIN;
         }
     }
-    /* 6. Quansheng XOR-obfuscated updater image (non-ARM first words, >= 16 KB) */
-    return FC_FMT_QS_PACK;
+    /* 6. Positive Quansheng XOR-obfuscated updater image probe (NO silent default fallthrough!).
+     *    Accept FC_FMT_QS_PACK only if XOR-deobfuscating the first 8 bytes yields a valid
+     *    Cortex-M vector table; truncated/corrupted downloads return FC_FMT_UNKNOWN. */
+    {
+        static const uint8_t qs_xor8[8] = {
+            0x16u, 0x6Cu, 0x14u, 0xE6u, 0x2Eu, 0x91u, 0x0Du, 0x40u
+        };
+        uint8_t dec[8];
+        size_t i;
+        uint32_t sp, rst;
+        for (i = 0u; i < 8u; ++i) {
+            dec[i] = (uint8_t)(head[i] ^ qs_xor8[i]);
+        }
+        sp = fc_rd32_le(dec);
+        rst = fc_rd32_le(dec + 4);
+        if ((sp & 3u) == 0u && sp >= 0x20000400u && sp <= 0x20040000u &&
+            (rst & 1u) == 1u && rst >= 0x08001001u && rst < 0x08100000u) {
+            return FC_FMT_QS_PACK;
+        }
+    }
+    return FC_FMT_UNKNOWN;
 }
 
 int fc_has_optbyte_hazard(const uint8_t *data, size_t len) {

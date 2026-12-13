@@ -327,7 +327,13 @@ pub fn live_prop_get(id: u8) -> usize {
         prop::CHARGING => usize::from(p.is_charging),
         prop::BATT_LOW => usize::from(p.is_low()),
         prop::BATT_CRIT => usize::from(p.is_critical()),
-        prop::FLASHLIGHT => bsp::pins::FLASHLIGHT.is_high() as usize,
+        prop::FLASHLIGHT => {
+            if bsp::pins::HAS_FLASHLIGHT {
+                bsp::pins::FLASHLIGHT.is_high() as usize
+            } else {
+                0
+            }
+        }
         prop::KEY_F_ACTIVE => crate::kern_hw().orchestrator.is_f_active() as usize,
         prop::KEY_LOCKED => crate::kern_hw().orchestrator.is_keypad_locked() as usize,
         prop::USB_CONNECTED => {
@@ -362,6 +368,9 @@ pub fn live_prop_set(id: u8, val: usize) -> usize {
             0
         }
         prop::FLASHLIGHT => {
+            if !bsp::pins::HAS_FLASHLIGHT {
+                return ::abi::Status::Unsupported as usize;
+            }
             let high = if val >= 2 {
                 !bsp::pins::FLASHLIGHT.is_high()
             } else {
@@ -457,22 +466,19 @@ pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
     match a0 as u8 {
         sys_query::INFO => unsafe { fill_sys_info(a1 as *mut KrxSysInfo) },
         sys_query::DEVICE_UID | sys_query::RTC_GET => {
-            let mut tmp = [0u8; 12];
-            let n = if a0 as u8 == sys_query::DEVICE_UID {
-                tmp.copy_from_slice(&bsp::uid::read_mcu_uid());
-                12
+            let is_uid = a0 as u8 == sys_query::DEVICE_UID;
+            let n = if is_uid { 12 } else { 7 };
+            let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
+                return 1;
+            };
+            if is_uid {
+                dst.copy_from_slice(&bsp::uid::read_mcu_uid());
             } else {
-                tmp[..7].copy_from_slice(
+                dst.copy_from_slice(
                     &crate::services::rtc::now_civil(py32_hal::delay::millis()).to_abi_bytes(),
                 );
-                7
-            };
-            if let Some(dst) = unsafe { ptr_slice_mut(a1 as *mut u8, n) } {
-                dst.copy_from_slice(&tmp[..n]);
-                0
-            } else {
-                1
             }
+            0
         }
         sys_query::CRC32 | sys_query::CRC16 => {
             let Some(s) = (unsafe { ptr_slice(a1 as *const u8, (a2 as u16) as usize) }) else {

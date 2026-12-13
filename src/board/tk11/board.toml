@@ -1,0 +1,75 @@
+# Declarative Board Descriptor — Quansheng TK11 (Stage-0 Bring-Up)
+# Source-grounded against MVs18_01_07 SDK, AP8048A/B/C datasheets & fagci/tk11-fw tinySA sweeps.
+
+schema = 1
+id = "quansheng.tk11"
+name = "Quansheng TK11"
+mcu = "mvsilicon.ap8048"
+isa = "armv7m"
+clock_hz = 96_000_000
+
+[flash]
+# External 2 MiB SPI NOR mapped XIP on FSHC code bus (0x0000_0000)
+internal_base = 0x0000_0000
+internal_bytes = 2_097_152
+bootloader_bytes = 0
+app_origin = 0x0000_0000
+app_limit = 2_097_152
+external_bytes = 2_097_152
+erase_bytes = 4_096
+page_bytes = 256
+
+[sram]
+# 64 KiB XMEM + 32 KiB VMEM + 32 KiB PMEM (128 KiB total) + 4 KiB TCM cache
+base = 0x2000_0000
+bytes = 131_072
+
+[tx_safety]
+pa_kill_mechanism = "bk4829-dual-bus-quench-and-pa-low"
+reset_default = "off"
+ptt_pin = "GPIOA0"
+ptt_active = "low"
+boot_release_required = true
+pvd_quench = true
+
+[display]
+controller = "st7565"
+width = 128
+height = 64
+format = "mono1"
+bus = "spi1"
+tile_width = 32
+tile_height = 8
+
+[pins]
+ptt = "GPIOA0"
+
+[[rf.chain]]
+id = 0
+chip = "beken.bk4829"
+roles = ["rx", "tx"]
+half_duplex = true
+bands_hz = [[150_000, 1_300_000_000]]
+features = ["fm", "nfm", "am-rx", "ssb-rx", "fsk", "ctcss", "dcs"]
+
+[[rf.chain]]
+id = 1
+chip = "beken.bk4829"
+roles = ["rx"]
+half_duplex = true
+bands_hz = [[150_000, 1_300_000_000]]
+features = ["fm", "nfm", "am-rx", "ssb-rx"]
+
+[rf_physics]
+sysclk_nominal_hz = 96_000_000
+rf_xtal_hz = 26_000_000
+# Verified 01-CURRENT-STATE.md: 68 KiB factory RF calibration @ 0x090000..0x0A1000
+# (plus 0x010000..0x021000 serial-relative alias); NEVER write OTP @ 0x7C0000!
+cal_protect_ranges = [[0x090000, 0x0A1000], [0x010000, 0x021000]]
+sdk_code_ident = 0xB0BE_BDC9
+
+[evidence]
+build = "stage0"
+emu = "none"
+hil_rx = "pending-bench"
+hil_tx_dummy_load = "pending-bench"

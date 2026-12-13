@@ -121,7 +121,10 @@ impl ResourceHandle {
 
 /// Portable RigWire v2 `OP_HANDLE_STREAM` framebuffer transfer (16-strip CRC16 delta or linear).
 #[inline(never)]
-pub fn stream_framebuffer(flat: &[u8], c: &mut super::cursor::WireCursor<'_>) -> Result<(), Status> {
+pub fn stream_framebuffer(
+    flat: &[u8],
+    c: &mut super::cursor::WireCursor<'_>,
+) -> Result<(), Status> {
     let offset = c.rd_u32()?;
     let length = c.rd_u16()?;
     if (offset & 0x8000_0000) != 0 {

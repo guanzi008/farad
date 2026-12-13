@@ -125,45 +125,15 @@ impl<S: SerialPort> WireEngine<S> {
         unsafe { self.rx_buf.as_mut_ptr().add(WIRE_PAYLOAD_OFFSET) }
     }
 
-    /// Seal and transmit a response whose payload was written directly into `self.rx_buf[12..12+plen]`.
-    pub fn send_response_from_rx(
-        &mut self,
-        header: &WireHeader,
-        status: Status,
-        plen: usize,
-    ) -> Result<usize, Status> {
-        let sec_flags = if self.session.is_authenticated {
-            header.flags & (FLAG_AUTH | FLAG_ENC)
-        } else {
-            0
-        };
-        let (flags, body_len) = if status.is_ok() {
-            (FLAG_RESP | sec_flags, plen)
-        } else {
-            self.rx_buf[WIRE_PAYLOAD_OFFSET] = status.code();
-            (FLAG_RESP | FLAG_ERR | (sec_flags & FLAG_AUTH), 1)
-        };
-        let frame_len = self.session.seal_wire_buf_in_place(
-            header.channel,
-            header.op,
-            flags,
-            header.seq,
-            body_len,
-            &mut self.rx_buf,
-        )?;
-        self.port.write(&self.rx_buf[..frame_len]);
-        Ok(frame_len)
-    }
-
-    /// Seal and transmit a response whose payload was written directly into `wire_buf[12..12+plen]`.
-    pub fn send_response_in_place(
-        &mut self,
+    fn send_response_buf(
+        session: &mut WireSession,
+        port: &mut S,
         header: &WireHeader,
         status: Status,
         plen: usize,
         wire_buf: &mut [u8; MAX_WIRE_BUF_LEN],
     ) -> Result<usize, Status> {
-        let sec_flags = if self.session.is_authenticated {
+        let sec_flags = if session.is_authenticated {
             header.flags & (FLAG_AUTH | FLAG_ENC)
         } else {
             0
@@ -174,7 +144,7 @@ impl<S: SerialPort> WireEngine<S> {
             wire_buf[WIRE_PAYLOAD_OFFSET] = status.code();
             (FLAG_RESP | FLAG_ERR | (sec_flags & FLAG_AUTH), 1)
         };
-        let frame_len = self.session.seal_wire_buf_in_place(
+        let frame_len = session.seal_wire_buf_in_place(
             header.channel,
             header.op,
             flags,
@@ -182,8 +152,43 @@ impl<S: SerialPort> WireEngine<S> {
             body_len,
             wire_buf,
         )?;
-        self.port.write(&wire_buf[..frame_len]);
+        port.write(&wire_buf[..frame_len]);
         Ok(frame_len)
+    }
+
+    /// Seal and transmit a response whose payload was written directly into `self.rx_buf[12..12+plen]`.
+    pub fn send_response_from_rx(
+        &mut self,
+        header: &WireHeader,
+        status: Status,
+        plen: usize,
+    ) -> Result<usize, Status> {
+        Self::send_response_buf(
+            &mut self.session,
+            &mut self.port,
+            header,
+            status,
+            plen,
+            &mut self.rx_buf,
+        )
+    }
+
+    /// Seal and transmit a response whose payload was written directly into `wire_buf[12..12+plen]`.
+    pub fn send_response_in_place(
+        &mut self,
+        header: &WireHeader,
+        status: Status,
+        plen: usize,
+        wire_buf: &mut [u8; MAX_WIRE_BUF_LEN],
+    ) -> Result<usize, Status> {
+        Self::send_response_buf(
+            &mut self.session,
+            &mut self.port,
+            header,
+            status,
+            plen,
+            wire_buf,
+        )
     }
 }
 

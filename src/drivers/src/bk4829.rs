@@ -1751,6 +1751,35 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfToneGenerator for Bk4829<'a, B>
         self.write_reg(REG_TONE_GAIN, 0x0000);
         self.restore_tone_mod_dev();
     }
+
+    #[inline(always)]
+    fn seq_tone_gain(&self) -> u8 {
+        self.tone_gain()
+    }
+    #[inline(always)]
+    fn seq_capture_rx_pwr(&mut self) -> u16 {
+        self.capture_rx_pwr()
+    }
+    #[inline(always)]
+    fn seq_begin_sequence(&mut self) -> bool {
+        self.begin_tone_sequence()
+    }
+    #[inline(always)]
+    fn seq_step_note(&mut self, freq_hz: u16) {
+        self.step_tone_note(freq_hz);
+    }
+    #[inline(always)]
+    fn seq_mute_note(&mut self) {
+        self.mute_tone_note();
+    }
+    #[inline(always)]
+    fn seq_prepare_teardown(&mut self) {
+        self.prepare_tone_teardown();
+    }
+    #[inline(always)]
+    fn seq_finish_teardown(&mut self, rx_pwr: u16) {
+        self.finish_tone_teardown(rx_pwr);
+    }
 }
 
 impl<'a, B: Bk4829Bus> kernel::service::radio::RfPowerSequencer for Bk4829<'a, B> {
@@ -1847,6 +1876,36 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RadioService for Bk4829<'a, B> {
 
     fn is_internal_loopback(&self) -> bool {
         self.loopback_active
+    }
+
+    fn set_af_mode_raw(&mut self, mode: u8) {
+        const AF_LUT: [AfType; 8] = [
+            AfType::Mute,
+            AfType::Fm,
+            AfType::Mute,
+            AfType::Mute,
+            AfType::Baseband1,
+            AfType::Baseband2,
+            AfType::Mute,
+            AfType::Am,
+        ];
+        self.set_af(AF_LUT.get(mode as usize).copied().unwrap_or(AfType::Mute));
+    }
+
+    fn set_agc_enabled(&mut self, enabled: bool) {
+        self.set_agc(enabled);
+    }
+
+    fn read_diag_reg(&mut self, reg: u8) -> u16 {
+        self.read_reg(reg)
+    }
+
+    fn write_diag_reg(&mut self, reg: u8, val: u16) {
+        self.write_reg(reg, val);
+    }
+
+    fn read_gpio_state(&mut self) -> u16 {
+        self.read_gpio_reg()
     }
 }
 

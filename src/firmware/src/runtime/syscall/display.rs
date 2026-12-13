@@ -16,12 +16,10 @@ pub fn system_icon_8(icon_id: u8) -> Option<&'static [u8; 8]> {
     gfx::icons::system_icon(icon_id)
 }
 
-pub fn draw_icon(x: i16, y: i16, icon_id: u8, color: u8) {
+fn draw_icon(canvas: &mut gfx::Canvas, x: i16, y: i16, icon_id: u8, col: gfx::Color) {
     if icon_id == kernel::proc::abi::KRX_ICON_NONE {
         return;
     }
-    let col = gfx::Color::from_u8(color);
-    let canvas = active_canvas_mut();
     if let Some(bits) = system_icon_8(icon_id) {
         gfx::icons::draw_icon_8(canvas, x, y, bits, col);
     } else if let Some(icon) = kernel::ui::Icon::from_u8(icon_id) {
@@ -83,7 +81,7 @@ pub unsafe fn op_gfx_draw(a0: usize, a1: usize, a2: usize) -> usize {
             return gfx::text::draw_char(canvas, x, y, a2 as u8 as char, font_from_u8(extra), col)
                 as u16 as usize;
         }
-        gfx_draw::ICON => draw_icon(x, y, a2 as u8, col_u8),
+        gfx_draw::ICON => draw_icon(canvas, x, y, a2 as u8, col),
         gfx_draw::SCROLL => {
             let dx = a1 as i8;
             if dx != 0 {

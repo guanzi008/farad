@@ -118,12 +118,18 @@ fn rescue_raw_calibration(
     fs: &mut KernFS<Py25q16FlashDriver<bsp::FlashBus>>,
     raw_calib: &mut [u8; 512],
 ) -> bool {
-    let ok = fs.dev.read_data(0x010000, raw_calib).is_ok()
-        && crate::services::calibration::is_valid_calibration(raw_calib);
-    if !ok {
-        crate::services::calibration::fill_default_calibration(raw_calib);
+    #[cfg(feature = "target_k10pro")]
+    {
+        if fs.dev.read_data(0x020000, raw_calib).is_ok()
+            && calib::CalibrationBlock::is_k10pro_factory_layout(raw_calib)
+        {
+            let converted = calib::CalibrationBlock::from_k10pro_factory(raw_calib);
+            raw_calib.copy_from_slice(converted.to_bytes());
+            return true;
+        }
     }
-    ok
+    fs.dev.read_data(0x010000, raw_calib).is_ok()
+        && crate::services::calibration::is_valid_calibration(raw_calib)
 }
 
 #[cfg(feature = "filesystem")]
@@ -138,7 +144,7 @@ fn finish_calib_or_warn(
     has_hw_calib: bool,
 ) {
     if has_hw_calib {
-        crate::services::calibration::persist_calib_bundle(vfs, raw_calib);
+        let _ = crate::services::calibration::persist_calib_bundle(vfs, raw_calib);
     } else {
         crate::orchestrator::compositor::queue_system_alert(bstr(10), bstr(11));
     }
@@ -164,8 +170,8 @@ fn confirm_corrupt_format(
     show_boot_screen(lcd, 0, sub_idx, 0, 3);
     wait_keys_released(key_scanner);
 
-    let mut hold = gfx::views::HoldProgress::new();
-    hold.required_ms = 1500;
+    let mut hold_ms = 0u16;
+    let mut holding = false;
     let mut last_ms = py32_hal::delay::millis();
     let mut last_pct = 0u8;
 
@@ -174,10 +180,10 @@ fn confirm_corrupt_format(
         while let Some((code, state)) = key_scanner.scan() {
             match (code, state) {
                 (KeyCode::Menu | KeyCode::Key5, KeyState::Pressed | KeyState::Held) => {
-                    hold.active = true;
+                    holding = true;
                 }
                 (KeyCode::Menu | KeyCode::Key5, KeyState::Released) => {
-                    hold.active = false;
+                    holding = false;
                 }
                 (KeyCode::Exit, KeyState::Pressed) => {
                     wait_keys_released(key_scanner);
@@ -192,10 +198,15 @@ fn confirm_corrupt_format(
         let dt = now.wrapping_sub(last_ms).min(100) as u16;
         last_ms = now;
         if dt > 0 {
-            if hold.advance(dt) {
+            hold_ms = if holding {
+                hold_ms.saturating_add(dt)
+            } else {
+                hold_ms.saturating_sub(dt << 1)
+            };
+            if hold_ms >= 1500 {
                 return true;
             }
-            let pct = hold.percent();
+            let pct = ((hold_ms as u32 * 17) >> 8).min(100) as u8;
             if pct != last_pct {
                 last_pct = pct;
                 show_boot_screen(lcd, 0, sub_idx, pct, 1);

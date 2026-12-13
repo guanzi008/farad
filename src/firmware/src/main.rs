@@ -36,8 +36,8 @@ pub mod system;
 
 pub use crate::apps::AppRegistry;
 
-/// Global lock-free 16-slot event ring for event-driven microkernel dispatch.
-pub static EVENT_QUEUE: kernel::ipc::EventRing<Event, 16> = kernel::ipc::EventRing::new();
+/// Global lock-free 8-slot event ring for event-driven microkernel dispatch.
+pub static EVENT_QUEUE: kernel::ipc::EventRing<Event, 8> = kernel::ipc::EventRing::new();
 
 #[used]
 #[unsafe(link_section = ".uninit")]
@@ -60,6 +60,10 @@ pub static PVD_TX_QUENCHED: core::sync::atomic::AtomicBool =
 #[unsafe(link_section = ".uninit")]
 pub static mut MASTER_CONFIG: core::mem::MaybeUninit<MasterConfig> =
     core::mem::MaybeUninit::uninit();
+#[cfg(not(test))]
+#[unsafe(link_section = ".uninit")]
+pub static mut CALIBRATION: calib::ActiveCalib = calib::ActiveCalib::empty();
+#[cfg(test)]
 pub static mut CALIBRATION: calib::ActiveCalib = calib::ActiveCalib::empty();
 pub static mut PASSCODE_STATE: crate::security::PasscodeState =
     crate::security::PasscodeState::empty();
@@ -70,6 +74,7 @@ pub static mut CANVAS: gfx::Canvas = gfx::Canvas::new();
 pub static mut AUDIO_CAPTURE: drivers::audio::AudioCaptureDriver<bsp::BspVoiceAdc> =
     drivers::audio::AudioCaptureDriver::new(bsp::BspVoiceAdc);
 
+#[inline(never)]
 pub fn master_config() -> &'static mut MasterConfig {
     unsafe { (*core::ptr::addr_of_mut!(MASTER_CONFIG)).assume_init_mut() }
 }
@@ -83,10 +88,12 @@ pub fn radio_state() -> &'static mut RadioState {
     unsafe { (*core::ptr::addr_of_mut!(RADIO_STATE)).assume_init_mut() }
 }
 
+#[inline(never)]
 pub fn system_canvas() -> &'static mut gfx::Canvas {
     unsafe { &mut *core::ptr::addr_of_mut!(CANVAS) }
 }
 
+#[inline(never)]
 pub fn power_service() -> &'static mut SystemPower {
     unsafe { &mut *core::ptr::addr_of_mut!(POWER_SERVICE) }
 }
@@ -99,10 +106,12 @@ pub fn audio_capture_mut() -> &'static mut drivers::audio::AudioCaptureDriver<bs
     unsafe { &mut *core::ptr::addr_of_mut!(AUDIO_CAPTURE) }
 }
 
+#[inline(never)]
 pub fn kern_hw() -> &'static mut SystemHardware<'static> {
     unsafe { (*core::ptr::addr_of_mut!(KERN_HW)).assume_init_mut() }
 }
 
+#[inline(never)]
 pub fn kern_fs()
 -> &'static mut kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>> {
     unsafe { (*core::ptr::addr_of_mut!(KERN_FS)).assume_init_mut() }
@@ -209,14 +218,6 @@ unsafe extern "C" fn pre_init() {
 }
 
 /// Bind active 64-byte calibration cache and battery discharge curve to runtime drivers.
-pub(crate) fn apply_active_calibration<'a>(radio: &mut Bk4829<'a, bsp::RadioBus>) {
-    let calib = calibration_mut();
-    radio.attach_calibration(calib);
-    power_service()
-        .battery_driver
-        .load_calibration_curve(calib.battery_curve());
-}
-
 /// Boot stage 0 — early hardware: SRAM state in place, VTOR, interrupts, board GPIO and
 /// reset-cause classification (stage 1) before any peripheral is driven.
 #[cfg(not(test))]
@@ -261,7 +262,7 @@ fn early_init() -> Board {
         }
     } else {
         bsp::pins::BACKLIGHT.set_low();
-        let _ = hal::uart::write_line(build_info::ABOUT_TEXT);
+        let _ = hal::uart::write_bytes(b"Farad OS\r\n");
     }
     board
 }
@@ -271,7 +272,7 @@ fn early_init() -> Board {
 #[cfg(not(test))]
 #[inline(never)]
 fn handoff(hw: &mut SystemHardware) {
-    apply_active_calibration(hw.radio.chip_mut());
+    hardware::apply_active_calibration(&mut hw.radio);
     system::restore_from_config(hw);
     #[cfg(all(feature = "radio", feature = "filesystem"))]
     hw.sync_radio_calibration();
@@ -279,14 +280,11 @@ fn handoff(hw: &mut SystemHardware) {
 
     #[cfg(any(feature = "uart", feature = "usb_cdc"))]
     {
-        let uid = bsp::uid::read_mcu_uid();
-        let mut key_seed = [0u8; 16];
-        key_seed[..12].copy_from_slice(&uid);
-        let wire_key = crypto::ascon::Ascon128::new(key_seed).compute_mac(
-            b"KERN-RW2-UID-KEY",
-            &[],
-            b"RIGWIRE2",
-        );
+        #[cfg(feature = "filesystem")]
+        let wire_key =
+            crate::security::derive_device_domain_key(Some(hw.filesystem), b"KERN-RW2-UID-KEY");
+        #[cfg(not(feature = "filesystem"))]
+        let wire_key = crate::security::derive_device_domain_key(None, b"KERN-RW2-UID-KEY");
         #[cfg(feature = "filesystem")]
         let require_writes = crate::security::passcode::is_passcode_set(hw.filesystem);
         #[cfg(not(feature = "filesystem"))]

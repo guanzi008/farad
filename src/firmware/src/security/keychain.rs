@@ -6,10 +6,14 @@ use crypto::trng::HardwareTrng;
 
 use super::constants::*;
 
+pub const KEY_CONTAINER_VERSION: u8 = 2;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct PackedDeviceKey {
     pub ident: [u8; 4],
+    pub version: u8,
+    pub _pad: [u8; 3],
     pub hardware_nonce: [u8; 16],
     pub device_signature: [u8; 16],
 }
@@ -18,6 +22,8 @@ impl PackedDeviceKey {
     pub const fn empty() -> Self {
         Self {
             ident: [0; 4],
+            version: 0,
+            _pad: [0; 3],
             hardware_nonce: [0; 16],
             device_signature: [0; 16],
         }
@@ -28,10 +34,13 @@ impl PackedDeviceKey {
 #[derive(Clone, Copy)]
 pub struct PackedPasscodeKey {
     pub ident: [u8; 4],
+    pub version: u8,
     pub flags: u8,
     pub failed_attempts: u8,
-    pub passcode_len: u8,
+    pub passcode_len: u8, // 0 unless user explicitly opts into PASSCODE_FLAG_EXPOSE_LEN
     pub max_tries: u8,
+    pub _pad: u8,
+    pub generation: u16,
     pub iterations: u32,
     pub salt: [u8; 16],
     pub passcode_verifier: [u8; 32],
@@ -42,15 +51,45 @@ impl PackedPasscodeKey {
     pub const fn empty() -> Self {
         Self {
             ident: [0; 4],
+            version: 0,
             flags: 0,
             failed_attempts: 0,
             passcode_len: 0,
             max_tries: 0,
+            _pad: 0,
+            generation: 0,
             iterations: 0,
             salt: [0; 16],
             passcode_verifier: [0; 32],
             mac: [0; 16],
         }
+    }
+
+    /// Byte slice covering all authenticated fields preceding `mac`.
+    #[inline(always)]
+    pub fn auth_body(&self) -> &[u8] {
+        const BODY_LEN: usize = core::mem::offset_of!(PackedPasscodeKey, mac);
+        unsafe { core::slice::from_raw_parts(self as *const Self as *const u8, BODY_LEN) }
+    }
+
+    /// Recompute `self.mac` over the entire header + salt + verifier.
+    pub fn seal(&mut self, uid: &[u8; 12]) {
+        self.version = KEY_CONTAINER_VERSION;
+        self.generation = self.generation.wrapping_add(1);
+        self.mac = compute_hw_mac(uid, &self.salt, FILE_ID_PASSCODE_KEY, self.auth_body());
+    }
+
+    /// Constant-time MAC verification of header + salt + verifier.
+    pub fn verify_mac(&self, uid: &[u8; 12]) -> bool {
+        if self.ident != *FILE_ID_PASSCODE_KEY || self.version != KEY_CONTAINER_VERSION {
+            return false;
+        }
+        let expected = compute_hw_mac(uid, &self.salt, FILE_ID_PASSCODE_KEY, self.auth_body());
+        let mut diff = 0u8;
+        for i in 0..16 {
+            diff |= self.mac[i] ^ expected[i];
+        }
+        diff == 0
     }
 }
 
@@ -58,6 +97,8 @@ impl PackedPasscodeKey {
 #[derive(Clone, Copy)]
 pub struct PackedStorageKey {
     pub ident: [u8; 4],
+    pub version: u8,
+    pub _pad: [u8; 3],
     pub storage_nonce: [u8; 16],
     pub salt: [u8; 16],
     pub encrypted_mk: [u8; 32],
@@ -67,6 +108,8 @@ impl PackedStorageKey {
     pub const fn empty() -> Self {
         Self {
             ident: [0; 4],
+            version: 0,
+            _pad: [0; 3],
             storage_nonce: [0; 16],
             salt: [0; 16],
             encrypted_mk: [0; 32],
@@ -92,10 +135,11 @@ fn key_valid(
     ident: &[u8; 4],
     expected_len: usize,
 ) -> bool {
-    let mut header = [0u8; 4];
+    let mut header = [0u8; 5];
     filesystem.file_size(path) == Ok(expected_len)
         && filesystem.read_file(path, &mut header).is_ok()
-        && &header == ident
+        && &header[..4] == ident
+        && header[4] == KEY_CONTAINER_VERSION
 }
 
 fn fill_rand(trng: &mut HardwareTrng, buf: &mut [u8]) {
@@ -109,6 +153,7 @@ fn init_device_key(
 ) {
     let mut dev_key = PackedDeviceKey::empty();
     dev_key.ident = *FILE_ID_DEVICE_KEY;
+    dev_key.version = KEY_CONTAINER_VERSION;
     fill_rand(trng, &mut dev_key.hardware_nonce);
     dev_key.device_signature =
         compute_hw_mac(uid, &dev_key.hardware_nonce, FILE_ID_DEVICE_KEY, uid);
@@ -130,16 +175,24 @@ pub fn write_passcode_key(
     } else {
         DEFAULT_PASSCODE_SEED
     };
+    let eff_flags = if is_enable { flags } else { 0 };
     let mut passcode_key = PackedPasscodeKey {
         ident: *FILE_ID_PASSCODE_KEY,
-        flags: if is_enable { flags } else { 0 },
+        version: KEY_CONTAINER_VERSION,
+        flags: eff_flags,
         failed_attempts: 0,
-        passcode_len: new_passcode.len() as u8,
+        passcode_len: if (eff_flags & PASSCODE_FLAG_EXPOSE_LEN) != 0 {
+            new_passcode.len() as u8
+        } else {
+            0
+        },
         max_tries: if is_enable {
             max_tries.clamp(3, 50)
         } else {
             DEFAULT_MAX_TRIES
         },
+        _pad: 0,
+        generation: 0,
         iterations: DEFAULT_PBKDF_ITERATIONS,
         salt: [0; 16],
         passcode_verifier: [0; 32],
@@ -157,12 +210,7 @@ pub fn write_passcode_key(
         progress,
     );
     passcode_key.passcode_verifier = *passcode_verifier.as_slice();
-    passcode_key.mac = compute_hw_mac(
-        uid,
-        &passcode_key.salt,
-        FILE_ID_PASSCODE_KEY,
-        &passcode_key.passcode_verifier,
-    );
+    passcode_key.seal(uid);
 
     filesystem
         .write_struct(KEY_PATHS[1], &passcode_key)
@@ -182,6 +230,8 @@ pub fn write_storage_key(
     }
     let mut storage_key = PackedStorageKey {
         ident: *FILE_ID_STORAGE_KEY,
+        version: KEY_CONTAINER_VERSION,
+        _pad: [0; 3],
         storage_nonce: [0; 16],
         salt: [0; 16],
         encrypted_mk: *master_key,
@@ -212,15 +262,30 @@ pub fn ensure_keychain(
     trng.init_with_uid(&uid, bsp::entropy::sample_hardware_noise());
 
     let mut created = false;
-    if !key_valid(filesystem, KEY_PATHS[0], FILE_ID_DEVICE_KEY, 36) {
+    if !key_valid(
+        filesystem,
+        KEY_PATHS[0],
+        FILE_ID_DEVICE_KEY,
+        core::mem::size_of::<PackedDeviceKey>(),
+    ) {
         init_device_key(filesystem, &mut trng, &uid);
         created = true;
     }
-    if !key_valid(filesystem, KEY_PATHS[1], FILE_ID_PASSCODE_KEY, 76) {
+    if !key_valid(
+        filesystem,
+        KEY_PATHS[1],
+        FILE_ID_PASSCODE_KEY,
+        core::mem::size_of::<PackedPasscodeKey>(),
+    ) {
         let _ = write_passcode_key(filesystem, &mut trng, &uid, &[], 0, DEFAULT_MAX_TRIES, None);
         created = true;
     }
-    if !key_valid(filesystem, KEY_PATHS[2], FILE_ID_STORAGE_KEY, 68) {
+    if !key_valid(
+        filesystem,
+        KEY_PATHS[2],
+        FILE_ID_STORAGE_KEY,
+        core::mem::size_of::<PackedStorageKey>(),
+    ) {
         let mut mk = [0u8; 32];
         let _ = write_storage_key(
             filesystem,
@@ -319,7 +384,10 @@ pub fn unwrap_device_master_key(
     let sn = filesystem
         .read_struct(PATH_STORAGE_KEY, &mut sto_key)
         .ok()?;
-    if sn < core::mem::size_of::<PackedStorageKey>() || sto_key.ident != *FILE_ID_STORAGE_KEY {
+    if sn < core::mem::size_of::<PackedStorageKey>()
+        || sto_key.ident != *FILE_ID_STORAGE_KEY
+        || sto_key.version != KEY_CONTAINER_VERSION
+    {
         return None;
     }
 
@@ -327,11 +395,10 @@ pub fn unwrap_device_master_key(
     let iterations = match filesystem.read_struct(PATH_PASSCODE_KEY, &mut pass_key) {
         Ok(pn)
             if pn >= core::mem::size_of::<PackedPasscodeKey>()
-                && pass_key.ident == *FILE_ID_PASSCODE_KEY
-                && pass_key.iterations != 0
+                && pass_key.verify_mac(uid)
                 && pass_key.iterations != 0xFFFF_FFFF =>
         {
-            pass_key.iterations
+            pass_key.iterations.clamp(DEFAULT_PBKDF_ITERATIONS, 50_000)
         }
         _ => DEFAULT_PBKDF_ITERATIONS,
     };

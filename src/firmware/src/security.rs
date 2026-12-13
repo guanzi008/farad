@@ -45,16 +45,17 @@ pub fn derive_device_domain_key(
     let uid = bsp::uid::read_mcu_uid();
     let mut key = [0u8; 16];
     key[..12].copy_from_slice(&uid);
-    let mut salt = [0u8; 36];
+    let mut salt = [0u8; 40];
     let salt_len = if let Some(fs) = filesystem {
         fs.read_file("/sys/device.key", &mut salt).unwrap_or(0)
     } else {
         0
     };
     if salt_len >= 36 {
+        let base = if salt_len >= 40 { 8 } else { 4 };
         let mut i = 0;
         while i < 16 {
-            key[i] ^= salt[4 + i] ^ salt[20 + i];
+            key[i] ^= salt[base + i] ^ salt[base + 16 + i];
             i += 1;
         }
     }

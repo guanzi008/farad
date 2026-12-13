@@ -1,6 +1,6 @@
 #![no_std]
 
-//! KERN Silicon Calibration Subsystem
+//! Farad / Lattice Silicon Calibration Subsystem
 //!
 //! Models the 512-byte packed factory calibration sector matching
 //! Quansheng UV-K1 / UV-K5 EEPROM addresses 0x1E00..0x2000.
@@ -359,12 +359,17 @@ pub const SAFE_TX_PA_BIAS_MAX: u8 = 175;
 
 fn sanitize_squelch_bank(bank: &mut SquelchBandTable, default_open0: u8) -> bool {
     // Detect real-world corruption seen on 3/9 K1/K5v3/K6 factory dumps where `0x000..0x00B`
-    // was clobbered with battery ADC words (e.g. `FA 08 FC 08...`), causing inverted or non-monotonic RSSI.
+    // was clobbered with battery ADC words (e.g. `FA 08 FC 08...`), erased `0xFF` pages, or
+    // inverted RSSI / noise hysteresis thresholds.
     let mut bad = bank.open_rssi[0] > 0x60;
     for i in 1..=9 {
         if bank.open_rssi[i] == 0xFF
+            || bank.close_rssi[i] >= 0xF0
             || bank.open_rssi[i] < bank.close_rssi[i]
             || (i > 1 && bank.open_rssi[i] < bank.open_rssi[i - 1])
+            || bank.open_noise[i] > 127
+            || bank.close_noise[i] > 127
+            || bank.open_noise[i] > bank.close_noise[i]
         {
             bad = true;
             break;
@@ -374,13 +379,25 @@ fn sanitize_squelch_bank(bank: &mut SquelchBandTable, default_open0: u8) -> bool
         return false;
     }
     bank.open_rssi[0] = default_open0;
+    bank.close_rssi[0] = default_open0.saturating_sub(3);
     for i in 1..=9 {
         let base = if bank.close_rssi[i] < 0xF0 {
             bank.close_rssi[i]
         } else {
             0x50u8.saturating_add((i as u8) * 2)
         };
+        bank.close_rssi[i] = base;
         bank.open_rssi[i] = base.saturating_add(3);
+
+        // Enforce valid 7-bit noise thresholds with open_noise <= close_noise
+        let mut on = bank.open_noise[i];
+        let mut cn = bank.close_noise[i];
+        if on > 127 || cn > 127 || on > cn {
+            on = 62u8.saturating_sub((i as u8) * 4);
+            cn = on.saturating_add(4).min(127);
+        }
+        bank.open_noise[i] = on;
+        bank.close_noise[i] = cn;
     }
     true
 }
@@ -403,6 +420,7 @@ impl CalibrationBlock {
     /// OpenRTX-inspired hardware-safety sanitizer: detects and repairs corrupted or erased
     /// factory calibration fields in-place before loading into `ActiveCalib`.
     /// Returns a `CALIB_REPAIR_*` bitmask (0 = factory block was completely clean).
+    #[inline(never)]
     pub fn sanitize_in_place(&mut self) -> u8 {
         let mut repaired = 0u8;
 
@@ -415,21 +433,22 @@ impl CalibrationBlock {
 
         // PA bias safety clamp: erased 0xFF or runaway values can overdrive 2026 higher-gain PAs
         let mut tx_bad = false;
+        const PA_FALLBACKS: [u8; 3] = [50, 100, 120];
         for band in &mut self.tx_power {
-            for (arr, fallback) in [
-                (&mut band.low, 50u8),
-                (&mut band.mid, 100u8),
-                (&mut band.high, 120u8),
-            ] {
-                for v in arr.iter_mut() {
+            let slices = [&mut band.low, &mut band.mid, &mut band.high];
+            let mut p = 0;
+            while p < 3 {
+                let fb = PA_FALLBACKS[p];
+                for v in slices[p].iter_mut() {
                     if *v == 0xFF || *v == 0 {
-                        *v = fallback;
+                        *v = fb;
                         tx_bad = true;
                     } else if *v > SAFE_TX_PA_BIAS_MAX {
                         *v = SAFE_TX_PA_BIAS_MAX;
                         tx_bad = true;
                     }
                 }
+                p += 1;
             }
         }
         if tx_bad {
@@ -562,6 +581,140 @@ impl CalibrationBlock {
         Self::rssi_to_dbm_with_table(self.get_rssi_thresholds(freq_hz), raw)
     }
 
+    /// Zero-copy view of this 512-byte calibration block as raw bytes.
+    #[inline(always)]
+    pub fn to_bytes(&self) -> &[u8; 512] {
+        unsafe { &*(self as *const Self as *const [u8; 512]) }
+    }
+
+    /// Retrieve calibrated Si4732 reference clock (Hz) imported from UV-K10 Pro `0x20162`
+    /// (stored in `_reserved_end[0..2]`), validated against stock bounds `31,130..=34,406 Hz`.
+    #[inline]
+    pub fn si4732_refclk_hz(&self) -> u16 {
+        let hz = u16::from_le_bytes([self._reserved_end[0], self._reserved_end[1]]);
+        if (31_130..=34_406).contains(&hz) {
+            hz
+        } else {
+            32_768
+        }
+    }
+
+    /// Retrieve per-band K10 Pro PA gain nibble (`0..=63`, `bank[9]` in `REG_36 = (bias<<8)|0x80|nibble`),
+    /// returning `None` when not populated (`0` or `> 63`).
+    #[inline]
+    pub fn pa_gain_nibble(&self, freq_hz: u32) -> Option<u8> {
+        let g = self.tx_power[get_band_index(freq_hz)]._pad[0];
+        if g > 0 && g <= 63 { Some(g) } else { None }
+    }
+
+    /// Detect whether a raw 512 B factory flash block uses the Quansheng UV-K10 Pro (`0x020000`) layout:
+    /// - `0x000..0x0A7`: 7 bands x 24 B (12 B linear `(base, step)` squelch + 4 B pad + 8 B `4 x u16` RSSI)
+    /// - `0x0A8..0x117`: 7 bands x 16 B TX PA bias (`[+9]` = PA gain nibble `0..63`)
+    /// - `0x118..0x123`: 6 x u16 monotonic battery ADC curve (e.g. `[1500, 2129, 2293, 2458, 2628, 2800]`)
+    /// - `0x128..0x13B`: VOX1 open (`10 x u16`), `0x140..0x153`: VOX0 close (`10 x u16`)
+    /// - `0x158..0x15C`: 5 B mic gain, `0x160..0x161`: XTAL trim (`i16`), `0x162..0x163`: Si4732 REFCLK (`u16`)
+    pub fn is_k10pro_factory_layout(raw: &[u8; 512]) -> bool {
+        let mut batt = [0u16; 6];
+        for i in 0..6 {
+            batt[i] = u16::from_le_bytes([raw[0x118 + i * 2], raw[0x119 + i * 2]]);
+        }
+        let k10_batt_ok = batt[0] >= 400
+            && batt[5] <= 4095
+            && (0..5).all(|i| batt[i] < batt[i + 1]);
+        if !k10_batt_ok {
+            return false;
+        }
+        // Distinguish from UV-K1: K10Pro TX PA band 2 (VHF) & band 5 (UHF) live at 0x0A8 + band*16
+        // with PA gain nibble bank[9] <= 63 and non-erased bias bytes.
+        let vhf = &raw[0x0A8 + 2 * 16..0x0A8 + 3 * 16];
+        let uhf = &raw[0x0A8 + 5 * 16..0x0A8 + 6 * 16];
+        let pa_ok = |b: &[u8]| {
+            b[9] <= 63 && b[..9].iter().all(|&v| v > 0 && v < 0xFF)
+        };
+        pa_ok(vhf) && pa_ok(uhf)
+    }
+
+    /// Translate a hardware-verified 512 B Quansheng UV-K10 Pro (`0x020000`) factory calibration
+    /// sector into Kern's canonical 512 B `CalibrationBlock` and run `sanitize_in_place()`.
+    pub fn from_k10pro_factory(raw: &[u8; 512]) -> Self {
+        let mut block: Self = unsafe { core::mem::zeroed() };
+
+        // 1. Expand K10 Pro linear (base, step) squelch pairs for Band 5 (UHF) & Band 2 (VHF)
+        let expand_sql = |band_idx: usize, dst: &mut SquelchBandTable| {
+            let base_off = band_idx * 24;
+            let pairs = &raw[base_off..base_off + 12];
+            if pairs.iter().all(|&b| b == 0xFF) {
+                return;
+            }
+            dst.open_rssi[0] = 0;
+            dst.close_rssi[0] = 0;
+            dst.open_noise[0] = 127;
+            dst.close_noise[0] = 127;
+            dst.close_glitch[0] = 255;
+            dst.open_glitch[0] = 255;
+            for lvl in 1usize..=9 {
+                let d = (lvl - 1) as u8;
+                let calc = |i: usize, clamp7: bool| -> u8 {
+                    let v = pairs[2 * i].wrapping_add(d.wrapping_mul(pairs[2 * i + 1]));
+                    if clamp7 && v > 127 { 127 } else { v }
+                };
+                dst.open_rssi[lvl] = calc(0, false);
+                dst.close_rssi[lvl] = calc(1, false);
+                dst.open_noise[lvl] = calc(2, true);
+                dst.close_noise[lvl] = calc(3, true);
+                dst.close_glitch[lvl] = calc(4, false);
+                dst.open_glitch[lvl] = calc(5, false);
+            }
+        };
+        expand_sql(5, &mut block.squelch_uhf);
+        expand_sql(2, &mut block.squelch_vhf);
+
+        // 2. RSSI S-meter thresholds (4 x u16 at band*24 + 0x10)
+        for i in 0..4 {
+            let uo = 5 * 24 + 16 + i * 2;
+            let vo = 2 * 24 + 16 + i * 2;
+            block.rssi_uhf[i] = u16::from_le_bytes([raw[uo], raw[uo + 1]]);
+            block.rssi_vhf[i] = u16::from_le_bytes([raw[vo], raw[vo + 1]]);
+        }
+
+        // 3. Per-band TX PA bias (7 x 16 B at 0x0A8..0x118, preserving bank[9] gain nibble in _pad[0])
+        for b in 0..7 {
+            let o = 0x0A8 + b * 16;
+            block.tx_power[b].low.copy_from_slice(&raw[o..o + 3]);
+            block.tx_power[b].mid.copy_from_slice(&raw[o + 3..o + 6]);
+            block.tx_power[b].high.copy_from_slice(&raw[o + 6..o + 9]);
+            block.tx_power[b]._pad[0] = raw[o + 9];
+        }
+
+        // 4. Battery ADC 6-point calibration curve (0x118..0x124)
+        for i in 0..6 {
+            block.battery_curve[i] =
+                u16::from_le_bytes([raw[0x118 + i * 2], raw[0x119 + i * 2]]);
+        }
+
+        // 5. VOX1 open (0x128..0x13C) & VOX0 close (0x140..0x154)
+        for i in 0..10 {
+            block.vox1_thresholds[i] =
+                u16::from_le_bytes([raw[0x128 + i * 2], raw[0x129 + i * 2]]);
+            block.vox0_thresholds[i] =
+                u16::from_le_bytes([raw[0x140 + i * 2], raw[0x141 + i * 2]]);
+        }
+
+        // 6. Mic sensitivity (0x158..0x15D) & BK4829 XTAL trim (0x160..0x162)
+        block.mic_sensitivity.copy_from_slice(&raw[0x158..0x15D]);
+        let xtal = i16::from_le_bytes([raw[0x160], raw[0x161]]);
+        if xtal != -1 && xtal.unsigned_abs() <= 1000 {
+            block.xtal_freq_low = xtal;
+        }
+
+        // 7. Si4732 REFCLK Hz (0x162..0x164) preserved in _reserved_end[0..2]
+        block._reserved_end[0] = raw[0x162];
+        block._reserved_end[1] = raw[0x163];
+
+        let _ = block.sanitize_in_place();
+        block
+    }
+
     /// Battery calibration baseline constant at 7.60V (word 3).
     #[inline(always)]
     pub fn battery_calib_const(&self) -> u16 {
@@ -592,18 +745,9 @@ impl CalibrationBlock {
         if v0 != 0 && v1 != 0 {
             (v0, v1)
         } else {
-            match level {
-                1 => (800, 850),
-                2 => (700, 750),
-                3 => (600, 650),
-                4 => (500, 550),
-                5 => (400, 450),
-                6 => (300, 350),
-                7 => (220, 260),
-                8 => (150, 180),
-                9 => (100, 120),
-                _ => (50, 70),
-            }
+            const VOX0_X10: [u8; 10] = [80, 70, 60, 50, 40, 30, 22, 15, 10, 5];
+            const VOX1_X10: [u8; 10] = [85, 75, 65, 55, 45, 35, 26, 18, 12, 7];
+            ((VOX0_X10[idx] as u16) * 10, (VOX1_X10[idx] as u16) * 10)
         }
     }
 
@@ -646,6 +790,33 @@ impl CalibrationBlock {
 pub const ACTIVE_CALIB_VALID: u8 = 1 << 0;
 pub const ACTIVE_CALIB_BOUND: u8 = 1 << 1;
 
+/// Honest provenance/health state of the active runtime calibration (`ActiveCalib`).
+///
+/// Inspired by `specs/CALIBRATION.md`: a radio with no factory calibration operates in
+/// `Nominal` state (never fabricating a fake factory file on flash), and a factory block
+/// that required in-place safety repairs honestly reports `Degraded`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CalibState {
+    /// Clean, validated device calibration loaded from flash.
+    Valid = 0,
+    /// Factory calibration loaded, but one or more corrupted/erased fields were repaired.
+    Degraded = 1,
+    /// No valid device calibration present; running on safe nominal engineering defaults.
+    Nominal = 2,
+}
+
+impl CalibState {
+    #[inline(always)]
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            0 => Self::Valid,
+            1 => Self::Degraded,
+            _ => Self::Nominal,
+        }
+    }
+}
+
 /// 64-byte (`2^6`) active-band runtime calibration cache resident in SRAM.
 ///
 /// Replaces keeping the full 512-byte `/sys/calib.dat` permanently in RAM (`-448 B` SRAM).
@@ -676,7 +847,9 @@ pub struct ActiveCalib {
     pub vox_close: u16,          // 34..36 (2 B)
     pub rssi_th: [u16; 4],       // 36..44 (8 B)
     pub battery_curve: [u16; 6], // 44..56 (12 B)
-    pub _pad: [u8; 8],           // 56..64 (8 B)
+    pub state: u8,               // 56 (1 B: CalibState as u8)
+    pub repaired_mask: u8,       // 57 (1 B: CALIB_REPAIR_* bitmask)
+    pub _pad: [u8; 6],           // 58..64 (6 B)
 }
 
 const _: () = {
@@ -708,8 +881,29 @@ impl ActiveCalib {
             squelch_lvl: 3,
             vox_lvl: 0,
             flags: 0,
-            _pad: [0; 8],
+            state: CalibState::Nominal as u8,
+            repaired_mask: 0,
+            _pad: [0; 6],
         }
+    }
+
+    /// Populate this 64-byte active cache with honest `CalibState::Nominal` defaults
+    /// (eliminates the 512 B ROM fallback blob).
+    pub fn load_nominal(&mut self, freq_hz: u32, squelch_lvl: u8, vox_lvl: u8) {
+        *self = Self::empty();
+        self.band_idx = get_band_index(freq_hz) as u8;
+        let lvl = squelch_lvl.min(9);
+        let sq = self.squelch_thresholds(lvl);
+        self.sql_open_rssi = sq.open_rssi as u8;
+        self.sql_close_rssi = sq.close_rssi as u8;
+        self.sql_open_noise = sq.open_noise as u8;
+        self.sql_close_noise = sq.close_noise as u8;
+        self.sql_open_glitch = sq.open_glitch as u8;
+        self.sql_close_glitch = sq.close_glitch as u8;
+        self.squelch_lvl = lvl;
+        self.vox_lvl = vox_lvl.min(10);
+        self.state = CalibState::Nominal as u8;
+        self.flags = ACTIVE_CALIB_VALID;
     }
 
     /// Populate this 64-byte active cache from a transient 512-byte `CalibrationBlock`.
@@ -720,6 +914,7 @@ impl ActiveCalib {
         squelch_lvl: u8,
         vox_lvl: u8,
         bound: bool,
+        repaired_mask: u8,
     ) {
         let band = get_band_index(freq_hz);
         let sq = block.get_squelch_thresholds(freq_hz, squelch_lvl);
@@ -745,7 +940,18 @@ impl ActiveCalib {
         self.band_idx = band as u8;
         self.squelch_lvl = squelch_lvl.min(9);
         self.vox_lvl = vox_lvl.min(10);
+        self.repaired_mask = repaired_mask;
+        self.state = if repaired_mask != 0 {
+            CalibState::Degraded as u8
+        } else {
+            CalibState::Valid as u8
+        };
         self.flags = ACTIVE_CALIB_VALID | if bound { ACTIVE_CALIB_BOUND } else { 0 };
+    }
+
+    #[inline(always)]
+    pub const fn state(&self) -> CalibState {
+        CalibState::from_u8(self.state)
     }
 
     #[inline(always)]
@@ -952,6 +1158,9 @@ mod tests {
             .copy_from_slice(&[0x32, 0x58, 0x5B, 0x5E, 0x60, 0x63, 0x65, 0x67, 0x69, 0x6B]);
         cal.squelch_vhf.close_rssi[..10]
             .copy_from_slice(&[0x28, 0x55, 0x58, 0x5B, 0x5D, 0x60, 0x62, 0x64, 0x66, 0x68]);
+        cal.squelch_vhf.open_noise[..10].copy_from_slice(&[64, 58, 54, 50, 46, 42, 38, 34, 30, 26]);
+        cal.squelch_vhf.close_noise[..10]
+            .copy_from_slice(&[68, 62, 58, 54, 50, 46, 42, 38, 34, 30]);
         cal.battery_curve = [1438, 2037, 2124, 2210, 2298, 2600];
         cal.xtal_freq_low = -1; // erased 0xFFFF as seen on QK1026040008535.dat
         cal.volume_gain = 55;
@@ -1065,5 +1274,157 @@ mod tests {
             calibrate_squelch_from_noise_floor(&samples_2026[..4], 0x0A),
             Err(AutoSqlError::TooFewSamples)
         );
+    }
+
+    #[test]
+    fn fuzz_calib_sanitizer_autosql_and_vrefint() {
+        extern crate std;
+        let scale: usize = std::env::var("KERN_FUZZ_SCALE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1)
+            .clamp(1, 200);
+        let iters = 1_000 * scale;
+        let mut rng: u64 = 0xC41B_5AFE_1234_5678;
+        let mut next_u64 = || {
+            rng ^= rng >> 12;
+            rng ^= rng << 25;
+            rng ^= rng >> 27;
+            rng.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        };
+
+        for i in 0..iters {
+            // 1. Adversarial 512-byte EEPROM blob -> sanitize_in_place() must NEVER panic and
+            // must enforce hardware safety invariants on every field.
+            let mut raw = [0u8; 512];
+            match i % 5 {
+                0 => raw.fill(0xFF),
+                1 => raw.fill(0x00),
+                2 => {
+                    for b in raw.iter_mut() {
+                        *b = (next_u64() & 0xFF) as u8;
+                    }
+                    // Simulate K1 factory battery-ADC clobber on 0x000..0x00B
+                    for chunk in raw[0..12].chunks_exact_mut(2) {
+                        chunk.copy_from_slice(&2150u16.to_le_bytes());
+                    }
+                }
+                _ => {
+                    for b in raw.iter_mut() {
+                        *b = (next_u64() & 0xFF) as u8;
+                    }
+                }
+            }
+            let mut block = *CalibrationBlock::from_bytes(&raw);
+            let _report = block.sanitize_in_place();
+
+            // Post-sanitization invariants: strictly monotonic squelch & valid PA/battery/mic
+            for lvl in 1..=9 {
+                let th_v = block.get_squelch_thresholds(145_000_000, lvl);
+                let th_u = block.get_squelch_thresholds(435_000_000, lvl);
+                assert!(th_v.open_rssi >= th_v.close_rssi);
+                assert!(th_u.open_rssi >= th_u.close_rssi);
+                assert!(th_v.open_noise <= th_v.close_noise);
+                assert!(th_u.open_noise <= th_u.close_noise);
+            }
+            let mv = block.battery_mv((next_u64() & 0x0FFF) as u16);
+            assert!(mv <= 25_000);
+            let freq = (next_u64() % 1_300_000_000) as u32;
+            let _ = block.raw_rssi_to_dbm(freq, (next_u64() & 0x01FF) as u16);
+
+            // 2. Adversarial VREFINT battery voltage (never panics on 0/4095/extreme VDDA)
+            let _ = calculate_battery_mv_vrefint(
+                (next_u64() & 0x0FFF) as u16,
+                (next_u64() & 0x1FFF) as u16,
+            );
+
+            // 3. Adversarial Auto-SQL order-statistic fuzzer
+            let mut samples = [NoiseFloorSample {
+                rssi: 0,
+                noise: 0,
+                glitch: 0,
+            }; 16];
+            for s in samples.iter_mut() {
+                s.rssi = (next_u64() & 0xFF) as u16;
+                s.noise = (next_u64() & 0x7F) as u8;
+                s.glitch = (next_u64() & 0xFF) as u8;
+            }
+            if let Ok(res) = calibrate_squelch_from_noise_floor(&samples, (next_u64() & 0x1F) as u8)
+            {
+                for l in 1..=9 {
+                    assert!(res.squelch.open_rssi[l] >= res.squelch.close_rssi[l]);
+                    assert!(res.squelch.open_noise[l] <= res.squelch.close_noise[l]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn active_calib_nominal_valid_and_degraded_states() {
+        let mut active = ActiveCalib::empty();
+        active.load_nominal(435_000_000, 4, 0);
+        assert!(active.is_valid());
+        assert!(!active.is_device_bound());
+        assert_eq!(active.state(), CalibState::Nominal);
+        assert!(active.sql_open_rssi > active.sql_close_rssi);
+        assert!(active.sql_open_noise < active.sql_close_noise);
+
+        #[repr(align(4))]
+        struct Aligned512([u8; 512]);
+        let mut raw = Aligned512([0xFFu8; 512]);
+        let block = CalibrationBlock::from_bytes_mut(&mut raw.0);
+        let repaired = block.sanitize_in_place();
+        assert_ne!(repaired, 0);
+        active.load_from_block(block, 145_500_000, 3, 0, true, repaired);
+        assert_eq!(active.state(), CalibState::Degraded);
+        assert_eq!(active.repaired_mask, repaired);
+
+        let clean = block.sanitize_in_place();
+        assert_eq!(clean, 0);
+        active.load_from_block(block, 145_500_000, 3, 0, true, clean);
+        assert_eq!(active.state(), CalibState::Valid);
+    }
+
+    #[test]
+    fn k10pro_factory_calibration_detection_and_translation() {
+        let mut raw = [0xFFu8; 512];
+        // Real K10 Pro factory battery curve from stock 8.02 snapshot (0x20118)
+        let batt: [u16; 6] = [1500, 2129, 2293, 2458, 2628, 2800];
+        for (i, &v) in batt.iter().enumerate() {
+            raw[0x118 + i * 2..0x11A + i * 2].copy_from_slice(&v.to_le_bytes());
+        }
+        // Band 2 (VHF) & Band 5 (UHF) linear (base, step) squelch pairs + RSSI S-meter
+        for band in [2usize, 5usize] {
+            let o = band * 24;
+            // open_rssi(100,+8), close_rssi(90,+8), open_noise(60,-3), close_noise(70,-3), close_glitch(20,0), open_glitch(10,0)
+            raw[o..o + 12].copy_from_slice(&[100, 8, 90, 8, 60, 253, 70, 253, 20, 0, 10, 0]);
+            for (i, &r) in [140u16, 170, 210, 250].iter().enumerate() {
+                raw[o + 16 + i * 2..o + 18 + i * 2].copy_from_slice(&r.to_le_bytes());
+            }
+        }
+        // TX PA bias at 0x0A8 + band*16 with bank[9] PA gain nibble = 0x3A (58)
+        for band in 0..7usize {
+            let o = 0x0A8 + band * 16;
+            raw[o..o + 9].copy_from_slice(&[30, 32, 34, 60, 62, 64, 110, 114, 118]);
+            raw[o + 9] = 58;
+        }
+        // Mic gain (0x158), XTAL trim = -42 (0x160), Si4732 REFCLK = 32772 Hz (0x162)
+        raw[0x158..0x15D].copy_from_slice(&[4, 8, 12, 16, 20]);
+        raw[0x160..0x162].copy_from_slice(&(-42i16).to_le_bytes());
+        raw[0x162..0x164].copy_from_slice(&32772u16.to_le_bytes());
+
+        assert!(CalibrationBlock::is_k10pro_factory_layout(&raw));
+        let blk = CalibrationBlock::from_k10pro_factory(&raw);
+        assert_eq!(blk.battery_curve, batt);
+        assert_eq!(blk.xtal_freq_low, -42);
+        assert_eq!(blk.si4732_refclk_hz(), 32772);
+        assert_eq!(blk.pa_gain_nibble(145_500_000), Some(58));
+        assert_eq!(blk.pa_gain_nibble(435_000_000), Some(58));
+        assert_eq!(blk.mic_sensitivity, [4, 8, 12, 16, 20]);
+        let sql_v = blk.get_squelch_thresholds(145_500_000, 3);
+        assert_eq!(sql_v.open_rssi, 116); // 100 + 2*8
+        assert_eq!(sql_v.close_rssi, 106); // 90 + 2*8
+        assert_eq!(sql_v.open_noise, 54); // 60 - 2*3
+        assert_eq!(sql_v.close_noise, 64); // 70 - 2*3
     }
 }

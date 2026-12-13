@@ -402,7 +402,8 @@ impl SwapPageHdr {
 
 // ── 8. Forensic Crash Record (256 B, 2^8, FourCC "KCRD") ────────────────────
 
-pub const CRASH_RECORD_IDENT: u32 = u32::from_be_bytes(*b"KCRD");
+/// FourCC identifier for the 256-byte `BBOX` (BlackBox) forensic crash record (`"BBRC"`).
+pub const CRASH_RECORD_IDENT: u32 = u32::from_le_bytes(*b"BBRC");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -427,39 +428,47 @@ pub enum FaultCause {
     WatchdogTimeout = 8,
 }
 
-/// 256-byte `.uninit` crash record written by the bare-metal trap and consumed
-/// by `panic.mod`, `/sys/log/crash.log`, and RigWire `.kcd` crash dumps.
+/// 256-byte `.uninit` multi-arch `BBOX` (BlackBox) crash record written by the bare-metal trap
+/// and consumed by `panic.mod`, `/sys/log/crash.log`, `kern-emu`, and RigWire `.bbox` dumps.
+///
+/// Byte-exact parity with `BboxRecord` in `sdk/open/bbox.h`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct CrashRecord {
     pub ident: u32,
     pub version: u16,
+    pub arch_id: u8,
     pub severity: u8,
     pub cause: u8,
     pub pid: u8,
     pub app_id: u8,
     pub active_op: u8,
-    pub strikes: u8,
-    pub r0: u32,
-    pub r1: u32,
-    pub r2: u32,
-    pub r3: u32,
-    pub r12: u32,
-    pub lr: u32,
-    pub pc: u32,
-    pub xpsr: u32,
-    pub msp: u32,
-    pub psp: u32,
-    pub exc_return: u32,
-    pub rcc_csr: u32,
-    pub uptime_ms: u32,
+    pub fw_build_id: u32,
     pub pkg_crc32: u32,
+    pub uptime_ms: u32,
+    pub rcc_csr: u32,
     pub stack_peak: u16,
-    pub unwind_count: u8,
+    pub strikes: u8,
     pub flags: u8,
+    pub regs: [u32; 12],
     pub callers: [u32; 4],
-    pub snapshot: [u8; 164],
+    pub pc_window: [u8; 16],
+    pub flight_ring: [u32; 8],
+    pub stack_snap: [u8; 108],
     pub record_crc32: u32,
+}
+
+impl CrashRecord {
+    pub const FLAG_PC_VALID: u8 = 1 << 0;
+    pub const FLAG_FLIGHT_VALID: u8 = 1 << 1;
+    pub const FLAG_STACK_VALID: u8 = 1 << 2;
+    pub const FLAG_IN_IRQ: u8 = 1 << 3;
+
+    /// Pack one 32-bit black-box flight-recorder event (`[31:24]=op_or_irq | [23:16]=tag | [15:0]=arg16`).
+    #[inline(always)]
+    pub const fn pack_flight(op_or_irq: u8, tag: u8, arg16: u16) -> u32 {
+        ((op_or_irq as u32) << 24) | ((tag as u32) << 16) | (arg16 as u32)
+    }
 }
 
 const _: () = {

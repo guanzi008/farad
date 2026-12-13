@@ -1,50 +1,104 @@
+<div align="center">
+
+<img src="../dock/assets/icons/org.kernos.Dock.svg" alt="Kern Tools" width="72" height="72" />
+
 # Kern Developer Tools
 
-Host-side build drivers, binary analyzers, ABI code generators, KRX packers, serial provisioning tools, and in-house `kern-emu` silicon twin helpers.
+**Zero-dependency host CLI, build & size ratchet engine, ABI verifier, KRX/KFW packers, WebDAV flash mounter, and high-volume fuzzing & verification suite.**
 
-Most workflows are exposed through the root `./kern` CLI (`./kern help`).
+[![CLI](https://img.shields.io/badge/CLI-.%2Fkern%20%7C%20kern.cmd-1f6feb)](#core-cli--verification)
+[![Python](https://img.shields.io/badge/Python-Stdlib%20Zero--Dep-3776ab?logo=python&logoColor=white)](#build-abi--static-analysis)
+[![Fuzz](https://img.shields.io/badge/Verify-.%2Fkern%20verify%20--suite%20fuzz-22c55e)](#core-cli--verification)
+
+<sub>
+  <a href="../README.md">← Back to Farad</a> ·
+  <a href="#core-cli--verification">CLI &amp; Verify</a> ·
+  <a href="#build-abi--static-analysis">Build &amp; Analysis</a> ·
+  <a href="#packaging--assets">Packaging</a> ·
+  <a href="#serial-mounting--flashing">Serial &amp; Mount</a> ·
+  <a href="#emulation--integration-tests">Emulation Tests</a>
+</sub>
+
+</div>
 
 ---
 
-## Tool Catalog
+## Overview
 
-### Core CLI & Cross-Platform Foundation
-- `cli_ui.py` — Zero-dependency cross-platform CLI foundation shared across all Kern tools (Linux, macOS, Windows). Enforces `NO_COLOR`/`FORCE_COLOR`/TTY detection, Windows VT100 ANSI & UTF-8 console setup, aligned tables, progress bars, `stderr` diagnostics, `os.pathsep` `cargo_env()`, and clean POSIX exit codes (`0`, `1`, `2`, `130`).
-- `kern_cli.py` — Unified cross-platform `./kern` (Linux/macOS) and `kern.cmd` (Windows) command dispatcher with grouped help output and `--version`.
+Every developer workflow in Kern is unified behind the cross-platform `./kern` (Linux/macOS) and `kern.cmd` (Windows) CLI (`./kern help`). All host tools share [`cli_ui.py`](cli_ui.py) for consistent `NO_COLOR`/`FORCE_COLOR`/TTY handling, aligned tables, and clean POSIX exit codes.
 
-### Build, ABI & Static Analysis
-- `builder.py` — Core backend for `./kern build`, `./kern check`, `./kern size`, `./kern info`, and `./kern flash`. Resolves `kern.toml` feature gates and hardware target profiles (`UV-K1`, `UV-K5v3`, `UV-K10Pro`), enforces Flash/SRAM budgets, extracts raw/packed binaries, and optionally exports JSON memory telemetry (`--json`).
-- `./kern abi [--check]` — KRX ABI header generator. Not a script: it runs the `abigen` host binary of the `src/abi` crate, which prints `sdk/c/krx_ops.h` from the compiled `abi!` and `abi_sub!` tables.
-- `bloat.py` — ELF symbol, section, rodata, call-site, and monomorphization analyzer (`./kern bloat`). Supports baseline capture and delta diffing across commits.
-- `archlint.py` — Heuristic static architectural smell scanner (`./kern lint`). Flags layer violations, division traps, unaligned packed fields, oversized functions, and duplicate logic.
-- `check_firmware_invariants.py` — Strict CI/agent invariant verifier enforcing `R-NO-CHIP-IN-KERNEL` (`src/kernel` & `src/gfx` chip-isolation), zero-heap rules, P0 retirement, single-TX-gate debt tracking, `board.toml` validation, and Flash budget ceilings.
-- `check_boards.py` — Declarative `src/board/*/board.toml` validator checking GPIO pin collisions, DMA1 channel conflicts, bootloader/Flash fences, and mandatory TX-safety fields.
-- `stackcheck.py` — Static call-graph stack depth analyzer (`./kern stack`) checking Cortex-M0+ worst-case stack frames against the 16 KiB SRAM budget.
-- `bench_cpu.py` — Reproducible release Flash/SRAM telemetry and optional `kern-emu` boot/RigWire RTT benchmark with `--json` CI export.
-- `release.py` — Automated release packaging and artifact checksum generator for `.kfw` firmware bundles.
-- `luau_krx.py` — Zero-VM `--!strict` Luau AOT subset compiler targeting freestanding ARMv6-M Thumb-1 `.krx` binaries against ABI v5 (`sdk/luau/krx.d.luau`).
-- `test_rigwire_sdk.py` — Cross-language SDK & protocol verification suite testing `RigWire v2`, Ascon-128 AEAD/MAC, COBS framing, FourCC tables, and `.krx` PIC compilation across Python, ANSI C89/C99, C++98, ES5 JS, Zig (`sdk/zig/krx.zig`), and Luau (`tools/luau_krx.py`).
-- `test_packages.py` — End-to-end package build and manifest verification suite for `packages/*`.
-- `verify/` — Modular verification runner (`runner.py`, `suites.py`) powering `./kern verify`.
+```bash
+./kern check                  # Zero-warning Cortex-M0+ release syntax/type check
+./kern build                  # Release firmware + .kfw container + bootloader payload
+./kern size                   # Flash & SRAM section breakdown + ceiling ratchet
+./kern verify                 # Run arch, unit, emu, and budget suites
+./kern verify --suite fuzz    # High-volume release adversarial fuzzing (KernFS, RigWire, RF, Calib)
+./kern bloat audit            # ELF symbol, stack, rodata & monomorphization audit
+```
 
-### Packaging & Assets
-- `kfw.py` — `.kfw` v1.0 firmware container packer, inspector, verifier, signer, and extractor (`./kern kfw`). Zero-dependency Python stdlib implementation using 100% Ascon cryptography (`Ascon-Hash256`, `Ascon-AEAD128`, `Ascon-128-MAC`, post-quantum `LMS-Ascon`) and Solid `ARMTHUMB+LZMA2` compression.
-- `pkg.py` — `./kern pkg` backend: builds or lists every package from its `packages/<group>/<name>/krx.toml` manifest with one compiler invocation, the shared `sdk/krx.ld`, and one set of position-independence and size guards.
-- `pack_krx.py` — KRX relocatable package packer and verifier used by `pkg.py`. Capability, icon and scope names resolve against the generated `sdk/c/krx_ops.h`. Supports architecture-agnostic runtime modes (`resident`, `paged`, `fixed`), validates headers, capability bitmasks, demand-paged sections, and CRC-32 checksums, and explicitly rejects retired P0 (`0x11` / `LeafMap`) images.
-- `pack_media.py` — Asset and icon pack builder for firmware/UI resources.
-- `pack.py` — Stock Quansheng bootloader XOR obfuscator called by `builder.py` to emit `target/firmware_packed.bin`.
-- `png_to_splash.py` — Converts PNG artwork to 128×64 1-bit monochrome splash images (`.img` or PackBits `.rle`).
+---
 
-### Serial, Flashing & Provisioning
-- `rigwire.py` — Host CLI and Python client library for the RigWire COBS-framed binary protocol (`./kern wire`). Supports KernFS file operations, KRX sideloading, memory inspection, and live telemetry over USB-C CDC or UART.
-- `provision.py` — Provisions packages and assets onto a connected radio over RigWire.
-- `kernfs_mount.py` — Universal multi-platform KernFS filesystem mounter (`./kern mount`). Exposes the radio's KernFS v2.1 flash volume over RigWire as a hardened localhost-only WebDAV Class 2 drive (native Linux GIO/Nautilus/Dolphin, macOS Finder/`mount_webdav`, Windows Explorer/`net use` — zero kernel drivers) with USB-style volume naming (`Quansheng UV-K1 XXXX`), DNS-rebinding/CSRF guards, RFC 4331 SPI flash quota reporting, ETag caching, OS junk filtering, `/sys/*` & recovery-module protection, pre-write KRX & Kern record-table validation, and zero-wear idempotent writes.
-- `dock/` (standalone package, `./kern dock`) — Native GTK4 + Libadwaita 1.8 hardware companion with 12 distinct Quansheng handset & developer bench models (`k1`, `k1-polymer`, `k1-clear`, `k5v3`, `k5-orange`, `k5-black`, `k5-99`, `k5-99-red`, `uv5r-plus`, `k10-pro`, `k1-naked`, `pcb-r51`), BK4829 DDS-accurate headless audio synth, rotary-encoder scroll wheel control, flush-left tabbed workspace (Home, Radio, Files with async GVFS/WebDAV mount, Flasher, Apps with authentic 1-bit pixel-art icons & bounded header reads, Backups with `.kfw`/`.zip`/calib inspector, Colored Hex Inspector, embedded `Vte-3.91` Terminal + RigWire console, Capture), OS System Tray, 0600 local IPC (`./kern dock ctl`), and declarative plugins. See [dock/README.md](../dock/README.md).
-- `flasher.py` — Serial bootloader flashing utility invoked by `./kern flash`.
+## Core CLI & Verification
 
-### Hardware Emulation & Integration Tests
-- `../emu/` (`kern-emu`) — Native Rust cycle-accurate ARMv6-M + `PY32F071xB` silicon twin (`DIV` @ `0x4002_3800`, 7-channel `DMA1`, `ADC1 JSQR`, `SPI1`/`SPI2`, `USART1` circular DMA, `PY25Q16` 2 MB NOR flash, `ST7565` LCD, `BK4829` RF transceiver). Run tests via `cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu`.
-- `emu.py` — Python controller and CLI for the in-house `kern-emu` silicon twin (`./kern emu`), supporting headless boot, virtual keypad injection, framebuffer capture, and RigWire-over-PTY testing.
-- `emulator_helper.py` — Compatibility wrapper forwarding legacy `run` invocations directly to `emu.py`.
-- `test_kern_emulator.py` — Headless `kern-emu` integration suite verifying boot sequences, keypad navigation, app lifecycle, and display rendering.
-- `test_wire_emu.py` — Headless `kern-emu` integration test for RigWire v2 protocol commands over virtualized serial.
+| Tool | Command / Path | Purpose |
+|---|---|---|
+| **Dispatcher** | [`kern_cli.py`](kern_cli.py) | Cross-platform `./kern` & `kern.cmd` command router with grouped help and `--version` |
+| **CLI Foundation** | [`cli_ui.py`](cli_ui.py) | Zero-dependency ANSI/VT100 formatting, aligned tables, progress bars, and `cargo_env()` |
+| **Verification Runner** | [`verify/`](verify/) (`runner.py`, `suites.py`) | Modular `./kern verify` runner (`arch`, `unit`, `emu`, `budget`, `fuzz`, `sdk`) |
+| **Invariant Checker** | [`check_firmware_invariants.py`](check_firmware_invariants.py) | Enforces `R-NO-CHIP-IN-KERNEL`, zero-heap rules, P0 retirement, TX-gate invariants, and Flash ceilings |
+| **Board Validator** | [`check_boards.py`](check_boards.py) | Validates `src/board/*/board.toml` for GPIO collisions, DMA1 conflicts, and Flash fences |
+| **SDK Verifier** | [`test_rigwire_sdk.py`](test_rigwire_sdk.py) | Cross-language RigWire v2, Ascon-128, and `.krx` compiler tests (Python, C89/C99/C++98, JS, Zig, Luau) |
+| **Package Verifier** | [`test_packages.py`](test_packages.py) | End-to-end build and manifest verification for `packages/*` |
+
+---
+
+## Build, ABI & Static Analysis
+
+| Tool | Script | Purpose |
+|---|---|---|
+| **Firmware Builder** | [`builder.py`](builder.py) | Backend for `./kern build`, `check`, `size`, `info`, `flash`; resolves `kern.toml` profiles (`UV-K1`, `UV-K5v3`, `UV-K10Pro`) |
+| **ABI Header Sync** | `./kern abi [--check]` | Runs `src/abi` `abigen` to generate/verify [`sdk/c/krx_ops.h`](../sdk/c/krx_ops.h) |
+| **Flash Bloat Audit** | [`bloat.py`](bloat.py) | ELF symbol, section, rodata, and baseline-diff analyzer (`./kern bloat`) |
+| **Stack Analyzer** | [`stackcheck.py`](stackcheck.py) | Static Cortex-M0+ call-graph stack depth verifier (`./kern stack`) against 16 KiB SRAM |
+| **Arch Smell Linter** | [`archlint.py`](archlint.py) | Static architectural scanner (`./kern lint`) for layer violations, division traps, and packed alignment |
+| **CPU & Size Bench** | [`bench_cpu.py`](bench_cpu.py) | Reproducible Flash/SRAM telemetry and `kern-emu` boot/RigWire RTT benchmark (`--json`) |
+| **Release Packager** | [`release.py`](release.py) | Automated `.kfw` release bundling and checksum generation |
+
+---
+
+## Packaging & Assets
+
+| Tool | Script | Purpose |
+|---|---|---|
+| **`.kfw` Container** | [`kfw.py`](kfw.py) | `.kfw` v1.0 packer, verifier, and signer (`Ascon-Hash256`, `Ascon-AEAD128`, post-quantum `LMS-Ascon`, Solid `ARMTHUMB+LZMA2`) |
+| **Package Builder** | [`pkg.py`](pkg.py) + [`pack_krx.py`](pack_krx.py) | Compiles and validates `.krx` / `.mod` binaries from `krx.toml` manifests against `sdk/krx.ld` and `sdk/c/krx_ops.h` |
+| **Luau AOT Compiler** | [`luau_krx.py`](luau_krx.py) | Zero-VM `--!strict` Luau-to-Thumb-1 AOT compiler targeting ABI v5 |
+| **Media & Splash** | [`pack_media.py`](pack_media.py), [`png_to_splash.py`](png_to_splash.py) | Builds icon/font/locale packs and converts PNGs to 128×64 1-bit `.img` / PackBits `.rle` |
+| **Stock BL Packer** | [`pack.py`](pack.py) | Quansheng Stock Bootloader XOR obfuscator emitting `target/firmware_packed.bin` |
+
+---
+
+## Serial, Mounting & Flashing
+
+| Tool | Script | Purpose |
+|---|---|---|
+| **RigWire v2 CLI** | [`rigwire.py`](rigwire.py) | COBS-framed binary client (`./kern wire`) for KernFS I/O, sideloading, memory peeks, and telemetry |
+| **WebDAV Mounter** | [`kernfs_mount.py`](kernfs_mount.py) | Zero-driver localhost WebDAV Class 2 drive (`./kern mount`) for Linux, macOS, and Windows with `/sys/*` protection and pre-write validation |
+| **Serial Flasher** | [`flasher.py`](flasher.py) | Stock Bootloader flashing utility (`./kern flash`) |
+| **Provisioner** | [`provision.py`](provision.py) | Batch-provisions core packages and media assets over RigWire |
+
+---
+
+## Emulation & Integration Tests
+
+| Tool | Script | Purpose |
+|---|---|---|
+| **Silicon Twin CLI** | [`emu.py`](emu.py) | Python controller for [`../emu/`](../emu/README.md) (`./kern emu`): headless boot, keypad injection, PNG capture, PTY RigWire |
+| **Boot & UI Suite** | [`test_kern_emulator.py`](test_kern_emulator.py) | Headless `kern-emu` verification of boot, navigation, app lifecycle, and LCD output |
+| **Wire-over-Emu Suite** | [`test_wire_emu.py`](test_wire_emu.py) | Headless RigWire v2 protocol tests over virtualized `kern-emu` serial |
+
+---
+
+<div align="center">
+  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../dock/README.md">Kern Dock</a> · <a href="../emu/README.md">kern-emu</a> · <a href="../sdk/README.md">SDK</a> · <a href="../packages/README.md">Packages</a></sub>
+</div>

@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://specs.example.org/schemas/codeplug-v1.schema.json",
+  "title": "Universal Open Codeplug \u2014 Source v1.0",
+  "description": "Human-readable, Git-friendly source format. TOML is the canonical encoding; YAML/JSON are equivalent representations of this object model. Compiled to .kcp for a target radio's capability set.",
+  "type": "object",
+  "required": [
+    "meta",
+    "channels"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": [
+        "format",
+        "version",
+        "name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "const": "universal-codeplug"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "author": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "created": {
+          "type": "string",
+          "format": "date"
+        },
+        "region": {
+          "enum": [
+            "ITU-R1",
+            "ITU-R2",
+            "ITU-R3"
+          ]
+        },
+        "license": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      }
+    },
+    "channels": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/channel"
+      }
+    },
+    "zones": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "scan_lists": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "dtmf": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9A-D*#]+$"
+      }
+    },
+    "five_tone": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "aprs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "symbol": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 2
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 43
+        },
+        "beacon_interval_s": {
+          "type": "integer",
+          "minimum": 30
+        }
+      }
+    },
+    "satellites": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "downlink_mhz",
+          "uplink_mhz"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "downlink_mhz": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 6000
+          },
+          "uplink_mhz": {
+            "type": "number",
+            "minimum": 0.1,
+            "maximum": 6000
+          },
+          "doppler": {
+            "type": "boolean",
+            "default": true
+          },
+          "tle": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "dmr": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "contacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "id",
+              "type"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 16776415
+              },
+              "type": {
+                "enum": [
+                  "group",
+                  "private",
+                  "all"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "description": "DMR contacts (group/private/all). DMR channels are ordinary entries in the top-level `channels` array with mode='DMR' and a `dmr` sub-table."
+    },
+    "extensions": {
+      "type": "object",
+      "description": "Device-specific escape hatch, mirroring qdmr's YAML device extensions. Unknown keys are preserved on round-trip but never affect standard-compiled output.",
+      "additionalProperties": true
+    }
+  },
+  "$defs": {
+    "channel": {
+      "type": "object",
+      "required": [
+        "name",
+        "rx_freq",
+        "tx_freq",
+        "mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "rx_freq": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 6000,
+          "description": "MHz"
+        },
+        "tx_freq": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 6000,
+          "description": "MHz"
+        },
+        "mode": {
+          "enum": [
+            "FM",
+            "AM",
+            "SSB",
+            "CW",
+            "DMR",
+            "M17",
+            "FreeDV"
+          ]
+        },
+        "bandwidth": {
+          "enum": [
+            "narrow",
+            "wide"
+          ]
+        },
+        "tx_ctcss": {
+          "type": "number",
+          "description": "Hz"
+        },
+        "rx_ctcss": {
+          "type": "number",
+          "description": "Hz"
+        },
+        "tx_dcs": {
+          "type": "string",
+          "pattern": "^D[0-9]{3}[NE]$"
+        },
+        "rx_dcs": {
+          "type": "string",
+          "pattern": "^D[0-9]{3}[NE]$"
+        },
+        "power": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "watts, CHIRP-compatible"
+        },
+        "zone": {
+          "type": "string"
+        },
+        "scan": {
+          "type": "boolean",
+          "default": false
+        },
+        "comment": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "satellite": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "downlink": {
+              "type": "string"
+            },
+            "uplink": {
+              "type": "string"
+            },
+            "doppler": {
+              "type": "boolean"
+            }
+          }
+        },
+        "dmr": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "contact": {
+              "type": "string"
+            },
+            "timeslot": {
+              "enum": [
+                1,
+                2
+              ]
+            },
+            "colorcode": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 15
+            }
+          }
+        }
+      }
+    }
+  }
+}

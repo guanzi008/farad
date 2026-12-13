@@ -279,6 +279,9 @@ class HandsetStage(Gtk.Box):
 
     def _run_quick(self, action: str) -> None:
         lk = self.runtime.link
+        if action == "torch" and not lk.has_torch:
+            self._on_toast(f"{radio_model(self.runtime.active_model).label} has no hardware flashlight")
+            return
         if action == "torch" and lk.connected and lk.link_mode == "stock_bl" and lk.emu_ctl_port:
             lk.set_flashlight(not lk.torch_on)
             self.refresh_state()
@@ -358,13 +361,16 @@ class HandsetStage(Gtk.Box):
             )
         online = lk.connected and lk.link_mode == "rigwire"
         emu_bl = lk.connected and lk.link_mode == "stock_bl" and bool(lk.emu_ctl_port)
+        has_torch = radio_model(self.runtime.active_model).has_torch
         for key, active in (
             ("torch", lk.torch_on),
             ("lock", lk.keypad_locked),
             ("headless", lk.headless),
         ):
             btn = self._quick_btns[key]
-            can_use = online or (key == "torch" and emu_bl)
+            if key == "torch":
+                btn.set_visible(has_torch)
+            can_use = (online or (key == "torch" and emu_bl)) and (key != "torch" or has_torch)
             btn.set_sensitive(can_use)
             pressed = bool(active and can_use)
             btn.update_state([Gtk.AccessibleState.PRESSED], [1 if pressed else 0])
@@ -436,11 +442,11 @@ class HandsetStage(Gtk.Box):
         if not lk.connected or lk.link_mode == "powered_off":
             return bytes(1024), frozenset(self.pressed_keys), "off", False
         if self.runtime.flashing_active or lk.link_mode == "stock_bl":
-            return bytes(1024), frozenset(self.pressed_keys), "off", lk.torch_on
+            return bytes(1024), frozenset(self.pressed_keys), "off", lk.torch_on and lk.has_torch
         if lk.link_mode in ("booting", "recovery"):
-            return lk.last_fb, frozenset(self.pressed_keys), lk.status_led, lk.torch_on
+            return lk.last_fb, frozenset(self.pressed_keys), lk.status_led, lk.torch_on and lk.has_torch
         led = lk.status_led
-        return lk.last_fb, frozenset(self.pressed_keys), led, lk.torch_on
+        return lk.last_fb, frozenset(self.pressed_keys), led, lk.torch_on and lk.has_torch
 
     def ensure_anim_loop(self) -> None:
         if self._anim_timer is None:

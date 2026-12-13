@@ -88,4 +88,23 @@ pub trait RadioService:
     fn is_internal_loopback(&self) -> bool {
         false
     }
+
+    /// Select an audio demodulator output path by ABI `RF_AF_MODE` index.
+    fn set_af_mode_raw(&mut self, _mode: u8) {}
+
+    /// Enable or disable receiver AGC tracking.
+    fn set_agc_enabled(&mut self, _enabled: bool) {}
+
+    /// Read a transceiver diagnostic register (or `0` when unsupported).
+    fn read_diag_reg(&mut self, _reg: u8) -> u16 {
+        0
+    }
+
+    /// Write a transceiver diagnostic register (already TX-gated by `Radio`).
+    fn write_diag_reg(&mut self, _reg: u8, _val: u16) {}
+
+    /// Read the transceiver's auxiliary GPIO status word (or `0` when unsupported).
+    fn read_gpio_state(&mut self) -> u16 {
+        0
+    }
 }

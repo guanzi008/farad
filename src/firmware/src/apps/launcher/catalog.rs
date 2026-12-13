@@ -110,13 +110,10 @@ impl CatalogAction {
     }
 }
 
-/// In-memory catalog of discovered dynamic packages (unlimited incremental streaming window).
+/// In-memory catalog of discovered dynamic packages.
 pub struct PackageCatalog {
     pub entries: heapless::Vec<PackageCatalogEntry, MAX_CATALOG_PACKAGES>,
     pub actions: heapless::Vec<CatalogAction, MAX_CATALOG_ACTIONS>,
-    pub total_user_apps: u16,
-    pub window_offset: u16,
-    pub hydrate_idx: u8,
     pub scanned: bool,
 }
 
@@ -125,16 +122,8 @@ impl PackageCatalog {
         Self {
             entries: heapless::Vec::new(),
             actions: heapless::Vec::new(),
-            total_user_apps: 0,
-            window_offset: 0,
-            hydrate_idx: 0,
             scanned: false,
         }
-    }
-
-    #[inline(always)]
-    pub fn is_hydrating(&self) -> bool {
-        (self.hydrate_idx as usize) < self.entries.len()
     }
 
     /// Mark catalog dirty to trigger a re-scan on next access.
@@ -143,33 +132,16 @@ impl PackageCatalog {
         self.scanned = false;
     }
 
-    /// Perform a zero-allocation discovery pass across `/apps/` in storage (window offset 0).
-    #[inline(always)]
+    /// Perform a cached zero-allocation discovery pass across `/apps/` in storage.
     #[cfg(feature = "filesystem")]
+    #[inline(never)]
     pub fn scan<D: kernfs::BlockDevice>(&mut self, filesystem: &mut kernfs::KernFS<'_, D>) {
-        if self.scanned && self.window_offset == 0 {
+        if self.scanned {
             return;
         }
-        self.scan_window(filesystem, 0);
-    }
-
-    /// Phase 1 (`< 0.5 ms`, 0 `.krx` file reads): single-pass `list_dir("/apps")` that
-    /// populates `[vfo, settings]` + up to 16 user apps `[offset..offset+16)` immediately
-    /// from filenames so every tile is visible & launchable on Frame 0. Call [`step_hydrate`]
-    /// on idle ticks to stream real titles, icons & actions 1 package per tick with zero lag.
-    #[cfg(feature = "filesystem")]
-    pub fn begin_scan_window<D: kernfs::BlockDevice>(
-        &mut self,
-        filesystem: &mut kernfs::KernFS<'_, D>,
-        offset: u16,
-    ) {
         self.entries.clear();
         self.actions.clear();
-        self.total_user_apps = 0;
-        self.window_offset = offset;
-        self.hydrate_idx = 0;
 
-        let mut user_idx = 0u16;
         let _ = filesystem.list_dir("/apps", |name, size, _perm, is_dir| {
             let base = extract_filename(name);
             let b = base.as_bytes();
@@ -179,135 +151,82 @@ impl PackageCatalog {
                 || !is_package_ext(b)
                 || b.ends_with(b".mod")
                 || utils::format::ascii_eq_ignore_case(base, "home.krx")
+                || self.entries.len() >= MAX_CATALOG_PACKAGES
             {
                 return;
             }
-            let is_core = utils::format::ascii_eq_ignore_case(base, "vfo.krx")
-                || utils::format::ascii_eq_ignore_case(base, "settings.krx");
-            let take = if is_core {
-                self.entries.len() < MAX_CATALOG_PACKAGES
-            } else {
-                let u = user_idx;
-                user_idx = u.saturating_add(1);
-                u >= offset
-                    && u < offset.saturating_add(16)
-                    && self.entries.len() < MAX_CATALOG_PACKAGES
+            let dst_idx = self.entries.len();
+            let entry = unsafe {
+                let ptr = self.entries.as_mut_ptr().add(dst_idx);
+                core::ptr::write_bytes(ptr, 0, 1);
+                self.entries.set_len(dst_idx + 1);
+                &mut *ptr
             };
-            if take {
-                let dst_idx = self.entries.len();
-                let entry = unsafe {
-                    let ptr = self.entries.as_mut_ptr().add(dst_idx);
-                    core::ptr::write_bytes(ptr, 0, 1);
-                    self.entries.set_len(dst_idx + 1);
-                    &mut *ptr
-                };
-                entry.is_valid = true;
-                entry.exec_type = KrxExecType::App;
-                entry.icon_id = ::abi::icon::APPS as u16;
-                unsafe {
-                    core::ptr::copy_nonoverlapping(b"/apps/".as_ptr(), entry.path.buf.as_mut_ptr(), 6);
-                }
-                entry.path.len = utils::format::copy_trunc_utf8(&mut entry.path.buf, 6, base);
-                let stem_len = base.len().saturating_sub(4);
-                entry.title.set(&base[..stem_len]);
-                if entry.title.len > 0 && entry.title.buf[0].is_ascii_lowercase() {
-                    entry.title.buf[0] -= 32;
-                }
+            unsafe {
+                core::ptr::copy_nonoverlapping(b"/apps/".as_ptr(), entry.path.buf.as_mut_ptr(), 6);
             }
+            entry.path.len = utils::format::copy_trunc_utf8(&mut entry.path.buf, 6, base);
         });
-        self.total_user_apps = user_idx;
+
+        for idx in 0..self.entries.len() {
+            let path = self.entries[idx].path;
+            let base = extract_filename(path.as_str());
+            if let Ok((hdr_buf, summary)) =
+                crate::runtime::read_krx_summary_in_scratch(filesystem, path.as_str())
+            {
+                let entry = &mut self.entries[idx];
+                if summary.preamble.execution_class().is_none()
+                    || summary.exec_type != KrxExecType::App
+                {
+                    continue;
+                }
+                entry.is_valid = true;
+                entry.exec_type = summary.exec_type;
+                entry.icon_id = summary.icon_id;
+                let stem_len = base.len().saturating_sub(4);
+                let title = summary
+                    .title
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or(&base[..stem_len]);
+                entry.title.set(title);
+                if let Some(assets) = summary.aux.assets {
+                    if let Some((_, _, ic8)) =
+                        KrxPreamble::find_icon_in_assets(assets, kernel::runtime::ASSET_ICON_8)
+                        && ic8.len() >= 8
+                    {
+                        entry.icon_8.copy_from_slice(&ic8[..8]);
+                    }
+                    if let Some((_, _, ic16)) =
+                        KrxPreamble::find_icon_in_assets(assets, kernel::runtime::ASSET_ICON_16)
+                        && ic16.len() >= 32
+                    {
+                        let off = ic16.as_ptr() as usize - hdr_buf.as_ptr() as usize;
+                        if off <= u16::MAX as usize {
+                            entry.icon_16_off = off as u16;
+                        }
+                    }
+                }
+                let act_body = summary.aux.actions.unwrap_or(&[]);
+                let mut aoff = 0usize;
+                while aoff + kernel::runtime::KrxActionDecl::SIZE <= act_body.len()
+                    && self.actions.len() < MAX_CATALOG_ACTIONS
+                {
+                    let alen = self.actions.len();
+                    unsafe {
+                        let dst = self.actions.as_mut_ptr().add(alen);
+                        core::ptr::copy_nonoverlapping(
+                            act_body.as_ptr().add(aoff),
+                            dst.cast::<u8>(),
+                            kernel::runtime::KrxActionDecl::SIZE,
+                        );
+                        (*dst).pkg_idx = idx as u8;
+                        self.actions.set_len(alen + 1);
+                    }
+                    aoff += kernel::runtime::KrxActionDecl::SIZE;
+                }
+            }
+        }
         self.scanned = true;
-    }
-
-    /// Phase 2 (1 package per tick): hydrate the next entry's real `.krx` header, `8x8` icon,
-    /// `16x16` offset, and declared actions. If `icon_out` is `Some`, copies `16x16` artwork
-    /// straight from the header scratch buffer with zero extra SPI Flash reads.
-    #[cfg(feature = "filesystem")]
-    pub fn step_hydrate<D: kernfs::BlockDevice>(
-        &mut self,
-        filesystem: &mut kernfs::KernFS<'_, D>,
-        icon_out: Option<&mut [u8; 32]>,
-    ) -> Option<(usize, bool)> {
-        let idx = self.hydrate_idx as usize;
-        if idx >= self.entries.len() {
-            return None;
-        }
-        self.hydrate_idx = (idx + 1) as u8;
-        let path = self.entries[idx].path;
-        let base = extract_filename(path.as_str());
-        let mut copied_icon16 = false;
-        if let Ok((hdr_buf, summary)) =
-            crate::runtime::read_krx_summary_in_scratch(filesystem, path.as_str())
-        {
-            let entry = &mut self.entries[idx];
-            if summary.preamble.execution_class().is_none()
-                || summary.exec_type != KrxExecType::App
-            {
-                entry.is_valid = false;
-                return Some((idx, false));
-            }
-            entry.exec_type = summary.exec_type;
-            entry.icon_id = summary.icon_id;
-            let stem_len = base.len().saturating_sub(4);
-            let title = summary
-                .title
-                .filter(|t| !t.is_empty())
-                .unwrap_or(&base[..stem_len]);
-            entry.title.set(title);
-            if let Some(assets) = summary.aux.assets {
-                if let Some((_, _, ic8)) =
-                    KrxPreamble::find_icon_in_assets(assets, kernel::runtime::ASSET_ICON_8)
-                    && ic8.len() >= 8
-                {
-                    entry.icon_8.copy_from_slice(&ic8[..8]);
-                }
-                if let Some((_, _, ic16)) =
-                    KrxPreamble::find_icon_in_assets(assets, kernel::runtime::ASSET_ICON_16)
-                    && ic16.len() >= 32
-                {
-                    let off = ic16.as_ptr() as usize - hdr_buf.as_ptr() as usize;
-                    if off <= u16::MAX as usize {
-                        entry.icon_16_off = off as u16;
-                    }
-                    if let Some(dst) = icon_out {
-                        dst.copy_from_slice(&ic16[..32]);
-                        copied_icon16 = true;
-                    }
-                }
-            }
-            let act_body = summary.aux.actions.unwrap_or(&[]);
-            let mut aoff = 0usize;
-            while aoff + kernel::runtime::KrxActionDecl::SIZE <= act_body.len()
-                && self.actions.len() < MAX_CATALOG_ACTIONS
-            {
-                let alen = self.actions.len();
-                unsafe {
-                    let dst = self.actions.as_mut_ptr().add(alen);
-                    core::ptr::copy_nonoverlapping(
-                        act_body.as_ptr().add(aoff),
-                        dst.cast::<u8>(),
-                        kernel::runtime::KrxActionDecl::SIZE,
-                    );
-                    (*dst).pkg_idx = idx as u8;
-                    self.actions.set_len(alen + 1);
-                }
-                aoff += kernel::runtime::KrxActionDecl::SIZE;
-            }
-        } else {
-            self.entries[idx].is_valid = false;
-        }
-        Some((idx, copied_icon16))
-    }
-
-    /// Synchronous full window scan (used at cold boot & tests).
-    #[cfg(feature = "filesystem")]
-    pub fn scan_window<D: kernfs::BlockDevice>(
-        &mut self,
-        filesystem: &mut kernfs::KernFS<'_, D>,
-        offset: u16,
-    ) {
-        self.begin_scan_window(filesystem, offset);
-        while self.step_hydrate(filesystem, None).is_some() {}
     }
 
     #[cfg(not(feature = "filesystem"))]

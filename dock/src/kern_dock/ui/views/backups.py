@@ -17,12 +17,14 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
+from ...device.chirp import export_chirp_csv, import_chirp_csv
 from ...device.firmware import (
     build_kfw_backup_from_backend,
     build_zip_backup_from_backend,
     inspect_backup_file,
     restore_backup_to_backend,
 )
+from ...device.stock_calib import inspect_calib, pack_calib_backup_json, sanitize_calib_bytes
 from ...system.desktop import open_path_in_os
 from ..runtime import DockRuntime
 from ..widgets.app_icon import inspect_krx_metadata, make_app_icon_widget
@@ -145,6 +147,37 @@ class BackupsView:
         self.hero_row.add_suffix(self.backup_split)
         grp_top.add(self.hero_row)
         page.add(grp_top)
+
+        # === 1b. MIGRATION & INTEROP (CHIRP CSV + Stock Calibration Forensics) ===
+        grp_mig = Adw.PreferencesGroup(
+            title="Migration &amp; Interoperability",
+            description="Import or export CHIRP channel tables and verify factory Quansheng calibration dumps.",
+        )
+        chirp_row = Adw.ActionRow(
+            title="CHIRP Channels (.csv)",
+            subtitle="Bidirectional CHIRP / RepeaterBook CSV ↔ /user/channels.ch",
+        )
+        chirp_row.add_prefix(Gtk.Image(icon_name="network-wireless-symbolic"))
+        chirp_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        self.chirp_import_btn = Gtk.Button(label="Import CSV…")
+        self.chirp_import_btn.connect("clicked", lambda _b: self._open_chirp_import())
+        self.chirp_export_btn = Gtk.Button(label="Export CSV…")
+        self.chirp_export_btn.connect("clicked", lambda _b: self._open_chirp_export())
+        chirp_box.append(self.chirp_import_btn)
+        chirp_box.append(self.chirp_export_btn)
+        chirp_row.add_suffix(chirp_box)
+        grp_mig.add(chirp_row)
+
+        calib_row = Adw.ActionRow(
+            title="Stock Calibration Inspector",
+            subtitle="Detect 2025/2026 PCB rev, check factory corruption &amp; sanitize 512 B or 2 MiB dumps",
+        )
+        calib_row.add_prefix(Gtk.Image(icon_name="security-high-symbolic"))
+        calib_btn = Gtk.Button(label="Inspect / Repair…", valign=Gtk.Align.CENTER)
+        calib_btn.connect("clicked", lambda _b: self._open_stock_calib_inspector())
+        calib_row.add_suffix(calib_btn)
+        grp_mig.add(calib_row)
+        page.add(grp_mig)
 
         # === 2. SAVED BACKUPS (Managed Local Vault) ===
         self.vault_group = Adw.PreferencesGroup(title="Saved Backups")
@@ -359,6 +392,8 @@ class BackupsView:
         lk = self.runtime.link
         online = lk.connected and lk.link_mode == "rigwire" and lk.fs_backend is not None and not self._busy
         self.backup_split.set_sensitive(online)
+        self.chirp_export_btn.set_sensitive(online)
+        self.chirp_import_btn.set_sensitive(online and not self.runtime.security.policy.read_only)
         self.compare_btn.set_sensitive(online and self._loaded_backup is not None)
         hard = self.runtime.security.hardened
         ro = self.runtime.security.policy.read_only
@@ -779,3 +814,115 @@ class BackupsView:
                 GLib.idle_add(_done)
 
         threading.Thread(target=_w, daemon=True).start()
+
+    # --- CHIRP CSV Import/Export & Stock Calibration Forensic Inspector ---
+
+    def _open_chirp_import(self) -> None:
+        be = self.runtime.link.fs_backend
+        if be is None:
+            return
+        dlg = Gtk.FileDialog(title="Import CHIRP Channels (.csv)")
+
+        def _picked(d: Any, res: Any) -> None:
+            try:
+                src = d.open_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not src:
+                return
+            try:
+                imp = import_chirp_csv(Path(src).read_text(encoding="utf-8", errors="replace"))
+            except Exception as exc:
+                self._on_toast(f"CHIRP import failed: {exc}")
+                return
+            if not imp.channels:
+                self._on_toast("No valid channels found in CHIRP CSV")
+                return
+            msg = f"Write {len(imp.channels)} channel(s) to /user/channels.ch?"
+            if imp.skipped:
+                msg += f" ({imp.skipped} row(s) skipped)"
+
+            def _do_write() -> None:
+                def _w() -> None:
+                    try:
+                        be.write_file("/user/channels.ch", imp.table_bytes)
+                        GLib.idle_add(self._on_toast, f"Imported {len(imp.channels)} CHIRP channel(s)")
+                    except Exception as exc:
+                        GLib.idle_add(self._on_toast, f"Write failed: {exc}")
+
+                threading.Thread(target=_w, daemon=True).start()
+
+            self._on_confirm("Import CHIRP CSV", msg, "Import", _do_write)
+
+        dlg.open(self.win, None, _picked)
+
+    def _open_chirp_export(self) -> None:
+        be = self.runtime.link.fs_backend
+        if be is None:
+            return
+        dlg = Gtk.FileDialog(title="Export CHIRP Channels (.csv)", initial_name="kern_channels.csv")
+
+        def _picked(d: Any, res: Any) -> None:
+            try:
+                dst = d.save_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not dst:
+                return
+
+            def _w() -> None:
+                try:
+                    raw = be.read_file("/user/channels.ch")
+                    csv_text = export_chirp_csv(raw)
+                    Path(dst).write_text(csv_text, encoding="utf-8")
+                    count = max(0, len(csv_text.splitlines()) - 1)
+                    GLib.idle_add(self._on_toast, f"Exported {count} channel(s) to CHIRP CSV")
+                except Exception as exc:
+                    GLib.idle_add(self._on_toast, f"CHIRP export failed: {exc}")
+
+            threading.Thread(target=_w, daemon=True).start()
+
+        dlg.save(self.win, None, _picked)
+
+    def _open_stock_calib_inspector(self) -> None:
+        dlg = Gtk.FileDialog(title="Inspect Quansheng Calibration (.dat or 2 MiB Flash Dump)")
+
+        def _picked(d: Any, res: Any) -> None:
+            try:
+                src = d.open_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not src:
+                return
+            src_path = Path(src)
+            try:
+                raw = src_path.read_bytes()
+                info = inspect_calib(raw)
+            except Exception as exc:
+                self._on_toast(f"Calibration inspect failed: {exc}")
+                return
+
+            summary = (
+                f"PCB: {info.pcb_revision}\n"
+                f"XTAL trim: {info.xtal_trim} · VHF/UHF High PA: 0x{info.vhf_high_pa_avg:02X} / 0x{info.uhf_high_pa_avg:02X}\n"
+            )
+            if info.is_clean:
+                summary += "Status: Clean factory calibration (0 issues)."
+            else:
+                summary += "Issues detected:\n• " + "\n• ".join(info.issues[:5])
+
+            def _save_repaired() -> None:
+                clean, repairs = sanitize_calib_bytes(raw)
+                vault = backups_vault_dir()
+                vault.mkdir(parents=True, exist_ok=True)
+                out_json = vault / f"{src_path.stem}_sanitized.kcal.json"
+                out_dat = vault / f"{src_path.stem}_sanitized.dat"
+                out_dat.write_bytes(clean)
+                out_json.write_text(pack_calib_backup_json(clean), encoding="utf-8")
+                self.refresh_vault()
+                self._on_toast(f"Saved sanitized calibration ({len(repairs)} repair(s)) to Vault")
+
+            action_lbl = "Save Verified Backup" if info.is_clean else "Sanitize & Save to Vault"
+            self._on_confirm("Calibration Forensics", summary, action_lbl, _save_repaired)
+
+        dlg.open(self.win, None, _picked)

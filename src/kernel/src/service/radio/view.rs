@@ -40,6 +40,29 @@ pub const RADIO_FLAG_SUBAUDIBLE: u8 = 1 << 2;
 pub const RADIO_FLAG_DUAL_WATCH: u8 = 1 << 3;
 
 impl RadioView {
+    /// All-zero snapshot so static `SeqLock<RadioView>` resides in `.bss` (0 B Flash).
+    pub const fn zeroed() -> Self {
+        Self {
+            vfo_a_hz: 0,
+            vfo_b_hz: 0,
+            active_freq_hz: 0,
+            rssi_dbm: 0,
+            raw_rssi: 0,
+            noise: 0,
+            glitch: 0,
+            snr_db: 0,
+            s_meter: 0,
+            active_vfo: 0,
+            listening_vfo: 0,
+            flags: 0,
+            modulation: 0,
+            squelch_level: 0,
+            tx_power: 0,
+            band_idx: 0,
+            _pad: [0; 5],
+        }
+    }
+
     pub const fn empty() -> Self {
         Self {
             vfo_a_hz: 145_500_000,

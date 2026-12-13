@@ -94,6 +94,10 @@ class DockLink:
         return self.connected and self.link_mode == "rigwire"
 
     @property
+    def has_torch(self) -> bool:
+        return radio_model(self.detected_model).has_torch
+
+    @property
     def is_emulated(self) -> bool:
         return bool(
             self.connected
@@ -507,7 +511,8 @@ class DockLink:
             "fps": round(self.fps, 1),
             "rtt_ms": round(self.rtt_ms, 2),
             "error_count": self.error_count,
-            "torch_on": self.torch_on,
+            "torch_on": self.torch_on and self.has_torch,
+            "has_torch": self.has_torch,
             "keypad_locked": self.keypad_locked,
             "headless": self.headless,
             "status_led": self.status_led,
@@ -791,6 +796,9 @@ class DockLink:
             self.events.emit("link.telemetry", self.status_snapshot(), source="link")
 
     def set_flashlight(self, enabled: bool) -> None:
+        if not self.has_torch:
+            self.torch_on = False
+            return
         self.torch_on = bool(enabled)
         if self.connected and self.link_mode == "stock_bl" and self.emu_ctl_port:
             self.emu_ctl("set_flashlight", on=self.torch_on)

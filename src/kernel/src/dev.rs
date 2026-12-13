@@ -102,6 +102,28 @@ impl DeviceRegistry {
 
 /// FourCC format identifier for `/sys/hw.cfg` (`"HWCF"`).
 pub const HW_MANIFEST_IDENT: [u8; 4] = *b"HWCF";
+pub const HW_MANIFEST_VERSION: u8 = 1;
+
+/// Target CPU ISA reported in [`HwManifest::arch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum CpuArch {
+    ArmV6M = 0,  // Cortex-M0 / M0+ (PY32F071, DP32G030)
+    ArmV7M = 1,  // Cortex-M3 (AP8048 / TK11)
+    ArmV7EM = 2, // Cortex-M4F / M7
+    RiscV32 = 3, // RV32IMAC
+    RiscV64 = 4, // RV64GC
+    X86_64 = 5,  // Host / simulator
+    Aarch64 = 6, // Linux handheld / SBC
+}
+
+/// Platform feature flags inside [`HwManifest::platform_flags`].
+pub mod platform_flag {
+    pub const HAS_HW_DIV: u8 = 1 << 0;
+    pub const HAS_FPU: u8 = 1 << 1;
+    pub const HAS_VBAT_RTC: u8 = 1 << 2;
+    pub const HAS_MMU: u8 = 1 << 3;
+}
 
 /// Hardware tuner presence bitmask inside [`HwManifest::tuner_mask`].
 pub mod tuner_flag {
@@ -111,9 +133,12 @@ pub mod tuner_flag {
     pub const PA_10W: u16 = 1 << 3;
     pub const GNSS: u16 = 1 << 4;
     pub const BLE_UART: u16 = 1 << 5;
+    pub const DUAL_BK4829: u16 = 1 << 6;
+    pub const AT1846S: u16 = 1 << 7;
+    pub const SDR_IQ: u16 = 1 << 8;
 }
 
-/// 32-byte ($2^5$) CRC32-protected hardware revision manifest stored in `/sys/hw.cfg`.
+/// 32-byte ($2^5$) CRC32-protected universal hardware manifest stored in `/sys/hw.cfg`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct HwManifest {
@@ -125,7 +150,12 @@ pub struct HwManifest {
     pub tuner_mask: u16,
     pub bus_mask: u16,
     pub caps: u32,
-    pub reserved: [u8; 8],
+    pub version: u8,
+    pub arch: u8,
+    pub display_format: u8,
+    pub platform_flags: u8,
+    pub codec_mask: u16,
+    pub reserved: [u8; 2],
     pub crc32: u32,
 }
 
@@ -150,9 +180,29 @@ impl HwManifest {
             tuner_mask,
             bus_mask,
             caps: caps.raw(),
-            reserved: [0; 8],
+            version: HW_MANIFEST_VERSION,
+            arch: CpuArch::ArmV6M as u8,
+            display_format: 0,
+            platform_flags: 0,
+            codec_mask: 0,
+            reserved: [0; 2],
             crc32: 0,
         }
+    }
+
+    /// Builder-style target metadata setter (const-evaluated at compile time).
+    pub const fn with_platform(
+        mut self,
+        arch: CpuArch,
+        display_format: u8,
+        platform_flags: u8,
+        codec_mask: u16,
+    ) -> Self {
+        self.arch = arch as u8;
+        self.display_format = display_format;
+        self.platform_flags = platform_flags;
+        self.codec_mask = codec_mask;
+        self
     }
 
     #[inline(always)]

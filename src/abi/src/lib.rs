@@ -29,12 +29,15 @@ pub use platform::{
 };
 pub use status::Status;
 pub use tables::{
-    AddressScheme, BandPlanRecord, CodeplugManifest, ContactKind, ContactRecord,
-    FILE_ID_APP_BUNDLE, FILE_ID_APP_LEGACY, FILE_ID_BMP, FILE_ID_KRX, FILE_ID_RLE_BITMAP,
-    FILE_ID_VFO, FileType, FmStationRecord, ScanHitRecord, TABLE_ID_BANDPLAN,
+    AddressScheme, BandPlanRecord, CodeplugManifest, ContactKind, ContactRecord, CpxSectionEntry,
+    ExtRecord, FILE_ID_APP_BUNDLE, FILE_ID_APP_LEGACY, FILE_ID_BMP, FILE_ID_KRX,
+    FILE_ID_RLE_BITMAP, FILE_ID_VFO, FileType, FmStationRecord, GeoRecord, IdentityRecord,
+    KeyRecord, ListBlockRecord, ProfileRecord, RangePresetRecord, ScanHitRecord, TABLE_ID_BANDPLAN,
     TABLE_ID_CAPABILITIES, TABLE_ID_CHANNELS, TABLE_ID_CODEPLUG_MANIFEST, TABLE_ID_CONTACTS,
-    TABLE_ID_FM_STATION, TABLE_ID_HITS, TABLE_ID_ZONE, TableFileHeader, TransportClass,
-    VfoFileHeader, VfoOperatingMode, ZoneRecord, crc16_ccitt, fnv1a_hash64,
+    TABLE_ID_EXT, TABLE_ID_FM_STATION, TABLE_ID_GEO, TABLE_ID_HITS, TABLE_ID_IDENTITY,
+    TABLE_ID_KEYS, TABLE_ID_LISTS, TABLE_ID_META, TABLE_ID_PROFILES, TABLE_ID_RANGES,
+    TABLE_ID_ZONE, TableFileHeader, TransportClass, VfoFileHeader, VfoOperatingMode, ZoneRecord,
+    crc16_ccitt, fnv1a_hash64,
 };
 pub use types::*;
 

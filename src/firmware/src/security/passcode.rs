@@ -25,7 +25,10 @@ pub fn unwrap_master_key(
 ) -> bool {
     let mut sto_key = PackedStorageKey::empty();
     if let Ok(sn) = filesystem.read_struct(PATH_STORAGE_KEY, &mut sto_key) {
-        if sn >= core::mem::size_of::<PackedStorageKey>() && sto_key.ident == *FILE_ID_STORAGE_KEY {
+        if sn >= core::mem::size_of::<PackedStorageKey>()
+            && sto_key.ident == *FILE_ID_STORAGE_KEY
+            && sto_key.version == super::keychain::KEY_CONTAINER_VERSION
+        {
             let mut mk = sto_key.encrypted_mk;
             super::keychain::xor_derived_key(
                 uid,
@@ -80,9 +83,14 @@ pub fn verify_passcode(
         core::mem::size_of::<PackedPasscodeKey>(),
     )?;
 
+    let uid_current = bsp::uid::read_mcu_uid();
+    if !key.verify_mac(&uid_current) {
+        return Err(PasscodeError::StorageError);
+    }
+
     let it = match key.iterations {
         0 | 0xFFFF_FFFF => DEFAULT_PBKDF_ITERATIONS,
-        val => val.clamp(100, 50_000),
+        val => val.clamp(DEFAULT_PBKDF_ITERATIONS, 50_000),
     };
     let max_tries = if key.max_tries == 0 {
         DEFAULT_MAX_TRIES
@@ -94,7 +102,6 @@ pub fn verify_passcode(
         return Err(PasscodeError::LockedOut);
     }
 
-    let uid_current = bsp::uid::read_mcu_uid();
     let mut computed = SecretBuf::<32>::new();
 
     super::keychain::derive_passcode_kek(
@@ -122,6 +129,7 @@ pub fn verify_passcode(
         state.tries_failed = new_fails;
         key.failed_attempts = new_fails;
     }
+    key.seal(&uid_current);
     let _ = filesystem.write_struct(PATH_PASSCODE_KEY, &key);
     if success {
         let _ = super::sync_filesystem_security(filesystem, state);
