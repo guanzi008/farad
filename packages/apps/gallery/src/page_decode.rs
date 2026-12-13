@@ -1,4 +1,4 @@
-//! P1 v2 Block 4 (`PAGE_DECODE`): Dedicated Multi-Format Image Validator, Decoder & Thumbnailer.
+//! P1 v2 Block 4 (`PAGE_DECODE`): Multi-Format Image & `ANIM` (Raw / PackBits / XOR-Delta) Decoder.
 #![no_std]
 #![no_main]
 
@@ -12,25 +12,48 @@ fn load_and_decode(api: &KrxApiTable, st: &mut GalleryState, idx: usize, for_thu
         return 0;
     }
     let plen = build_entry_path(st, idx);
-    let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.io_buf);
     let fbp = fb_ptr(api);
-    if n <= 0 || fbp.is_null() {
-        if for_thumb {
-            unsafe { *st.thumb_ready.get_unchecked_mut(idx) = 2 };
-        } else {
-            st.img_err = ERR_READ;
-            st.img_loaded = 2;
-        }
+    if fbp.is_null() {
         return 0;
     }
-    let slen = (n as usize).min(1024);
     let fmt = if !for_thumb && st.from_intent != 0 {
         st.intent_fmt
     } else {
         unsafe { *st.fmts.get_unchecked(idx) }
     };
     let fb = unsafe { &mut *(fbp as *mut [u8; 1024]) };
-    let err = decode_to_fb(&st.io_buf, slen, fmt, fb);
+    let err = if fmt == FMT_ANIM {
+        let mut hdr = [0u8; 16];
+        let path = subslice(&st.path_buf, 0, plen);
+        if api.read_file_at(path, 0, &mut hdr) < 16
+            || rd_u32_le(&hdr, 0) != u32::from_le_bytes(*b"ANIM")
+        {
+            ERR_UNSUP
+        } else {
+            let fc_fm = rd_u32_le(&hdr, 6);
+            st.anim_codec = byte_at(&hdr, 5);
+            st.anim_off = 16;
+            if !for_thumb {
+                st.anim_frames = ((fc_fm & 0xFFFF) as u16).max(1);
+                st.anim_ms = ((fc_fm >> 16) as u16).clamp(30, 1000);
+                st.anim_cur = 0;
+                st.anim_accum = 0;
+                st.anim_paused = 0;
+            }
+            read_anim_frame(api, st, plen, fb, false)
+        }
+    } else {
+        if !for_thumb {
+            st.anim_frames = 0;
+        }
+        let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.io_buf);
+        if n <= 0 {
+            ERR_READ
+        } else {
+            decode_to_fb(&st.io_buf, (n as usize).min(st.io_buf.len()), fmt, fb)
+        }
+    };
+
     if for_thumb {
         if err == ERR_NONE {
             let dst = unsafe { st.thumbs.get_unchecked_mut(idx) };

@@ -106,11 +106,38 @@ fn render_view(api: &KrxApiTable, st: &mut GalleryState) {
     }
 }
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut GalleryState) };
+    if cmd == 200 {
+        if st.anim_frames <= 1
+            || st.anim_paused != 0
+            || st.img_loaded != 1
+            || st.anim_accum < st.anim_ms
+        {
+            return 0;
+        }
+        st.anim_accum -= st.anim_ms;
+        let fbp = fb_ptr(api);
+        if fbp.is_null() {
+            return 0;
+        }
+        let idx = (st.sel as usize).min(MAX_IMAGES - 1);
+        let plen = build_entry_path(st, idx);
+        st.anim_cur = st.anim_cur.wrapping_add(1);
+        let is_delta = if st.anim_cur >= st.anim_frames {
+            st.anim_cur = 0;
+            st.anim_off = 16;
+            false
+        } else {
+            true
+        };
+        let fb = unsafe { &mut *(fbp as *mut [u8; 1024]) };
+        let _ = read_anim_frame(api, st, plen, fb, is_delta);
+        return 1;
+    }
     render_view(api, st);
     1
 }

@@ -23,10 +23,10 @@ const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
 const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
 
 const SUB_ITEMS: [[u8; 2]; 23] = [
-    // Submenu 0: Boot Splash (0..3)
+    // Submenu 0: Boot Splash (0..3) — Animation is hidden (slice_count=2) when animated .kan/.gif is active
     act(ACT_ASSET_SPLASH),
-    chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
     chc(prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
+    chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
     // Submenu 1: Display Effects (3..8) — incl. K10 Pro RGB Backlight Color & Animation Speed
     chc(prop::BACKLIGHT_COLOR, CH_BL_COLOR),
     tog(prop::INVERT_PIXELS),
@@ -54,7 +54,7 @@ const SUB_ITEMS: [[u8; 2]; 23] = [
 ];
 
 const SUB_LABELS: &[u8] = b"\
-Image\0Animation\0Duration\0\
+Image\0Duration\0Animation\0\
 RGB Color\0Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
 RX Profile\0AF Filter\0Compander\0Squelch Tail\0Beep Volume\0Voice Prompt\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0\

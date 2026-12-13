@@ -138,6 +138,10 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
                 dirty = true;
             }
         } else {
+            if st.anim_frames > 1 {
+                st.anim_accum = st.anim_accum.wrapping_add(dt);
+                dirty |= run_pg(api, st, PAGE_VIEW, 200) != 0;
+            }
             if ease(&mut st.slide_x, 0) {
                 dirty = true;
             }
@@ -160,9 +164,6 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
         return u32::from(dirty);
     }
     if ev.kind == KRX_EV_ENCODER {
-        if st.view == VIEW_IMAGE {
-            wake_hud(api, st);
-        }
         step_sel(api, st, if (ev.payload as i32) < 0 { -1 } else { 1 });
         return 1;
     }
@@ -332,7 +333,9 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 api.clear();
                 let _ = run_pg(api, st, PAGE_GRID, 0);
             } else {
-                let _ = run_pg(api, st, PAGE_DECODE, 0);
+                if st.img_loaded == 0 || st.anim_frames <= 1 {
+                    let _ = run_pg(api, st, PAGE_DECODE, 0);
+                }
                 let _ = run_pg(api, st, PAGE_VIEW, 0);
             }
             1

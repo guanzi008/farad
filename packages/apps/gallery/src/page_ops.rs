@@ -10,7 +10,7 @@ use shared::*;
 /// Encode a 1024 B ST7565 framebuffer into Kern native headerless PackBits RLE.
 /// Directly readable by BOTH Gallery AND Kern's <10ms boot splash engine!
 #[inline(never)]
-fn encode_packbits_rle(fb: &[u8], out: &mut [u8; 1024]) -> usize {
+fn encode_packbits_rle(fb: &[u8], out: &mut [u8]) -> usize {
     let mut si = 0usize;
     let mut di = 0usize;
     while si < 1024 && di + 2 < out.len() {
@@ -53,6 +53,16 @@ fn encode_packbits_rle(fb: &[u8], out: &mut [u8; 1024]) -> usize {
     di
 }
 
+#[inline(never)]
+fn inv_fb(fb: &mut [u8]) {
+    let mut i = 0usize;
+    while i < 1024 {
+        let v = byte_at(fb, i) ^ 0xFF;
+        set_byte(fb, i, v);
+        i += 1;
+    }
+}
+
 fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
     let fbp = fb_ptr(api);
     if fbp.is_null() {
@@ -65,23 +75,11 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
 
     // 2. Crisp system-wide camera shutter flash animation (0 B resident Flash!)
     api.play_beep(2);
-    // Frame 1: Full-screen flash invert (45 ms)
-    let mut i = 0usize;
-    while i < 1024 {
-        let v = byte_at(fb, i) ^ 0xFF;
-        set_byte(fb, i, v);
-        i += 1;
-    }
+    inv_fb(fb);
     api.commit();
     let _ = api.call_op(Op::SysCtl, sub::sys_ctl::DELAY_MS as usize, 45, 0);
 
-    // Frame 2: Restore image + crisp 2px viewfinder shutter frame (55 ms)
-    let mut j = 0usize;
-    while j < 1024 {
-        let v = byte_at(fb, j) ^ 0xFF;
-        set_byte(fb, j, v);
-        j += 1;
-    }
+    inv_fb(fb);
     api.draw_rect(0, 0, 128, 64, COLOR_FILL);
     api.draw_rect(1, 1, 126, 62, COLOR_FILL);
     api.commit();
@@ -108,26 +106,33 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
     }
 }
 
-/// Save current framebuffer as `/user/splash/gallery.rle` AND activate it in `/pref/display.cfg`.
+/// Save current framebuffer as `/user/splash/gallery.rle` (or link animated path directly)
+/// AND activate it in `/pref/display.cfg`.
 fn set_boot_splash(api: &KrxApiTable, st: &mut GalleryState) {
-    let fbp = fb_ptr(api);
-    if fbp.is_null() {
-        api.show_toast(b"Splash failed", 1000);
-        return;
-    }
-    let fb_slice = unsafe { core::slice::from_raw_parts(fbp, 1024) };
-    let out_len = encode_packbits_rle(fb_slice, &mut st.io_buf);
-    let spath = b"/user/splash/gallery.rle";
-    if !api.write_file(spath, subslice(&st.io_buf, 0, out_len)) {
-        api.show_toast(b"Splash write failed", 1100);
-        return;
-    }
+    let sp_len = if st.anim_frames > 0 {
+        let idx = (st.sel as usize).min(MAX_IMAGES - 1);
+        build_entry_path(st, idx).min(31)
+    } else {
+        let fbp = fb_ptr(api);
+        if fbp.is_null() {
+            api.show_toast(b"Splash failed", 1000);
+            return;
+        }
+        let fb_slice = unsafe { core::slice::from_raw_parts(fbp, 1024) };
+        let out_len = encode_packbits_rle(fb_slice, &mut st.io_buf);
+        let spath = b"/user/splash/gallery.rle";
+        if !api.write_file(spath, subslice(&st.io_buf, 0, out_len)) {
+            api.show_toast(b"Splash write failed", 1100);
+            return;
+        }
+        copy_bytes(&mut st.path_buf, 0, spath)
+    };
     // Activate in /pref/display.cfg (48 B: byte 7 = boot_splash_mode=1, bytes 13..44 = path, 44..48 = CRC32)
     let cfg = subslice_mut(&mut st.io_buf, 0, 48);
     if api.read_file(b"/pref/display.cfg", cfg) >= 48 {
         set_byte(cfg, 7, 1);
         fill_bytes(subslice_mut(cfg, 13, 44), 0);
-        let _ = copy_bytes(cfg, 13, spath);
+        let _ = copy_bytes(cfg, 13, subslice(&st.path_buf, 0, sp_len));
         let cb = api.crc32(subslice(cfg, 0, 44)).to_le_bytes();
         let _ = copy_bytes(cfg, 44, &cb);
         if api.write_file(b"/pref/display.cfg", cfg) {
@@ -146,27 +151,28 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         CMD_OPS_CAPTURE => capture_screenshot(api, st),
         CMD_OPS_SHEET => {
             st.img_loaded = 0;
-            let tlen = copy_bytes(&mut st.io_buf, 0, b"Image Options");
-            let oend = copy_bytes(
-                &mut st.io_buf,
-                20,
-                b"Set Boot Splash\0Invert Colors\0Delete Image\0",
-            );
             api.show_sheet(
                 MODAL_ACTIONS,
-                subslice(&st.io_buf, 0, tlen),
-                subslice(&st.io_buf, 20, oend),
+                b"Image Options",
+                b"Set Boot Splash\0Invert Colors\0Delete Image\0",
                 0,
                 false,
             );
         }
         CMD_OPS_SPLASH => set_boot_splash(api, st),
         CMD_OPS_DO_DEL => {
-            if st.sel_mask != 0 {
+            let mask = if st.sel_mask != 0 {
+                st.sel_mask
+            } else if st.count > 0 {
+                1u8 << (st.sel & 7)
+            } else {
+                0
+            };
+            if mask != 0 {
                 let mut removed = 0u16;
                 let mut i = 0usize;
                 while i < (st.count as usize).min(MAX_IMAGES) {
-                    if (st.sel_mask & (1u8 << i)) != 0 {
+                    if (mask & (1u8 << i)) != 0 {
                         let plen = build_entry_path(st, i);
                         if api.remove_file(subslice(&st.path_buf, 0, plen)) {
                             removed += 1;
@@ -177,11 +183,6 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 let p = copy_bytes(&mut st.fmt_buf, 0, b"Deleted ");
                 let p = push_u16_dec(&mut st.fmt_buf, p, removed, 1);
                 api.show_toast(subslice(&st.fmt_buf, 0, p), 900);
-            } else if st.count > 0 {
-                let idx = (st.sel as usize).min(MAX_IMAGES - 1);
-                let plen = build_entry_path(st, idx);
-                let ok = api.remove_file(subslice(&st.path_buf, 0, plen));
-                api.show_toast(if ok { b"Deleted" } else { b"Delete failed" }, 900);
             }
         }
         _ => {}

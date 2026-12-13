@@ -23,8 +23,8 @@ const CHOICE_ITEMS: [(u8, u8, u8); 24] = [
     (25, prop::STARTUP_APP, CH_STARTUP),
     (29, prop::CPU_CLOCK, CH_CPU_CLK),
     (30, prop::UART_BAUD, CH_UART_BAUD),
-    (39, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
-    (40, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
+    (39, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
+    (40, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
     (41, prop::BACKLIGHT_COLOR, CH_BL_COLOR),
     (43, prop::SHADING_MODE, CH_SHADING),
     (44, prop::UI_ANIMATIONS, CH_ANIMATION),
@@ -106,6 +106,15 @@ fn choice_table(id: u8) -> &'static [u8] {
 
 #[inline(never)]
 fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
+    if st.view == VIEW_SUBMENU && st.slice_start == 0 {
+        let mut dbuf = [0u8; 48];
+        let is_anim = api.read_file(b"/pref/display.cfg", &mut dbuf) >= 44
+            && is_anim_splash_ext(cstr_slice(subslice(&dbuf, 13, 44)));
+        st.slice_count = if is_anim { 2 } else { 3 };
+        if st.sel >= st.slice_count {
+            st.sel = st.slice_count.saturating_sub(1);
+        }
+    }
     let lo = if st.view == VIEW_SUBMENU { 38u8.saturating_add(st.slice_start) } else { st.slice_start };
     let hi = lo.saturating_add(st.slice_count);
     let dst = subslice_mut(st.raw_mut(), 0, 160);

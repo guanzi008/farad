@@ -563,20 +563,31 @@ pub fn is_mod_name(s: &[u8]) -> bool {
 }
 
 #[inline(never)]
+pub fn is_anim_splash_ext(name: &[u8]) -> bool {
+    let n = name.len();
+    if n >= 5 && byte_at(name, n - 4) == b'.' {
+        let ext = (((byte_at(name, n - 3) | 32) as u32) << 16)
+            | (((byte_at(name, n - 2) | 32) as u32) << 8)
+            | ((byte_at(name, n - 1) | 32) as u32);
+        return ext == 0x676966 || ext == 0x616E6D; // .gif, .anm
+    }
+    false
+}
+
 pub fn asset_matches(domain: u8, name: &[u8]) -> bool {
     let n = name.len();
     if n < 5 || byte_at(name, n - 4) != b'.' {
         return false;
     }
-    let a = byte_at(name, n - 3) | 32;
-    let b = byte_at(name, n - 2) | 32;
-    let c = byte_at(name, n - 1) | 32;
+    let ext = (((byte_at(name, n - 3) | 32) as u32) << 16)
+        | (((byte_at(name, n - 2) | 32) as u32) << 8)
+        | ((byte_at(name, n - 1) | 32) as u32);
     if domain == ASSET_SPLASH {
-        (a == b'r' && b == b'l' && c == b'e') || (a == b'i' && b == b'm' && c == b'g')
-    } else if domain == ASSET_ROGER || domain == ASSET_JINGLE {
-        a == b't' && b == b'o' && c == b'n'
+        matches!(ext, 0x726C65 | 0x696D67 | 0x676966 | 0x616E6D)
+    } else if domain != ASSET_LANG {
+        ext == 0x746F6E
     } else {
-        if !(a == b'l' && b == b'n' && c == b'g') {
+        if ext != 0x6C6E67 {
             return false;
         }
         let mut i = 0usize;

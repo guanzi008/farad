@@ -5,8 +5,7 @@
 mod shared;
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB, KrxApiTable,
-    krx_entry,
+    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry,
 };
 use shared::*;
 
@@ -52,6 +51,14 @@ fn draw_thumb_cell(api: &KrxApiTable, st: &GalleryState, i: u8, bxy: u32) {
     if ready == 1 {
         let bmp = unsafe { st.thumbs.get_unchecked(i as usize) };
         api.draw_bitmap(bx, by, THUMB_W as u8, THUMB_H as u8, bmp);
+        if unsafe { *st.fmts.get_unchecked(i as usize) } == FMT_ANIM {
+            // Crisp bordered/inverted 7x7 Play (▶) badge on animated thumbnail
+            const PLAY_7: [u8; 7] = [0x7C, 0xFE, 0xDE, 0xC6, 0xDE, 0xFE, 0x7C];
+            let px = bx + 12;
+            let py = by + 4;
+            box_draw(api, px - 1, py - 1, box_arg(9, 9, COLOR_CLEAR, true));
+            api.draw_bitmap(px, py, 7, 7, &PLAY_7);
+        }
     } else {
         let tag: &[u8] = if ready == 2 { b"!" } else { b"..." };
         txt_tt(api, xy_arg(bx + 16, by + 10), tag, COLOR_FILL | 2);
@@ -81,20 +88,17 @@ fn draw_card_border(api: &KrxApiTable, x: i16, y: i16, wh_fl: u32) {
         }
     }
     if checked {
-        let mx = x + (w as i16) - 8;
-        let my = y + 1;
-        box_draw(api, mx, my, box_arg(7, 7, COLOR_FILL, true));
-        api.draw_line(mx + 2, my + 3, mx + 3, my + 4, COLOR_CLEAR);
-        api.draw_line(mx + 3, my + 4, mx + 5, my + 2, COLOR_CLEAR);
+        const CHK_7: [u8; 7] = [0xFE, 0xFE, 0xF6, 0xCA, 0xDC, 0xFE, 0xFE];
+        api.draw_bitmap(x + (w as i16) - 8, y + 1, 7, 7, &CHK_7);
     }
 }
 
 fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
     if st.count == 0 {
         let msg: &[u8] = if st.scanned == 0 { b"Loading..." } else { b"No images yet" };
-        api.draw_text(64, 27, msg, FONT_MUMATRIX, COLOR_FILL, ALIGN_CENTER);
+        txt_tt(api, xy_arg(64, 30), msg, COLOR_FILL | 2);
         if st.scanned != 0 {
-            txt_tt(api, xy_arg(64, 39), b"Bind Screenshot in Buttons", COLOR_FILL | 2);
+            txt_tt(api, xy_arg(64, 40), b"Capture via Buttons", COLOR_FILL | 2);
         }
         draw_key_badge_right(api, 125, 55, b"E", b"Back");
         return;
@@ -143,7 +147,7 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
                 }
                 let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
                 let name = unsafe { st.names.get_unchecked(i as usize) };
-                let nlen = cstr_len(name).min(18);
+                let nlen = cstr_len(name);
                 let tx_lbl = if multi {
                     box_draw(api, 5, ty + 2, box_arg(5, 5, fg, checked));
                     13
@@ -172,15 +176,10 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
                 draw_card_border(api, tx, ty, 54 | (35 << 8) | card_fl);
             }
         } else {
-            let (col, row): (i16, i16) = if i < 3 {
-                (i as i16, 0)
-            } else if i < 6 {
-                ((i - 3) as i16, 1)
-            } else {
-                ((i - 6) as i16, 2)
-            };
-            let tx = grid_x0 + col * 40;
-            let ty = 10 + row * 22 - st.cur_y;
+            const GR_RC: [u8; 8] = [0x00, 0x01, 0x02, 0x10, 0x11, 0x12, 0x20, 0x21];
+            let rc = unsafe { *GR_RC.get_unchecked((i as usize) & 7) };
+            let tx = grid_x0 + ((rc & 3) as i16) * 40;
+            let ty = 10 + ((rc >> 4) as i16) * 22 - st.cur_y;
             if ty + 18 > 8 && ty < 53 {
                 draw_thumb_cell(api, st, i, xy_arg(tx + 1, ty + 1));
                 draw_card_border(api, tx, ty, 34 | (18 << 8) | card_fl);
@@ -197,21 +196,14 @@ fn render_grid(api: &KrxApiTable, st: &mut GalleryState) {
 
     // Clean, clutter-free footer: filename or "N selected" on left, single M badge on right
     box_draw(api, 0, 53, box_arg(128, 11, COLOR_CLEAR, true));
-    dither_rect(api, 0, 53, 128, 1, 8);
+    box_draw(api, 0, 53, box_arg(128, 1, COLOR_FILL, true));
     if multi {
-        let mut cnt = 0u8;
-        let mut m = st.sel_mask;
-        while m != 0 {
-            cnt += m & 1;
-            m >>= 1;
-        }
-        set_byte(&mut st.fmt_buf, 0, b'0' + cnt);
+        set_byte(&mut st.fmt_buf, 0, b'0' + (st.sel_mask.count_ones() as u8));
         let p = copy_bytes(&mut st.fmt_buf, 1, b" selected");
         txt_tt(api, xy_arg(3, 61), subslice(&st.fmt_buf, 0, p), COLOR_FILL);
     } else {
         let sel_name = unsafe { st.names.get_unchecked(st.sel as usize) };
-        let nlen = cstr_len(sel_name).min(16);
-        txt_tt(api, xy_arg(3, 61), subslice(sel_name, 0, nlen), COLOR_FILL);
+        txt_tt(api, xy_arg(3, 61), subslice(sel_name, 0, cstr_len(sel_name)), COLOR_FILL);
     }
     let right_lbl: &[u8] = if st.pick_mode != 0 {
         b"Pick"

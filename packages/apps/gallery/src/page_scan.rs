@@ -29,14 +29,14 @@ fn scan_one_dir(api: &KrxApiTable, st: &mut GalleryState, dir: &[u8], dir_id: u8
         fill_bytes(dst, 0);
         let mut start = 0usize;
         let mut len = 0usize;
-        while len < 24 && byte_at(&ent.name, len) != 0 {
+        while len < 16 && byte_at(&ent.name, len) != 0 {
             if byte_at(&ent.name, len) == b'/' {
                 start = len + 1;
             }
             len += 1;
         }
         let short = subslice(&ent.name, start, len);
-        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(23)));
+        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(15)));
         unsafe {
             *st.fmts.get_unchecked_mut(idx) = fmt;
             *st.dirs.get_unchecked_mut(idx) = dir_id;

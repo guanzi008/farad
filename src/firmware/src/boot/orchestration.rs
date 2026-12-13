@@ -31,9 +31,7 @@ fn init_system_services(
     power_service
         .battery_driver
         .set_calib_const(calibration.battery_calib_const());
-    hw.radio
-        .chip_mut()
-        .set_xtal_freq_trim(calibration.xtal_freq_low());
+    crate::hardware::set_radio_xtal_trim(&mut hw.radio, calibration.xtal_freq_low());
 
     hw.key_scanner.configure(master_cfg.keys.hold_delay_ms());
     crate::services::telemetry::sample_battery_and_system(adc, false);
@@ -55,8 +53,8 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
         .unwrap_or(1000) as u32;
     let show_splash = target_splash_ms > 0 && disp_cfg.boot_splash_mode != 0;
 
-    crate::radio_state().tone_seq.enqueue_jingle(
-        hw.radio.chip_mut(),
+    crate::services::enqueue_jingle_on(
+        &mut hw.radio,
         hw.filesystem,
         audio_cfg.boot_jingle,
         audio_cfg.jingle_path_str(),
@@ -73,40 +71,98 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
         FRAMES
     };
 
-    #[inline(never)]
-    fn render_splash_frame(
-        canvas: &mut gfx::Canvas,
-        lcd: &mut drivers::st7565::St7565<bsp::LcdBus>,
-        base_vram: &[u8; 1024],
-        anim: u8,
-        frame: u8,
-    ) {
-        super::splash::apply_splash_anim(canvas, base_vram, anim, frame);
-        canvas.mark_all_dirty();
-        lcd.blit(canvas);
-    }
-
     let canvas = crate::system_canvas();
+    let mut anim_hdr = [0u8; 16];
+    let splash_path = disp_cfg.splash_path_str();
+    let is_anim = !splash_path.is_empty()
+        && hw.filesystem.read_file_at(splash_path, 0, &mut anim_hdr) == Ok(16)
+        && &anim_hdr[0..4] == b"ANIM";
+    let (anim_codec, anim_frames, anim_ms) = if is_anim {
+        let codec = anim_hdr[5];
+        let fc = u16::from_le_bytes([anim_hdr[6], anim_hdr[7]]).max(1);
+        let fm = u16::from_le_bytes([anim_hdr[8], anim_hdr[9]]).clamp(30, 1000) as u32;
+        (codec, fc, fm)
+    } else {
+        (0u8, 0u16, 0u32)
+    };
+
     let base_vram: &[u8; 1024] = unsafe {
         let slice = &mut crate::runtime::transient_arena_bytes_mut()[..1024];
-        super::splash::render_base_logo(canvas, hw.filesystem, disp_cfg);
-        slice.copy_from_slice(canvas.buffer_flat());
+        if !is_anim {
+            super::splash::render_base_logo(canvas, hw.filesystem, disp_cfg);
+            slice.copy_from_slice(canvas.buffer_flat());
+        }
         &*(slice.as_ptr() as *const [u8; 1024])
     };
 
     let start_ms = py32_hal::delay::millis();
     let mut cur_frame = first_frame - 1;
+    let mut anim_idx = 0u16;
+    let mut anim_off = 16usize;
+    let mut next_anim_ms = 0u32;
     let mut panel_lit = false;
 
     loop {
         bsp::Board::wdt_feed();
         let now_ms = py32_hal::delay::millis();
-        crate::radio_state()
-            .tone_seq
-            .tick(hw.radio.chip_mut(), now_ms);
+        crate::services::tick_tones_on(&mut hw.radio, now_ms);
         let elapsed = now_ms.wrapping_sub(start_ms);
 
-        if cur_frame < FRAMES {
+        let mut drew = false;
+        if is_anim {
+            if elapsed >= next_anim_ms {
+                let (scratch, delta_buf) =
+                    crate::runtime::transient_arena_bytes_mut()[..2048].split_at_mut(1024);
+                drew = if anim_codec != 0 {
+                    let mut lb = [0u8; 2];
+                    if hw.filesystem.read_file_at(splash_path, anim_off, &mut lb) == Ok(2) {
+                        let flen = (u16::from_le_bytes(lb) as usize).min(1024);
+                        anim_off += 2;
+                        if hw.filesystem.read_file_at(splash_path, anim_off, &mut scratch[..flen])
+                            == Ok(flen)
+                        {
+                            anim_off += flen;
+                            if anim_codec == 2 && anim_idx > 0 {
+                                let n = utils::codec::packbits_decompress_clamped(
+                                    &scratch[..flen],
+                                    delta_buf,
+                                );
+                                let dst = canvas.buffer_flat_mut();
+                                for i in 0..n {
+                                    dst[i] ^= delta_buf[i];
+                                }
+                                n > 0
+                            } else {
+                                utils::codec::packbits_decompress_clamped(
+                                    &scratch[..flen],
+                                    canvas.buffer_flat_mut(),
+                                ) > 0
+                            }
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    let ok_r = hw
+                        .filesystem
+                        .read_file_at(splash_path, anim_off, canvas.buffer_flat_mut())
+                        == Ok(1024);
+                    anim_off += 1024;
+                    ok_r
+                };
+                if drew {
+                    canvas.sync_planes();
+                }
+                anim_idx = anim_idx.wrapping_add(1);
+                if anim_idx >= anim_frames {
+                    anim_idx = 0;
+                    anim_off = 16;
+                }
+                next_anim_ms = elapsed.wrapping_add(anim_ms);
+            }
+        } else if cur_frame < FRAMES {
             let next_frame_ms = if !panel_lit {
                 0
             } else {
@@ -114,18 +170,22 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
             };
             if elapsed >= next_frame_ms {
                 cur_frame += 1;
-                render_splash_frame(
+                super::splash::apply_splash_anim(
                     canvas,
-                    &mut hw.lcd,
                     base_vram,
                     disp_cfg.boot_splash_anim,
                     cur_frame as u8,
                 );
-                if !panel_lit {
-                    panel_lit = true;
-                    hw.lcd.turn_on();
-                    hw.backlight.wake();
-                }
+                drew = true;
+            }
+        }
+        if drew {
+            canvas.mark_all_dirty();
+            hw.lcd.blit(canvas);
+            if !panel_lit {
+                panel_lit = true;
+                hw.lcd.turn_on();
+                hw.backlight.wake();
             }
         }
 
@@ -137,7 +197,7 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
         let _ = hw.usb.poll();
         if let Some((code, kernel::event::KeyState::Pressed)) = hw.key_scanner.scan() {
             crate::orchestrator::sink_key(code);
-            crate::radio_state().tone_seq.abort(hw.radio.chip_mut());
+            crate::services::abort_tones_on(&mut hw.radio);
             break;
         }
         py32_hal::delay::delay_ms(1);
@@ -231,9 +291,7 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
 
     let showed_panic = boot_stage_security_check(hw, master_cfg, passcode_state, &adc);
 
-    let _ = hw.radio.chip_mut().init();
-    hw.audio.init();
-    crate::hardware::apply_audio_hardware(&master_cfg.audio, &mut hw.audio, hw.radio.chip_mut());
+    crate::hardware::init_radio_and_audio(&mut hw.radio, &mut hw.audio, &master_cfg.audio);
 
     if !passcode_state.is_locked {
         crate::hardware::apply_display_hardware(
