@@ -48,6 +48,8 @@ pub fn read_krx_summary_in_scratch<D: kernfs::BlockDevice>(
             <= crate::data::arena::TRANSIENT_ARENA_BYTES
                 - crate::data::arena::TRANSIENT_SCRATCH_OFFSET
     );
+    #[cfg(feature = "krx_paged")]
+    native_runner::invalidate_paged_cache();
     let tail = crate::data::arena::scratch_tail_bytes_mut();
     let tail_len = tail.len();
     let (pre_hdr, hdr_buf) = tail.split_at_mut(tail_len - HDR_RESERVE);

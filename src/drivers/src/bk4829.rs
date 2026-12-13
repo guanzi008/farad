@@ -299,14 +299,52 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         let vol_idx = (level as usize).min(crate::audio::VOLUME_TABLE.len() - 1);
         let (mut rx_gain2, mut dac_gain) = crate::audio::VOLUME_TABLE[vol_idx];
         if let Some(calib) = self.calib {
-            let max_vol = calib.volume_gain();
-            let max_dac = calib.dac_gain();
-            let prod = rx_gain2 as u32 * max_vol as u32;
-            rx_gain2 = (((prod * 0x046A) >> 16) as u8).min(63);
-            dac_gain = dac_gain.min(max_dac);
+            // Preserve factory calibration floor without double-attenuating normal levels:
+            // scale relative to nominal 46 when calibrated below 46, and allow boost levels 6..=10
+            // to reach full-scale cleanly.
+            let max_vol = calib.volume_gain().clamp(32, 63);
+            let max_dac = calib.dac_gain().clamp(11, 15);
+            if vol_idx <= 5 {
+                let prod = rx_gain2 as u32 * max_vol as u32;
+                rx_gain2 = (((prod * 0x0591) >> 16) as u8).min(63); // / 46
+                dac_gain = dac_gain.min(max_dac);
+            } else {
+                rx_gain2 = rx_gain2.max(max_vol).min(63);
+                dac_gain = dac_gain.max(max_dac).min(15);
+            }
         }
         let val = (11u16 << 12) | ((rx_gain2 as u16 & 0x3F) << 4) | (dac_gain as u16 & 0x0F);
         self.write_reg(REG_AF_LEVEL, val);
+    }
+
+    fn save_af_level(&mut self) -> bool {
+        if self.saved_tx_af_level != 0 {
+            return true;
+        }
+        let level = self.read_reg(REG_AF_LEVEL);
+        if level & 0x000F == 0 {
+            return false;
+        }
+        self.saved_tx_af_level = level;
+        true
+    }
+
+    fn restore_af_level(&mut self) {
+        let level = self.saved_tx_af_level;
+        if level != 0 {
+            self.saved_tx_af_level = 0;
+            self.write_reg(REG_AF_LEVEL, level);
+        }
+    }
+
+    fn duck_tone_af_level(&mut self) {
+        if self.save_af_level() {
+            let level = self.saved_tx_af_level;
+            let rx_gain = ((level >> 4) & 0x3F).min(32);
+            let dac_gain = (level & 0x000F).min(6);
+            let ducked = (level & 0xF000) | (rx_gain << 4) | dac_gain;
+            self.write_reg(REG_AF_LEVEL, ducked);
+        }
     }
 
     pub fn set_mic_gain(&mut self, gain_db: u8) {
@@ -351,7 +389,8 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         }
     }
 
-    /// Begin tone teardown: mute tone frequency and restore FSK/tone gain prior to the 5 ms settle window.
+    /// Begin tone teardown: mute tone frequency, route AF to Mute, disable PA before RX power
+    /// transition (eliminates LN4898 teardown pop), and restore FSK/tone gain prior to settle window.
     pub fn prepare_tone_teardown(&mut self) {
         self.write_reg(REG_TX_MUTE, 0xBB18);
         self.write_reg(REG_TONE1_FREQ, 0x0000);
@@ -362,20 +401,28 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         };
         let restored_tone_gain = if fsk_active { 0x00E0 } else { 0x0000 };
         self.write_reg(REG_TONE_GAIN, restored_tone_gain);
+        self.set_af(AfType::Mute);
         self.restore_tone_mod_dev();
+        self.bus.disable();
     }
 
-    /// Complete tone teardown after the 5 ms settle delay, restoring RX power (with VCO calib) and AF demod routing.
+    /// Complete tone teardown after the settle delay (while PA is disabled), pulsing VCO calib
+    /// (`0x0000 -> rx_pwr | 0x8000`) cleanly and re-enabling the PA only if RX squelch is open.
     pub fn finish_tone_teardown(&mut self, rx_pwr: u16) {
         self.write_reg(REG_SYS_POWER, 0x0000);
         self.write_reg(REG_SYS_POWER, rx_pwr | 0x8000);
+        self.restore_af_level();
         let unmuted = self.rx_demod_active && self.is_squelch_open();
         self.apply_demod_af(unmuted);
-        crate::audio::AudioAmplifier::<B>::notify_tone_played();
+        if unmuted {
+            crate::audio::AudioAmplifier::<B>::clear_hangover();
+            self.bus.enable();
+        }
     }
 
     pub fn begin_tone_sequence(&mut self) -> bool {
         self.write_reg(REG_TX_MUTE, 0xBB18);
+        self.duck_tone_af_level();
         self.clamp_tone_mod_dev();
         self.set_af(AfType::Beep);
         let tone_cfg = 0x8000 | ((self.tone_gain as u16 & 0x7F) << 8);
@@ -709,6 +756,76 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         }
     }
 
+    /// Enter ultra-fast sweep mode: mutes AF once and clears stale interrupts so
+    /// subsequent [`tune_sweep_fast`](Self::tune_sweep_fast) hops avoid per-step AF/IRQ churn.
+    pub fn begin_fast_sweep(&mut self) {
+        if self.rx_demod_active {
+            self.apply_demod_af(false);
+        }
+        self.clear_interrupts();
+    }
+
+    /// Ultra-fast PLL-only frequency hop for scanning & spectrum sweeps (`800–1,200+ ch/s`).
+    ///
+    /// Exploits the 128-register shadow cache to elide unchanged `REG_PLL_HIGH` (same 655.36 kHz
+    /// block) and `REG_GPIO` filter-path writes, reducing typical adjacent-step hops to **1 SPI
+    /// write** (`REG_PLL_LOW`). Triggers a VCO tank re-calibration (`REG_30[15]`) only when
+    /// crossing a `>= 2 MHz` sub-band jump or VHF↔UHF filter boundary.
+    ///
+    /// Returns `true` if a VCO tank re-calibration was issued (caller should allow ~2 ms lock
+    /// settle instead of the ~0.8 ms in-band PLL settle).
+    pub fn tune_sweep_fast(&mut self, freq: Frequency<Hertz>) -> bool {
+        let f = freq.raw();
+        let prev = self.current_freq_hz;
+        let uhf_path = f >= 280_000_000;
+        let band_jump = (prev >= 280_000_000) != uhf_path;
+        let delta = f.abs_diff(prev);
+        let needs_vco_cal = band_jump || prev == 0 || delta >= 2_000_000;
+
+        self.current_freq_hz = f;
+        let (low, high) = tuning::calculate_pll_dividers(freq);
+        self.write_pll_words(low, high);
+        if band_jump || prev == 0 {
+            self.update_gpio_reg(0x000C, if uhf_path { 0x0008 } else { 0x0004 });
+        }
+        if needs_vco_cal {
+            let reg30 = self.read_reg(REG_SYS_POWER);
+            if reg30 != 0 && reg30 != 0xFFFF {
+                self.write_reg(
+                    REG_SYS_POWER,
+                    if band_jump { 0x0000 } else { reg30 & !0x8000 },
+                );
+                self.write_reg(REG_SYS_POWER, reg30 | 0x8000);
+            }
+        }
+        needs_vco_cal
+    }
+
+    /// Stage-1 single-register calibrated RSSI probe (`REG_67`) for fast-sweep instant rejection.
+    #[inline(always)]
+    pub fn probe_fast_rssi_dbm(&mut self) -> i16 {
+        self.get_rssi_dbm()
+    }
+
+    /// Exit ultra-fast sweep mode, ensuring VCO lock, clean squelch profile, and AF routing.
+    pub fn end_fast_sweep(&mut self) {
+        let reg30 = self.read_reg(REG_SYS_POWER);
+        if reg30 != 0 && reg30 != 0xFFFF {
+            self.write_reg(REG_SYS_POWER, reg30 & !0x8000);
+            self.write_reg(REG_SYS_POWER, reg30 | 0x8000);
+        }
+        if self.squelch_level > 0 {
+            <Self as kernel::service::radio::RfSquelch>::set_squelch_level(
+                self,
+                self.squelch_level,
+            );
+        }
+        self.clear_interrupts();
+        if self.rx_demod_active && self.is_squelch_open() {
+            self.apply_demod_af(true);
+        }
+    }
+
     pub fn get_rssi(&mut self) -> u16 {
         self.read_reg(REG_RSSI_VAL)
     }
@@ -760,7 +877,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         shadow_valid[(REG_GPIO >> 5) as usize] = 1u32 << (REG_GPIO & 31);
         Self {
             bus,
-            tone_gain: 96,
+            tone_gain: 24,
             active_demod_af: AfType::Fm,
             rx_demod_active: false,
             calib: None,
@@ -787,7 +904,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     pub unsafe fn init_zeroed(ptr: *mut Self, bus: B) {
         unsafe {
             core::ptr::write(core::ptr::addr_of_mut!((*ptr).bus), bus);
-            (*ptr).tone_gain = 96;
+            (*ptr).tone_gain = 24;
             core::ptr::write(core::ptr::addr_of_mut!((*ptr).active_demod_af), AfType::Fm);
             core::ptr::write(core::ptr::addr_of_mut!((*ptr).calib), None);
             (*ptr).current_freq_hz = 144_000_000;
@@ -1743,6 +1860,7 @@ mod tests {
         pending_irq: u16,
         pa_enabled: bool,
         last_reg30_seq: [u16; 2],
+        write_count: u32,
     }
 
     impl MockBkBus {
@@ -1754,6 +1872,7 @@ mod tests {
                 pending_irq: 0,
                 pa_enabled: false,
                 last_reg30_seq: [0xFFFF; 2],
+                write_count: 0,
             }
         }
     }
@@ -1764,6 +1883,7 @@ mod tests {
         }
 
         fn write_reg(&mut self, reg: u8, val: u16) {
+            self.write_count = self.write_count.wrapping_add(1);
             if reg == REG_SYS_POWER {
                 self.last_reg30_seq[0] = self.last_reg30_seq[1];
                 self.last_reg30_seq[1] = val;
@@ -1902,5 +2022,38 @@ mod tests {
         bk.bus.regs[REG_INT_STATUS as usize] = 0x0000; // Stale readback before write-0!
         bk.bus.pending_irq = INT_CXCSS_TAIL;
         assert!(bk.has_tail_burst_detected());
+    }
+
+    #[test]
+    fn fast_sweep_elides_pll_high_and_vco_recal_in_band() {
+        let mut bk = Bk4829::new(MockBkBus::new());
+        bk.init().unwrap();
+        bk.set_frequency(Frequency::new(145_000_000));
+        bk.begin_fast_sweep();
+
+        // Adjacent 12.5 kHz hop inside same 655.36 kHz PLL-high block:
+        // shadow elides REG_PLL_HIGH & REG_GPIO, no VCO recal -> exactly 1 SPI write!
+        let before = bk.bus.write_count;
+        let recal = bk.tune_sweep_fast(Frequency::new(145_012_500));
+        assert!(!recal);
+        assert_eq!(bk.bus.write_count - before, 1);
+
+        // Next 12.5 kHz hop: still 1 SPI write!
+        let before2 = bk.bus.write_count;
+        assert!(!bk.tune_sweep_fast(Frequency::new(145_025_000)));
+        assert_eq!(bk.bus.write_count - before2, 1);
+
+        // Sub-band jump >= 2 MHz triggers VCO tank recalibration
+        assert!(bk.tune_sweep_fast(Frequency::new(147_500_000)));
+
+        // Band jump VHF -> UHF switches GPIO filter path and pulses REG_30 = 0 -> SYS_POWER_RX
+        assert!(bk.tune_sweep_fast(Frequency::new(433_500_000)));
+        assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_RX]);
+
+        // Probe RSSI works cleanly during sweep
+        bk.bus.regs[REG_RSSI_VAL as usize] = 140; // (140 >> 1) - 160 = -90 dBm
+        assert_eq!(bk.probe_fast_rssi_dbm(), -90);
+
+        bk.end_fast_sweep();
     }
 }

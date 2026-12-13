@@ -195,9 +195,30 @@ pub fn apply_audio_hardware(
 ) {
     audio.set_volume(audio_cfg.volume);
     radio.set_volume_level(audio_cfg.volume);
-    radio.set_tone_gain((audio_cfg.beep_gain as u16 * 12).min(127) as u8);
+    // BK4829 REG_70 tone gain > ~44 drives the internal AfType::Beep limiter into harmonic
+    // clipping and frequency pulling; keep UI beep synthesis strictly in the clean sine region.
+    const BEEP_GAIN_LUT: [u8; 11] = [0, 5, 8, 12, 16, 20, 25, 30, 35, 40, 44];
+    radio.set_tone_gain(BEEP_GAIN_LUT[(audio_cfg.beep_gain as usize).min(10)]);
     radio.set_mic_gain(audio_cfg.mic_gain);
     radio.set_audio_profile(audio_cfg.audio_profile);
+}
+
+pub fn init_radio_and_audio(
+    radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
+    audio: &mut AudioAmplifier<bsp::BspAudioPa>,
+    audio_cfg: &crate::config::AudioConfig,
+) {
+    let chip = radio.chip_mut();
+    let _ = chip.init();
+    audio.init();
+    apply_audio_hardware(audio_cfg, audio, chip);
+}
+
+pub fn set_radio_xtal_trim(
+    radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
+    trim: i16,
+) {
+    radio.chip_mut().set_xtal_freq_trim(trim);
 }
 
 #[inline(always)]
@@ -322,18 +343,6 @@ impl<'a> SystemHardware<'a> {
     pub fn tick_radio_services(&mut self) {
         #[cfg(feature = "radio")]
         {
-            static mut RADIO_POLL_GOV: kernel::service::radio::power_seq::RadioPollGovernor =
-                kernel::service::radio::power_seq::RadioPollGovernor::new();
-            static mut RADIO_NEXT_POLL_MS: u32 = 0;
-
-            let now_ms = py32_hal::delay::millis();
-            let tx_pre = self.radio.is_tx();
-            let perf_mode = crate::master_config_ref().battery.power_profile >= 2;
-            let due = unsafe { (now_ms.wrapping_sub(RADIO_NEXT_POLL_MS) as i32) >= 0 };
-            if !tx_pre && !perf_mode && !due {
-                return;
-            }
-
             #[cfg(feature = "filesystem")]
             self.sync_radio_calibration();
             let env = crate::services::radio::radio_env();
@@ -347,20 +356,6 @@ impl<'a> SystemHardware<'a> {
             if let Some(bus_ev) = radio_ev.to_bus_event(2) {
                 crate::system::enqueue_event(kernel::event::Event::Bus(bus_ev));
             }
-
-            let batt_save = crate::master_config_ref().battery.power_profile == 0
-                && !self.backlight.is_active();
-            let dual_watch = (view.flags & (1 << 3)) != 0;
-            let interval = unsafe {
-                (*core::ptr::addr_of_mut!(RADIO_POLL_GOV)).next_interval_ms(
-                    now_ms,
-                    tx_now,
-                    dual_watch,
-                    view.is_rx_open(),
-                    batt_save,
-                )
-            };
-            unsafe { RADIO_NEXT_POLL_MS = now_ms.wrapping_add(interval as u32) };
         }
     }
 

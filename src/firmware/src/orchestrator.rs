@@ -85,8 +85,11 @@ pub fn push_krx_return(path: &str, nav: &[u8]) {
             .cast::<KrxReturnFrame>();
         let mut idx = KRX_RET_DEPTH as usize;
         if idx >= 3 {
-            // Shift oldest out when stack is full
-            core::ptr::copy(frames.add(1), frames, 2);
+            // Shift oldest out without pulling in generic memmove.
+            for i in 0..2 {
+                let frame = core::ptr::read_volatile(frames.add(i + 1));
+                core::ptr::write_volatile(frames.add(i), frame);
+            }
             idx = 2;
         } else {
             KRX_RET_DEPTH = (idx + 1) as u8;

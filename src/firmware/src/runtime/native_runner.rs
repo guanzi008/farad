@@ -42,7 +42,6 @@ pub(crate) struct NativeExecSlot {
     pub(crate) profile: KrxProfile,
     pub(crate) current_slot: u8,
     pub(crate) status_bar_has_custom: bool,
-    pub(crate) l1_depth: u8,
     pub(crate) inline_bmap_len: u8,
     pub(crate) current_page: u16,
     pub(crate) code_size: u16,
@@ -57,7 +56,6 @@ pub(crate) struct NativeExecSlot {
     #[cfg(feature = "krx_paged")]
     pub(crate) window: PagedWindowState,
     // ── Cold arrays & sub-structs at tail ───────────────────────────────────
-    pub(crate) l1_pages: [u16; kernfs::format::MAX_L1_ROOTS],
     #[cfg(feature = "krx_paged")]
     pub(crate) inline_bmap: [kernel::runtime::BlockEntry; INLINE_BMAP_CAP],
     pub(crate) pkg_path: utils::format::InlineStr<31>,
@@ -200,6 +198,20 @@ static mut WAY_BASE_VMA: usize = 0;
 static mut WAY_PAGE_SHIFT: u8 = 9;
 
 #[cfg(feature = "krx_paged")]
+pub(crate) fn invalidate_paged_cache() {
+    unsafe {
+        WAY_TAGS = [0xFFFF; 8];
+        WAY_SIZES = [0; 8];
+        WAY_TICKS = [0; 8];
+    }
+    if let Some(w) = slot_mut().window_mut() {
+        for s in 0..(w.cache.active_slots as usize) {
+            w.cache.invalidate_way(s);
+        }
+    }
+}
+
+#[cfg(feature = "krx_paged")]
 pub(crate) fn reset_way_tags(base_vma: usize, page_size: u16) {
     unsafe {
         WAY_TAGS = [0xFFFF; 8];
@@ -242,6 +254,9 @@ pub(crate) fn set_way_tag(way: usize, page_id: u16, loaded_size: u16, tick: u16)
     unsafe(link_section = ".data.ramfunc")
 )]
 pub fn krx_paged_hit_fast(page_id: u16, func_offset: u16) -> usize {
+    if page_id == kernel::runtime::EMPTY_PAGE_ID || (func_offset & 1) != 0 {
+        return 0;
+    }
     let tags = unsafe { &*core::ptr::addr_of!(WAY_TAGS) };
     let sizes = unsafe { &*core::ptr::addr_of!(WAY_SIZES) };
     let mut w = 0usize;
@@ -359,11 +374,19 @@ fn stream_paged_way(
         desc.flash_offset as usize,
         &mut slot_slice[read_start..read_start + raw_len],
     ) {
+        trap_fill_page_tail(slot_slice, 0);
+        flush_instruction_pipeline();
         return None;
     }
     let actual_len = if is_lzss {
-        let n = utils::codec::lzss_decompress_inplace(slot_slice, read_start, page_size).ok()?;
+        let Ok(n) = utils::codec::lzss_decompress_inplace(slot_slice, read_start, page_size) else {
+            trap_fill_page_tail(slot_slice, 0);
+            flush_instruction_pipeline();
+            return None;
+        };
         if n == 0 || n > page_size {
+            trap_fill_page_tail(slot_slice, 0);
+            flush_instruction_pipeline();
             return None;
         }
         n
@@ -417,6 +440,9 @@ fn fault_in_way(page_id: u16, is_demand: bool) -> Option<(usize, StreamedPageDes
 #[cfg(feature = "krx_paged")]
 #[inline(never)]
 pub fn krx_page_fault(page_id: u16, func_offset: u16) -> usize {
+    if page_id == kernel::runtime::EMPTY_PAGE_ID || (func_offset & 1) != 0 {
+        return 0;
+    }
     let fast_addr = krx_paged_hit_fast(page_id, func_offset);
     if fast_addr != 0 {
         let slot = slot_mut();
@@ -425,9 +451,8 @@ pub fn krx_page_fault(page_id: u16, func_offset: u16) -> usize {
         return fast_addr;
     }
     let slot = slot_mut();
-    let entry_fallback = slot.entry_point;
     if !slot.is_loaded || !slot.is_paged {
-        return entry_fallback;
+        return 0;
     }
 
     // `krx_paged_hit_fast` already checked all resident ways in 0-wait-state SRAM;
@@ -435,7 +460,10 @@ pub fn krx_page_fault(page_id: u16, func_offset: u16) -> usize {
     let Some((slot_idx, desc)) = fault_in_way(page_id, true) else {
         return 0;
     };
+    // Only prefetch `page_id + 1` when multiple cache ways exist so prefetch can never evict
+    // the page we just faulted in on a 1-way cache (`active_slots == 1`).
     if (desc.flags & BLOCK_FLAG_HINT_NEXT) != 0
+        && slot_ref().window.cache.active_slots > 1
         && let Some(next_id) = page_id.checked_add(1)
     {
         let _ = fault_in_way(next_id, false);
@@ -487,7 +515,14 @@ pub fn krx_call_paged(target_page_id: u16, target_offset: u16, return_offset: u1
 pub fn krx_call_vfp(raw_vfp: u32, return_offset: u16) -> usize {
     let vfp = ::abi::Vfp32(raw_vfp);
     if !vfp.is_virtual() {
-        return (raw_vfp as usize) | 1;
+        let addr = (raw_vfp as usize) & !1;
+        let slot = slot_ref();
+        let base = crate::data::arena::zone_b_base_ptr() as usize;
+        let end = base.saturating_add(slot.code_size as usize);
+        if !slot.is_loaded || addr < base || addr >= end {
+            return 0;
+        }
+        return addr | 1;
     }
     if return_offset == 0xFFFF {
         krx_page_fault(vfp.page_id(), vfp.offset())
@@ -998,7 +1033,6 @@ pub(crate) fn teardown_slot_and_hw(pid: kernel::proc::Pid, persist_tray: bool) {
     slot.is_loaded = false;
     slot.is_paged = false;
     slot.entry_point = 0;
-    slot.l1_depth = 0;
     slot.inline_bmap_len = 0;
     slot.pkg_ino = 0;
     slot.file_size = 0;
@@ -1116,6 +1150,13 @@ mod tests {
                 &page_buf[6..],
                 &[0x00, 0xDE, 0x00, 0xDE, 0x00, 0xDE, 0x00, 0xDE, 0x00, 0xDE]
             );
+
+            // Hardening: reject EMPTY_PAGE_ID, odd Thumb offsets, unloaded slots, and OOB raw VFP.
+            assert_eq!(krx_paged_hit_fast(kernel::runtime::EMPTY_PAGE_ID, 0), 0);
+            assert_eq!(krx_paged_hit_fast(5, 0x41), 0);
+            init_native_slot();
+            assert_eq!(krx_page_fault(0, 0), 0);
+            assert_eq!(krx_call_vfp(0x0800_0000, 0xFFFF), 0);
         }
     }
 }

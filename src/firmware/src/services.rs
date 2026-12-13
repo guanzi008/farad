@@ -243,12 +243,32 @@ pub fn handle_system_ptt(state: kernel::event::KeyState) {
             }
         }
         PttOutcome::Stopped => {
+            LAST_TX_MS.store(
+                py32_hal::delay::millis() | 1,
+                core::sync::atomic::Ordering::Relaxed,
+            );
             if roger_beep != 0 {
                 play_active_roger();
             }
         }
         _ => {}
     }
+}
+
+static LAST_TX_MS: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[inline]
+fn tx_rf_blanking_active() -> bool {
+    #[cfg(all(feature = "radio", not(test)))]
+    if crate::kern_hw().radio.is_tx() {
+        LAST_TX_MS.store(
+            py32_hal::delay::millis() | 1,
+            core::sync::atomic::Ordering::Relaxed,
+        );
+        return true;
+    }
+    let last = LAST_TX_MS.load(core::sync::atomic::Ordering::Relaxed);
+    last != 0 && py32_hal::delay::millis().wrapping_sub(last) < 1500
 }
 
 pub fn draw_status_bar_right_mode(canvas: &mut gfx::Canvas, inverted: bool, partial: bool) -> i16 {
@@ -265,7 +285,8 @@ pub fn draw_status_bar_right_mode(canvas: &mut gfx::Canvas, inverted: bool, part
         (usb_conn, orch.is_f_active(), orch.is_keypad_locked())
     };
 
-    let serial_active = !headless && py32_hal::uart::is_active(800);
+    let serial_active =
+        !headless && !tx_rf_blanking_active() && py32_hal::uart::is_active(800);
     let anim_step = ((py32_hal::delay::millis() >> 8) & 0xFF) as u8;
     let extra_flags = ((serial_active as u8) << 3)
         | ((is_f as u8) << 4)

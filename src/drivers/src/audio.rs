@@ -19,19 +19,20 @@ use kern_platform_traits::time::Delay;
 
 /// 11-step digital AF Preamp / DAC Gain curve for BK4829 REG_48.
 /// Maps digital level 0..=10 to (rx_gain2: 0..=63, dac_gain: 0..=15).
-/// Note: This modulates the preamp signal entering the physical volume knob.
+/// Level 5 matches stock/DeltaFW nominal clean reference (~0 dB) into the physical volume knob;
+/// levels 6..=10 provide clean headroom boost up to full-scale `(63, 15)`.
 pub const VOLUME_TABLE: [(u8, u8); 11] = [
-    (0, 0),   // Level 0: Muted (0dB)
-    (2, 1),   // Level 1: Very Quiet (-30dB)
-    (6, 2),   // Level 2: Quiet (-24dB)
-    (12, 3),  // Level 3: Soft (-18dB)
-    (20, 5),  // Level 4: Moderate (-14dB)
-    (28, 7),  // Level 5: Medium (-10dB)
-    (36, 9),  // Level 6: Medium-High (-6dB)
-    (44, 11), // Level 7: High (-3dB)
-    (52, 13), // Level 8: Very High (-1dB)
-    (58, 14), // Level 9: Max Clean (0dB)
-    (63, 15), // Level 10: Boosted (+3dB)
+    (0, 0),   // Level 0: Muted
+    (12, 4),  // Level 1: Very Quiet (-18dB)
+    (20, 6),  // Level 2: Quiet (-12dB)
+    (30, 9),  // Level 3: Soft (-7dB)
+    (38, 11), // Level 4: Moderate (-3dB)
+    (46, 13), // Level 5: Nominal Stock Reference (0dB)
+    (50, 13), // Level 6: Loud (+1.5dB)
+    (54, 14), // Level 7: Higher (+3dB)
+    (58, 14), // Level 8: Very High (+4dB)
+    (61, 15), // Level 9: Max Clean (+5dB)
+    (63, 15), // Level 10: Full Boost (+6dB)
 ];
 
 /// A single musical tone note or silence delay.

@@ -738,14 +738,19 @@ fn scroll_plane_horizontal(plane: &mut [[u8; LCD_WIDTH]; 8], dx: i8, fill_byte: 
     let shift = (dx.unsigned_abs() as usize).min(LCD_WIDTH);
     let keep = LCD_WIDTH - shift;
     for row in plane.iter_mut() {
-        let fill_slice = if dx > 0 {
-            row.copy_within(0..keep, shift);
-            &mut row[..shift]
+        if dx > 0 {
+            for x in (shift..LCD_WIDTH).rev() {
+                let v = unsafe { core::ptr::read_volatile(&row[x - shift]) };
+                unsafe { core::ptr::write_volatile(&mut row[x], v) };
+            }
+            row[..shift].fill(fill_byte);
         } else {
-            row.copy_within(shift..LCD_WIDTH, 0);
-            &mut row[keep..]
-        };
-        fill_slice.fill(fill_byte);
+            for x in 0..keep {
+                let v = unsafe { core::ptr::read_volatile(&row[x + shift]) };
+                unsafe { core::ptr::write_volatile(&mut row[x], v) };
+            }
+            row[keep..].fill(fill_byte);
+        }
     }
 }
 

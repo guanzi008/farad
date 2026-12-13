@@ -339,10 +339,7 @@ pub fn live_prop_get(id: u8) -> usize {
             0
         }
         prop::AUD_PLAYING => crate::kern_hw().audio.is_active() as usize,
-        prop::AUD_MIC_LEVEL => crate::services::radio_mut()
-            .chip_mut()
-            .read_reg(drivers::bk4829::registers::REG_AUDIO_AMP)
-            as usize,
+        prop::AUD_MIC_LEVEL | prop::RF_FREQ..=0xFE => super::radio::radio_prop_get(id),
         prop::AUD_CAPTURING => crate::audio_capture_mut().is_capturing() as usize,
         prop::MODAL_STATE => {
             let m = crate::orchestrator::compositor::active_modal_mut();
@@ -351,7 +348,6 @@ pub fn live_prop_get(id: u8) -> usize {
         prop::SELF_PID => active_caller_pid() as usize,
         prop::PROC_COUNT => active_slot_scan(u8::MAX).0 as usize,
         prop::FLASH_JEDEC => crate::services::storage_mut().dev.read_jedec_id() as usize,
-        prop::RF_FREQ..=0xFE => super::radio::radio_prop_get(id),
         _ => 0,
     }
 }
@@ -483,14 +479,37 @@ pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, 7) }) else {
                 return 1;
             };
-            let (total_hrs, rem) =
-                py32_hal::div::udivmod(crate::services::power().uptime_secs, 3600);
-            let (days, h) = py32_hal::div::udivmod(total_hrs, 24);
-            let (_, d0) = py32_hal::div::udivmod(days, 28);
-            let (m, s) = utils::math::div60_u16(rem as u16);
-            let out = [0xEA, 0x07, 1, (d0 + 1) as u8, h as u8, m as u8, s];
+            let out = crate::services::rtc::now_civil(py32_hal::delay::millis()).to_abi_bytes();
             unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), dst.as_mut_ptr(), 7) };
             0
+        }
+        sys_query::RTC_SET => {
+            if !super::has_cap(::abi::Cap::RealTimeClock) {
+                return 1;
+            }
+            let now = py32_hal::delay::millis();
+            let ok = if a2 == 1 {
+                crate::services::rtc::sync_clock(
+                    a1 as u32,
+                    now,
+                    kernel::service::rtc::TimeSource::Manual,
+                )
+            } else {
+                let Some(src) = (unsafe { ptr_slice(a1 as *const u8, 7) }) else {
+                    return 1;
+                };
+                let dt = kernel::service::rtc::CivilDateTime {
+                    year: u16::from_le_bytes([src[0], src[1]]),
+                    month: src[2],
+                    day: src[3],
+                    hour: src[4],
+                    min: src[5],
+                    sec: src[6],
+                    weekday: 0,
+                };
+                crate::services::rtc::set_civil_time(&dt, now)
+            };
+            usize::from(!ok)
         }
         sys_query::FLUSH | sys_query::RELOAD | sys_query::RESET => {
             let sub = a0 as u8;
@@ -758,7 +777,7 @@ pub unsafe fn op_proc_exec(a0: usize, a1: usize, a2: usize) -> usize {
 pub const HANDOFF_KIND_NAV: u8 = 0x4E; // 'N'
 
 #[unsafe(link_section = ".uninit")]
-static mut IPC_HANDOFF_BUF: core::mem::MaybeUninit<[u8; 192]> = core::mem::MaybeUninit::uninit();
+static mut IPC_HANDOFF_BUF: core::mem::MaybeUninit<[u8; 96]> = core::mem::MaybeUninit::uninit();
 static mut IPC_HANDOFF_KIND: u8 = 0;
 static mut IPC_HANDOFF_LEN: u8 = 0;
 
@@ -801,7 +820,7 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
                         (*core::ptr::addr_of_mut!(IPC_HANDOFF_BUF))
                             .as_mut_ptr()
                             .cast::<u8>(),
-                        192usize,
+                        96usize,
                         &mut *core::ptr::addr_of_mut!(IPC_HANDOFF_LEN),
                         core::ptr::addr_of_mut!(IPC_HANDOFF_KIND),
                     )
@@ -996,8 +1015,8 @@ mod tests {
             *b = (i as u8).wrapping_mul(73).wrapping_add(19);
         }
 
-        // Fuzz lengths across 0..=255 (verifying 192 B clamp, peek, wrong-kind preservation, atomic take)
-        for &len in &[0usize, 1, 6, 37, 128, 191, 192, 220, 255] {
+        // Fuzz lengths across 0..=255 (verifying 96 B clamp, peek, wrong-kind preservation, atomic take)
+        for &len in &[0usize, 1, 6, 37, 95, 96, 128, 220, 255] {
             let kind = ((len & 0x7F) as u8).max(1);
             let put_rc = unsafe {
                 op_ipc(
@@ -1007,7 +1026,7 @@ mod tests {
                 )
             };
             assert_eq!(put_rc, 0);
-            let expected = len.min(192);
+            let expected = len.min(96);
             // Wrong kind must NOT consume or return data
             assert_eq!(
                 unsafe {

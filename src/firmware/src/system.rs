@@ -108,8 +108,8 @@ fn poll_battery_tick(hw: &mut SystemHardware, adc: &Adc, dirty_render: &mut bool
             wake_and_notify_activity(hw);
             crate::orchestrator::compositor::show_low_battery_popup();
         }
-        crate::radio_state().tone_seq.enqueue(
-            hw.radio.chip_mut(),
+        crate::services::enqueue_tones_on(
+            &mut hw.radio,
             crate::services::melody::MelodyEngine::dialog_notes(
                 crate::services::melody::DialogSoundType::Warning,
             ),
@@ -141,10 +141,25 @@ fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
     let release_guard = admit
         && headless::waiting_escape_release(raw_mask != 0 || hw.key_scanner.is_any_key_down());
     let mut had_event = false;
+    let mut woke_from_sleep = false;
+    let display_asleep = !hw.backlight.is_active() && !hw.orchestrator.is_keypad_locked();
     while let Some((code, state)) = hw.key_scanner.pop_event() {
         // Headless: the matrix keeps being scanned (debounce state stays coherent) but no
         // physical key ever reaches the system; RigWire is the sole source of input.
         if !admit || release_guard {
+            continue;
+        }
+        // Silent first-key wake: when the backlight is asleep, absorb the first non-PTT press
+        // (and its trailing hold/release via `sink_key`) so waking the screen never triggers an
+        // unintended action. PTT always passes through immediately.
+        if display_asleep
+            && !woke_from_sleep
+            && state == kernel::event::KeyState::Pressed
+            && code != kernel::event::KeyCode::Ptt
+        {
+            woke_from_sleep = true;
+            had_event = true;
+            crate::orchestrator::sink_key(code);
             continue;
         }
         had_event = true;
@@ -158,8 +173,8 @@ fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
                 && hw.key_scanner.is_key_down(kernel::event::KeyCode::Exit));
         if headless::poll_physical_escape(dt, escape_held) {
             set_headless(hw, false);
-            crate::radio_state().tone_seq.enqueue(
-                hw.radio.chip_mut(),
+            crate::services::enqueue_tones_on(
+                &mut hw.radio,
                 crate::services::melody::MelodyEngine::dialog_notes(
                     crate::services::melody::DialogSoundType::Unlock,
                 ),
@@ -257,6 +272,12 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
     let mut last_ui_tick = t0;
     #[cfg(feature = "radio")]
     let mut last_radio_tick = t0;
+    #[cfg(feature = "radio")]
+    let mut radio_poll_gov = kernel::service::radio::power_seq::RadioPollGovernor::new();
+    #[cfg(not(feature = "usb"))]
+    let mut power_gov = kernel::sched::PowerGovernor::new();
+    #[cfg(not(feature = "usb"))]
+    let mut clk_scaled_down = false;
     let mut dirty_render = false;
     let mut dimmed_dirty = false;
     let mut krx_animating = false;
@@ -276,14 +297,30 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         py32_hal::wdt::Watchdog::feed();
 
         let now = py32_hal::delay::millis();
-        crate::radio_state().tone_seq.tick(hw.radio.chip_mut(), now);
+        crate::services::tick_tones_on(&mut hw.radio, now);
         poll_usb_and_wire(hw, now, &mut dirty_render);
         headless::service_deferred(hw, &mut dirty_render);
 
-        // High-priority Radio Coordinator & Squelch Tail Elimination (STE) tick every 10ms
+        // Adaptive Radio Coordinator tick driven by `RadioPollGovernor`:
+        // 10 ms when TX/carrier/burst/watch/claim active (+ 250 ms carrier hang),
+        // relaxing to 50 ms idle RX or 200 ms in Power Save with backlight off.
         #[cfg(feature = "radio")]
-        if timer_due(&mut last_radio_tick, now, 10).is_some() {
-            hw.tick_radio_services();
+        {
+            let pprof = crate::master_config_ref().battery.power_profile;
+            let radio_period = if pprof >= 2 {
+                10u32
+            } else {
+                radio_poll_gov.next_interval_ms(
+                    now,
+                    hw.radio.is_tx(),
+                    hw.radio.needs_fast_tick(),
+                    false,
+                    pprof == 0 && !hw.backlight.is_active(),
+                ) as u32
+            };
+            if timer_due(&mut last_radio_tick, now, radio_period).is_some() {
+                hw.tick_radio_services();
+            }
         }
 
         // Clear crash-loop strike counter only after >= 10 s of healthy main loop execution (§38.4)
@@ -292,8 +329,13 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
             crash_loop_cleared = true;
         }
 
-        // 1. Poll hardware keyboard matrix every 5ms
-        if let Some(dt) = timer_due(&mut last_key_tick, now, 5) {
+        // 1. Poll hardware keyboard matrix (5 ms when awake/held, 20 ms when display asleep & idle)
+        let key_period = if hw.backlight.is_active() || hw.key_scanner.is_any_key_down() {
+            5
+        } else {
+            20
+        };
+        if let Some(dt) = timer_due(&mut last_key_tick, now, key_period) {
             #[cfg(feature = "target_k10pro")]
             power::poll_k10pro_power_switch(hw);
             poll_keypad_tick(hw, dt.min(50) as u16);
@@ -356,6 +398,9 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         };
         if timer_due(&mut last_battery_tick, now, batt_interval).is_some() {
             poll_battery_tick(hw, &adc, &mut dirty_render);
+            if !is_display_awake && !hw.audio.is_active() {
+                Adc::power_down();
+            }
         }
 
         // 4. 1-second system tick for uptime, telemetry, activity & Auto-Power-Off (APO)
@@ -393,6 +438,52 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
         #[cfg(feature = "grayscale")]
         if is_display_awake && crate::master_config_ref().display.shading_mode == 0 {
             continue;
+        }
+
+        // Dynamic MCU clock scaling via `PowerGovernor` + `WakeLocks`:
+        // Only engage PLL-off 16 MHz HSI scaling on non-USB builds (PY32F071 native USBD
+        // requires the 48 MHz PLL to remain active for reliable USB-C hot-plug enumeration).
+        // On UART-only builds, also hold `SERIAL_WIRE` during any recent/pending UART traffic
+        // so RigWire frames are never dropped or corrupted.
+        #[cfg(not(feature = "usb"))]
+        {
+            use kernel::sched::{PowerTarget, WakeLocks};
+            let cfg = crate::master_config_ref();
+            let mut locks = WakeLocks::NONE;
+            #[cfg(feature = "radio")]
+            if hw.radio.is_tx() {
+                locks.acquire(WakeLocks::TX_ACTIVE);
+            }
+            if is_display_awake || is_anim || cfg.battery.power_profile >= 2 {
+                locks.acquire(WakeLocks::UI_ANIM);
+            }
+            if hw.audio.is_active() {
+                locks.acquire(WakeLocks::RX_AUDIO);
+            }
+            if !hw.key_scanner.is_quiescent() {
+                locks.acquire(WakeLocks::KEYPAD_ACTIVE);
+            }
+            #[cfg(feature = "uart")]
+            let uart_busy = py32_hal::uart::is_readable() || py32_hal::uart::is_active(2_000);
+            #[cfg(not(feature = "uart"))]
+            let uart_busy = false;
+            if uart_busy || remote::is_remote_control_active(hw, now) {
+                locks.acquire(WakeLocks::SERIAL_WIRE);
+            }
+            let want_low = !locks.any(WakeLocks::NO_STOP_MASK)
+                && power_gov.evaluate(now, locks, 0) == PowerTarget::ActiveLow;
+            if want_low && !clk_scaled_down {
+                py32_hal::rcc::set_sysclk_16mhz();
+                clk_scaled_down = true;
+            } else if !want_low && clk_scaled_down {
+                let target_clk = if cfg!(feature = "overclock_72mhz") {
+                    cfg.system.cpu_clock
+                } else {
+                    cfg.system.cpu_clock.min(3)
+                };
+                py32_hal::rcc::set_sysclk_index(target_clk);
+                clk_scaled_down = false;
+            }
         }
 
         // SysTick (1 ms) and peripheral IRQs wake `wfi()` deterministically even during UI animations.

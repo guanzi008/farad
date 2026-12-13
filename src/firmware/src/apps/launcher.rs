@@ -20,7 +20,7 @@ pub struct LauncherEntry {
     pub icon_slot: u8,
 }
 
-pub const MAX_LAUNCHER_ENTRIES: usize = 19;
+pub const MAX_LAUNCHER_ENTRIES: usize = 13;
 const MAX_CUSTOM_ICONS_16: usize = 6;
 
 #[unsafe(link_section = ".uninit")]
