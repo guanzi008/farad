@@ -44,7 +44,7 @@ const CAPS_REPLY_WIRE: CapsReplyWire = CapsReplyWire {
     ],
 };
 
-/// Wire-ready `CORE::TABLES` reply: `[count: u8, TableDesc[6]]` (`1 + 6*12 = 73 B`).
+/// Wire-ready `CORE::TABLES` reply: `[count: u8, TableDesc[6]]` (`1 + 6*16 = 97 B`).
 #[repr(C, packed)]
 struct TablesReplyWire {
     count: u8,
@@ -58,43 +58,49 @@ const TABLES_REPLY_WIRE: TablesReplyWire = TablesReplyWire {
             *b"CHAN",
             64,
             512,
-            1,
+            0x0100,
             TableDesc::FLAG_WRITABLE | TableDesc::FLAG_HASHABLE,
+            0,
         ),
         TableDesc::new(
             *b"CONT",
             32,
             256,
-            1,
+            0x0100,
             TableDesc::FLAG_WRITABLE | TableDesc::FLAG_HASHABLE,
+            2,
         ),
         TableDesc::new(
             *b"BNDP",
             32,
             64,
-            1,
+            0x0100,
             TableDesc::FLAG_WRITABLE | TableDesc::FLAG_HASHABLE,
+            1,
         ),
         TableDesc::new(
             *b"ZONE",
             32,
             64,
-            1,
+            0x0100,
             TableDesc::FLAG_WRITABLE | TableDesc::FLAG_HASHABLE,
+            0,
         ),
         TableDesc::new(
             *b"HITS",
             32,
             128,
-            1,
+            0x0100,
             TableDesc::FLAG_WRITABLE | TableDesc::FLAG_HASHABLE,
+            1,
         ),
         TableDesc::new(
             *b"FMBC",
             16,
             64,
-            1,
+            0x0100,
             TableDesc::FLAG_WRITABLE | TableDesc::FLAG_HASHABLE,
+            1,
         ),
     ],
 };
@@ -139,9 +145,8 @@ impl<'a, 'b> WireDataHost for FirmwareDataHost<'a, 'b> {
         let calib = crate::calibration_mut();
         crate::services::calibration::commit_calib_slice(calib, fs, staging)
             .map_err(|_| Status::SafetyBlocked)?;
-        let radio = self.hw.radio.chip_mut();
-        crate::apply_active_calibration(radio);
-        radio.set_xtal_freq_trim(calib.xtal_freq_low());
+        crate::hardware::apply_active_calibration(&mut self.hw.radio);
+        self.hw.radio.set_xtal_freq_trim(calib.xtal_freq_low());
         Ok(crypto::crc::CrcEngine::crc32(staging))
     }
 
@@ -190,12 +195,11 @@ fn handle_core_service(
                 208
             };
             let mtu = req_mtu.clamp(32, max_mtu);
-            let tp = hw.wire.transport_profile;
+            let tp = hw.wire.transport_profile.to_le_bytes();
+            let mb = mtu.to_le_bytes();
             hw.wire.session.begin_session(epoch, mtu);
-            let m = mtu.to_le_bytes();
-            let t = tp.to_le_bytes();
             c.put(&[
-                0, m[0], m[1], 1, 0, 0, 0, t[0], t[1], 1, 0, 0, 0, 2, 0, 0, 0,
+                0, mb[0], mb[1], 1, 0, 0, 0, tp[0], tp[1], 1, 0, 0, 0, 2, 0, 0, 0,
             ]);
         }
         OP_CORE_AUTH => {
@@ -210,6 +214,17 @@ fn handle_core_service(
             if op != OP_CORE_GET_TIME {
                 let tok = c.rd_u32()?;
                 c.wr_u32(tok);
+                if op == OP_CORE_TIME_SYNC {
+                    if let Ok(unix_secs) = c.rd_u32() {
+                        if unix_secs >= kernel::service::rtc::MIN_VALID_UNIX {
+                            let _ = crate::services::rtc::sync_clock(
+                                unix_secs,
+                                now,
+                                kernel::service::rtc::TimeSource::RigWire,
+                            );
+                        }
+                    }
+                }
             }
             if op != OP_CORE_PING {
                 let us = py32_hal::delay::micros();
@@ -244,21 +259,22 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
     let plen = raw.len().min(MAX_PAYLOAD_LEN);
     let max_out = (hw.wire.session.negotiated_max_payload as usize).clamp(32, MAX_PAYLOAD_LEN);
     let small_req = plen <= SPLIT_SCRATCH;
-    let mut scratch = [0u8; SPLIT_SCRATCH];
+    let mut scratch = core::mem::MaybeUninit::<[u8; SPLIT_SCRATCH]>::uninit();
+    let scratch_ptr = scratch.as_mut_ptr() as *mut u8;
     let (inp, out, out_cap) = if small_req {
         unsafe {
-            core::ptr::copy_nonoverlapping(raw.as_ptr(), scratch.as_mut_ptr(), plen);
+            core::ptr::copy_nonoverlapping(raw.as_ptr(), scratch_ptr, plen);
         }
         let out_ptr = hw.wire.rx_payload_out_ptr();
         (
-            unsafe { core::slice::from_raw_parts(scratch.as_ptr(), plen) },
+            unsafe { core::slice::from_raw_parts(scratch_ptr, plen) },
             unsafe { core::slice::from_raw_parts_mut(out_ptr, MAX_PAYLOAD_LEN) },
             max_out,
         )
     } else {
         (
             unsafe { core::slice::from_raw_parts(raw.as_ptr(), plen) },
-            &mut scratch[..],
+            unsafe { core::slice::from_raw_parts_mut(scratch_ptr, SPLIT_SCRATCH) },
             max_out.min(SPLIT_SCRATCH),
         )
     };
@@ -325,7 +341,7 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
     if !small_req && status.is_ok() {
         let n = resp_len.min(SPLIT_SCRATCH);
         unsafe {
-            core::ptr::copy_nonoverlapping(scratch.as_ptr(), hw.wire.rx_payload_out_ptr(), n);
+            core::ptr::copy_nonoverlapping(scratch_ptr, hw.wire.rx_payload_out_ptr(), n);
         }
     }
     let _ = hw.wire.send_response_from_rx(header, status, resp_len);
@@ -451,13 +467,11 @@ fn handle_sys_debug(
             for i in 0..count {
                 let reg = (addr as u8) + (i as u8);
                 if is_write {
-                    // Never allow raw debug register writes to key up PA/TX outside TxGate.
-                    if matches!(reg, 0x30 | 0x36) && !hw.radio.is_tx() {
+                    if !hw.radio.write_diag_reg(reg, c.rd_u16()?) {
                         return Err(Status::SafetyBlocked);
                     }
-                    hw.radio.chip_mut().write_reg(reg, c.rd_u16()?);
                 } else {
-                    c.wr_u16(hw.radio.chip_mut().read_reg(reg));
+                    c.wr_u16(hw.radio.read_diag_reg(reg));
                 }
             }
         }
@@ -490,7 +504,7 @@ fn on_handle_get(
             }
         }
         (DOMAIN_SYSTEM, FACET_SYS_METRICS) => {
-            let bk_gpio = hw.radio.chip_mut().read_gpio_reg();
+            let bk_gpio = hw.radio.read_gpio_state();
             let status_led = if bk_gpio == 0xFFFF {
                 0
             } else {
@@ -498,46 +512,27 @@ fn on_handle_get(
             };
             let disp = &crate::master_config_ref().display;
             let pwr = crate::services::power();
-            #[repr(C, packed)]
-            struct MetricsReply {
-                now: u32,
-                sysclk: u32,
-                batt_mv: u16,
-                batt_pct: u8,
-                app_id: u8,
-                locked: u8,
-                torch: u8,
-                led: u8,
-                bk_gpio: u16,
-                headless: u8,
-                duty: u8,
-                contrast: u8,
-                inverted: u8,
-                rgb_r: u8,
-                rgb_g: u8,
-                rgb_b: u8,
-            }
-            let [rgb_r, rgb_g, rgb_b] = drivers::backlight::current_rgb_bytes();
-            let r = MetricsReply {
-                now,
-                sysclk: py32_hal::rcc::sysclk_hz(),
-                batt_mv: pwr.battery_voltage_mv(),
-                batt_pct: pwr.battery_percentage(),
-                app_id: hw.orchestrator.active_app_id() as u8,
-                locked: hw.orchestrator.is_keypad_locked() as u8,
-                torch: bsp::pins::FLASHLIGHT.is_high() as u8,
-                led: status_led,
-                bk_gpio,
-                headless: crate::system::is_headless() as u8,
-                duty: drivers::backlight::BACKLIGHT_DUTY
-                    .load(core::sync::atomic::Ordering::Relaxed),
-                contrast: disp.contrast,
-                inverted: disp.inverted,
-                rgb_r,
-                rgb_g,
-                rgb_b,
-            };
-            c.put(as_raw_bytes(&r));
+            let rgb = drivers::backlight::current_rgb_bytes();
+            let bk = bk_gpio.to_le_bytes();
+            c.wr_u32(now);
+            c.wr_u32(py32_hal::rcc::sysclk_hz());
+            c.wr_u16(pwr.battery_voltage_mv());
+            c.put(&[
+                pwr.battery_percentage(),
+                hw.orchestrator.active_app_id() as u8,
+                hw.orchestrator.is_keypad_locked() as u8,
+                bsp::pins::FLASHLIGHT.is_high() as u8,
+                status_led,
+                bk[0],
+                bk[1],
+                crate::system::is_headless() as u8,
+                drivers::backlight::BACKLIGHT_DUTY.load(core::sync::atomic::Ordering::Relaxed),
+                disp.contrast,
+                disp.inverted,
+                rgb[0],
+                rgb[1],
+                rgb[2],
+            ]);
         }
         (DOMAIN_SYSTEM, FACET_SYS_CALIBRATION) => {
             let calib = crate::calibration_mut();
@@ -555,45 +550,18 @@ fn on_handle_get(
             let (slot, ch) = active_radio_slot(hw, handle.instance);
             match facet {
                 FACET_RADIO_TUNING => {
-                    #[repr(C, packed)]
-                    struct TuningReply {
-                        freq_hz: u32,
-                        step_hz: u32,
-                        vfo: u8,
-                    }
-                    let r = TuningReply {
-                        freq_hz: ch.effective_rx_freq().raw(),
-                        step_hz: ch.step_setting().in_hz(),
-                        vfo: hw.radio.active_vfo as u8,
-                    };
-                    c.put(as_raw_bytes(&r));
+                    c.wr_u32(ch.effective_rx_freq().raw());
+                    c.wr_u32(ch.step_setting().in_hz());
+                    c.wr_u8(hw.radio.active_vfo as u8);
                 }
                 FACET_RADIO_MODULATION => {
-                    #[repr(C, packed)]
-                    struct ModReply {
-                        modulation: u8,
-                        bw_hz: u32,
-                    }
-                    let r = ModReply {
-                        modulation: ch.modulation,
-                        bw_hz: ch.bandwidth().in_hz(),
-                    };
-                    c.put(as_raw_bytes(&r));
+                    c.wr_u8(ch.modulation);
+                    c.wr_u32(ch.bandwidth().in_hz());
                 }
                 FACET_RADIO_SQUELCH => {
                     let rv = crate::services::radio::radio_view();
-                    #[repr(C, packed)]
-                    struct SqlReply {
-                        sql: u8,
-                        rssi: u16,
-                        rx_open: u8,
-                    }
-                    let r = SqlReply {
-                        sql: ch.squelch_level,
-                        rssi: rv.raw_rssi,
-                        rx_open: rv.is_rx_open() as u8,
-                    };
-                    c.put(as_raw_bytes(&r));
+                    let r = rv.raw_rssi.to_le_bytes();
+                    c.put(&[ch.squelch_level, r[0], r[1], rv.is_rx_open() as u8]);
                 }
                 FACET_RADIO_TRANSMIT => {
                     c.put(&[hw.radio.is_slot_tx(slot) as u8, ch.power_level() as u8]);
@@ -626,24 +594,16 @@ fn on_handle_get(
         }
         (DOMAIN_STORAGE, _) => {
             let s = hw.filesystem.stats();
-            #[repr(C, packed)]
-            struct StorageReply {
-                active_files: u16,
-                used_sectors: u16,
-                free_sectors: u16,
-                deleted_sectors: u16,
-                wear_cycles: u32,
-                total_sectors: u16,
+            for v in [
+                s.active_files,
+                s.used_sectors,
+                s.free_sectors,
+                s.deleted_sectors,
+            ] {
+                c.wr_u16(v);
             }
-            let r = StorageReply {
-                active_files: s.active_files,
-                used_sectors: s.used_sectors,
-                free_sectors: s.free_sectors,
-                deleted_sectors: s.deleted_sectors,
-                wear_cycles: s.wear_cycles,
-                total_sectors: s.total_sectors,
-            };
-            c.put(as_raw_bytes(&r));
+            c.wr_u32(s.wear_cycles);
+            c.wr_u16(s.total_sectors);
         }
         _ => return Err(Status::Unsupported),
     }
@@ -687,22 +647,21 @@ fn handle_resource_set(
                         hw.radio.tune(slot, freq_hz, None, None);
                     }
                 }
-                FACET_RADIO_MODULATION => {
+                FACET_RADIO_MODULATION | FACET_RADIO_SQUELCH => {
                     let v = c.rd_u8()?;
-                    hw.radio
-                        .set_modulation(slot, kernel::service::radio::ModulationMode::from_u8(v));
-                }
-                FACET_RADIO_SQUELCH => {
-                    let v = c.rd_u8()?;
-                    hw.radio.set_squelch(slot, v);
+                    if handle.facet == FACET_RADIO_MODULATION {
+                        hw.radio
+                            .set_modulation(slot, kernel::service::radio::ModulationMode::from_u8(v));
+                    } else {
+                        hw.radio.set_squelch(slot, v);
+                    }
                 }
                 FACET_RADIO_TRANSMIT => {
                     let tx = c.rd_u8()? != 0;
-                    if tx {
+                    let ok = if tx {
                         let env = crate::services::radio::radio_env();
                         crate::TX_ACTIVE_IRQ.store(true, core::sync::atomic::Ordering::Release);
-                        if !hw
-                            .radio
+                        hw.radio
                             .request_tx_start(
                                 kernel::service::radio::Actor::Wire(0),
                                 kernel::service::radio::tier::FG,
@@ -710,16 +669,15 @@ fn handle_resource_set(
                                 &env,
                             )
                             .is_granted()
-                        {
-                            crate::TX_ACTIVE_IRQ
-                                .store(hw.radio.is_tx(), core::sync::atomic::Ordering::Release);
-                            return Err(Status::SafetyBlocked);
-                        }
                     } else {
                         hw.radio.request_tx_stop();
-                    }
+                        true
+                    };
                     let tx_now = hw.radio.is_tx();
                     crate::TX_ACTIVE_IRQ.store(tx_now, core::sync::atomic::Ordering::Release);
+                    if !ok {
+                        return Err(Status::SafetyBlocked);
+                    }
                     crate::system::set_wire_tx(tx_now);
                 }
                 FACET_RADIO_DIGITAL => {
@@ -787,21 +745,22 @@ fn handle_resource_invoke(
     let action_id = c.rd_u16()?;
     c.wr_u16(action_id);
     let arg = c.inp.first().copied().unwrap_or(0);
+    let toggle_mode = c.inp.first().copied().unwrap_or(2);
     match (handle.domain, action_id) {
         (DOMAIN_SYSTEM, ACTION_SYS_REBOOT) => {
             hw.wire.port.flush();
             kernel::power::PowerControl::reboot_with(kernel::power::RebootMode::from_u8(arg));
         }
-        (DOMAIN_SYSTEM, ACTION_SYS_FLASHLIGHT) => {
-            let mode = c.inp.first().copied().unwrap_or(2);
-            let _ = crate::runtime::syscall::service::live_prop_set(
-                ::abi::prop::FLASHLIGHT,
-                mode as usize,
-            );
+        (DOMAIN_SYSTEM, ACTION_SYS_FLASHLIGHT) | (DOMAIN_INPUT, ACTION_INPUT_LOCK_TOGGLE) => {
+            let (prop_id, mode) = if handle.domain == DOMAIN_SYSTEM {
+                (::abi::prop::FLASHLIGHT, toggle_mode)
+            } else {
+                (::abi::prop::KEY_LOCKED, 2)
+            };
+            let _ = crate::runtime::syscall::service::live_prop_set(prop_id, mode as usize);
         }
         (DOMAIN_SYSTEM, ACTION_SYS_HEADLESS) => {
-            let mode = c.inp.first().copied().unwrap_or(2);
-            let enable = match mode {
+            let enable = match toggle_mode {
                 0 => false,
                 1 => true,
                 _ => !crate::system::is_headless(),
@@ -824,7 +783,6 @@ fn handle_resource_invoke(
             };
             crate::system::enqueue_event(Event::Key { code, state });
         }
-        (DOMAIN_INPUT, ACTION_INPUT_LOCK_TOGGLE) => hw.orchestrator.toggle_keypad_lock(),
         (DOMAIN_APP, ACTION_APP_LAUNCH) => {
             if (arg as usize) >= crate::AppRegistry::app_count() {
                 return Err(Status::InvalidArg);

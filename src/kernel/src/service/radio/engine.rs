@@ -342,22 +342,28 @@ impl<R> Radio<R> {
     }
 
     /// Build a lock-free 32-byte `RadioView` snapshot for UI, syscalls, and RigWire.
+    #[inline(never)]
     pub fn snapshot(&self, raw_rssi: u16, noise: u8, glitch: u8) -> RadioView {
         let act = self.active();
         let flags = (self.is_tx() as u8) * RADIO_FLAG_TX
             | (self.carrier_open as u8) * RADIO_FLAG_RX_OPEN
             | (self.tone_matched as u8) * RADIO_FLAG_SUBAUDIBLE
             | ((self.watch_mode != WatchMode::Off) as u8) * RADIO_FLAG_DUAL_WATCH;
+        let rssi_dbm = self.rssi(self.listening_vfo);
         RadioView {
             vfo_a_hz: self.channels[0].rx_frequency_hz,
             vfo_b_hz: self.channels[1].rx_frequency_hz,
             active_freq_hz: act.rx_frequency_hz,
-            rssi_dbm: self.rssi(self.listening_vfo),
+            rssi_dbm,
             raw_rssi,
             noise,
             glitch,
             snr_db: 0,
-            s_meter: 0,
+            s_meter: if rssi_dbm < -141 {
+                0
+            } else {
+                (((rssi_dbm + 147) as u16 * 171) >> 10).min(9) as u8
+            },
             active_vfo: self.active_vfo as u8,
             listening_vfo: self.listening_vfo as u8,
             flags,
@@ -958,10 +964,90 @@ impl<R: RadioService> Radio<R> {
         n
     }
 
+    /// Emit a single tone/FSK frequency word ONLY while a `TxGate`-authorized TX session is active.
+    pub fn emit_symbol_word(&mut self, freq_word: u16) -> bool {
+        if !self.is_tx() {
+            return false;
+        }
+        self.chip.set_tone1_freq_word(freq_word);
+        true
+    }
+
     pub fn set_dual_tones_hz(&mut self, t1: u16, g1: u8, t2: u16, g2: u8) {
         use super::tone_gen::calc_tone_word;
         self.chip
             .set_dual_tones_raw(calc_tone_word(t1), g1, calc_tone_word(t2), g2);
+    }
+
+    #[inline(always)]
+    pub fn set_dual_tones_raw(&mut self, t1: u16, g1: u8, t2: u16, g2: u8) {
+        self.chip.set_dual_tones_raw(t1, g1, t2, g2);
+    }
+
+    /// Borrow only the tone-generator facet of the transceiver (compile-time TX-gate isolation).
+    #[inline(always)]
+    pub fn tone_gen_mut(&mut self) -> &mut impl super::RfToneGenerator {
+        &mut self.chip
+    }
+
+    #[inline(always)]
+    pub fn rssi_dbm(&mut self) -> i16 {
+        self.chip.get_rssi_dbm()
+    }
+
+    #[inline(always)]
+    pub fn is_carrier_open(&mut self) -> bool {
+        self.carrier_open || self.chip.is_carrier_open()
+    }
+
+    #[inline(always)]
+    pub fn set_af_mode_raw(&mut self, mode: u8) {
+        self.chip.set_af_mode_raw(mode);
+    }
+
+    #[inline(always)]
+    pub fn mute_mic(&mut self, mute: bool) {
+        self.chip.mute_mic(mute);
+    }
+
+    #[inline(always)]
+    pub fn set_agc_enabled(&mut self, enabled: bool) {
+        self.chip.set_agc_enabled(enabled);
+    }
+
+    #[inline(always)]
+    pub fn send_css_tail(&mut self, mode: CssTailMode) {
+        self.chip.send_css_tail(mode);
+    }
+
+    #[inline(always)]
+    pub fn set_xtal_freq_trim(&mut self, trim: i16) {
+        self.chip.set_xtal_freq_trim(trim);
+    }
+
+    #[inline(always)]
+    pub fn refresh_squelch_hw(&mut self, level: u8) {
+        self.chip.set_squelch_level(level);
+    }
+
+    #[inline(always)]
+    pub fn read_diag_reg(&mut self, reg: u8) -> u16 {
+        self.chip.read_diag_reg(reg)
+    }
+
+    /// TX-gated diagnostic register write (rejects PA/TX registers when not actively transmitting).
+    #[inline(always)]
+    pub fn write_diag_reg(&mut self, reg: u8, val: u16) -> bool {
+        if matches!(reg, 0x30 | 0x36) && !self.is_tx() {
+            return false;
+        }
+        self.chip.write_diag_reg(reg, val);
+        true
+    }
+
+    #[inline(always)]
+    pub fn read_gpio_state(&mut self) -> u16 {
+        self.chip.read_gpio_state()
     }
 
     pub fn set_dtmf(&mut self, digit: u8, gain: u8) {
@@ -995,6 +1081,17 @@ impl<R: RadioService> Radio<R> {
         self.chip.wake();
         self.bump_rx_gen();
         self.reconcile();
+    }
+
+    /// True when the radio needs 10 ms high-cadence polling (TX, active carrier, tone burst,
+    /// dual-watch switching, or active app claim). When false, callers may relax to 40 ms idle RX.
+    #[inline]
+    pub fn needs_fast_tick(&self) -> bool {
+        self.is_tx()
+            || self.carrier_open
+            || self.tone_burst_rem_ms > 0
+            || self.watch_mode != WatchMode::Off
+            || self.claims.winner(RfRes::PRIMARY).is_some()
     }
 
     // ── Main 10 ms Cooperative Tick ──────────────────────────────────────────
@@ -1061,20 +1158,24 @@ impl<R: RadioService> Radio<R> {
                 self.tone_matched = false;
                 self.ste.reset();
                 self.ste_muted = false;
+                need_reconcile = true;
                 ev = RadioEvent::CarrierOpened(self.listening_vfo);
             } else {
                 let tone_cfg = self.channels[idx].rx_subaudible != 0;
-                let present = tone_cfg && self.chip.is_subaudible_matched();
-                self.tone_matched = present;
-                let tail = self.chip.has_tail_burst_detected();
-                if let Some(m) = self
-                    .ste
-                    .process_tick_with_tail(true, tone_cfg, present, tail)
-                {
-                    self.ste_muted = m;
+                if tone_cfg {
+                    let prev_tone = self.tone_matched;
+                    let prev_ste = self.ste_muted;
+                    let present = self.chip.is_subaudible_matched();
+                    self.tone_matched = present;
+                    let tail = self.chip.has_tail_burst_detected();
+                    if let Some(m) = self.ste.process_tick_with_tail(true, true, present, tail) {
+                        self.ste_muted = m;
+                    }
+                    if self.tone_matched != prev_tone || self.ste_muted != prev_ste {
+                        need_reconcile = true;
+                    }
                 }
             }
-            need_reconcile = true;
         } else if self.carrier_open {
             self.carrier_open = false;
             self.tone_matched = false;
@@ -1101,6 +1202,7 @@ impl<R: RadioService> Radio<R> {
         ev
     }
 
+    #[inline(never)]
     fn tick_tx(&mut self, env: &RadioEnv) -> Option<RadioEvent> {
         match self.tx_phase {
             TxPhase::Idle => None,
@@ -1473,5 +1575,16 @@ mod tests {
         r.chip_mut().carrier = true;
         let _ = r.tick_10ms(&RadioEnv::NOMINAL);
         assert!(!r.chip().muted);
+    }
+
+    #[test]
+    fn snapshot_computes_iaru_s_meter() {
+        let mut r = Radio::new(MockChip::new());
+        r.rssi_avg[0] = -93; // IARU VHF S9
+        assert_eq!(r.snapshot(0, 0, 0).s_meter, 9);
+        r.rssi_avg[0] = -123; // 30 dB below S9 -> S4
+        assert_eq!(r.snapshot(0, 0, 0).s_meter, 4);
+        r.rssi_avg[0] = -147; // noise floor -> S0
+        assert_eq!(r.snapshot(0, 0, 0).s_meter, 0);
     }
 }

@@ -456,10 +456,19 @@ pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::sys_query;
     match a0 as u8 {
         sys_query::INFO => unsafe { fill_sys_info(a1 as *mut KrxSysInfo) },
-        sys_query::DEVICE_UID => {
-            if let Some(dst) = unsafe { ptr_slice_mut(a1 as *mut u8, 12) } {
-                let uid = bsp::uid::read_mcu_uid();
-                unsafe { core::ptr::copy_nonoverlapping(uid.as_ptr(), dst.as_mut_ptr(), 12) };
+        sys_query::DEVICE_UID | sys_query::RTC_GET => {
+            let mut tmp = [0u8; 12];
+            let n = if a0 as u8 == sys_query::DEVICE_UID {
+                tmp.copy_from_slice(&bsp::uid::read_mcu_uid());
+                12
+            } else {
+                tmp[..7].copy_from_slice(
+                    &crate::services::rtc::now_civil(py32_hal::delay::millis()).to_abi_bytes(),
+                );
+                7
+            };
+            if let Some(dst) = unsafe { ptr_slice_mut(a1 as *mut u8, n) } {
+                dst.copy_from_slice(&tmp[..n]);
                 0
             } else {
                 1
@@ -474,14 +483,6 @@ pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
             } else {
                 crypto::crc::CrcEngine::crc16_ccitt(s) as usize
             }
-        }
-        sys_query::RTC_GET => {
-            let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, 7) }) else {
-                return 1;
-            };
-            let out = crate::services::rtc::now_civil(py32_hal::delay::millis()).to_abi_bytes();
-            unsafe { core::ptr::copy_nonoverlapping(out.as_ptr(), dst.as_mut_ptr(), 7) };
-            0
         }
         sys_query::RTC_SET => {
             if !super::has_cap(::abi::Cap::RealTimeClock) {
@@ -629,6 +630,52 @@ unsafe fn fill_proc_info(index: u8, out_info: *mut KrxProcInfo) -> usize {
     0
 }
 
+#[inline(never)]
+unsafe fn op_proc_kill_or_launch(is_kill: bool, target: u8, a1: usize) -> usize {
+    if !super::has_cap(::abi::Cap::TaskControl) {
+        return 2;
+    }
+    if is_kill {
+        let is_fg = crate::orchestrator::proc_table()
+            .find(kernel::proc::Pid(target))
+            .is_some_and(|p| p.state == kernel::proc::ProcState::Running);
+        if !crate::orchestrator::reap_pid_resources(target) {
+            return 1;
+        }
+        if is_fg {
+            post_shortcut(crate::apps::Shortcut::CloseApp);
+        }
+        return 0;
+    }
+    let plen = target as usize;
+    if plen == 0 {
+        crate::orchestrator::sink_modal_keys();
+        post_shortcut(crate::apps::Shortcut::CloseApp);
+        return 0;
+    }
+    if plen > 31 {
+        return 1;
+    }
+    let Some(path) = (unsafe { parse_str(a1 as *const u8, plen) }) else {
+        return 1;
+    };
+    if !path.starts_with("/apps/") {
+        return 1;
+    }
+    #[cfg(feature = "krx_native")]
+    {
+        let caller = super::super::native_runner::active_pkg_path();
+        if !caller.is_empty() && caller != path {
+            let nav = take_ipc_nav_slice();
+            crate::orchestrator::push_krx_return(caller, nav);
+        }
+    }
+    crate::orchestrator::sink_modal_keys();
+    unsafe { (*core::ptr::addr_of_mut!(PENDING_LAUNCH)).set(path) };
+    post_shortcut(crate::apps::Shortcut::LaunchPendingPkg);
+    0
+}
+
 pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::proc_ctl;
     use kernel::proc::{LeaseKind, Pid};
@@ -692,53 +739,9 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
                 _ => usize::from(!reg.release(iface)),
             }
         }
-        proc_ctl::KILL => {
-            if !super::has_cap(::abi::Cap::TaskControl) {
-                return 2;
-            }
-            let is_fg = crate::orchestrator::proc_table()
-                .find(Pid(target))
-                .is_some_and(|p| p.state == kernel::proc::ProcState::Running);
-            if !crate::orchestrator::reap_pid_resources(target) {
-                return 1;
-            }
-            if is_fg {
-                post_shortcut(crate::apps::Shortcut::CloseApp);
-            }
-            0
-        }
-        proc_ctl::LAUNCH_PKG => {
-            if !super::has_cap(::abi::Cap::TaskControl) {
-                return 2;
-            }
-            let plen = target as usize;
-            if plen == 0 {
-                crate::orchestrator::sink_modal_keys();
-                post_shortcut(crate::apps::Shortcut::CloseApp);
-                return 0;
-            }
-            if plen > 31 {
-                return 1;
-            }
-            let Some(path) = (unsafe { parse_str(a1 as *const u8, plen) }) else {
-                return 1;
-            };
-            if !path.starts_with("/apps/") {
-                return 1;
-            }
-            #[cfg(feature = "krx_native")]
-            {
-                let caller = super::super::native_runner::active_pkg_path();
-                if !caller.is_empty() && caller != path {
-                    let nav = take_ipc_nav_slice();
-                    crate::orchestrator::push_krx_return(caller, nav);
-                }
-            }
-            crate::orchestrator::sink_modal_keys();
-            unsafe { (*core::ptr::addr_of_mut!(PENDING_LAUNCH)).set(path) };
-            post_shortcut(crate::apps::Shortcut::LaunchPendingPkg);
-            0
-        }
+        proc_ctl::KILL | proc_ctl::LAUNCH_PKG => unsafe {
+            op_proc_kill_or_launch(sub == proc_ctl::KILL, target, a1)
+        },
         proc_ctl::WAIT_MASK => {
             let pid = Pid(active_caller_pid());
             usize::from(!super::super::background::BgManager::set_wait_mask(
@@ -776,28 +779,40 @@ pub unsafe fn op_proc_exec(a0: usize, a1: usize, a2: usize) -> usize {
 /// Dedicated handoff kind for 16 B caller `NavFrame` bookmarks (isolated from `HANDOFF_REQ`/`RES`).
 pub const HANDOFF_KIND_NAV: u8 = 0x4E; // 'N'
 
-#[unsafe(link_section = ".uninit")]
-static mut IPC_HANDOFF_BUF: core::mem::MaybeUninit<[u8; 96]> = core::mem::MaybeUninit::uninit();
-static mut IPC_HANDOFF_KIND: u8 = 0;
-static mut IPC_HANDOFF_LEN: u8 = 0;
+#[repr(C)]
+struct IpcHandoffState {
+    kind: u8,
+    len: u8,
+    nav_len: u8,
+    _pad: u8,
+    nav: [u8; 16],
+    buf: [u8; 96],
+}
 
-static mut IPC_NAV_BUF: [u8; 16] = [0; 16];
-static mut IPC_NAV_LEN: u8 = 0;
+static mut IPC_HANDOFF: IpcHandoffState = IpcHandoffState {
+    kind: 0,
+    len: 0,
+    nav_len: 0,
+    _pad: 0,
+    nav: [0; 16],
+    buf: [0; 96],
+};
 
 pub fn take_ipc_nav_slice() -> &'static [u8] {
     unsafe {
-        let n = (IPC_NAV_LEN as usize).min(16);
-        IPC_NAV_LEN = 0;
-        core::slice::from_raw_parts((*core::ptr::addr_of!(IPC_NAV_BUF)).as_ptr(), n)
+        let st = &mut *core::ptr::addr_of_mut!(IPC_HANDOFF);
+        let n = (st.nav_len as usize).min(16);
+        st.nav_len = 0;
+        &st.nav[..n]
     }
 }
 
 pub fn restore_ipc_nav(nav: &[u8]) {
     let n = nav.len().min(16);
     unsafe {
-        let dst = (*core::ptr::addr_of_mut!(IPC_NAV_BUF)).as_mut_ptr();
-        core::ptr::copy_nonoverlapping(nav.as_ptr(), dst, n);
-        IPC_NAV_LEN = n as u8;
+        let st = &mut *core::ptr::addr_of_mut!(IPC_HANDOFF);
+        st.nav[..n].copy_from_slice(&nav[..n]);
+        st.nav_len = n as u8;
     }
 }
 
@@ -807,42 +822,29 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
     match sub {
         ipc::HANDOFF_PUT | ipc::HANDOFF_TAKE => {
             let kind = (a0 >> 8) as u8;
-            let (buf_ptr, cap, len_slot, kind_slot) = unsafe {
-                if kind == HANDOFF_KIND_NAV {
-                    (
-                        (*core::ptr::addr_of_mut!(IPC_NAV_BUF)).as_mut_ptr(),
-                        16usize,
-                        &mut *core::ptr::addr_of_mut!(IPC_NAV_LEN),
-                        core::ptr::null_mut::<u8>(),
-                    )
-                } else {
-                    (
-                        (*core::ptr::addr_of_mut!(IPC_HANDOFF_BUF))
-                            .as_mut_ptr()
-                            .cast::<u8>(),
-                        96usize,
-                        &mut *core::ptr::addr_of_mut!(IPC_HANDOFF_LEN),
-                        core::ptr::addr_of_mut!(IPC_HANDOFF_KIND),
-                    )
-                }
+            let is_nav = kind == HANDOFF_KIND_NAV;
+            let st = unsafe { &mut *core::ptr::addr_of_mut!(IPC_HANDOFF) };
+            let (buf, len_slot): (&mut [u8], &mut u8) = if is_nav {
+                (&mut st.nav, &mut st.nav_len)
+            } else {
+                (&mut st.buf, &mut st.len)
             };
             if sub == ipc::HANDOFF_PUT {
-                let n = a2.min(cap);
+                let n = a2.min(buf.len());
                 if n > 0 {
                     let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
                         return 1;
                     };
-                    unsafe { core::ptr::copy_nonoverlapping(src.as_ptr(), buf_ptr, n) };
+                    buf[..n].copy_from_slice(src);
                 }
                 *len_slot = n as u8;
-                if !kind_slot.is_null() {
-                    unsafe { *kind_slot = if n > 0 { kind } else { 0 } };
+                if !is_nav {
+                    st.kind = if n > 0 { kind } else { 0 };
                 }
                 0
             } else {
                 let cur_len = *len_slot as usize;
-                let mismatch = !kind_slot.is_null() && kind != 0 && unsafe { *kind_slot } != kind;
-                if cur_len == 0 || mismatch {
+                if cur_len == 0 || (!is_nav && kind != 0 && st.kind != kind) {
                     return 0;
                 }
                 if a1 == 0 {
@@ -852,29 +854,58 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
                 let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
                     return 0;
                 };
-                unsafe { core::ptr::copy_nonoverlapping(buf_ptr, dst.as_mut_ptr(), n) };
+                dst.copy_from_slice(&buf[..n]);
                 *len_slot = 0;
                 n
             }
         }
-        ipc::SEND => {
+        ipc::SEND | ipc::CALL => {
             let Some(m) = (unsafe { ptr_ref(a1 as *const KrxIpcMessage) }) else {
                 return 1;
             };
-            let sender_pid = if m.sender_pid == 0 {
-                active_caller_pid()
+            let caller = active_caller_pid();
+            if sub == ipc::SEND {
+                let sender = if m.sender_pid == 0 { caller } else { m.sender_pid };
+                if ipc_channel_mut().send_from(m, sender) {
+                    super::super::background::BgManager::notify_pid(
+                        m.target_pid,
+                        ::abi::sub::wake::IPC,
+                    );
+                    post_sys_event(m.target_pid, (m.msg_type & 0xFF) as u8, m.seq);
+                    0
+                } else {
+                    1
+                }
             } else {
-                m.sender_pid
-            };
-            if ipc_channel_mut().send_from(m, sender_pid) {
-                super::super::background::BgManager::notify_pid(
-                    m.target_pid,
-                    ::abi::sub::wake::IPC,
+                let Some(resp) = (unsafe { ptr_ref_mut(a2 as *mut KrxIpcMessage) }) else {
+                    return 1;
+                };
+                if super::super::background::BgManager::active_bg_slot().is_some()
+                    || kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256
+                {
+                    return 1;
+                }
+                let Some(slot_idx) =
+                    super::super::background::BgManager::find_slot_by_pid(m.target_pid)
+                else {
+                    return 1;
+                };
+                if !ipc_channel_mut().send_from(m, caller) {
+                    return 1;
+                }
+                let ev = kernel::proc::abi::KrxEvent {
+                    kind: kernel::proc::abi::KRX_EV_TICK,
+                    key: 0,
+                    flags: ::abi::sub::wake::IPC,
+                    reserved: 0,
+                    payload: ::abi::sub::wake::IPC as u32,
+                };
+                let _ = super::super::background::BgManager::invoke_slot_op(
+                    slot_idx,
+                    kernel::proc::abi::KRX_OP_EVENT,
+                    &raw const ev as *const (),
                 );
-                post_sys_event(m.target_pid, (m.msg_type & 0xFF) as u8, m.seq);
-                0
-            } else {
-                1
+                usize::from(!ipc_channel_mut().poll_into(caller, resp))
             }
         }
         ipc::RECV => {
@@ -882,42 +913,6 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
                 return 1;
             };
             usize::from(!ipc_channel_mut().poll_into(active_caller_pid(), out))
-        }
-        ipc::CALL => {
-            let Some(req) = (unsafe { ptr_ref(a1 as *const KrxIpcMessage) }) else {
-                return 1;
-            };
-            let Some(resp) = (unsafe { ptr_ref_mut(a2 as *mut KrxIpcMessage) }) else {
-                return 1;
-            };
-            // Guard against nested Zone A self-reentrancy and low stack before inline service dispatch.
-            if super::super::background::BgManager::active_bg_slot().is_some()
-                || kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256
-            {
-                return 1;
-            }
-            let Some(slot_idx) =
-                super::super::background::BgManager::find_slot_by_pid(req.target_pid)
-            else {
-                return 1;
-            };
-            let caller = active_caller_pid();
-            if !ipc_channel_mut().send_from(req, caller) {
-                return 1;
-            }
-            let ev = kernel::proc::abi::KrxEvent {
-                kind: kernel::proc::abi::KRX_EV_TICK,
-                key: 0,
-                flags: ::abi::sub::wake::IPC,
-                reserved: 0,
-                payload: ::abi::sub::wake::IPC as u32,
-            };
-            let _ = super::super::background::BgManager::invoke_slot_op(
-                slot_idx,
-                kernel::proc::abi::KRX_OP_EVENT,
-                &raw const ev as *const (),
-            );
-            usize::from(!ipc_channel_mut().poll_into(caller, resp))
         }
         _ => 1,
     }
