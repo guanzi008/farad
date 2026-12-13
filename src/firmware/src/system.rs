@@ -266,6 +266,14 @@ fn ui_cadence(
 
 #[repr(C)]
 struct LoopState {
+    // Hot 1-byte flags first so Cortex-M0+ Thumb-1 ldrb/strb uses 2-byte imm5 offsets.
+    dirty_render: bool,
+    dimmed_dirty: bool,
+    krx_animating: bool,
+    crash_loop_cleared: bool,
+    low_batt_warning_timer: u8,
+    #[cfg(not(feature = "usb"))]
+    clk_scaled_down: bool,
     last_tick: u32,
     last_battery_tick: u32,
     last_key_tick: u32,
@@ -278,13 +286,6 @@ struct LoopState {
     last_subframe_tick: u32,
     #[cfg(not(feature = "usb"))]
     power_gov: kernel::sched::PowerGovernor,
-    #[cfg(not(feature = "usb"))]
-    clk_scaled_down: bool,
-    dirty_render: bool,
-    dimmed_dirty: bool,
-    krx_animating: bool,
-    crash_loop_cleared: bool,
-    low_batt_warning_timer: u8,
 }
 
 #[unsafe(link_section = ".uninit")]

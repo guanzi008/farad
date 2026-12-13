@@ -66,6 +66,54 @@ fn apply_anim_packbits(src: &[u8], dst: &mut [u8], delta_buf: &mut [u8], xor_del
 }
 
 #[inline(never)]
+fn step_anim_splash_frame(
+    hw: &mut SystemHardware,
+    canvas: &mut gfx::Canvas,
+    splash_path: &str,
+    anim_codec: u8,
+    anim_idx: u16,
+    anim_off: &mut usize,
+) -> bool {
+    let (scratch, delta_buf) =
+        crate::runtime::transient_arena_bytes_mut()[..2048].split_at_mut(1024);
+    let drew = if anim_codec != 0 {
+        let mut lb = [0u8; 2];
+        if hw.filesystem.read_file_at(splash_path, *anim_off, &mut lb) == Ok(2) {
+            let flen = (u16::from_le_bytes(lb) as usize).min(1024);
+            *anim_off += 2;
+            if hw
+                .filesystem
+                .read_file_at(splash_path, *anim_off, &mut scratch[..flen])
+                == Ok(flen)
+            {
+                *anim_off += flen;
+                apply_anim_packbits(
+                    &scratch[..flen],
+                    canvas.buffer_flat_mut(),
+                    delta_buf,
+                    anim_codec == 2 && anim_idx > 0,
+                )
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    } else {
+        let ok_r = hw
+            .filesystem
+            .read_file_at(splash_path, *anim_off, canvas.buffer_flat_mut())
+            == Ok(1024);
+        *anim_off += 1024;
+        ok_r
+    };
+    if drew {
+        canvas.sync_planes();
+    }
+    drew
+}
+
+#[inline(never)]
 pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let disp_cfg = &master_cfg.display;
     let audio_cfg = &master_cfg.audio;
@@ -132,40 +180,14 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
         let mut drew = false;
         if is_anim {
             if elapsed >= next_anim_ms {
-                let (scratch, delta_buf) =
-                    crate::runtime::transient_arena_bytes_mut()[..2048].split_at_mut(1024);
-                drew = if anim_codec != 0 {
-                    let mut lb = [0u8; 2];
-                    if hw.filesystem.read_file_at(splash_path, anim_off, &mut lb) == Ok(2) {
-                        let flen = (u16::from_le_bytes(lb) as usize).min(1024);
-                        anim_off += 2;
-                        if hw.filesystem.read_file_at(splash_path, anim_off, &mut scratch[..flen])
-                            == Ok(flen)
-                        {
-                            anim_off += flen;
-                            apply_anim_packbits(
-                                &scratch[..flen],
-                                canvas.buffer_flat_mut(),
-                                delta_buf,
-                                anim_codec == 2 && anim_idx > 0,
-                            )
-                        } else {
-                            false
-                        }
-                    } else {
-                        false
-                    }
-                } else {
-                    let ok_r = hw
-                        .filesystem
-                        .read_file_at(splash_path, anim_off, canvas.buffer_flat_mut())
-                        == Ok(1024);
-                    anim_off += 1024;
-                    ok_r
-                };
-                if drew {
-                    canvas.sync_planes();
-                }
+                drew = step_anim_splash_frame(
+                    hw,
+                    canvas,
+                    splash_path,
+                    anim_codec,
+                    anim_idx,
+                    &mut anim_off,
+                );
                 anim_idx = anim_idx.wrapping_add(1);
                 if anim_idx >= anim_frames {
                     anim_idx = 0;
