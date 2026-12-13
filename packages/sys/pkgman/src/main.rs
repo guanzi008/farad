@@ -205,6 +205,11 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
     if ev.kind == KRX_EV_KEY {
         if ev.payload == key::STATE_RELEASED {
             st.held_key = 0;
+            if ev.key == key::EXIT && st.view == 1 && st.direct_detail == 0 {
+                st.view = 0;
+                set_title(api, nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter));
+                return 1;
+            }
             return 0;
         }
         if ev.payload != key::STATE_PRESSED {
@@ -212,12 +217,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         }
         let k = ev.key;
         if k == key::EXIT {
-            if st.view == 1 && st.direct_detail == 0 {
-                st.view = 0;
-                set_title(api, nth_packed_slice(b"Packages\0Apps\0Modules\0", st.filter));
-                return 1;
-            }
-            return 0;
+            return u32::from(st.view == 1 && st.direct_detail == 0);
         }
         let d = nav_dir(k, api.prop_get(prop::NAV_LAYOUT) != 0);
         if d != 0 {

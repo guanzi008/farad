@@ -87,7 +87,7 @@ pub fn extract_filename(path: &str) -> &str {
     &path[start..]
 }
 
-pub const MAX_CATALOG_PACKAGES: usize = 8;
+pub const MAX_CATALOG_PACKAGES: usize = 18;
 pub const MAX_CATALOG_ACTIONS: usize = 2;
 
 /// Cached declared action from a KRX app's `SECTION_ACTIONS` (16 B, wire-identical to `KrxActionDecl`
@@ -147,8 +147,8 @@ impl PackageCatalog {
     }
 
     /// Stream an unlimited `/apps/` catalog in ONE single `list_dir` pass, caching
-    /// `[vfo, settings]` + the 6-app window `[offset..offset+6)` without reading headers
-    /// of out-of-window packages.
+    /// `[vfo, settings]` + up to 16 user apps `[offset..offset+16)` so 3 full pages
+    /// stay 100% resident in RAM with zero flash re-scans on page switches or app exits.
     #[cfg(feature = "filesystem")]
     pub fn scan_window<D: kernfs::BlockDevice>(
         &mut self,
@@ -181,7 +181,7 @@ impl PackageCatalog {
             } else {
                 let u = user_idx;
                 user_idx = u.saturating_add(1);
-                u >= offset && u < offset.saturating_add(6) && want.len() < MAX_CATALOG_PACKAGES
+                u >= offset && u < offset.saturating_add(16) && want.len() < MAX_CATALOG_PACKAGES
             };
             if take {
                 let mut path_buf = InlineStr::<20>::new();

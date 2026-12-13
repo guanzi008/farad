@@ -266,6 +266,18 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
         KRX_EV_KEY => {
             if ev.payload == key::STATE_RELEASED {
                 st.held_key = 0;
+                if ev.key == key::EXIT {
+                    if st.editing != 0 {
+                        st.editing = 0;
+                        let _ = call_page(api, PAGE_PREFS, st, 3);
+                        return 1;
+                    }
+                    if st.view != VIEW_HOME {
+                        st.view = VIEW_HOME;
+                        update_title(api, VIEW_HOME);
+                        return 1;
+                    }
+                }
                 return 0;
             }
             if ev.payload != key::STATE_PRESSED {
@@ -282,17 +294,7 @@ fn on_event(api: &KrxApiTable, st: &mut PowerState, ev: &KrxEvent) -> u32 {
             match ev.key {
                 key::EXIT => {
                     st.held_key = 0;
-                    if st.editing != 0 {
-                        st.editing = 0;
-                        let _ = call_page(api, PAGE_PREFS, st, 3);
-                        1
-                    } else if st.view != VIEW_HOME {
-                        st.view = VIEW_HOME;
-                        update_title(api, VIEW_HOME);
-                        1
-                    } else {
-                        0
-                    }
+                    u32::from(st.editing != 0 || st.view != VIEW_HOME)
                 }
                 key::STAR => {
                     match st.view {

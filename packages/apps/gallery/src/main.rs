@@ -230,7 +230,6 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             if k == key::EXIT {
                 if st.view == VIEW_IMAGE && st.from_intent == 0 {
                     st.view = VIEW_GRID;
-                    st.slide_x = 0;
                     set_fullscreen_bar(api, st, false);
                     return 1;
                 }
@@ -270,6 +269,9 @@ fn on_event(api: &KrxApiTable, st: &mut GalleryState, ev: &KrxEvent) -> u32 {
             }
             return 0;
         } else {
+            if k == key::EXIT {
+                return 0;
+            }
             let was_hidden = st.hud_y >= 10;
             wake_hud(api, st);
             if k == key::STAR {

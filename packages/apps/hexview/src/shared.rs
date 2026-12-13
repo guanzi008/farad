@@ -36,6 +36,7 @@ pub struct State {
     pub held_key: u8,
     pub repeat_steps: u8,
     pub exit_down: u8,
+    pub from_handoff: u8,
     pub cur_y: i16,
     pub target_y: i16,
     pub repeat_ms: u16,

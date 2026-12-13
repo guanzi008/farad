@@ -246,8 +246,8 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                             sync_hex_scroll(api, st, true);
                             return 1;
                         }
-                        if launch_explorer_picker(api) {
-                            return 1;
+                        if st.from_handoff != 0 {
+                            return 0;
                         }
                         st.view = 0;
                         st.hex_cur_y = 0;
@@ -267,7 +267,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             if k == key::EXIT {
                 st.held_key = 0;
                 st.exit_down = 1;
-                return u32::from(st.view == 1);
+                return u32::from(st.inspector != 0 || (st.view == 1 && st.from_handoff == 0));
             }
             if step_key(api, st, k) {
                 st.held_key = k.wrapping_add(1);
@@ -343,6 +343,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 st.cursor = 0;
                 st.page_base = 0;
                 st.view = 1;
+                st.from_handoff = 1;
                 load_page(api, st, 0);
                 sync_hex_scroll(api, st, false);
                 trigger_slide(api, st);

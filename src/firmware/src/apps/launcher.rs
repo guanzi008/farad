@@ -20,8 +20,8 @@ pub struct LauncherEntry {
     pub icon_slot: u8,
 }
 
-pub const MAX_LAUNCHER_ENTRIES: usize = 9;
-const MAX_CUSTOM_ICONS_16: usize = 8;
+pub const MAX_LAUNCHER_ENTRIES: usize = 19;
+const MAX_CUSTOM_ICONS_16: usize = 6;
 
 #[unsafe(link_section = ".uninit")]
 static mut LAUNCHER_ENTRIES: core::mem::MaybeUninit<[LauncherEntry; MAX_LAUNCHER_ENTRIES]> =
@@ -118,10 +118,6 @@ pub fn load_entries_window<D: kernfs::BlockDevice>(
         entries.write(BUILTIN_HEAD[0]);
         entries.add(1).write(BUILTIN_HEAD[1]);
         let mut count = 2usize;
-        #[cfg(feature = "filesystem")]
-        let icons_16_buf = &mut *core::ptr::addr_of_mut!(LAUNCHER_ICONS_16);
-        #[cfg(feature = "filesystem")]
-        let mut icon_slot = 0usize;
 
         let cat_ref: &'static catalog::PackageCatalog = catalog::get_catalog();
         for (pkg_idx, app) in cat_ref.entries.iter().enumerate() {
@@ -134,21 +130,9 @@ pub fn load_entries_window<D: kernfs::BlockDevice>(
                 continue;
             }
 
-            let mut loaded_slot = 0xFFu8;
-            #[cfg(feature = "filesystem")]
-            if app.icon_16_off != 0 && icon_slot < MAX_CUSTOM_ICONS_16 {
-                if let Some(s) = &mut _storage {
-                    let dst = &mut icons_16_buf[icon_slot];
-                    if s.read_file_at(app.path.as_str(), app.icon_16_off as usize, dst) == Ok(32) {
-                        loaded_slot = icon_slot as u8;
-                        icon_slot += 1;
-                    }
-                }
-            }
-
             let entry = LauncherEntry {
                 target: LauncherTarget::Package(pkg_idx as u8),
-                icon_slot: loaded_slot,
+                icon_slot: 0xFF,
             };
             if utils::format::ascii_eq_ignore_case(fname, "vfo.krx") {
                 entries.write(entry);
@@ -211,6 +195,8 @@ pub struct LauncherApp {
     selected_idx: u8,
     scroll_top: u8,
     menu_hold_ticks: u8,
+    icon_page: u8,
+    icon_cursor: u8,
     window_offset: u16,
     pending_window: u16,
     items: &'static [LauncherEntry],
@@ -222,6 +208,8 @@ impl LauncherApp {
     pub unsafe fn init_at(ptr: *mut Self) {
         unsafe {
             (*ptr).items = &BUILTIN_HEAD;
+            (*ptr).icon_page = 0xFF;
+            (*ptr).icon_cursor = 6;
             (*ptr).window_offset = 0;
             (*ptr).pending_window = u16::MAX;
             (*ptr).show_numbers = true;
@@ -233,7 +221,9 @@ impl LauncherApp {
 
     #[inline(always)]
     pub fn is_animating(&self) -> bool {
-        self.pending_window != u16::MAX || (self.is_list_mode && self.scroller.is_animating())
+        self.pending_window != u16::MAX
+            || self.icon_cursor < 6
+            || (self.is_list_mode && self.scroller.is_animating())
     }
 
     #[inline(always)]
@@ -271,21 +261,65 @@ impl LauncherApp {
     fn ensure_window(&mut self) {
         #[cfg(feature = "filesystem")]
         {
+            let page = Self::div6(self.selected_idx as usize) as u8;
+            if !self.is_list_mode && page != self.icon_page {
+                self.icon_page = page;
+                self.icon_cursor = 0;
+            }
             let user = catalog::get_catalog().total_user_apps;
-            if user <= 6 {
+            if user <= 16 {
                 return;
             }
             let first = if self.is_list_mode {
                 self.scroll_top as usize
             } else {
-                Self::div6(self.selected_idx as usize) * 6
+                (page as usize) * 6
             };
-            let want_off = (first.saturating_sub(2) as u16).min(user.saturating_sub(6));
+            let want_off = (first.saturating_sub(2) as u16).min(user.saturating_sub(16));
             if want_off != self.window_offset {
-                // Defer Flash I/O to the next tick so key-beep & frame render never stall!
                 self.pending_window = want_off;
             }
         }
+    }
+
+    #[inline(never)]
+    fn stream_one_icon(&mut self) -> bool {
+        #[cfg(feature = "filesystem")]
+        if !self.is_list_mode && self.icon_cursor < 6 {
+            let slot = self.icon_cursor as usize;
+            self.icon_cursor += 1;
+            let idx = (self.icon_page as usize) * 6 + slot;
+            let entries = unsafe {
+                (*core::ptr::addr_of_mut!(LAUNCHER_ENTRIES)).as_mut_ptr() as *mut LauncherEntry
+            };
+            if slot == 0 {
+                // Clear stale icon_slot bindings before streaming the new page
+                for i in 0..self.items.len() {
+                    unsafe { (*entries.add(i)).icon_slot = 0xFF };
+                }
+            }
+            if let Some(ent) = self.entry_at(idx)
+                && let LauncherTarget::Package(pkg_idx) = ent.target
+                && let Some(app) = catalog_entry(pkg_idx)
+                && app.icon_16_off != 0
+            {
+                let item_idx = if idx < 2 {
+                    idx
+                } else {
+                    2 + (idx - 2).saturating_sub(self.window_offset as usize)
+                };
+                if item_idx < self.items.len() {
+                    let dst = unsafe { &mut (*core::ptr::addr_of_mut!(LAUNCHER_ICONS_16))[slot] };
+                    let fs = crate::services::storage_mut();
+                    if fs.read_file_at(app.path.as_str(), app.icon_16_off as usize, dst) == Ok(32) {
+                        unsafe { (*entries.add(item_idx)).icon_slot = slot as u8 };
+                        return true;
+                    }
+                }
+            }
+            return self.icon_cursor < 6;
+        }
+        false
     }
 
     #[inline(never)]
@@ -297,6 +331,8 @@ impl LauncherApp {
             if want != self.window_offset {
                 self.items = load_entries_window(Some(crate::services::storage_mut()), want);
                 self.window_offset = want;
+                self.icon_page = Self::div6(self.selected_idx as usize) as u8;
+                self.icon_cursor = 0;
                 return true;
             }
         }
@@ -306,6 +342,8 @@ impl LauncherApp {
     fn set_entries(&mut self, entries: &'static [LauncherEntry]) {
         self.items = entries;
         self.window_offset = catalog::get_catalog().window_offset;
+        self.icon_page = Self::div6(self.selected_idx as usize) as u8;
+        self.icon_cursor = 0;
         let total = self.total_len();
         if (self.selected_idx as usize) >= total {
             self.selected_idx = total.saturating_sub(1) as u8;
@@ -474,7 +512,7 @@ impl LauncherApp {
         match *event {
             Event::Tick => {
                 self.tick_counter = self.tick_counter.wrapping_add(1);
-                if self.flush_pending_window() {
+                if self.flush_pending_window() || self.stream_one_icon() {
                     return EventResult::Consumed;
                 }
                 if self.is_pressed && self.menu_hold_ticks > 0 {

@@ -137,16 +137,19 @@ fn on_event(api: &KrxApiTable, st: &mut BuddyState, ev: &KrxEvent) -> u32 {
         step_sel(api, st, dir);
         return 1;
     }
+    if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_RELEASED {
+        if ev.key == key::EXIT && st.view != VIEW_MENU {
+            let _ = api.prop_set(prop::UART_BAUD, st.saved_baud);
+            st.view = VIEW_MENU;
+            set_title(api, b"Buddy");
+            return 1;
+        }
+        return 0;
+    }
     if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_PRESSED {
         let k = ev.key;
         if k == key::EXIT {
-            if st.view != VIEW_MENU {
-                let _ = api.prop_set(prop::UART_BAUD, st.saved_baud);
-                st.view = VIEW_MENU;
-                set_title(api, b"Buddy");
-                return 1;
-            }
-            return 0;
+            return u32::from(st.view != VIEW_MENU);
         }
         let dir = nav_dir(k, api.prop_get(prop::NAV_LAYOUT) != 0);
         if dir != 0 {
