@@ -38,9 +38,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     } else {
         b"RTC"
     };
-    let tw = api.measure_text(tag, FONT_TOMTHUMB) + 4;
-    api.fill_rect(74 + sx, 14, tw as u8, 7, COLOR_FILL);
-    api.clear_corners(74 + sx, 14, tw as u8, 7);
+    let tw = (tag.len() as u8) * 4 + 3;
+    api.fill_rect(74 + sx, 14, tw, 7, COLOR_FILL);
+    api.clear_corners(74 + sx, 14, tw, 7);
     api.draw_text(76 + sx, 19, tag, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
 
     let mut buf = [0u8; 24];
@@ -57,7 +57,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
 
     // Smooth animated sub-second sweep bar (y = 38..41)
     api.draw_rect(12 + sx, 38, 104, 3, COLOR_FILL);
-    let sw = udiv(api, (st.cur_ms as u32) * 102, 1000).min(102) as u8;
+    let sw = (((st.cur_ms as u32) * 105) >> 10).min(102) as u8;
     if sw > 0 {
         api.fill_rect(13 + sx, 39, sw, 1, COLOR_FILL);
     }
@@ -72,19 +72,23 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let p = push_u16_dec(&mut buf, p, st.cur_year, 4);
     api.draw_text(64 + sx, 50, subslice(&buf, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
 
-    // Clean top clip & footer with animated 4-dot tab indicator
+    // Clean top clip & auto-hiding footer with animated 4-dot tab indicator
     api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
-    api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
-    api.draw_line(0, 54, 127, 54, COLOR_FILL);
-    draw_key_badge(api, 2, 56, b"*", b"Tab");
-    draw_tab_dots(api, st);
-    draw_key_badge_right(
-        api,
-        126,
-        56,
-        b"M",
-        if st.edit_mode != 0 { b"Next" } else { b"Set" },
-    );
+    if st.hud_y < 10 {
+        let by = 54 + st.hud_y;
+        api.draw_line(0, by, 127, by, COLOR_FILL);
+        draw_key_badge(api, 2, by + 2, b"*", b"Tab");
+        if st.hud_y == 0 {
+            draw_tab_dots(api, st);
+        }
+        draw_key_badge_right(
+            api,
+            126,
+            by + 2,
+            b"M",
+            if st.edit_mode != 0 { b"Next" } else { b"Set" },
+        );
+    }
     1
 }
 

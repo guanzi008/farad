@@ -34,15 +34,18 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let max_rows: usize = 256 >> col_shift;
     let scroll_y = st.hex_cur_y;
 
+    let hy = st.hud_y.clamp(0, 10);
+    let bot_y = 54 + hy;
+
     // Subtle column dividers (Address | Hex | ASCII)
-    api.draw_line(19 + sx, 9, 19 + sx, 53, COLOR_FILL);
+    api.draw_line(19 + sx, 9, 19 + sx, bot_y - 1, COLOR_FILL);
     if cols == 4 {
-        api.draw_line(85 + sx, 9, 85 + sx, 53, COLOR_FILL);
+        api.draw_line(85 + sx, 9, 85 + sx, bot_y - 1, COLOR_FILL);
     }
 
     // Gliding rounded cursor pills (drawn before glyphs so motion is silky-smooth)
     let pill_y = st.cur_py - scroll_y;
-    if pill_y >= 4 && pill_y <= 54 {
+    if pill_y >= 4 && pill_y <= bot_y {
         draw_sel_pill(api, st.cur_px + sx, pill_y, 10);
         if cols == 4 {
             draw_sel_pill(api, st.asc_px + sx, pill_y, 6);
@@ -52,7 +55,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let mut row = 0usize;
     while row < max_rows {
         let y = 14 + (row as i16) * 7 - scroll_y;
-        if y > 58 {
+        if y > bot_y + 4 {
             break;
         }
         if y >= 7 {
@@ -109,23 +112,27 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
 
     // Clean top/bottom clip bands
     api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
-    api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
+    if hy < 10 {
+        api.fill_rect(0, bot_y, 128, (10 - hy) as u8, COLOR_CLEAR);
+    }
 
     if st.file_size > 24 {
         api.draw_scrollbar(
             125,
             9,
-            44,
+            (bot_y - 10) as u8,
             (st.cursor >> 2).min(65535) as u16,
             ((st.file_size + 3) >> 2).min(65535) as u16,
             6,
         );
     }
 
-    api.draw_line(0, 54, 127, 54, COLOR_FILL);
-    let next_mode = nth_packed_slice(b"Dense\0Bits\0Split\0", st.mode.min(2));
-    draw_key_badge(api, 2, 56, b"*", next_mode);
-    draw_key_badge_right(api, 126, 56, b"M", b"Inspect");
+    if hy < 10 {
+        api.draw_line(0, bot_y, 127, bot_y, COLOR_FILL);
+        let next_mode = nth_packed_slice(b"Dense\0Bits\0Split\0", st.mode.min(2));
+        draw_key_badge(api, 2, bot_y + 2, b"*", next_mode);
+        draw_key_badge_right(api, 126, bot_y + 2, b"M", b"Inspect");
+    }
     1
 }
 

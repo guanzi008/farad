@@ -91,6 +91,8 @@ pub struct State {
     pub dot_x: i16,
     pub dot_tx: i16,
     pub slide_x: i16,
+    pub hud_y: i16,
+    pub hud_ms: u16,
 }
 
 #[inline]

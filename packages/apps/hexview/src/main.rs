@@ -179,6 +179,12 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             redraw |= ease(&mut st.asc_px, st.asc_tx);
             redraw |= ease(&mut st.insp_y, st.insp_target_y);
             redraw |= ease(&mut st.slide_x, 0);
+            if st.view == 1 && st.mode != 2 {
+                let dt = (ev.payload as u16).max(16);
+                st.hud_ms = st.hud_ms.saturating_sub(dt);
+                let hud_tgt = if st.hud_ms == 0 && st.inspector == 0 { 10 } else { 0 };
+                redraw |= ease(&mut st.hud_y, hud_tgt);
+            }
             if st.view == 1 && st.mode == 2 {
                 let ci = (st.cursor.saturating_sub(st.page_base) as usize).min(255);
                 let b = byte_at(&st.page, ci);
@@ -213,6 +219,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             u32::from(redraw)
         }
         KRX_EV_ENCODER => {
+            st.hud_ms = 2400;
             let d = if (ev.payload as i32) < 0 { -1 } else { 1 };
             if st.view == 0 {
                 if st.file_count > 0 {
@@ -263,6 +270,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
+            st.hud_ms = 2400;
             let k = ev.key;
             if k == key::EXIT {
                 st.held_key = 0;
@@ -329,6 +337,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             );
             st.insp_y = 64;
             st.insp_target_y = 64;
+            st.hud_ms = 2400;
             // If Explorer or a Lua script handed off [sz_le4, path...] (kind=4), open it directly!
             let mut hbuf = [0u8; 40];
             let hn = api.ipc_handoff_take(4, &mut hbuf);

@@ -208,6 +208,14 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
         KRX_EV_TICK => {
             let mut redraw = ease(&mut st.dot_x, st.dot_tx);
             redraw |= ease(&mut st.slide_x, 0);
+            let dt_hud = (ev.payload as u16).max(16);
+            st.hud_ms = st.hud_ms.saturating_sub(dt_hud);
+            let hud_tgt = if st.tab == TAB_CLOCK && st.edit_mode == 0 && st.hud_ms == 0 {
+                10
+            } else {
+                0
+            };
+            redraw |= ease(&mut st.hud_y, hud_tgt);
 
             if st.held_key != 0 {
                 let dt = (ev.payload as u16).max(16);
@@ -265,6 +273,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             u32::from(redraw)
         }
         KRX_EV_ENCODER => {
+            st.hud_ms = 2600;
             let d = if (ev.payload as i32) < 0 { -1 } else { 1 };
             if !step_value(api, st, d) {
                 switch_tab(api, st, (st.tab as i32 + d).rem_euclid(4) as u8, d as i16);
@@ -284,6 +293,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
             if ev.payload != key::STATE_PRESSED {
                 return 0;
             }
+            st.hud_ms = 2600;
             let k = ev.key;
             if k == key::EXIT {
                 st.held_key = 0;
@@ -400,6 +410,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 },
                 0,
             );
+            st.hud_ms = 2600;
             let mut rtc = [0u8; 7];
             let now_ms = api.ticks_ms();
             if api.call_op(

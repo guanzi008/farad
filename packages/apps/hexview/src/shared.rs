@@ -53,6 +53,8 @@ pub struct State {
     pub asc_tx: i16,
     pub bit_h: [i8; 8],
     pub mark_off: u32,
+    pub hud_y: i16,
+    pub hud_ms: u16,
 }
 
 pub fn cstr(b: &[u8]) -> &[u8] {
