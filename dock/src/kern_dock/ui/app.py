@@ -104,7 +104,6 @@ class KernDockApp(Adw.Application):
             on_toast=self._toast,
             on_open_tab=self._open_tab,
             on_confirm_reboot=self._confirm_reboot,
-            on_leave_demo_bl=self._leave_demo_bootloader,
         )
         self.hardware_view = HardwareView(
             self.win,
@@ -125,7 +124,6 @@ class KernDockApp(Adw.Application):
             on_confirm=self._confirm,
             on_confirm_reboot=self._confirm_reboot,
             on_progress=self._set_progress,
-            on_leave_demo_bl=self._leave_demo_bootloader,
             on_stage_redraw=lambda: self.stage.area.queue_draw(),
             on_open_tab=self._open_tab,
         )
@@ -200,7 +198,7 @@ class KernDockApp(Adw.Application):
         GLib.timeout_add_seconds(3, self._poll_emulators)
 
         if self.opts.port:
-            GLib.timeout_add(70, lambda: (self.runtime.connect_async(self.opts.port or "demo"), False)[1])
+            GLib.timeout_add(70, lambda: (self.runtime.connect_async(self.opts.port or ""), False)[1])
         elif self.runtime.auto_connect_usb and any(p.is_quansheng for p in self.runtime.port_monitor.ports):
             first_qs = next(p for p in self.runtime.port_monitor.ports if p.is_quansheng)
             GLib.timeout_add(120, lambda: (self.runtime.connect_async(first_qs.device, first_qs), False)[1])
@@ -484,7 +482,6 @@ class KernDockApp(Adw.Application):
         )
 
         extra_actions: list[tuple[str, str, str, str, Callable[[], None], bool]] = [
-            ("connect-demo", "Connect Demo Radio", "Radio", "org.kernos.Dock-symbolic", lambda: self.runtime.connect_async("demo"), True),
             ("connect-emu", "Connect Hardware Emulator", "Radio", "computer-symbolic", lambda: self.runtime.connect_or_start_emulator_async(), True),
             ("disconnect", "Disconnect Radio", "Radio", "media-eject-symbolic", lambda: self.runtime.link.disconnect(), True),
             ("mount-drive", "Mount / Unmount Radio Drive", "Files", "drive-harddisk-symbolic", self._toggle_mount_from_palette, True),
@@ -550,8 +547,6 @@ class KernDockApp(Adw.Application):
             if lk.is_emulated:
                 host_port = (lk.port or "").removeprefix("tcp://")
                 sub = f"Emulated · {host_port}" if host_port else "Emulated"
-            elif lk.demo_mode:
-                sub = "Offline UI simulator"
             else:
                 sub = lk.port or "Connected"
             if lk.link_mode == "stock_bl":
@@ -563,9 +558,6 @@ class KernDockApp(Adw.Application):
             if lk.is_emulated:
                 arow.add_prefix(Gtk.Image(icon_name="computer-symbolic", pixel_size=20))
                 arow.add_suffix(_badge("Emulated", "emu"))
-            elif lk.demo_mode:
-                arow.add_prefix(Gtk.Image(icon_name="org.kernos.Dock-symbolic", pixel_size=20))
-                arow.add_suffix(_badge("Demo", "demo"))
             else:
                 arow.add_prefix(make_radio_image(20, color=True))
             disc = Gtk.Button(icon_name="media-eject-symbolic", valign=Gtk.Align.CENTER, tooltip_text="Disconnect")
@@ -598,7 +590,7 @@ class KernDockApp(Adw.Application):
             usb_lb.append(empty)
         else:
             for p in ports:
-                is_cur = lk.connected and not lk.demo_mode and lk.port == p.device
+                is_cur = lk.connected and lk.port == p.device
                 row = Adw.ActionRow(
                     title=GLib.markup_escape_text(p.pretty_name),
                     subtitle=GLib.markup_escape_text(f"{p.device} · {'Bootloader' if p.mode_hint == 'stock_bl' else 'USB Serial'}"),
@@ -628,7 +620,7 @@ class KernDockApp(Adw.Application):
         instances = est.get("instances") or []
         if instances:
             for emu in instances:
-                is_cur = lk.connected and not lk.demo_mode and lk.port == emu.wire_url
+                is_cur = lk.connected and lk.port == emu.wire_url
                 emu_row = Adw.ActionRow(
                     title=GLib.markup_escape_text(emu.name),
                     subtitle=GLib.markup_escape_text(emu.subtitle),
@@ -695,18 +687,6 @@ class KernDockApp(Adw.Application):
             )
             virt_lb.append(emu_row)
 
-        is_demo = lk.connected and lk.demo_mode
-        demo_row = Adw.ActionRow(title="Demo Radio", subtitle="Offline UI simulator", activatable=not is_demo)
-        demo_row.add_prefix(Gtk.Image(icon_name="org.kernos.Dock-symbolic"))
-        demo_row.add_suffix(_badge("Demo", "demo"))
-        if is_demo:
-            chk = Gtk.Image(icon_name="object-select-symbolic")
-            chk.add_css_class("accent")
-            demo_row.add_suffix(chk)
-        else:
-            demo_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-            demo_row.connect("activated", lambda _r: (self.switcher_popover.popdown(), self.runtime.connect_async("demo")))
-        virt_lb.append(demo_row)
         root.append(virt_lb)
 
         self.switcher_popover.set_child(root)
@@ -802,10 +782,9 @@ class KernDockApp(Adw.Application):
         lk = self.runtime.link
         sec = self.runtime.security
 
-        for cls in ("online", "emu", "demo", "headless", "dfu", "hardened"):
+        for cls in ("online", "emu", "headless", "dfu", "hardened"):
             self.conn_dot.remove_css_class(cls)
-        for cls in ("emu", "demo"):
-            self.conn_kind_pill.remove_css_class(cls)
+        self.conn_kind_pill.remove_css_class("emu")
 
         if not lk.connected:
             self.conn_lbl.set_text("No Radio")
@@ -836,11 +815,6 @@ class KernDockApp(Adw.Application):
                 self.conn_kind_pill.add_css_class("emu")
                 self.conn_kind_pill.set_visible(True)
                 self.switcher_btn.set_tooltip_text(f"Emulated radio ({lk.port}) — click to switch")
-            elif lk.demo_mode:
-                self.conn_kind_pill.set_text("DEMO")
-                self.conn_kind_pill.add_css_class("demo")
-                self.conn_kind_pill.set_visible(True)
-                self.switcher_btn.set_tooltip_text("Offline demo radio — click to switch")
             else:
                 self.conn_kind_pill.set_visible(False)
                 self.switcher_btn.set_tooltip_text(f"USB radio ({lk.port}) — click to switch")
@@ -851,8 +825,6 @@ class KernDockApp(Adw.Application):
                 self.conn_dot.add_css_class("emu")
             elif lk.headless:
                 self.conn_dot.add_css_class("headless")
-            elif lk.demo_mode:
-                self.conn_dot.add_css_class("demo")
             else:
                 self.conn_dot.add_css_class("online")
             pct = lk.last_telemetry.get("battery_pct")
@@ -862,11 +834,11 @@ class KernDockApp(Adw.Application):
                 self.hdr_batt_icon.set_tooltip_text(f"Battery {pct}%")
             self.dfu_banner.set_revealed(False)
             if self.win:
-                suffix = " (Emulated)" if lk.is_emulated else (" (Demo)" if lk.demo_mode else "")
+                suffix = " (Emulated)" if lk.is_emulated else ""
                 self.win.set_title(f"{APP_NAME} — {lk.volume_name}{suffix}")
             hz = int(lk.radio_state.get("rx_freq_hz") or 0)
             freq_s = f"{hz / 1e6:.3f} MHz" if hz else (lk.port or lk.firmware_name)
-            prefix = "EMU · " if lk.is_emulated else ("DEMO · " if lk.demo_mode else "")
+            prefix = "EMU · " if lk.is_emulated else ""
             self.mini_title.set_subtitle(f"{prefix}{short} · {freq_s}")
 
     def _on_link_connecting(self, ev: Event) -> None:
@@ -972,16 +944,10 @@ class KernDockApp(Adw.Application):
         self.keyboard.cancel_typing()
         self.stage.release_all_keys()
         port = self.runtime.link.port
-        demo = self.runtime.link.demo_mode
         try:
             self.runtime.link.reboot(mode)
         except Exception as exc:
             self._toast(str(exc))
-            return
-        if demo:
-            if mode == REBOOT_BOOTLOADER:
-                self._open_tab("firmware")
-            self._toast(REBOOT_MODES[mode][0].replace("Restarting", "Restarted") + " (demo)")
             return
         self._toast(REBOOT_MODES[mode][0] + "…")
         if port and not port.startswith("tcp://"):
@@ -989,9 +955,6 @@ class KernDockApp(Adw.Application):
                 2200,
                 lambda: (self.runtime.connect_async(port) if (not self.runtime.link.connected and not self.runtime._connecting) else None, False)[1],
             )
-
-    def _leave_demo_bootloader(self) -> None:
-        self.runtime.link.demo_power_cycle()
 
     def _toggle_safe_mode(self) -> None:
         on = not self.runtime.security.hardened

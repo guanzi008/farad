@@ -47,7 +47,6 @@ class FirmwareView:
         on_confirm: Callable[[str, str, str, Callable[[], None]], None],
         on_confirm_reboot: Callable[[int], None],
         on_progress: Callable[[bool, float, str], None],
-        on_leave_demo_bl: Callable[[], None],
         on_stage_redraw: Callable[[], None],
         on_open_tab: Callable[[str], None] | None = None,
     ) -> None:
@@ -57,7 +56,6 @@ class FirmwareView:
         self._on_confirm = on_confirm
         self._on_confirm_reboot = on_confirm_reboot
         self._on_progress = on_progress
-        self._on_leave_demo_bl = on_leave_demo_bl
         self._on_stage_redraw = on_stage_redraw
         self._on_open_tab = on_open_tab
         self.selected_fw: dict[str, Any] | None = None
@@ -100,9 +98,9 @@ class FirmwareView:
         self.bl_btn.connect("clicked", lambda _b: self._on_confirm_reboot(REBOOT_BOOTLOADER))
         self.bl_row.add_suffix(self.bl_btn)
 
-        self.leave_demo_btn = Gtk.Button(label="Exit Bootloader", valign=Gtk.Align.CENTER, visible=False)
-        self.leave_demo_btn.connect("clicked", lambda _b: self._exit_bootloader())
-        self.bl_row.add_suffix(self.leave_demo_btn)
+        self.leave_bl_btn = Gtk.Button(label="Exit Bootloader", valign=Gtk.Align.CENTER, visible=False)
+        self.leave_bl_btn.connect("clicked", lambda _b: self._exit_bootloader())
+        self.bl_row.add_suffix(self.leave_bl_btn)
 
         grp_state.add(self.bl_row)
 
@@ -256,9 +254,6 @@ class FirmwareView:
 
     def _exit_bootloader(self) -> None:
         lk = self.runtime.link
-        if lk.demo_mode:
-            self._on_leave_demo_bl()
-            return
         if lk.emu_ctl_port:
             res = lk.emu_switch_boot_mode("firmware")
             if res and res.get("ok"):
@@ -310,7 +305,7 @@ class FirmwareView:
 
     def _backup_k8_cps_flash(self) -> None:
         lk = self.runtime.link
-        if not (lk.connected and lk.port and not lk.demo_mode):
+        if not (lk.connected and lk.port):
             self._on_toast("Connect a UV-K10 Pro (K8 CPS) over USB first")
             return
         dlg = Gtk.FileDialog(title="Save K8 CPS External Flash Backup", initial_name="k10pro_stock_flash.bin")
@@ -543,15 +538,15 @@ class FirmwareView:
             "Disabled in Safe Mode" if hard else ("Connect a RigWire radio first" if not in_rw else "Restart into Bootloader")
         )
         self.backup_btn.set_visible(bool(in_rw and self._on_open_tab))
-        self.leave_demo_btn.set_visible(bool(in_bl))
+        self.leave_bl_btn.set_visible(bool(in_bl))
 
         uid_full = lk.bootloader_info.get("uid", "") if in_bl else ""
         self.bl_uid_row.set_visible(bool(in_bl and uid_full))
         if uid_full:
             self.bl_uid_row.set_subtitle(GLib.markup_escape_text(uid_full))
         self.bl_tools_row.set_visible(bool(in_bl))
-        self.bl_probe_btn.set_visible(bool(in_bl and not lk.demo_mode))
-        self.bl_k8_bak_btn.set_visible(bool(in_bl and not lk.demo_mode and not lk.emu_ctl_port))
+        self.bl_probe_btn.set_visible(bool(in_bl))
+        self.bl_k8_bak_btn.set_visible(bool(in_bl and not lk.emu_ctl_port))
         self.bl_torch_btn.set_visible(bool(in_bl and lk.emu_ctl_port))
         self.bl_rec_btn.set_visible(bool(in_bl and lk.emu_ctl_port))
         self.bl_emu_btn.set_visible(bool(in_bl and lk.emu_ctl_port and self._on_open_tab))
@@ -685,7 +680,6 @@ class FirmwareView:
         lk = self.runtime.link
         fw_bytes = info["fw_bytes"]
         total_pages = max(1, math.ceil(len(fw_bytes) / 256.0))
-        is_demo = lk.demo_mode
         port = lk.port or ""
 
         self.runtime.flashing_active = True
@@ -724,22 +718,11 @@ class FirmwareView:
             flashed_ok = False
             result_summary = ""
             try:
-                if is_demo:
-                    t0 = time.monotonic()
-                    sim_pages = min(total_pages, 64)
-                    for pg in range(1, sim_pages + 1):
-                        _page(pg, sim_pages)
-                        _prog(pg / float(sim_pages), f"Demo flash · Page {pg}/{sim_pages}")
-                        time.sleep(0.025)
-                    flashed_ok = True
-                    result_summary = f"Simulated {sim_pages} pages ({info['version']}) in {time.monotonic() - t0:.1f}s"
-                    GLib.idle_add(self._on_toast, result_summary)
-                else:
-                    res = flash_via_stock_bootloader(port, fw_bytes, progress_cb=_prog, page_cb=_page)
-                    flashed_ok = True
-                    result_summary = f"Flashed {res['pages']} pages ({info['version']}) in {res['elapsed_s']:.1f}s · reconnecting…"
-                    GLib.idle_add(self._on_toast, result_summary)
-                    self.runtime.notifier.send("Firmware Flash Complete", result_summary, notif_id="kern-dock-flash")
+                res = flash_via_stock_bootloader(port, fw_bytes, progress_cb=_prog, page_cb=_page)
+                flashed_ok = True
+                result_summary = f"Flashed {res['pages']} pages ({info['version']}) in {res['elapsed_s']:.1f}s · reconnecting…"
+                GLib.idle_add(self._on_toast, result_summary)
+                self.runtime.notifier.send("Firmware Flash Complete", result_summary, notif_id="kern-dock-flash")
             except Exception as exc:
                 GLib.idle_add(self._on_toast, f"Flash failed: {exc}")
             finally:
@@ -752,9 +735,7 @@ class FirmwareView:
                         self._last_flash_summary = result_summary
                     else:
                         self.prog_row.set_visible(False)
-                    if is_demo and lk.demo_mode:
-                        self._on_leave_demo_bl()
-                    elif flashed_ok and port and not is_demo:
+                    if flashed_ok and port:
                         lk.disconnect(reason="Firmware flashed · reconnecting")
                         GLib.timeout_add(
                             1800,

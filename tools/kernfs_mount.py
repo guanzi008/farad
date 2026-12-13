@@ -101,7 +101,7 @@ def resolve_volume_name(
         return _sanitize_volume_name(override)
 
     # 1. Exact USB String 2 product descriptor from OS if available (e.g. "Quansheng UV-K1 1D9E")
-    if port_name and not port_name.startswith("tcp://") and port_name != "demo":
+    if port_name and not port_name.startswith("tcp://"):
         try:
             from serial.tools import list_ports
             for p in list_ports.comports():
@@ -596,7 +596,7 @@ class RigWireFsBackend(FsBackend):
 
 
 class MemoryFsBackend(FsBackend):
-    """In-memory KernFS simulator for --selftest and demo mode."""
+    """In-memory KernFS backend for --selftest and host unit tests."""
 
     def __init__(self) -> None:
         self._lock = threading.RLock()

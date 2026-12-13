@@ -184,9 +184,7 @@ class SecurityController:
         if was:
             self.events.emit("security.changed", self.snapshot(), source="security")
 
-    def check_tx(self, *, demo_mode: bool = False) -> None:
-        if demo_mode:
-            return
+    def check_tx(self) -> None:
         if not self.allow_usb_tx:
             self._record("rf", "ptt", "deny", "TX-over-USB safety latch engaged")
             raise SecurityError("TX locked over USB (RF safety) — arm 'Allow TX over USB' first")

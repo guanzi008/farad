@@ -10,11 +10,7 @@ Categories=Utility;HamRadio;Development;HardwareSettings;
 Keywords=radio;quansheng;kern;uv-k1;uv-k5;uv-k6;rigwire;ham;transceiver;
 StartupWMClass=org.kernos.Dock
 StartupNotify=true
-Actions=demo;mini;
-
-[Desktop Action demo]
-Name=Launch in Demo Mode
-Exec={exec_cmd} --demo
+Actions=mini;
 
 [Desktop Action mini]
 Name=Launch in Compact Mini-Dock

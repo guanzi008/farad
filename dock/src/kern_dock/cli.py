@@ -37,7 +37,7 @@ def _run_ctl(args: list[str]) -> int:
             "Read-only methods (allowed even in Safe Mode):\n"
             "  ping | version | status | ports | models | plugins | actions | audit | desktop-status\n\n"
             "Control methods:\n"
-            "  connect <port|demo> | disconnect | show | hide | toggle-mini\n"
+            "  connect <port> | disconnect | show | hide | toggle-mini\n"
             "  freq <MHz> | mode <FM|AM|USB|...> | sql <0-9> | vfo\n"
             "  key <name> [press|hold|release] | torch [0|1] | lock [0|1] | headless [0|1]\n"
             "  wire <command...> | mount [port] | unmount | screenshot <path> [lcd|body]\n"
@@ -196,11 +196,10 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("-V", "--version", action="version", version=f"kern-dock {__version__}")
-    ap.add_argument("-p", "--port", help="Serial port (/dev/ttyACM0, COM3, tcp://127.0.0.1:4446, or 'demo')")
+    ap.add_argument("-p", "--port", help="Serial port (/dev/ttyACM0, COM3, or tcp://127.0.0.1:4446)")
     ap.add_argument("-b", "--baud", type=int, default=115200, help="Serial baud rate (default: 115200)")
     ap.add_argument("--model", choices=sorted(MODELS), help="Override auto-detected radio chassis mockup")
     ap.add_argument("--palette", choices=list(LCD_PALETTES.keys()), help="Override LCD color palette")
-    ap.add_argument("--demo", action="store_true", help="Launch immediately in offline demo mode")
     ap.add_argument("--headless", action="store_true", help="Enable battery-saving headless mode on radio upon connect")
     ap.add_argument("--mini", action="store_true", help="Launch in compact floating Mini-Dock mode")
     ap.add_argument("--safe", "--hardened", dest="hardened", action="store_true", help="Launch directly in Safe Mode")
@@ -215,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run_tests()
 
     opts = DockOptions(
-        port="demo" if args.demo else args.port,
+        port=args.port,
         baud=args.baud,
         model=args.model,
         palette=args.palette,

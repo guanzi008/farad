@@ -7,7 +7,7 @@ import dataclasses
 
 @dataclasses.dataclass(frozen=True)
 class DockOptions:
-    port: str | None = None          # Serial port, tcp://host:port, "demo", or None to auto-detect
+    port: str | None = None          # Serial port, tcp://host:port, or None to auto-detect
     baud: int = 115200
     model: str | None = None         # Pinned handset mockup key
     palette: str | None = None       # Pinned LCD palette key

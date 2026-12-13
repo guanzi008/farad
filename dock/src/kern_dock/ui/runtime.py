@@ -294,13 +294,13 @@ class DockRuntime:
         if self._connecting:
             return
         if wire_url:
-            if self.link.connected and not self.link.demo_mode and self.link.port == wire_url:
+            if self.link.connected and self.link.port == wire_url:
                 return
             self.connect_async(wire_url, on_error=on_error)
             return
         st = self.emulator_status()
         if st["running"] or not st["can_launch"]:
-            if self.link.connected and not self.link.demo_mode and self.link.port == st["wire_url"]:
+            if self.link.connected and self.link.port == st["wire_url"]:
                 return
             self.connect_async(st["wire_url"], on_error=on_error)
             return
@@ -398,7 +398,6 @@ class DockRuntime:
         self._known_devs = active_devs
         if (
             self.link.connected
-            and not self.link.demo_mode
             and self.link.port
             and not self.link.port.startswith("tcp://")
             and self.link.port not in active_devs
@@ -431,13 +430,16 @@ class DockRuntime:
         ):
             self.link.set_headless(True)
         self.refresh_tray()
-        if not self.link.demo_mode:
-            mode = "Bootloader" if self.link.link_mode == "stock_bl" else self.link.firmware_name
-            self.notifier.send(
-                f"{self.link.volume_name} Connected",
-                f"{mode} ready on {self.link.port}",
-                notif_id="kern-dock-link",
-            )
+        mode = (
+            "Bootloader"
+            if self.link.link_mode == "stock_bl"
+            else ("Recovery" if self.link.link_mode == "recovery" else self.link.firmware_name)
+        )
+        self.notifier.send(
+            f"{self.link.volume_name} Connected",
+            f"{mode} ready on {self.link.port}",
+            notif_id="kern-dock-link",
+        )
 
     def _on_link_disconnected(self, ev: Event) -> None:
         if self.follow_device_display:
@@ -487,7 +489,7 @@ class DockRuntime:
         pct = self.link.last_telemetry.get("battery_pct")
         batt = f" · {pct}%" if pct is not None else ""
         detail = f"{freq} {self.link.radio_state.get('mod_name', '')}{batt}".strip() or f"{self.link.port}"
-        suffix = " (Emulated)" if self.link.is_emulated else (" (Demo)" if self.link.demo_mode else "")
+        suffix = " (Emulated)" if self.link.is_emulated else ""
         return state, f"{APP_NAME} — {self.link.volume_name}{suffix}", detail
 
     def refresh_tray(self) -> None:
@@ -540,9 +542,8 @@ class DockRuntime:
                 {"label": p.pretty_name, "handler": lambda po=p: self.connect_async(po.device, po)} for p in self.port_monitor.ports[:5]
             ]
             conn += [{"label": f"{e.name} (Emulator)", "handler": lambda url=e.wire_url: self.connect_async(url)} for e in self.discover_emulators()[:3]]
-            if conn:
-                conn.append(sep)
-            conn.append({"label": "Demo Radio", "handler": lambda: self.connect_async("demo")})
+            if not conn:
+                conn.append({"label": "Start Hardware Emulator", "handler": lambda: self.connect_or_start_emulator_async()})
             items.append({"label": "Connect", "children": conn})
 
         plugin_items = self.tray_menu.items()
@@ -615,7 +616,9 @@ class DockRuntime:
         if method == "install-desktop":
             return {"installed": install_desktop_integration()}
         if method == "connect":
-            port = str(params.get("port", "demo"))
+            port = str(params.get("port", "")).strip()
+            if not port:
+                raise ValueError("connect requires a serial port or tcp://host:port URL")
             self.link.connect(port, baud=int(params.get("baud", self.opts.baud)), model_override=self.forced_model)
             return self.link.status_snapshot()
         if method == "disconnect":

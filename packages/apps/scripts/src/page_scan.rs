@@ -1,4 +1,4 @@
-//! P1 v2 Block 0 (`PAGE_SCAN`): Script Catalog, Demo Seeder, Load/New/Delete & Options Sheet.
+//! P1 v2 Block 0 (`PAGE_SCAN`): Script Catalog, Load/New/Delete & Options Sheet.
 #![no_std]
 #![no_main]
 
@@ -7,10 +7,6 @@ mod shared;
 use core::mem::MaybeUninit;
 use kern_sdk::{KrxApiTable, KrxDirEntry, krx_entry};
 use shared::*;
-
-const DEMO_BOUNCE: &[u8] = b"--@perm 31\n--@icon 41\n--@author Kern\nlocal x=20\nlocal y=18\nlocal d=3\nwhile true do\ngfx.clear()\ngfx.fill(x,y,8,8,1)\nx=x+d\nif x<2 or x>118 then d=-d end\nsys.wait(40)\nend\n";
-
-const DEMO_SYSMON: &[u8] = b"--@perm 17\n--@icon 44\n--@author Kern\ncls()\nprint(\"Bat\",sys.batt(),\"%\",sys.mv())\nprint(\"RSSI\",rf.rssi())\n";
 
 /// Parse `--@perm`, `--@icon`, `--@author` (optional space after `--`) + fallback code preview.
 #[inline(never)]
@@ -78,60 +74,46 @@ fn parse_meta(buf: &[u8], len: usize, prev_out: &mut [u8]) -> u16 {
 
 #[inline(never)]
 fn scan_scripts(api: &KrxApiTable, st: &mut ScriptState) {
-    let mut pass = 0u8;
-    while pass < 2 {
-        st.count = 0;
-        let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
-        let ent = unsafe { ent_u.assume_init_mut() };
-        let mut off = 0u32;
-        let mut has_lua = false;
-        while (st.count as usize) < MAX_SCRIPTS {
-            if api.list_dir_page(b"/user/scripts", off, core::slice::from_mut(ent)) == 0 {
-                break;
-            }
-            off += 1;
-            if ent.is_dir != 0 {
-                continue;
-            }
-            let idx = st.count as usize;
-            let dst = unsafe { st.names.get_unchecked_mut(idx) };
-            fill_bytes(dst, 0);
-            let mut start = 0usize;
-            let mut len = 0usize;
-            while len < 20 && byte_at(&ent.name, len) != 0 {
-                if byte_at(&ent.name, len) == b'/' {
-                    start = len + 1;
-                }
-                len += 1;
-            }
-            let short = subslice(&ent.name, start, len);
-            if short.len() >= 4 && byte_at(short, short.len() - 3) == b'l' {
-                has_lua = true;
-            }
-            let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(15)));
-            let plen = build_script_path(st, idx);
-            let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.scratch);
-            let prev_slot = unsafe { st.previews.get_unchecked_mut(idx) };
-            let pi = if n > 0 {
-                parse_meta(&st.scratch, (n as usize).min(st.scratch.len()), prev_slot)
-            } else {
-                fill_bytes(prev_slot, 0);
-                PERM_DEFAULT as u16
-            };
-            unsafe {
-                *st.perms.get_unchecked_mut(idx) = (pi & 0xFF) as u8;
-                *st.icons.get_unchecked_mut(idx) = (pi >> 8) as u8;
-                *st.sizes.get_unchecked_mut(idx) = ent.size.min(65535) as u16;
-            }
-            st.count += 1;
-        }
-        if !has_lua && pass == 0 {
-            let _ = api.write_file(b"/user/scripts/bounce.lua", DEMO_BOUNCE);
-            let _ = api.write_file(b"/user/scripts/sysmon.lua", DEMO_SYSMON);
-            pass += 1;
-        } else {
+    st.count = 0;
+    let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
+    let ent = unsafe { ent_u.assume_init_mut() };
+    let mut off = 0u32;
+    while (st.count as usize) < MAX_SCRIPTS {
+        if api.list_dir_page(b"/user/scripts", off, core::slice::from_mut(ent)) == 0 {
             break;
         }
+        off += 1;
+        if ent.is_dir != 0 {
+            continue;
+        }
+        let idx = st.count as usize;
+        let dst = unsafe { st.names.get_unchecked_mut(idx) };
+        fill_bytes(dst, 0);
+        let mut start = 0usize;
+        let mut len = 0usize;
+        while len < 20 && byte_at(&ent.name, len) != 0 {
+            if byte_at(&ent.name, len) == b'/' {
+                start = len + 1;
+            }
+            len += 1;
+        }
+        let short = subslice(&ent.name, start, len);
+        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(15)));
+        let plen = build_script_path(st, idx);
+        let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.scratch);
+        let prev_slot = unsafe { st.previews.get_unchecked_mut(idx) };
+        let pi = if n > 0 {
+            parse_meta(&st.scratch, (n as usize).min(st.scratch.len()), prev_slot)
+        } else {
+            fill_bytes(prev_slot, 0);
+            PERM_DEFAULT as u16
+        };
+        unsafe {
+            *st.perms.get_unchecked_mut(idx) = (pi & 0xFF) as u8;
+            *st.icons.get_unchecked_mut(idx) = (pi >> 8) as u8;
+            *st.sizes.get_unchecked_mut(idx) = ent.size.min(65535) as u16;
+        }
+        st.count += 1;
     }
     if st.sel >= st.count {
         st.sel = st.count.saturating_sub(1);

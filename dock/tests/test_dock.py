@@ -16,6 +16,7 @@ for _p in (str(_DOCK_ROOT / "src"), str(_REPO_ROOT / "tools")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import kernfs_mount
 import kfw
 import rigwire
 
@@ -24,7 +25,6 @@ from kern_dock.core.events import EventBus
 from kern_dock.core.options import DockOptions
 from kern_dock.core.registry import ActionSpec, CommandRegistry, PageRegistry, PageSpec
 from kern_dock.core.security import SecurityController, SecurityError, sanitize_kernfs_path
-from kern_dock.device.demo import make_demo_channels_table, make_demo_framebuffer
 from kern_dock.device.firmware import build_kfw_backup_from_backend, restore_kfw_backup_to_backend
 from kern_dock.device.keys import APP_SHORTCUTS, DOCK_ACTIONS, KEY_BINDINGS, binding_index, resolve_binding
 from kern_dock.device.link import DockLink, REBOOT_BOOTLOADER, REBOOT_FIRMWARE
@@ -39,6 +39,46 @@ from kern_dock.system.icons import ICON_COLOR_PATH, ICON_SYMBOLIC_PATH, make_tra
 from kern_dock.system.ipc import IpcClient
 from kern_dock.system.tray import SystemTrayService
 from kern_dock.ui.runtime import DockRuntime
+
+
+def _make_test_fb(seed: int = 0xA5) -> bytes:
+    return bytes(((i * 37 + seed) & 0xFF) for i in range(1024))
+
+
+def _make_test_channels_table() -> bytes:
+    import struct
+    hdr = struct.pack("<4sHHII", b"CHAN", 1, 64, 3, 0)
+    recs = []
+    for rx, name in ((145_500_000, b"CALL-2M"), (433_500_000, b"CALL-70"), (446_006_250, b"PMR-1")):
+        rec = bytearray(64)
+        struct.pack_into("<II", rec, 0, rx, rx)
+        rec[20 : 20 + len(name)] = name
+        recs.append(bytes(rec))
+    return hdr + b"".join(recs)
+
+
+def _attach_mem_link(link: DockLink, *, port: str = "/dev/ttyACM0", volume: str = "Quansheng UV-K1") -> None:
+    mem = kernfs_mount.MemoryFsBackend()
+    mem.files["/sys/calib.dat"] = b"\xAA" * 512
+    mem.files["/sys/calib.sig"] = b"\xBB" * 32
+    mem.files["/apps/dfu.mod"] = (_REPO_ROOT / "packages/sys/dfu/dfu.mod").read_bytes()
+    mem.files["/user/channels.ch"] = _make_test_channels_table()
+    mem.files["/user/vfo_a.vfo"] = b"VFO " + b"\x00" * 156
+    mem.files["/pref/display.cfg"] = b"DISP" + b"\x00" * 28
+    link.fs_backend = mem
+    link.connected = True
+    link.link_mode = "rigwire"
+    link.port = port
+    link.volume_name = volume
+    link.last_fb = _make_test_fb(0x55)
+    link.radio_state = {
+        "rx_freq_hz": 433_500_000,
+        "mod_name": "FM",
+        "squelch": 3,
+        "step_hz": 25000,
+        "rssi_dbm": -96,
+        "active_vfo": 0,
+    }
 
 
 class TestCoreAndSecurity(unittest.TestCase):
@@ -63,12 +103,12 @@ class TestCoreAndSecurity(unittest.TestCase):
             cfg.set("ui.color_scheme", "bogus")  # Falls back to default
             self.assertEqual(cfg.get("ui.color_scheme"), "dark")
             cfg.set("security.hardened", True)
-            cfg.set_plugin_config("demo-plugin", {"enabled_extra": True})
+            cfg.set_plugin_config("sample-plugin", {"enabled_extra": True})
 
             cfg2 = ConfigManager(path=p, persist=True)
             self.assertEqual(cfg2.get("lcd.backlight"), 10)
             self.assertTrue(cfg2.get("security.hardened"))
-            self.assertEqual(cfg2.get_plugin_config("demo-plugin"), {"enabled_extra": True})
+            self.assertEqual(cfg2.get_plugin_config("sample-plugin"), {"enabled_extra": True})
 
     def test_security_hardening_and_path_sanitization(self) -> None:
         self.assertEqual(sanitize_kernfs_path("/user//channels.ch"), "/user/channels.ch")
@@ -78,9 +118,9 @@ class TestCoreAndSecurity(unittest.TestCase):
 
         sec = SecurityController(EventBus())
         with self.assertRaises(SecurityError):
-            sec.check_tx(demo_mode=False)
+            sec.check_tx()
         sec.set_tx_armed(True)
-        sec.check_tx(demo_mode=False)
+        sec.check_tx()
 
         sec.set_hardened(True)
         self.assertTrue(sec.hardened)
@@ -150,28 +190,15 @@ class TestDeviceAndKeys(unittest.TestCase):
         self.assertGreater(len(pl2.plan_text("A" * 40)), 0)
         self.assertEqual(pl2.length, T9_MAX_LEN)
 
-    def test_demo_link_backups_webdav_and_reboot(self) -> None:
+    def test_link_backups_webdav_and_security(self) -> None:
         bus = EventBus()
         sec = SecurityController(bus)
         link = DockLink(bus, sec)
-        link.connect("demo")
+        _attach_mem_link(link, volume="Quansheng UV-K1 TEST")
         self.assertTrue(link.connected and link.fs_backend is not None)
-        self.assertIn("PONG", link.run_wire_command("ping"))
-
-        # K10 Pro extra buttons in demo mode (A/B, V/M, Band, SK3/APRS)
-        prev_vfo = link.radio_state.get("active_vfo", 0)
-        link.send_key("ab", "press")
-        self.assertNotEqual(link.radio_state.get("active_vfo", 0), prev_vfo)
-        prev_freq = link.demo_freq_khz
-        link.send_key("band", "press")
-        self.assertNotEqual(link.demo_freq_khz, prev_freq)
-        link.send_key("vm", "press")
-        self.assertEqual(link.demo_status, "VM")
-        link.send_key("side3", "press")
-        self.assertEqual(link.demo_status, "APRS")
 
         # Binary storage table decode test
-        parsed_ch = parse_binary_table(make_demo_channels_table(), b"CHAN", 64)
+        parsed_ch = parse_binary_table(_make_test_channels_table(), b"CHAN", 64)
         self.assertEqual(parsed_ch["fourcc"], "CHAN")
         self.assertEqual(len(parsed_ch["records"]), 3)
 
@@ -193,22 +220,16 @@ class TestDeviceAndKeys(unittest.TestCase):
             conn.request("PROPFIND", "/", headers={"Depth": "1"})
             resp = conn.getresponse()
             self.assertEqual(resp.status, 207)
-            self.assertIn(b"DEMO</D:displayname>", resp.read())
+            self.assertIn(b"TEST</D:displayname>", resp.read())
         finally:
             conn.close()
         link.stop_dav()
 
-        # Bootloader + Hardened round trip
+        # Hardened mode blocks bootloader reboot
         sec.set_hardened(True)
         with self.assertRaises(PermissionError):
             link.reboot(REBOOT_BOOTLOADER)
         sec.set_hardened(False)
-        link.reboot(REBOOT_BOOTLOADER)
-        self.assertEqual(link.link_mode, "stock_bl")
-        self.assertTrue(link.torch_on)
-        link.demo_power_cycle()
-        self.assertEqual(link.link_mode, "rigwire")
-        link.reboot(REBOOT_FIRMWARE)
         link.disconnect()
 
 
@@ -223,8 +244,8 @@ class TestRenderingAndCapture(unittest.TestCase):
                 "k1-naked", "pcb-r51", "pcb-k1",
             },
         )
-        fb1 = make_demo_framebuffer("433.500", "145.500", "VFO")
-        fb2 = make_demo_framebuffer("433.525", "145.500", "UP")
+        fb1 = _make_test_fb(0x33)
+        fb2 = _make_test_fb(0x77)
         st = LcdSettings(palette="UV-K1")
         fs = FastLcdState()
         self.assertTrue(fs.step(fb1, st))
@@ -376,28 +397,16 @@ class TestRenderingAndCapture(unittest.TestCase):
             self.assertAlmostEqual(bk4829_quantize_hz(freq), float(freq), delta=0.2)
         self.assertGreater(len(synthesize_notes_pcm([(1046, 20), (880, 40)])), 1000)
 
-        # Rotary encoder delta in Demo mode steps VFO cleanly
-        ev = EventBus()
-        sec = SecurityController(ev)
-        lk = DockLink(ev, sec)
-        lk.connect("demo")
-        f0 = lk.demo_freq_khz
-        lk.send_encoder(-1)
-        self.assertEqual(lk.demo_freq_khz, f0 + 25)
-        lk.send_encoder(2)
-        self.assertEqual(lk.demo_freq_khz, f0 - 25)
-        lk.disconnect()
-
         bus = EventBus()
         sec = SecurityController(bus)
         link = DockLink(bus, sec)
-        link.connect("demo")
+        _attach_mem_link(link, volume="UV-K1")
         assert link.fs_backend is not None
         with tempfile.TemporaryDirectory() as td:
             kfw_p = Path(td) / "snap.kfw"
             zip_p = Path(td) / "snap.zip"
-            kfw_p.write_bytes(build_kfw_backup_from_backend(link.fs_backend, volume_name="Demo"))
-            zip_p.write_bytes(build_zip_backup_from_backend(link.fs_backend, volume_name="Demo"))
+            kfw_p.write_bytes(build_kfw_backup_from_backend(link.fs_backend, volume_name="UV-K1"))
+            zip_p.write_bytes(build_zip_backup_from_backend(link.fs_backend, volume_name="UV-K1"))
             ki = inspect_backup_file(kfw_p)
             zi = inspect_backup_file(zip_p)
             self.assertEqual(ki["format"], "KFW (Ascon-Hash256)")
@@ -431,9 +440,9 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                 self.assertNotIn("band-presets", pids)
 
                 # IPC client round trip
+                _attach_mem_link(rt.link)
                 cli = IpcClient(socket_path=sock)
                 self.assertTrue(cli.call("ping")["ok"])
-                self.assertTrue(cli.call("connect", {"port": "demo"})["ok"])
                 self.assertTrue(cli.call("freq", {"mhz": 145.5})["ok"])
                 st = cli.call("status")["result"]
                 self.assertEqual(st["radio"]["rx_freq_hz"], 145_500_000)
@@ -481,11 +490,11 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         frames = kiss_decode_stream(buf)
         self.assertEqual(frames, [(0, 0, payload)])
 
-        # Hamlib rigctld protocol round-trip on Demo link
+        # Hamlib rigctld protocol round-trip
         bus = EventBus()
         sec = SecurityController(bus)
         link = DockLink(bus, sec)
-        link.connect("demo")
+        _attach_mem_link(link)
         try:
             rig = RigctldBridge(link, port=0)
             self.assertEqual(rig.handle_command("F 144800000"), "RPRT 0\n")
@@ -508,9 +517,9 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             tp = tcp.start()
             try:
                 with socket.create_connection(("127.0.0.1", tp), timeout=3) as s:
-                    s.sendall(b"ping\n")
-                    reply = s.recv(256).decode("utf-8")
-                    self.assertIn("PONG", reply)
+                    s.sendall(b"info\n")
+                    reply = s.recv(512).decode("utf-8")
+                    self.assertIn("Quansheng UV-K1", reply)
             finally:
                 tcp.stop()
 
@@ -522,7 +531,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                     persist_config=False,
                     enable_dbus=False,
                 )
-                rt.link.connect("demo")
+                _attach_mem_link(rt.link)
                 api = HttpApiBridge(rt, port=0)
                 hp = api.start()
                 try:
@@ -691,7 +700,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                 persist_config=False,
                 enable_dbus=False,
             )
-            rt.link.connect("demo")
+            _attach_mem_link(rt.link)
             try:
                 rt.set_follow_device_display(True)
                 rt.link.last_telemetry.update({
@@ -753,7 +762,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertEqual(dec["u16"], "4660 (0x1234)")
 
         # 3. Unified emulator helpers (zero-dep PNG + ASCII preview)
-        fb = make_demo_framebuffer("433.500", "145.500", "EMU")
+        fb = _make_test_fb(0xAA)
         png = emu.encode_fb_png(fb, scale=2)
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
         art = emu.render_fb_ascii(fb)
@@ -872,23 +881,14 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         refresh_body = app_src.split("def _refresh_chrome(self)", 1)[1].split("\n    def ", 1)[0]
         self.assertNotIn("_rebuild_device_popover", refresh_body)
 
-        # 4. DockLink.is_emulated and transport_kind clearly distinguish emulator vs demo vs usb
+        # 4. DockLink.is_emulated and transport_kind clearly distinguish emulator vs usb
         sec = SecurityController(bus)
         lk = DockLink(bus, sec)
         self.assertEqual(lk.transport_kind, "disconnected")
         self.assertFalse(lk.is_emulated)
 
-        lk.connect("demo")
-        self.assertEqual(lk.transport_kind, "demo")
-        self.assertFalse(lk.is_emulated)
-        snap = lk.status_snapshot()
-        self.assertEqual(snap["transport_kind"], "demo")
-        self.assertFalse(snap["is_emulated"])
-        lk.disconnect()
-
-        # Simulate connected emulator vs physical USB link states
+        # Connected emulator vs physical USB link states
         lk.connected = True
-        lk.demo_mode = False
         lk.link_mode = "rigwire"
         lk.port = "tcp://127.0.0.1:4446"
         self.assertTrue(lk.is_emulated)

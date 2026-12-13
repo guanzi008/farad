@@ -30,14 +30,12 @@ class OverviewView:
         on_toast: Callable[[str], None],
         on_open_tab: Callable[[str], None],
         on_confirm_reboot: Callable[[int], None],
-        on_leave_demo_bl: Callable[[], None],
     ) -> None:
         self.win = win
         self.runtime = runtime
         self._on_toast = on_toast
         self._on_open_tab = on_open_tab
         self._on_confirm_reboot = on_confirm_reboot
-        self._on_leave_demo_bl = on_leave_demo_bl
         self._updating = False
 
         self.widget = self._build()
@@ -62,7 +60,7 @@ class OverviewView:
         offline = Adw.StatusPage(
             icon_name="org.kernos.Dock",
             title="Connect a Radio",
-            description="Plug in via USB-C, start the hardware emulator, or open the offline demo.",
+            description="Plug in via USB-C or start the hardware emulator.",
         )
         offline.add_css_class("compact")
         off_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
@@ -72,12 +70,9 @@ class OverviewView:
 
         btns = wrap_actions(align=0.5)
         btns.set_halign(Gtk.Align.CENTER)
-        demo_b = Gtk.Button(label="Demo Radio")
-        demo_b.add_css_class("pill")
-        demo_b.add_css_class("suggested-action")
-        demo_b.connect("clicked", lambda _b: self.runtime.connect_async("demo"))
         self.emu_btn = Gtk.Button(label="Hardware Emulator")
         self.emu_btn.add_css_class("pill")
+        self.emu_btn.add_css_class("suggested-action")
         self.emu_btn.set_tooltip_text("Attach to or auto-start the in-house hardware emulator (tcp://127.0.0.1:4446)")
         self.emu_btn.connect(
             "clicked",
@@ -89,7 +84,6 @@ class OverviewView:
         hw_b.add_css_class("pill")
         hw_b.set_tooltip_text("SWD probe, USB power & raw serial control (works offline)")
         hw_b.connect("clicked", lambda _b: self._on_open_tab("hardware"))
-        btns.append(demo_b)
         btns.append(self.emu_btn)
         btns.append(hw_b)
         off_box.append(btns)
@@ -182,9 +176,6 @@ class OverviewView:
         bl_flash.add_css_class("suggested-action")
         bl_flash.connect("activated", lambda _r: self._on_open_tab("firmware"))
         self.bl_group.add(bl_flash)
-        self.bl_leave_row = Adw.ButtonRow(title="Power Cycle into Firmware (Demo)", start_icon_name="system-reboot-symbolic")
-        self.bl_leave_row.connect("activated", lambda _r: self._on_leave_demo_bl())
-        self.bl_group.add(self.bl_leave_row)
         self.bl_hint_row = Adw.ActionRow(title="Exit Bootloader", subtitle="Power the radio off and on to boot back into firmware.")
         self.bl_group.add(self.bl_hint_row)
         page.add(self.bl_group)
@@ -371,8 +362,6 @@ class OverviewView:
         if lk.is_emulated:
             host_port = (lk.port or "").removeprefix("tcp://")
             where = f"Emulated · {host_port}" if host_port else "Emulated"
-        elif lk.demo_mode:
-            where = "Demo"
         else:
             where = lk.port or ""
         if is_bl:
@@ -382,8 +371,7 @@ class OverviewView:
             self.dev_title.set_text(lk.volume_name)
             self.dev_sub.set_text(f"{where} · {lk.firmware_name}")
         self.bl_group.set_visible(is_bl)
-        self.bl_leave_row.set_visible(is_bl and lk.demo_mode)
-        self.bl_hint_row.set_visible(is_bl and not lk.demo_mode)
+        self.bl_hint_row.set_visible(is_bl)
         self.bl_ver_row.set_subtitle(str(lk.bootloader_info.get("version", "Unknown")))
         for w in (self.dev_tiles, self.info_group, self.power_row):
             w.set_visible(not is_bl)
@@ -448,7 +436,7 @@ class OverviewView:
             rtt_s = f"{lk.rtt_ms:.1f} ms"
             lsub.set_text(f"{mod} · {rtt_s}" if mod else rtt_s)
         else:
-            lval.set_text(f"{lk.fps:.0f} fps" if not lk.demo_mode else "Live")
+            lval.set_text(f"{lk.fps:.0f} fps")
             lsub.set_text(f"TCP · {lk.rtt_ms:.1f} ms" if lk.is_emulated else f"{lk.rtt_ms:.1f} ms")
 
         uval, usub = self._tiles["uptime"]
@@ -460,16 +448,9 @@ class OverviewView:
             set_pill(self.state_pill, "Safe Mode", "hardened")
         elif lk.is_emulated:
             set_pill(self.state_pill, "Emulated · Headless" if lk.headless else "Emulated", "emu")
-        elif lk.demo_mode:
-            if lk.demo_status == "SAFE":
-                set_pill(self.state_pill, "Demo · Recovery", "warn")
-            elif lk.headless:
-                set_pill(self.state_pill, "Demo · Headless", "demo")
-            else:
-                set_pill(self.state_pill, "Demo", "demo")
         elif lk.headless:
             set_pill(self.state_pill, "Headless", "headless")
-        elif lk.demo_status == "SAFE":
+        elif lk.link_mode == "recovery":
             set_pill(self.state_pill, "Recovery", "warn")
         else:
             set_pill(self.state_pill, lk.firmware_name, "live")

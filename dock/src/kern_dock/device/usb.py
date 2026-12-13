@@ -253,8 +253,6 @@ class PortMonitor:
 
 def probe_bootloader_beacon(port: str, duration_s: float = 0.85) -> dict[str, str] | None:
     """Listens briefly for Quansheng stock bootloader / CPS 0x0518 beacon packets (UART or TCP)."""
-    if port == "demo":
-        return None
     if port.startswith(("tcp://", "socket://")):
         hp = port.removeprefix("tcp://").removeprefix("socket://")
         if ":" not in hp:

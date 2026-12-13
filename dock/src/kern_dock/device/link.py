@@ -1,4 +1,4 @@
-"""DockLink: decoupled, hardened RigWire session, bootloader detection, demo radio & WebDAV."""
+"""DockLink: decoupled, hardened RigWire session, bootloader detection & WebDAV."""
 
 from __future__ import annotations
 
@@ -17,8 +17,6 @@ import rigwire
 from ..core.events import EventBus
 from ..core.security import SecurityController
 from ..render.handset.catalog import MODELS, radio_model
-from .demo import make_demo_channels_table, make_demo_framebuffer, make_demo_krx, make_text_input_framebuffer
-from .t9 import T9Model
 from .usb import DetectedPort, detect_hardware_model, discover_emulators, probe_bootloader_beacon
 
 REBOOT_FIRMWARE, REBOOT_BOOTLOADER, REBOOT_RECOVERY = 0, 1, 2
@@ -58,12 +56,6 @@ class DockLink:
         self.detected_model: str = "k1"
         self.hello_info: dict[str, Any] = {}
         self.last_telemetry: dict[str, Any] = {}
-        self.demo_mode: bool = False
-        self.demo_freq_khz: int = 433500
-        self.demo_freq_b_khz: int = 145500
-        self.demo_status: str = "VFO"
-        self.demo_text: T9Model | None = None
-        self._demo_fs: kernfs_mount.FsBackend | None = None
         self.connected_at: float = 0.0
         self.radio_state: dict[str, Any] = {}
         self.torch_on: bool = False
@@ -105,7 +97,6 @@ class DockLink:
     def is_emulated(self) -> bool:
         return bool(
             self.connected
-            and not self.demo_mode
             and self.port
             and self.port.startswith(("tcp://", "socket://"))
         )
@@ -114,8 +105,6 @@ class DockLink:
     def transport_kind(self) -> str:
         if not self.connected:
             return "disconnected"
-        if self.demo_mode:
-            return "demo"
         if self.link_mode == "stock_bl":
             return "bootloader"
         if self.is_emulated:
@@ -213,11 +202,13 @@ class DockLink:
         *,
         restore_turbo: bool = True,
         max_boot_s: float = 1.65,
+        target_mode: str = "firmware",
     ) -> None:
         """
         Stream live ST7565 boot-splash frames (~30 FPS) and BK4829 boot-jingle tones from
         `kern-emu` at authentic real-time speed while firmware runs `run_boot_splash()`,
-        keeping the Handset Stage live (`link_mode = "booting"`), then reconnect RigWire cleanly.
+        keeping the Handset Stage live (`link_mode = "booting"`), then reconnect RigWire cleanly
+        (or stay in live silicon `"recovery"` mode if the radio is in Safe Recovery / panic).
         """
         t_start = time.monotonic()
         last_hex = ""
@@ -256,7 +247,7 @@ class DockLink:
                         break
                 # Probe RigWire non-intrusively once splash has had time to finish (~1.05s)
                 now = time.monotonic()
-                if (now - t_start) >= 1.05 and (now - last_probe) >= 0.22:
+                if target_mode != "recovery" and (now - t_start) >= 1.05 and (now - last_probe) >= 0.22:
                     last_probe = now
                     try:
                         cand = rigwire.RigWireClient(target_port, baudrate=target_baud, timeout=0.14)
@@ -280,6 +271,9 @@ class DockLink:
 
         if not self.powered or not self.connected:
             return
+        if target_mode == "recovery":
+            self._enter_emu_recovery_loop(ctl_port, target_port, target_baud)
+            return
         for _ in range(6):
             try:
                 self.connect(target_port, baud=target_baud)
@@ -289,6 +283,61 @@ class DockLink:
                     time.sleep(0.08)
                 else:
                     time.sleep(0.18)
+        # Fallback: keep ST7565 silicon LCD & GPIO keypad live if firmware stayed in recovery/panic
+        self._enter_emu_recovery_loop(ctl_port, target_port, target_baud)
+
+    def _enter_emu_recovery_loop(self, ctl_port: int, target_port: str, target_baud: int) -> None:
+        """Keep ST7565 silicon LCD and GPIO keypad live in Safe Recovery until RigWire returns or mode changes."""
+        self.link_mode = "recovery"
+        self.connected = True
+        self.powered = True
+        self.emu_ctl_port = ctl_port
+        self._emit_log("Emulator in Safe Recovery · live ST7565 & GPIO keypad active")
+        self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+        self.events.emit("link.frame", {}, source="link")
+        last_hex = ""
+        last_probe = time.monotonic()
+        while self.connected and self.powered and self.link_mode == "recovery" and self.emu_ctl_port == ctl_port:
+            fb = self._emu_ctl_call(ctl_port, "framebuffer", timeout=0.20)
+            st = self._emu_ctl_call(ctl_port, "status", timeout=0.20)
+            if isinstance(fb, dict) and fb.get("ok"):
+                bl = bool(fb.get("backlight", True))
+                disp = bool(fb.get("display", False))
+                hx = str(fb.get("hex", ""))
+                changed = bl != self.emu_backlight_on
+                self.emu_backlight_on = bl
+                if disp and len(hx) == 2048 and hx != last_hex:
+                    last_hex = hx
+                    self.last_fb = bytes.fromhex(hx)
+                    changed = True
+                if changed:
+                    self.events.emit("link.frame", {}, source="link")
+            if isinstance(st, dict) and st.get("ok"):
+                self._apply_emu_status(st)
+                if st.get("boot_mode") == "bootloader":
+                    try:
+                        self.connect(target_port, baud=target_baud)
+                    except Exception:
+                        pass
+                    return
+            now = time.monotonic()
+            if (now - last_probe) >= 1.25:
+                last_probe = now
+                try:
+                    cand = rigwire.RigWireClient(target_port, baudrate=target_baud, timeout=0.14)
+                    try:
+                        cand.hello()
+                        cand.close()
+                        self.connect(target_port, baud=target_baud)
+                        return
+                    except Exception:
+                        try:
+                            cand.close()
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            time.sleep(0.05)
 
     def emu_cold_boot(self) -> dict[str, Any] | None:
         """Cold-boot a connected `kern-emu` at real-time speed while streaming the boot splash & jingle live."""
@@ -321,10 +370,35 @@ class DockLink:
         ).start()
         return res
 
+    def _ensure_emu_recovery_modules(self) -> None:
+        """If connected to kern-emu over RigWire, ensure `/apps/recovery.mod` & `/apps/dfu.mod` exist on flash."""
+        if not (self.connected and self.link_mode == "rigwire" and self.fs_backend is not None):
+            return
+        from .. import REPO_ROOT
+        be = self.fs_backend
+        for dest, rel in (
+            ("/apps/recovery.mod", "packages/sys/recovery/recovery.mod"),
+            ("/apps/dfu.mod", "packages/sys/dfu/dfu.mod"),
+            ("/apps/multiboot.mod", "packages/sys/multiboot/multiboot.mod"),
+            ("/apps/calib.mod", "packages/sys/calib/calib.mod"),
+        ):
+            src = REPO_ROOT / rel
+            if not src.is_file():
+                continue
+            try:
+                st = be.stat(dest)
+                if not (st and st.get("exists") and int(st.get("size", 0)) > 0):
+                    be.write_bytes(dest, src.read_bytes())
+                    self._emit_log(f"Provisioned {dest} ({src.stat().st_size:,} B) for emulator recovery")
+            except Exception:
+                pass
+
     def emu_switch_boot_mode(self, mode: str) -> dict[str, Any] | None:
         """Switch a connected `kern-emu` instance to `firmware`, `bootloader`, or `recovery` and reconnect."""
         if not self.emu_ctl_port or not self.port:
             return None
+        if mode == "recovery":
+            self._ensure_emu_recovery_modules()
         ctl_port = self.emu_ctl_port
         target_port = self.port
         target_baud = self.baud
@@ -346,7 +420,11 @@ class DockLink:
         threading.Thread(
             target=self._stream_emu_boot_and_reconnect,
             args=(ctl_port, target_port, target_baud),
-            kwargs={"restore_turbo": was_turbo, "max_boot_s": 0.35 if mode == "bootloader" else 1.65},
+            kwargs={
+                "restore_turbo": was_turbo,
+                "max_boot_s": 0.35 if mode == "bootloader" else (1.75 if mode == "recovery" else 1.65),
+                "target_mode": mode,
+            },
             daemon=True,
             name="kern-dock-emu-boot",
         ).start()
@@ -423,7 +501,6 @@ class DockLink:
             "powered": self.powered,
             "volume_pct": self.volume_pct,
             "firmware_name": self.firmware_name,
-            "demo_mode": self.demo_mode,
             "port": self.port,
             "volume_name": self.volume_name,
             "detected_model": self.detected_model,
@@ -453,52 +530,6 @@ class DockLink:
         self.disconnect(emit_event=False)
         self.baud = baud
         self.security.disarm_tx("connect")
-
-        if port.lower() == "demo":
-            self.demo_mode = True
-            self.link_mode = "rigwire"
-            self.firmware_name = "RigWire"
-            self.port = "demo"
-            self.detected_model = model_override if model_override in MODELS else "k1"
-            self.volume_name = f"Quansheng {radio_model(self.detected_model).label} DEMO"
-            self.hello_info = {"minor_version": 1, "accepted_max_payload": 128}
-            self.last_telemetry = {
-                "serial_str": "DEMO0001K1",
-                "mac_addr": "02:4B:45:52:4E:01",
-                "battery_mv": 8040,
-                "battery_pct": 92,
-                "sysclk_hz": 48_000_000,
-                "calib_valid": True,
-                "mcu_uid": "Protected (Auth Required)",
-            }
-            mem = kernfs_mount.MemoryFsBackend()
-            mem.files["/sys/calib.dat"] = b"\xAA" * 512
-            mem.files["/sys/calib.sig"] = b"\xBB" * 32
-            mem.files["/apps/dfu.mod"] = make_demo_krx("dfu", 128)
-            mem.files["/apps/sysinfo.krx"] = make_demo_krx("sysinfo", 256)
-            mem.files["/user/channels.ch"] = make_demo_channels_table()
-            mem.files["/user/vfo_a.vfo"] = b"VFO " + b"\x00" * 156
-            mem.files["/pref/display.cfg"] = b"DISP" + b"\x00" * 28
-            self.fs_backend = mem
-            self.connected = True
-            self.connected_at = time.monotonic()
-            self.rtt_ms = 0.2
-            self.demo_freq_khz, self.demo_freq_b_khz, self.demo_status = 433500, 145500, "VFO"
-            self.radio_state = {
-                "rx_freq_hz": 433_500_000,
-                "mod_name": "FM",
-                "squelch": 3,
-                "step_hz": 25000,
-                "rssi_dbm": -96,
-                "active_vfo": 0,
-            }
-            self.last_fb = make_demo_framebuffer()
-            self.security.record("system", "connect", "allow", f"Demo radio ({self.detected_model})")
-            self._emit_log(f"Connected {self.volume_name} (demo)")
-            self.events.emit("link.connected", self.status_snapshot(), source="link")
-            self.events.emit("link.frame", {}, source="link")
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
 
         self.emu_ctl_port = self._resolve_emu_ctl_port(port)
         if self.emu_ctl_port:
@@ -601,7 +632,6 @@ class DockLink:
             self.detected_model = model_override or detect_hardware_model(
                 self.volume_name, hello=hello, port_info=port_info
             )
-            self.demo_mode = False
             self.connected = True
             self.connected_at = time.monotonic()
             self.error_count = 0
@@ -633,7 +663,6 @@ class DockLink:
         self.link_mode = "disconnected"
         self.firmware_name = "RigWire"
         self.bootloader_info = {}
-        self.demo_mode = False
         self.torch_on = False
         self.keypad_locked = False
         self.headless = False
@@ -648,8 +677,6 @@ class DockLink:
         self.powered = True
         self.volume_pct = 35
         self.radio_state = {}
-        self.demo_text = None
-        self._demo_fs = None
         self.fps = 0.0
         self.rtt_ms = 0.0
         self.security.disarm_tx("disconnect")
@@ -658,63 +685,23 @@ class DockLink:
             if emit_event:
                 self.events.emit("link.disconnected", {"reason": reason}, source="link")
 
-    # --- Demo radio helpers ---
-    def _demo_render(self) -> None:
-        if self.demo_text is not None:
-            t = self.demo_text
-            self.last_fb = make_text_input_framebuffer(t.buffer, t.charset, t.last_key is not None)
-        else:
-            def fmt(khz: int) -> str:
-                return f"{khz // 1000}.{khz % 1000:03d}"
-
-            self.last_fb = make_demo_framebuffer(
-                freq_a=fmt(self.demo_freq_khz),
-                freq_b=fmt(self.demo_freq_b_khz),
-                status=self.demo_status,
-                mode=self.radio_state.get("mod_name", "FM"),
-            )
-        self.events.emit("link.frame", {}, source="link")
-
-    def _demo_publish_radio(self) -> None:
-        self.radio_state["rx_freq_hz"] = self.demo_freq_khz * 1000
-        self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-
-    def begin_demo_text(self) -> None:
-        if self.demo_mode:
-            self.demo_text = T9Model()
-            self._demo_render()
-
-    def end_demo_text(self) -> str | None:
-        txt = self.demo_text.buffer if self.demo_text is not None else None
-        self.demo_text = None
-        if self.demo_mode:
-            self.demo_status = "SAVED" if txt else "VFO"
-            self._demo_render()
-        return txt
-
     # --- Power & Boot ---
     def reboot(self, mode: int) -> None:
         if mode not in REBOOT_MODES:
             raise ValueError(f"Unknown reboot mode {mode}")
         if mode == REBOOT_BOOTLOADER:
             self.security.check_bootloader_entry()
-        if self.connected and self.emu_ctl_port and self.link_mode == "stock_bl":
+        if self.connected and self.emu_ctl_port:
             label = REBOOT_MODES[mode][0]
-            self.security.record("system", "reboot", "allow", f"emu_bl mode={mode}")
+            self.security.record("system", "reboot", "allow", f"emu mode={mode}")
             mode_name = "bootloader" if mode == REBOOT_BOOTLOADER else ("recovery" if mode == REBOOT_RECOVERY else "firmware")
-            self.emu_ctl("set_boot_mode", mode=mode_name)
+            self.emu_switch_boot_mode(mode_name)
             self._emit_log(f"{label} via emulator boot switcher ({mode_name})")
-            if mode != REBOOT_BOOTLOADER:
-                self.disconnect(reason=label)
             return
         if not (self.connected and self.link_mode == "rigwire"):
             raise RuntimeError("Restart needs a connected RigWire radio")
         label = REBOOT_MODES[mode][0]
         self.security.record("system", "reboot", "allow", f"mode={mode}")
-        if self.demo_mode:
-            self._demo_reboot(mode)
-            self._emit_log(f"{label} (demo)")
-            return
         self._stop.set()
         if self._thread and self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(timeout=1.5)
@@ -730,46 +717,9 @@ class DockLink:
         self._emit_log(f"{label} requested on {self.port}")
         self.disconnect(reason=label)
 
-    def _demo_reboot(self, mode: int) -> None:
-        self.demo_text = None
-        self.headless = False
-        self.keypad_locked = False
-        if mode == REBOOT_BOOTLOADER:
-            self._demo_fs, self.fs_backend = self.fs_backend, None
-            self.link_mode = "stock_bl"
-            self.bootloader_info = {"version": "5.00.01", "raw": "demo"}
-            self.volume_name = f"Bootloader 5.00.01 ({radio_model(self.detected_model).label} DEMO)"
-            self.torch_on = True
-            self.last_fb = bytes(1024)
-            self.events.emit("link.connected", self.status_snapshot(), source="link")
-            self.events.emit("link.frame", {}, source="link")
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
-        self.torch_on = False
-        self.connected_at = time.monotonic()
-        self.demo_status = "SAFE" if mode == REBOOT_RECOVERY else "BOOT"
-        self._demo_render()
-        self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-
-    def demo_power_cycle(self) -> None:
-        if not (self.demo_mode and self.link_mode == "stock_bl"):
-            return
-        self.fs_backend, self._demo_fs = self._demo_fs, None
-        self.link_mode = "rigwire"
-        self.firmware_name = "RigWire"
-        self.bootloader_info = {}
-        self.volume_name = f"Quansheng {radio_model(self.detected_model).label} DEMO"
-        self.torch_on = False
-        self.connected_at = time.monotonic()
-        self.demo_status = "BOOT"
-        self._demo_render()
-        self._emit_log("Power cycled into firmware (demo)")
-        self.events.emit("link.connected", self.status_snapshot(), source="link")
-        self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-
     # --- Key & RF Control ---
     def send_key(self, key_name: str, state_name: str) -> None:
-        if self.link_mode in ("stock_bl", "powered_off") and self.emu_ctl_port:
+        if self.link_mode in ("stock_bl", "powered_off", "recovery", "booting") and self.emu_ctl_port:
             if state_name == "release":
                 self.emu_ctl("set_key", key=key_name, down=False)
             elif state_name == "hold":
@@ -780,41 +730,7 @@ class DockLink:
         if self.link_mode != "rigwire":
             return
         if key_name == "ptt" and state_name in ("press", "hold"):
-            self.security.check_tx(demo_mode=self.demo_mode)
-        if self.demo_mode:
-            if self.demo_text is not None:
-                self.demo_text.feed(key_name, state_name, int(time.monotonic() * 1000))
-                if self.demo_text.done or self.demo_text.canceled:
-                    keep = self.demo_text.done
-                    txt = self.end_demo_text()
-                    self._emit_log(f"Text entry {'saved: ' + repr(txt) if keep else 'canceled'}")
-                else:
-                    self._demo_render()
-                return
-            if state_name == "press":
-                if self.headless:
-                    note = (1046, 20) if key_name in ("up", "down") else (880, 40)
-                    self.events.emit("link.audio_notes", {"notes": [note]}, source="link")
-                if key_name == "up":
-                    self.demo_freq_khz += 25
-                    self._demo_publish_radio()
-                elif key_name == "down":
-                    self.demo_freq_khz = max(18000, self.demo_freq_khz - 25)
-                    self._demo_publish_radio()
-                elif key_name == "ab":
-                    self.toggle_vfo()
-                elif key_name == "band":
-                    bands = (145500, 433500, 50125, 118500)
-                    cur = self.demo_freq_khz
-                    nxt = next((b for b in bands if b > cur), bands[0])
-                    self.demo_freq_khz = nxt
-                    self._demo_publish_radio()
-                self.demo_status = ("APRS" if key_name == "side3" else key_name.upper())[:5]
-                self._demo_render()
-            elif state_name == "hold":
-                self.demo_status = f"H:{('APR' if key_name == 'side3' else key_name.upper())[:3]}"
-                self._demo_render()
-            return
+            self.security.check_tx()
         # K10 Pro dedicated extra buttons: native keycodes on K10 Pro, graceful RigWire/chord fallback on K1/K5
         is_k10 = "k10" in (self.detected_model or "").lower()
         if not is_k10 and key_name in ("ab", "vm", "band"):
@@ -838,14 +754,6 @@ class DockLink:
         d = max(-127, min(127, int(delta)))
         if d == 0:
             return
-        if self.demo_mode:
-            if self.headless:
-                self.events.emit("link.audio_notes", {"notes": [(1046, 20)]}, source="link")
-            self.demo_freq_khz = max(18000, self.demo_freq_khz + (-d) * 25)
-            self.demo_status = "ENC+" if d < 0 else "ENC-"
-            self._demo_publish_radio()
-            self._demo_render()
-            return
         self._cmd_q.put(("encoder", d))
         self._wake_ev.set()
 
@@ -853,40 +761,12 @@ class DockLink:
         """Send direct UTF-8 characters / control keys (BS, Enter, Esc) via FACET_INPUT_TEXT."""
         if self.link_mode != "rigwire" or not text:
             return
-        if self.demo_mode:
-            if self.demo_text is None:
-                self.begin_demo_text()
-            dt = self.demo_text
-            if dt is not None:
-                for ch in text:
-                    if ch in ("\x08", "\x7f"):
-                        dt.buffer = dt.buffer[:-1]
-                    elif ch in ("\r", "\n"):
-                        dt.done = True
-                    elif ch == "\x1b":
-                        dt.canceled = True
-                        dt.buffer = ""
-                    elif ch.isprintable() and len(dt.buffer) < dt.max_len:
-                        dt.buffer += ch
-                if dt.done or dt.canceled:
-                    keep = dt.done
-                    txt = self.end_demo_text()
-                    self._emit_log(f"Text entry {'saved: ' + repr(txt) if keep else 'canceled'}")
-                else:
-                    self._demo_render()
-            return
         self._cmd_q.put(("text", text))
         self._wake_ev.set()
 
     def set_frequency_hz(self, hz: int) -> None:
         hz = max(18_000_000, min(1_300_000_000, int(hz)))
         self.radio_state["rx_freq_hz"] = hz
-        if self.demo_mode:
-            self.demo_freq_khz = hz // 1000
-            self.demo_status = "TUNE"
-            self._demo_render()
-            self._demo_publish_radio()
-            return
         if self.connected and self.link_mode == "rigwire":
             self._cmd_q.put(("freq", hz))
             self._wake_ev.set()
@@ -897,10 +777,6 @@ class DockLink:
         if code is None:
             raise ValueError(f"Unknown modulation '{name}'")
         self.radio_state["mod_name"] = rigwire.MOD_NAMES[code]
-        if self.demo_mode:
-            self._demo_render()
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
         if self.connected and self.link_mode == "rigwire":
             self._cmd_q.put(("mod", code))
             self._wake_ev.set()
@@ -909,9 +785,6 @@ class DockLink:
     def set_squelch(self, level: int) -> None:
         level = max(0, min(9, int(level)))
         self.radio_state["squelch"] = level
-        if self.demo_mode:
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
         if self.connected and self.link_mode == "rigwire":
             self._cmd_q.put(("sql", level))
             self._wake_ev.set()
@@ -919,11 +792,6 @@ class DockLink:
 
     def set_flashlight(self, enabled: bool) -> None:
         self.torch_on = bool(enabled)
-        if self.demo_mode:
-            self._emit_log(f"Flashlight {'ON' if self.torch_on else 'OFF'}")
-            self.events.emit("link.frame", {}, source="link")
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
         if self.connected and self.link_mode == "stock_bl" and self.emu_ctl_port:
             self.emu_ctl("set_flashlight", on=self.torch_on)
             self._emit_log(f"Bootloader flashlight {'ON' if self.torch_on else 'OFF'} (PC13)")
@@ -946,20 +814,6 @@ class DockLink:
         was_powered = self.powered
         self.powered = bool(powered)
         self.volume_pct = max(0, min(100, int(volume_pct))) if self.powered else 0
-
-        if self.demo_mode:
-            if not self.powered:
-                self.link_mode = "powered_off"
-                self.torch_on = False
-                self.status_led = "off"
-                self.last_fb = bytes(1024)
-            elif not was_powered:
-                self.link_mode = "rigwire"
-                self.demo_status = "BOOT"
-                self._demo_render()
-            self.events.emit("link.frame", {}, source="link")
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
 
         if not self.emu_ctl_port:
             self.events.emit("link.telemetry", self.status_snapshot(), source="link")
@@ -1010,10 +864,6 @@ class DockLink:
 
     def set_keypad_lock(self, locked: bool) -> None:
         self.keypad_locked = bool(locked)
-        if self.demo_mode:
-            self._emit_log(f"Keypad lock {'ON' if self.keypad_locked else 'OFF'}")
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
         if self.connected and self.link_mode == "rigwire":
             self._cmd_q.put(("lock", self.keypad_locked))
             self._wake_ev.set()
@@ -1021,11 +871,6 @@ class DockLink:
 
     def set_headless(self, enabled: bool) -> None:
         self.headless = bool(enabled)
-        if self.demo_mode:
-            self._emit_log(f"Headless mode {'ON (LCD & backlight off)' if self.headless else 'OFF (LCD active)'}")
-            self.events.emit("link.frame", {}, source="link")
-            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
-            return
         if self.connected and self.link_mode == "rigwire":
             self._cmd_q.put(("headless", 1 if self.headless else 0))
             self._wake_ev.set()
@@ -1033,14 +878,6 @@ class DockLink:
             self.events.emit("link.telemetry", self.status_snapshot(), source="link")
 
     def toggle_vfo(self) -> None:
-        if self.demo_mode:
-            self.demo_freq_khz, self.demo_freq_b_khz = self.demo_freq_b_khz, self.demo_freq_khz
-            self.radio_state["active_vfo"] = 0 if self.radio_state.get("active_vfo") else 1
-            self.demo_status = "SWAP"
-            self._demo_render()
-            self._demo_publish_radio()
-            self._emit_log("Swapped active VFO")
-            return
         if self.connected and self.link_mode == "rigwire":
             self._cmd_q.put(("vfo", None))
             self._wake_ev.set()
@@ -1089,8 +926,6 @@ class DockLink:
                     return f"Sent bootloader key {parts[1].lower()}"
             return f"RigWire unavailable (mode={self.link_mode})."
         if op == "ping":
-            if self.demo_mode:
-                return "PONG (demo, 0.2 ms)"
             with self.lock:
                 t0 = time.monotonic()
                 assert self.client is not None
@@ -1098,8 +933,6 @@ class DockLink:
                 self.rtt_ms = (time.monotonic() - t0) * 1000.0
                 return f"PONG ({self.rtt_ms:.1f} ms)"
         if op == "hello":
-            if self.demo_mode:
-                return str(self.hello_info)
             with self.lock:
                 assert self.client is not None
                 self.hello_info = self.client.hello()

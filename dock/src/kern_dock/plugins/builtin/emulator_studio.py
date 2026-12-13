@@ -270,6 +270,7 @@ class _EmulatorStudioPage:
         self._ctx = ctx
         self._syncing = False
         self._building = False
+        self._switching_target = False
         self._polling = False
         self._halted = False
         self._powered = True
@@ -837,12 +838,20 @@ class _EmulatorStudioPage:
         )
 
     def _switch_boot(self, mode: str) -> None:
-        res = self._ctx.link.emu_switch_boot_mode(mode)
-        if res and res.get("ok"):
-            self._ctx.toast(f"Switching emulator to {mode}…")
-            self.request_poll()
-        else:
-            self._ctx.toast(f"Failed to switch boot mode ({mode})")
+        self._ctx.toast(f"Switching emulator to {mode}…")
+
+        def _worker() -> None:
+            res = self._ctx.link.emu_switch_boot_mode(mode)
+
+            def _done() -> bool:
+                if not (res and res.get("ok")):
+                    self._ctx.toast(f"Failed to switch boot mode ({mode})")
+                self.request_poll()
+                return False
+
+            self._GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True, name="kern-dock-emu-boot-mode").start()
 
     def _do_reset(self, warm: bool) -> None:
         res = self._ctx.emu_ctl("reset", warm=warm)
@@ -918,11 +927,25 @@ class _EmulatorStudioPage:
         self._syms.target = target
         fw = _find_target_firmware(target)
         if fw is not None:
-            r = self._ctx.link.emu_hot_load_firmware(str(fw))
-            if r and r.get("ok"):
-                self._ctx.toast(f"Switched emulator to {target} ({fw.name})")
-                self.request_poll()
-                return
+            self._switching_target = True
+            self._ctx.toast(f"Switching emulator to {target} ({fw.name})…")
+
+            def _worker() -> None:
+                r = self._ctx.link.emu_hot_load_firmware(str(fw))
+
+                def _done() -> bool:
+                    self._switching_target = False
+                    if r and r.get("ok"):
+                        self._ctx.toast(f"Switched emulator to {target} ({fw.name})")
+                    else:
+                        self._ctx.toast(f"Switch to {target} failed: {(r or {}).get('error', 'error')}")
+                    self.request_poll()
+                    return False
+
+                self._GLib.idle_add(_done)
+
+            threading.Thread(target=_worker, daemon=True, name="kern-dock-switch-target").start()
+            return
         # No cached binary for this target yet — build & hot-load it
         self._build_and_hotload(target_override=target)
 
@@ -1192,9 +1215,13 @@ class _EmulatorStudioPage:
         gp = data.get("gpio", {})
 
         # 1. Top Bar
-        emu_target = str(data.get("target") or ("UV-K10Pro" if data.get("is_k10pro") else "UV-K1"))
-        self._target = emu_target
-        self._syms.target = emu_target
+        reported_target: str | None = None
+        if "target" in data or "is_k10pro" in data:
+            reported_target = str(data.get("target") or ("UV-K10Pro" if data.get("is_k10pro") else "UV-K1"))
+        if reported_target is not None and not self._building and not self._switching_target:
+            self._target = reported_target
+            self._syms.target = reported_target
+        emu_target = self._target
 
         powered = bool(data.get("powered", True))
         turbo = bool(data.get("turbo", False))
@@ -1202,7 +1229,7 @@ class _EmulatorStudioPage:
         self._turbo = turbo
         if not powered:
             state_lbl = "Off"
-            dot_cls = "demo"
+            dot_cls = "off"
         elif halted:
             state_lbl = f"Paused ({reason or 'user'})"
             dot_cls = "dfu"

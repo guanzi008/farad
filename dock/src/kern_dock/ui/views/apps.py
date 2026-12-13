@@ -733,18 +733,11 @@ class AppsView:
 
         def _w() -> None:
             try:
-                if lk.demo_mode:
-                    time.sleep(0.2)
-                    remote = f"/apps/{bpath.name}"
-                    if lk.fs_backend is not None:
-                        lk.fs_backend.write_bytes(remote, bpath.read_bytes())
-                    msg = f"Installed {pkg['name']} -> {remote} (demo)"
-                else:
-                    if not lk.client:
-                        raise RuntimeError("No active RigWire client")
-                    with lk.lock:
-                        info = lk.client.sideload(str(bpath), verify=True, force=True)  # type: ignore[union-attr]
-                    msg = f"Installed {pkg['name']} -> {info['remote_path']}"
+                if not lk.client:
+                    raise RuntimeError("No active RigWire client")
+                with lk.lock:
+                    info = lk.client.sideload(str(bpath), verify=True, force=True)  # type: ignore[union-attr]
+                msg = f"Installed {pkg['name']} -> {info['remote_path']}"
                 GLib.idle_add(self._on_toast, msg)
                 GLib.idle_add(lambda: (self.runtime.events.emit("apps.changed", {"path": str(bpath)}, source="apps"), False)[1])
             except Exception as exc:
@@ -785,15 +778,10 @@ class AppsView:
                         continue
                     frac = (i + 0.5) / float(total)
                     GLib.idle_add(self._set_busy, True, f"Installing {pkg['name']} ({i + 1}/{total})…", frac)
-                    if lk.demo_mode:
-                        time.sleep(0.1)
-                        if lk.fs_backend is not None:
-                            lk.fs_backend.write_bytes(f"/apps/{bpath.name}", bpath.read_bytes())
-                    else:
-                        if not lk.client:
-                            raise RuntimeError("No active RigWire client")
-                        with lk.lock:
-                            lk.client.sideload(str(bpath), verify=True, force=True)  # type: ignore[union-attr]
+                    if not lk.client:
+                        raise RuntimeError("No active RigWire client")
+                    with lk.lock:
+                        lk.client.sideload(str(bpath), verify=True, force=True)  # type: ignore[union-attr]
                     installed += 1
                 GLib.idle_add(self._on_toast, f"Installed {installed}/{len(pkgs)} packages from {title}")
                 GLib.idle_add(lambda: (self.runtime.events.emit("apps.changed", {"bundle": title}, source="apps"), False)[1])

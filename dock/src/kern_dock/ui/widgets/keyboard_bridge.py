@@ -169,24 +169,12 @@ class KeyboardBridge:
             return True
         if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
             lk.send_text("\n")
-            if lk.demo_mode:
-                self._finish_demo_text()
             return True
         ch = chr(Gdk.keyval_to_unicode(keyval) or 0)
         if not ch.isprintable():
             return False
         lk.send_text(ch)
         return True
-
-    def _finish_demo_text(self) -> bool:
-        if self._type_queue:
-            return True
-        txt = self.runtime.link.end_demo_text()
-        if txt is not None:
-            self._on_toast(f"Entered “{txt}”")
-        if self.live_typing:
-            self.runtime.link.begin_demo_text()
-        return False
 
     def _enqueue_taps(self, seq: list[tuple[str, str, int]]) -> None:
         if not seq:
@@ -272,12 +260,8 @@ class KeyboardBridge:
             if not self.enabled:
                 self.enabled = True
             self.stage.release_all_keys()
-            if lk.demo_mode:
-                lk.begin_demo_text()
             self.stage.area.grab_focus()
             self._on_toast("Live typing active · Esc to stop")
-        elif lk.demo_mode:
-            lk.end_demo_text()
         self._emit_state()
 
     def toggle_chip(self) -> None:

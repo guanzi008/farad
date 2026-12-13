@@ -437,12 +437,9 @@ class HandsetStage(Gtk.Box):
             return bytes(1024), frozenset(self.pressed_keys), "off", False
         if self.runtime.flashing_active or lk.link_mode == "stock_bl":
             return bytes(1024), frozenset(self.pressed_keys), "off", lk.torch_on
-        if lk.link_mode == "booting":
+        if lk.link_mode in ("booting", "recovery"):
             return lk.last_fb, frozenset(self.pressed_keys), lk.status_led, lk.torch_on
-        if lk.demo_mode:
-            led = "tx" if "ptt" in self.pressed_keys else ("rx" if "side2" in self.pressed_keys else "off")
-        else:
-            led = lk.status_led
+        led = lk.status_led
         return lk.last_fb, frozenset(self.pressed_keys), led, lk.torch_on
 
     def ensure_anim_loop(self) -> None:
@@ -986,7 +983,7 @@ class HandsetStage(Gtk.Box):
         lk = self.runtime.link
         if kname == "ptt" and lk.connected:
             try:
-                self.runtime.security.check_tx(demo_mode=lk.demo_mode)
+                self.runtime.security.check_tx()
             except PermissionError as exc:
                 self._on_toast(str(exc))
                 return
@@ -996,7 +993,7 @@ class HandsetStage(Gtk.Box):
         self.ensure_anim_loop()
         if not lk.connected:
             return
-        if lk.link_mode in ("stock_bl", "powered_off") and lk.emu_ctl_port:
+        if lk.link_mode in ("stock_bl", "powered_off", "recovery", "booting") and lk.emu_ctl_port:
             lk.send_key(kname, "hold")
             return
         if lk.link_mode != "rigwire":
@@ -1031,7 +1028,7 @@ class HandsetStage(Gtk.Box):
         self.ensure_anim_loop()
         lk = self.runtime.link
         if was and lk.connected and (
-            lk.link_mode == "rigwire" or (lk.link_mode in ("stock_bl", "powered_off") and lk.emu_ctl_port)
+            lk.link_mode == "rigwire" or (lk.link_mode in ("stock_bl", "powered_off", "recovery", "booting") and lk.emu_ctl_port)
         ):
             lk.send_key(kname, "release")
 
@@ -1039,14 +1036,14 @@ class HandsetStage(Gtk.Box):
         lk = self.runtime.link
         if not lk.connected:
             return
-        if lk.link_mode in ("stock_bl", "powered_off") and lk.emu_ctl_port:
+        if lk.link_mode in ("stock_bl", "powered_off", "recovery", "booting") and lk.emu_ctl_port:
             lk.send_key(kname, "hold")
             return
         if lk.link_mode != "rigwire":
             return
         if kname == "ptt":
             try:
-                self.runtime.security.check_tx(demo_mode=lk.demo_mode)
+                self.runtime.security.check_tx()
             except PermissionError as exc:
                 self._on_toast(str(exc))
                 return

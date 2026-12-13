@@ -1,24 +1,24 @@
 <div align="center">
 
-<img src="dock/assets/icons/org.kernos.Dock.svg" alt="Kern" width="84" height="84" />
+<img src="dock/assets/icons/org.kernos.Dock.svg" alt="Farad" width="84" height="84" />
 
-# Kern
+# Farad
 
-**Zero-heap `#![no_std]` microkernel, relocatable app runtime, and desktop companion for handheld amateur radio transceivers.**
+**Zero-heap `#![no_std]` microkernel, relocatable app runtime, open radio specifications, and desktop companion by the Lattice Initiative.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/qshosfw/kern/ci.yml?logo=githubactions&logoColor=white&label=CI)](https://github.com/qshosfw/kern/actions/workflows/ci.yml)
-[![OpenTaiko](https://img.shields.io/badge/OpenTaiko-qshosfw-1f6feb?logo=github&logoColor=white)](https://github.com/qshosfw)
+[![Lattice Initiative](https://img.shields.io/badge/Lattice%20Initiative-Open%20Specs-1f6feb?logo=github&logoColor=white)](specs/README.md)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-Support-ff5e5b?logo=ko-fi&logoColor=white)](https://ko-fi.com/qshosfw)
 [![Rust](https://img.shields.io/badge/Rust-no__std%20%7C%20zero%20heap-dea584?logo=rust&logoColor=black)](https://www.rust-lang.org/)
-[![Target](https://img.shields.io/badge/Target-PY32F071xB%20Cortex--M0%2B-0091bd)](#supported-hardware)
-[![License](https://img.shields.io/badge/License-GPLv3-22c55e)](LICENSE)
+[![Target](https://img.shields.io/badge/Target-PY32F071xB%20%7C%20AP8048-0091bd)](#supported-hardware)
+[![License](https://img.shields.io/badge/License-GPLv3%20%7C%20MIT%2FApache--2.0%20Specs-22c55e)](LICENSE)
 
 <sub>
   <a href="#overview">Overview</a> ·
   <a href="#screenshots">Screenshots</a> ·
   <a href="#supported-hardware">Hardware</a> ·
   <a href="#getting-started">Getting Started</a> ·
-  <a href="#kern-dock">Kern Dock</a> ·
+  <a href="#farad-dock">Farad Dock</a> ·
   <a href="#packages">Packages</a> ·
   <a href="#localization">Localization</a> ·
   <a href="#cli--host-tool-suite">CLI &amp; Tools</a> ·
@@ -38,29 +38,29 @@
 
 ## Overview
 
-Kern is an open-source firmware, package ecosystem, and host tool suite maintained by [OpenTaiko (`qshosfw`)](https://github.com/qshosfw) for Cortex-M0+ handheld transceivers built around the PY32F071xB (128 KB internal Flash, 16 KB SRAM, 2 MB external SPI Flash), including the **Quansheng UV-K1**, **UV-K5 v3 / UV-K6**, and **K10 Pro**.
+**Farad** (formerly *Kern*) is an open-source microkernel firmware, package ecosystem, open specification suite ([`specs/`](specs/README.md)), and desktop companion developed under the **Lattice Initiative** for Cortex-M0+ and Cortex-M3 handheld transceivers — including the **Quansheng UV-K1**, **UV-K5 v3 / UV-K6**, **UV-K10 Pro** (`4 MiB` `25Q32` + `Si4732` + `GNSS` + `BLE`), and Stage-0 **TK11** (`AP8048`).
 
-Instead of compiling every radio screen, utility, font, and translation into a single monolithic ROM image, Kern splits the system cleanly:
+Instead of compiling every radio screen, utility, font, and translation into a single monolithic ROM image, Farad splits the system cleanly:
 
 - A **resident microkernel** (`src/`) stays small inside the 128 KB MCU Flash, handling hardware drivers, RF arbitration, display compositing, power management, copy-on-write storage, Ascon cryptography, and USB-C / UART communications.
-- **External userland packages** (`packages/`) — including the VFO transceiver, Settings, DFU updater, Recovery shell, Multiboot, Crash Inspector, Calibration viewer, and System Info — live on the external 2 MB SPI Flash as relocatable `.krx` / `.mod` binaries executed through a single-entry syscall ABI (`kern_call`).
+- **External userland packages** (`packages/`) — including the VFO transceiver, Settings, DFU updater, Recovery shell, Multiboot, Crash Inspector, Calibration viewer, and System Info — live on the external SPI Flash as relocatable `.krx` / `.mod` binaries executed through a single-entry syscall ABI (`kern_call`).
 - **Media packs** (`assets/`) store compiled pixel fonts, 16×16 icons, and 13 interface localizations outside MCU ROM.
-- **Kern Dock** (`dock/`) and the **cross-platform CLI** (`./kern`, `kern.cmd`) provide live display mirroring, keyboard and rotary-encoder control, native OS filesystem mounting, flashing, backups, hex inspection, and package provisioning on Linux, macOS, and Windows.
+- **Farad Dock** (`dock/`) and the **cross-platform CLI** (`./farad`, `farad.cmd`; `./kern` compatibility alias) provide live display mirroring, keyboard and rotary-encoder control, native OS filesystem mounting, flashing, backups, hex inspection, and package provisioning on Linux, macOS, and Windows.
 
 ### Key Properties
 
 - **Zero dynamic heap allocation** — `#![no_std]` across the entire Rust workspace. No `alloc`, `Box`, or heap `Vec`; every buffer is statically allocated, arena-backed, or bounded with `heapless`.
 - **Hardware-decoupled design** — Userland code never touches peripheral registers. Radio operations go through microkernel traits (`RfChannel`, `RfTuning`, `RfModulation`, `RfSquelch`, `RfSubaudible`, `RfFskPhy`, `RfToneGenerator`), graphics target `Canvas`, and storage targets `KernFS`.
 - **Divisionless Cortex-M0+ geometry** — All table record formats are exact powers of two ($2^N$ bytes) aligned to 4 KB SPI Flash erase sectors so record lookup compiles to a single shift (`16 + (index << N)`).
-- **OS-agnostic open standards** — `RigWire`, `KernFS`, `KRX`, `KFW`, and Kern record tables are self-contained protocols and binary formats supported across Kern Dock and the host tool suite.
+- **OS-agnostic open standards** — The Lattice Initiative specifications ([`specs/`](specs/README.md)), `RigWire`, `KernFS`, `KRX`, `KFW`, and Farad record tables are self-contained protocols and binary formats supported across Farad Dock and the host tool suite.
 
 ---
 
 ## Screenshots
 
-### Kern Dock
+### Farad Dock
 
-Kern Dock streams the radio framebuffer over USB-C or UART, renders realistic handset and bare-PCB models, and integrates file browsing, native OS mounting, flashing, backups, hex inspection, audio synthesis, and an embedded terminal.
+Farad Dock streams the radio framebuffer over USB-C or UART, renders realistic handset and bare-PCB models, and integrates file browsing, native OS mounting, flashing, backups, hex inspection, audio synthesis, and an embedded terminal.
 
 <div align="center">
   <img src="media/screenshots/dock/dock_flasher_pcb.png" alt="Kern Dock with bare R51-V2.1 PCB model and Firmware Flasher tab" width="760" />
@@ -306,7 +306,7 @@ cd kern
 ./kern flash
 ```
 
-### Provision Packages and Launch Kern Dock
+### Provision Packages and Launch Farad Dock
 
 ```bash
 # Provision core apps (vfo.krx + settings.krx) over RigWire
@@ -318,19 +318,16 @@ cd kern
 # Mount the radio's KernFS as a native OS drive
 ./kern mount --port /dev/ttyACM0 --auto-mount --open
 
-# Launch Kern Dock
-./kern dock
+# Launch Farad Dock
+./farad dock
 ```
 
-### Running Without Hardware (Demo &amp; QEMU)
+### Running Without Hardware (`kern-emu`)
 
 ```bash
-# Launch Kern Dock with the built-in interactive demo radio
-./kern dock --demo
-
-# Launch the QEMU ARMv6-M hardware emulator and attach Kern Dock over TCP
-./kern emu
-./kern dock -p tcp://127.0.0.1:4446
+# Launch the native Rust ARMv6-M hardware emulator (`kern-emu`) and attach Farad Dock over TCP
+./farad emu
+./farad dock -p tcp://127.0.0.1:4446
 ```
 
 ### On-Device Shortcuts &amp; Recovery Controls
@@ -345,26 +342,26 @@ cd kern
 
 ---
 
-## Kern Dock
+## Farad Dock
 
-[Kern Dock](dock/README.md) (`./kern dock`) is a standalone PEP 621 package (`dock/src/kern_dock/`) providing a native **GTK4 + Libadwaita 1.8** companion for any radio speaking **RigWire** and open Kern formats (`KernFS`, `KRX`, `KFW`, Kern record tables). It is OS-agnostic: the protocol state is `link_mode = "rigwire" | "stock_bl"` and the displayed firmware identity is resolved dynamically from RigWire `HELLO` / telemetry.
+[Farad Dock](dock/README.md) (`./farad dock`, alias `./kern dock`) is a standalone PEP 621 package (`dock/src/kern_dock/`) providing a native **GTK4 + Libadwaita 1.8** companion for any radio speaking **RigWire** and open Lattice Initiative / Kern formats (`KernFS`, `KRX`, `KFW`, record tables). It is OS-agnostic: the protocol state is `link_mode = "rigwire" | "stock_bl" | "recovery"` and the displayed firmware identity is resolved dynamically from RigWire `HELLO` / telemetry.
 
 ### Workspace Tabs &amp; Views (`dock/src/kern_dock/ui/views/`)
 
 | Tab | Module | Functionality |
 |---|---|---|
-| **Home** | `overview.py` | Connection screen (USB auto-detect, Demo, QEMU), device hero card, battery/link/VFO/uptime tiles, quick tool launcher, collapsible Device Identity (serial, MAC, calibration status, clock), USB TX safety toggle, storage policy switches, reboot controls (Restart / Recovery / Bootloader) |
+| **Home** | `overview.py` | Connection screen (USB auto-detect, `kern-emu`), device hero card, battery/link/VFO/uptime tiles, quick tool launcher, collapsible Device Identity (serial, MAC, calibration status, clock), USB TX safety toggle, storage policy switches, reboot controls (Restart / Recovery / Bootloader) |
 | **Radio** | `radio.py` | Live VFO A/B frequency card with linked `−`/`+` step buttons and scroll-wheel tuning, discrete S-meter (dBm), direct MHz entry, modulation picker, squelch spinner, VFO swap, PC keyboard and live-typing switches |
 | **Files** | `files.py` | Lazy-loaded KernFS browser with breadcrumb pathbar, quick places (`/`, `/user`, `/pref`, `/apps`, `/sys`), collapsible filter (`Ctrl+F`), refresh (`F5`), parent navigation (`Alt+Up`), drag-and-drop upload, hex viewer, and non-blocking native OS WebDAV mount with inline status strip (`Open`, `Copy`, `Unmount`) |
 | **Flasher** | `firmware.py` | Bootloader state monitor, one-click bootloader entry, `.kfw`/`.bin` pre-flight verifier, hex preview, stock bootloader page flasher with live torch pulse, and automatic post-flash reconnect |
 | **Apps** | `apps.py` | Lazy two-phase app manager rendering authentic 1-bit pixel-art icons (from KRX `SECTION_ASSETS` or Kern icon pack), bounded header-only reads (`read_head` ≤ 512 B, zero full-file CRC scans), cached metadata, drag-and-drop install, hex inspection, and uninstall with recovery-module shields |
-| **Backups** | `backups.py` | Multi-format backup creator (`.kfw` Ascon-Hash256 snapshot, portable `.zip` with `manifest.json`, calibration `.kfw`, raw 512 B `.dat`), interactive archive inspector, per-entry extraction, hex inspection, and `/sys`-shielded restore |
+| **Backups** | `backups.py` | Multi-format backup creator (`.kfw` Ascon-Hash256 snapshot, portable `.zip` with `manifest.json`, calibration `.kfw`, raw 512 B `.dat`), **bidirectional CHIRP / RepeaterBook CSV ↔ `/user/channels.ch`**, **Stock Calibration Forensic Inspector** (2025/2026 PCB detection &amp; sanitization), interactive archive diff, and `/sys`-shielded restore |
 | **Terminal** | `terminal.py` | Lazy-spawned embedded GTK4 `Vte-3.91` shell (16-color palette, `Ctrl+Shift+C`/`V`, zoom, preloaded `KERN_PORT` / `KERN_VOLUME` / `KERN_MOUNT_PATH`), pop-out OS terminal, plus interactive RigWire command console with command history |
 | **Capture** | `capture.py` | Instant PNG snapshots (LCD-only or full handset body) and non-destructive GIF timeline recorder with trim, cut, splice, and playback preview |
 
 ### Handset Models, Audio, Input, Bridges &amp; Automation
 
-- **12 Handset &amp; Bench Models (`render/handset/`)**: `k1` (`UV-K1(8)` metallic), `k1-polymer` (`UV-K1 Matte Black`), `k1-clear` (`UV-K1(8) Transparent`), `k5v3` (`UV-K5 v3 / UV-K6`), `k5-orange` (`UV-K5(8) Safety Orange`), `k5-black` (`UV-K5 Diagonal Grille`), `k5-99` (`UV-K5(99) Charcoal`), `k5-99-red` (`UV-K5(99) Red`), `uv5r-plus` (`UV-5R Plus`), `k10-pro` (`UV-K10 Pro`), `k1-naked` (`UV-K1 Open Shell`), and `pcb-r51` (`R51-V2.1 Bare PCB`). Includes forgiving nearest-button hit-testing (`hit_test_handset`), authentic ST7565 LCD optics (`render/lcd.py`), and floating Mini-Dock mode (`Ctrl+M`).
+- **17 Handset &amp; Bench Models (`render/handset/`)**: `UV-K1(8)` metallic, Matte Black, Clear/Transparent, Open Shell, `UV-K5 v3 / UV-K6`, Safety Orange, Diagonal Grille, `UV-K5(99)` Charcoal/Red, `UV-5R Plus`, `UV-K10 Pro` variants (with HF SMA port), and `R51-V2.1 Bare PCB`. Features a physically modeled tactile 9 mm power/volume detent potentiometer (`device/knobs.py`), forgiving nearest-button hit-testing (`hit_test_handset`), authentic ST7565 LCD optics (`render/lcd.py`), and floating Mini-Dock mode (`Ctrl+M`).
 - **Input Bridge (`ui/widgets/keyboard_bridge.py`)**: Maps PC keys to handset buttons (`Ctrl+K`), streams direct UTF-8 characters (`FACET_INPUT_TEXT`), provides a T9 multi-tap planner (`device/t9.py`), and converts both discrete mouse wheel notches and Wayland two-finger touchpad scrolling into `Event::Encoder(i8)` detents.
 - **Headless Audio &amp; Kenwood Audio (`audio/`)**: `synth.py` drains RigWire headless audio rings every 25 ms and synthesizes exact 26 MHz BK4829 DDS sine frequencies (`bk4829_quantize_hz`) with 1.5 ms anti-click ramps and 1 ms inter-note gaps; `kenwood.py` routes Kenwood 2-pin sound-card RX/TX audio.
 - **Colored Hex Inspector (`ui/widgets/hex_view.py`)**: Byte-class color highlighting (headers, zeros, `0xFF`, printable ASCII, control bytes), Kern table record-stride shading, live cursor data decoder (`Offset`, `Bin`, `u8/i8`, `u16`, `u32`, `f32`, `Char`), jump-to-offset, search, copy, and raw export.
@@ -378,7 +375,7 @@ cd kern
 ./kern dock --hardened          # Start in Hardened Mode (read-only, TX disarmed)
 ./kern dock ctl status          # Query running Dock instance over local IPC
 ./kern dock ctl freq 145.500    # Tune running radio from shell / scripts
-./kern dock models [--json]     # List all 12 handset & bench models
+./kern dock models [--json]     # List all 17 handset & bench models
 ./kern dock plugins [--json]    # List discovered plugins & capabilities
 ./kern dock install-desktop     # Install .desktop launcher & SVG icons
 ./kern dock build               # Bytecode compile check + automated unit tests
@@ -683,20 +680,24 @@ icon_16 = [               # optional embedded 16x16 1-bit pixel icon (SECTION_AS
 
 ## Testing &amp; Quality Assurance
 
-Kern enforces zero compiler warnings, ABI header parity, Flash budget ratcheting, and automated tests across firmware, host tools, and Kern Dock:
+Farad enforces zero compiler warnings, ABI header parity, Flash budget ratcheting, and automated tests across firmware, host tools, and Farad Dock:
 
 ```bash
 ./kern fmt                         # Check / apply rustfmt formatting
 ./kern abi --check                 # Verify sdk/c/krx_ops.h matches src/abi
 ./kern check --deny-warnings       # Zero-warning release Cortex-M0+ check
 ./kern test                        # Native host unit tests across all Rust crates
+./kern verify                      # Unified verification runner (arch, unit, emu, budget)
+./kern verify --suite fuzz         # High-volume release adversarial fuzzing (KernFS, RigWire, RF, Calib)
 ./kern build                       # Verify Flash & SRAM budgets against kern.toml
-./kern pkg all                     # Compile and verify all 14 KRX packages
+./kern pkg all                     # Compile and verify all KRX packages
 ./kern mount --selftest            # WebDAV Class-2 & anti-brick security selftest
-./kern dock build                  # Bytecode check & 15 automated Kern Dock tests
+./kern dock build                  # Bytecode check & automated Kern Dock tests
 ./kern bloat audit                 # ELF symbol, stack, rodata & duplicate code audit
 ./kern lint report                 # Static architectural smell scorecard
 ```
+
+See also [`emu/README.md`](emu/README.md) for the `farad-emu` ARMv6-M + PY32F071 silicon twin and [`specs/README.md`](specs/README.md) for the Lattice Initiative technical specifications.
 
 Continuous integration runs in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) and releases are built via [`.github/workflows/release.yml`](.github/workflows/release.yml).
 

@@ -1,8 +1,7 @@
-"""Device layer: USB discovery, RigWire link, demo radio, firmware, keypad bindings & T9."""
+"""Device layer: USB discovery, RigWire link, firmware, keypad bindings & T9."""
 
 from __future__ import annotations
 
-from .demo import make_demo_framebuffer, make_text_input_framebuffer
 from .firmware import (
     build_kfw_backup_from_backend,
     flash_via_stock_bootloader,
@@ -51,8 +50,6 @@ __all__ = [
     "flash_via_stock_bootloader",
     "inspect_firmware_file",
     "keyval_label",
-    "make_demo_framebuffer",
-    "make_text_input_framebuffer",
     "resolve_binding",
     "restore_kfw_backup_to_backend",
     "simulate_text_input",
