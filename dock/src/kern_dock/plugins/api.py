@@ -233,9 +233,14 @@ class PluginContext:
         self._require("emu.debug")
         return self._runtime.link.emu_ctl(cmd, timeout=timeout, **params)
 
-    def connect_or_start_emulator(self, *, on_status: Callable[[str], None] | None = None) -> None:
+    def connect_or_start_emulator(
+        self,
+        *,
+        firmware_path: str | None = None,
+        on_status: Callable[[str], None] | None = None,
+    ) -> None:
         self._require("emu.debug")
-        self._runtime.connect_or_start_emulator_async(on_status=on_status)
+        self._runtime.connect_or_start_emulator_async(firmware_path=firmware_path, on_status=on_status)
 
     def stop_emulator(self, *, on_done: Callable[[bool], None] | None = None) -> None:
         self._require("emu.debug")

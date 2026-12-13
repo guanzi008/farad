@@ -550,8 +550,15 @@ impl Board {
                 .write_volatile(val & !(py32_pac::rcc::APB1ENR_TIM3 | py32_pac::rcc::APB1ENR_TIM6));
         }
 
-        // 1. Clock tree & GPIO clock gating (explicitly establish 48 MHz PLL & 1WS flash latency)
+        // 1. Clock tree & GPIO clock gating.
+        // On UV-K10 Pro, adopt the 8.0x bootloader's already-running 48 MHz clock when present
+        // (matching stock hal_early_init); fall back to HSI 48 MHz PLL otherwise.
         hal::rcc::init();
+        #[cfg(feature = "target_k10pro")]
+        if !hal::rcc::adopt_boot_48mhz_if_ready() {
+            hal::rcc::set_sysclk_48mhz();
+        }
+        #[cfg(not(feature = "target_k10pro"))]
         hal::rcc::set_sysclk_48mhz();
 
         // 2. Board GPIO initialization

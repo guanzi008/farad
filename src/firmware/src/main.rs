@@ -186,20 +186,24 @@ unsafe extern "C" fn pre_init() {
         pac::SCB_VTOR.write_volatile(hal::flash::FIRMWARE_MIN_ADDR);
 
         // Keep PF8 backlight solidly lit across warm DFU/Recovery or Crash SYSRESETREQ before crt0 runs.
-        let apb1 = 0x4002_103C as *mut u32;
-        apb1.write_volatile(apb1.read_volatile() | (1 << 28) | (1 << 10));
-        let hi = (0x4000_2820 as *const u32).read_volatile() & 0xFFFF;
-        let lo = (0x4000_2824 as *const u32).read_volatile() & 0xFFFF;
-        let bkp_flags = (lo >> 8) as u8;
-        if ((hi >> 8) as u8) == kernel::boot::BackupCrashTag::IDENT_BYTE
-            && ((bkp_flags & 0x48) == 0x48
-                || (bkp_flags & kernel::boot::BackupCrashTag::FLAG_DIRTY_CRASH) != 0)
+        // (On UV-K10 Pro, PF8 is KB_COLS[0], not backlight; PB6 drives LCD_RLED.)
+        #[cfg(not(feature = "target_k10pro"))]
         {
-            let iopenr = 0x4002_1034 as *mut u32;
-            iopenr.write_volatile(iopenr.read_volatile() | (1 << 5));
-            let gpiof_moder = 0x5000_1400 as *mut u32;
-            (0x5000_1418 as *mut u32).write_volatile(1 << 8);
-            gpiof_moder.write_volatile((gpiof_moder.read_volatile() & !(3 << 16)) | (1 << 16));
+            let apb1 = 0x4002_103C as *mut u32;
+            apb1.write_volatile(apb1.read_volatile() | (1 << 28) | (1 << 10));
+            let hi = (0x4000_2820 as *const u32).read_volatile() & 0xFFFF;
+            let lo = (0x4000_2824 as *const u32).read_volatile() & 0xFFFF;
+            let bkp_flags = (lo >> 8) as u8;
+            if ((hi >> 8) as u8) == kernel::boot::BackupCrashTag::IDENT_BYTE
+                && ((bkp_flags & 0x48) == 0x48
+                    || (bkp_flags & kernel::boot::BackupCrashTag::FLAG_DIRTY_CRASH) != 0)
+            {
+                let iopenr = 0x4002_1034 as *mut u32;
+                iopenr.write_volatile(iopenr.read_volatile() | (1 << 5));
+                let gpiof_moder = 0x5000_1400 as *mut u32;
+                (0x5000_1418 as *mut u32).write_volatile(1 << 8);
+                gpiof_moder.write_volatile((gpiof_moder.read_volatile() & !(3 << 16)) | (1 << 16));
+            }
         }
     }
 }

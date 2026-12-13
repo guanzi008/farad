@@ -23,22 +23,58 @@ def _dbm_to_s_unit(dbm: int) -> str:
     return f"S{s}"
 
 
+EMU_TARGETS: tuple[tuple[str, str, str], ...] = (
+    ("UV-K1", "UV-K1 / K5", "PY32F071 · 0x0800_2800 · Mono ST7565 · 7.0x BL"),
+    ("UV-K10Pro", "UV-K10 Pro", "PY32F071 · 0x0800_2000 · RGB ST7565 · PB7 · 8.0x BL"),
+)
+
+
+def _find_target_firmware(target: str) -> Path | None:
+    """Return the newest local ELF/BIN firmware matching `target` (`UV-K1` or `UV-K10Pro`)."""
+    dist = REPO_ROOT / "target" / "dist"
+    if target == "UV-K10Pro":
+        if dist.is_dir():
+            for pat in ("*uv-k10pro*.elf", "*uv-k10pro*.bin"):
+                hits = sorted(dist.glob(pat), key=lambda p: p.stat().st_mtime, reverse=True)
+                if hits:
+                    return hits[0]
+        return None
+    if dist.is_dir():
+        for pat in ("*uv-k1-*.elf", "*uv-k1-*.bin"):
+            hits = sorted(dist.glob(pat), key=lambda p: p.stat().st_mtime, reverse=True)
+            if hits:
+                return hits[0]
+    for rel in (
+        "target/thumbv6m-none-eabi/release/firmware",
+        "target/firmware.bin",
+        "target/kern_firmware.elf",
+    ):
+        p = REPO_ROOT / rel
+        if p.is_file():
+            return p
+    return None
+
+
 class _ElfSymbolResolver:
     """Cached ARMv6-M ELF symbol/source-line resolver using llvm-addr2line or arm-none-eabi-addr2line."""
 
     def __init__(self) -> None:
         self._tool = shutil.which("llvm-addr2line") or shutil.which("arm-none-eabi-addr2line") or shutil.which("addr2line")
-        self._cache: dict[tuple[float, int], str] = {}
+        self._cache: dict[tuple[str, float, int], str] = {}
+        self.target: str = "UV-K1"
 
     def _find_elf(self) -> Path | None:
+        p = _find_target_firmware(self.target)
+        if p is not None and (p.suffix == ".elf" or p.name == "firmware"):
+            return p
         for rel in (
             "target/thumbv6m-none-eabi/release/firmware",
             "target/kern_firmware.elf",
             "target/thumbv6m-none-eabi/debug/firmware",
         ):
-            p = REPO_ROOT / rel
-            if p.is_file():
-                return p
+            cand = REPO_ROOT / rel
+            if cand.is_file():
+                return cand
         return None
 
     def resolve(self, addr: int) -> str:
@@ -51,7 +87,7 @@ class _ElfSymbolResolver:
             mtime = elf.stat().st_mtime
         except OSError:
             return ""
-        key = (mtime, addr & ~1)
+        key = (str(elf), mtime, addr & ~1)
         if key in self._cache:
             return self._cache[key]
         try:
@@ -238,6 +274,7 @@ class _EmulatorStudioPage:
         self._halted = False
         self._powered = True
         self._turbo = False
+        self._target = "UV-K1"
         self._syms = _ElfSymbolResolver()
         self._timer_id: int | None = None
         self._prev_regs: dict[str, int] = {}
@@ -279,37 +316,47 @@ class _EmulatorStudioPage:
 
         self.root_stack = Gtk.Stack()
 
-        # --- 1. Offline StatusPage ---
+        # --- 1. Offline StatusPage (Native Libadwaita) ---
         offline = Adw.StatusPage(
             icon_name="applications-engineering-symbolic",
-            title="Emulator Disconnected",
-            description="Start or attach to kern-emu to inspect live PY32F071 silicon, virtual RF airwaves, and Cortex-M0+ execution.",
+            title="Emulator",
+            description="Select a radio target and start kern-emu.",
         )
         offline.add_css_class("compact")
-        btn_start = Gtk.Button(label="Start & Connect Emulator")
-        btn_start.add_css_class("pill")
-        btn_start.add_css_class("suggested-action")
-        btn_start.set_halign(Gtk.Align.CENTER)
-        btn_start.connect(
-            "clicked",
-            lambda _b: self._ctx.connect_or_start_emulator(
-                on_status=lambda m: self._GLib.idle_add(self._ctx.toast, m),
-            ),
+        off_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16, halign=Gtk.Align.CENTER)
+        off_box.set_size_request(340, -1)
+
+        off_grp = Adw.PreferencesGroup()
+        self.off_target_combo = Adw.ComboRow(
+            title="Target",
+            model=Gtk.StringList.new([lbl for _tid, lbl, _spec in EMU_TARGETS]),
         )
-        offline.set_child(btn_start)
+        self.off_target_combo.set_selected(0)
+        self.off_target_combo.connect("notify::selected", self._on_offline_combo_changed)
+        off_grp.add(self.off_target_combo)
+        off_box.append(off_grp)
+
+        self.btn_start_offline = Gtk.Button(label="Start Emulator")
+        self.btn_start_offline.add_css_class("pill")
+        self.btn_start_offline.add_css_class("suggested-action")
+        self.btn_start_offline.set_halign(Gtk.Align.CENTER)
+        self.btn_start_offline.connect("clicked", lambda _b: self._start_selected_target())
+        off_box.append(self.btn_start_offline)
+
+        offline.set_child(off_box)
         self.root_stack.add_named(offline, "offline")
 
-        # --- 2. Online Studio Shell ---
+        # --- 2. Online Shell (Clean Native Libadwaita) ---
         shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
-        # Pinned Hero Instrument Bar
-        hero_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
-        hero_wrap.set_margin_top(10)
-        hero_wrap.set_margin_bottom(6)
-        hero_wrap.set_margin_start(12)
-        hero_wrap.set_margin_end(12)
-        hero_wrap.append(self._build_hero_card())
-        shell.append(Adw.Clamp(maximum_size=760, child=hero_wrap))
+        bar_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        bar_wrap.set_margin_top(10)
+        bar_wrap.set_margin_bottom(6)
+        bar_wrap.set_margin_start(16)
+        bar_wrap.set_margin_end(16)
+        bar_wrap.append(self._build_top_bar())
+        shell.append(Adw.Clamp(maximum_size=760, child=bar_wrap))
+        shell.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
 
         # Tab Switcher Bar
         self.view_stack = Adw.ViewStack(vexpand=True)
@@ -328,18 +375,14 @@ class _EmulatorStudioPage:
         self.root_stack.add_named(shell, "online")
         return self.root_stack
 
-    def _build_hero_card(self) -> Any:
+    def _build_top_bar(self) -> Any:
         Gtk = self._Gtk
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        hero.add_css_class("card")
-        hero.add_css_class("device-hero")
+        bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
 
-        # Header row: status dot + title/symbol + execution toolbar
-        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.hero_dot = Gtk.Box(valign=Gtk.Align.CENTER)
         self.hero_dot.add_css_class("status-dot")
         self.hero_dot.add_css_class("online")
-        head.append(self.hero_dot)
+        bar.append(self.hero_dot)
 
         titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, hexpand=True, valign=Gtk.Align.CENTER)
         self.hero_title = Gtk.Label(label="kern-emu", xalign=0, ellipsize=3)
@@ -347,116 +390,66 @@ class _EmulatorStudioPage:
         self.hero_sub = Gtk.Label(label="Connecting…", xalign=0, ellipsize=3)
         self.hero_sub.add_css_class("caption")
         self.hero_sub.add_css_class("dim-label")
-        self.hero_sub.add_css_class("monospace")
         titles.append(self.hero_title)
         titles.append(self.hero_sub)
-        head.append(titles)
+        bar.append(titles)
 
-        # Compact execution & power controls
-        ctl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
-
-        pwr_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        pwr_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, valign=Gtk.Align.CENTER)
         pwr_seg.add_css_class("linked")
-        self.btn_power = Gtk.Button(icon_name="system-shutdown-symbolic", tooltip_text="Power OFF / ON virtual radio (cold boot)")
+        self.btn_power = Gtk.Button(icon_name="system-shutdown-symbolic", tooltip_text="Power OFF / ON")
         self.btn_power.connect("clicked", lambda _b: self._toggle_power_click())
         pwr_seg.append(self.btn_power)
 
-        self.btn_reboot = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Cold Reboot (watch live boot splash & jingle)")
+        self.btn_reboot = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Cold Reboot")
         self.btn_reboot.connect("clicked", lambda _b: self._cold_reboot_click())
         pwr_seg.append(self.btn_reboot)
-        ctl.append(pwr_seg)
+        bar.append(pwr_seg)
 
-        exec_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        exec_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, valign=Gtk.Align.CENTER)
         exec_seg.add_css_class("linked")
         self.btn_halt_toggle = Gtk.Button(icon_name="media-playback-pause-symbolic", tooltip_text="Pause / Resume CPU")
         self.btn_halt_toggle.connect("clicked", lambda _b: self._toggle_halt_click())
         exec_seg.append(self.btn_halt_toggle)
 
-        self.btn_step = Gtk.Button(icon_name="media-skip-forward-symbolic", tooltip_text="Single-step 1 Thumb instruction")
+        self.btn_step = Gtk.Button(icon_name="media-skip-forward-symbolic", tooltip_text="Step 1 instruction")
         self.btn_step.connect("clicked", lambda _b: self._ctl_and_poll("step", count=1))
         exec_seg.append(self.btn_step)
-        ctl.append(exec_seg)
+        bar.append(exec_seg)
 
-        self.btn_speed = Gtk.Button(label="1× Real", tooltip_text="Toggle 1× Real-Time hardware pacing vs unthrottled Turbo")
-        self.btn_speed.add_css_class("quick-chip")
+        self.btn_speed = Gtk.Button(label="1× Real", valign=Gtk.Align.CENTER, tooltip_text="Toggle 1× Real-Time vs Turbo")
         self.btn_speed.connect("clicked", lambda _b: self._toggle_speed_click())
-        ctl.append(self.btn_speed)
-
-        self.btn_build_load = Gtk.Button(label="Build & Load", tooltip_text="Run ./kern build and hot-load into kern-emu")
-        self.btn_build_load.add_css_class("suggested-action")
-        self.btn_build_load.connect("clicked", lambda _b: self._build_and_hotload())
-        ctl.append(self.btn_build_load)
-
-        # Overflow menu for Reset / Boot / Hot-Load file / Stop Daemon
-        pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        pop_box.set_margin_top(6)
-        pop_box.set_margin_bottom(6)
-        pop_box.set_margin_start(6)
-        pop_box.set_margin_end(6)
-        pop = Gtk.Popover(child=pop_box)
-        for lbl, fn, destructive in (
-            ("Hot-Load Binary (.elf / .bin / .kfw)…", self._pick_hotload, False),
-            ("Warm Reset (Keep SRAM)", lambda: self._do_reset(True), False),
-            ("Save Quick Snapshot", lambda: self._ctl_and_poll("snapshot_save", name="quick"), False),
-            ("Restore Quick Snapshot", lambda: self._ctl_and_poll("snapshot_restore", name="quick"), False),
-            ("Stop Emulator Daemon", self._stop_daemon_click, True),
-        ):
-            mb = Gtk.Button(label=lbl, halign=Gtk.Align.FILL)
-            mb.add_css_class("flat")
-            if destructive:
-                mb.add_css_class("destructive-action")
-            mb.connect("clicked", lambda _b, f=fn, p=pop: (p.popdown(), f()))
-            pop_box.append(mb)
-        more_btn = Gtk.MenuButton(icon_name="view-more-symbolic", popover=pop, tooltip_text="More emulator actions")
-        ctl.append(more_btn)
-        head.append(ctl)
-        hero.append(head)
-
-        # 4 Compact Live Stat Tiles
-        tiles = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, homogeneous=True)
-        self._tiles: dict[str, tuple[Any, Any, Any]] = {}
-        for key, label, icon, has_bar in (
-            ("rf", "RF Air", "network-wireless-symbolic", True),
-            ("cpu", "CPU", "applications-engineering-symbolic", True),
-            ("sram", "Stack", "drive-harddisk-symbolic", True),
-            ("pwr", "Power", "battery-good-symbolic", False),
-        ):
-            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            tile.add_css_class("stat-tile")
-            cap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            ic = Gtk.Image(icon_name=icon, pixel_size=12)
-            ic.add_css_class("dim-label")
-            cap.append(ic)
-            cl = Gtk.Label(label=label, xalign=0)
-            cl.add_css_class("caption")
-            cl.add_css_class("dim-label")
-            cap.append(cl)
-            tile.append(cap)
-            val = Gtk.Label(label="—", xalign=0, ellipsize=3)
-            val.add_css_class("stat-value")
-            sub = Gtk.Label(label="", xalign=0, ellipsize=3)
-            sub.add_css_class("caption")
-            sub.add_css_class("dim-label")
-            tile.append(val)
-            tile.append(sub)
-            bar = None
-            if has_bar:
-                bar = Gtk.LevelBar(min_value=0.0, max_value=1.0, value=0.0)
-                bar.add_css_class("stat-bar")
-                tile.append(bar)
-            tiles.append(tile)
-            self._tiles[key] = (val, sub, bar)
-        hero.append(tiles)
-        return hero
+        bar.append(self.btn_speed)
+        return bar
 
     # ------------------------------------------------------------ Tab 1: Control
     def _build_tab_control(self) -> Any:
         Adw, Gtk = self._Adw, self._Gtk
         page = Adw.PreferencesPage()
 
-        # Boot & Execution
-        grp_boot = Adw.PreferencesGroup(title="Boot &amp; Execution")
-        boot_row = Adw.ActionRow(title="Target Boot Mode", subtitle="Deterministic cold-boot into Firmware, Bootloader DFU, or Safe Recovery")
+        # Hardware & Firmware
+        grp_hw = Adw.PreferencesGroup(title="Hardware &amp; Firmware")
+
+        self.target_combo = Adw.ComboRow(
+            title="Hardware Target",
+            subtitle="Auto-switches board pinout, bootloader offset, and LCD bus",
+            model=Gtk.StringList.new([lbl for _tid, lbl, _spec in EMU_TARGETS]),
+        )
+        self.target_combo.connect("notify::selected", self._on_online_combo_changed)
+        grp_hw.add(self.target_combo)
+
+        fw_row = Adw.ActionRow(title="Firmware Image", subtitle="Build the selected target or load an .elf, .bin, or .kfw file")
+        fw_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        self.btn_build_load = Gtk.Button(label="Build & Load")
+        self.btn_build_load.add_css_class("suggested-action")
+        self.btn_build_load.connect("clicked", lambda _b: self._build_and_hotload())
+        fw_btns.append(self.btn_build_load)
+        btn_file = Gtk.Button(label="Load File…")
+        btn_file.connect("clicked", lambda _b: self._pick_hotload())
+        fw_btns.append(btn_file)
+        fw_row.add_suffix(fw_btns)
+        grp_hw.add(fw_row)
+
+        boot_row = Adw.ActionRow(title="Boot Mode", subtitle="Cold-boot into application firmware, bootloader DFU, or recovery")
         seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, valign=Gtk.Align.CENTER)
         seg.add_css_class("linked")
         self._boot_btns: dict[str, Any] = {}
@@ -466,43 +459,49 @@ class _EmulatorStudioPage:
             seg.append(b)
             self._boot_btns[mode] = b
         boot_row.add_suffix(seg)
-        grp_boot.add(boot_row)
+        grp_hw.add(boot_row)
 
-        self.sw_turbo = Adw.SwitchRow(title="Turbo Execution", subtitle="Run unthrottled when no RigWire client is active")
-        self.sw_turbo.connect("notify::active", self._on_turbo_toggled)
-        grp_boot.add(self.sw_turbo)
-
-        self.sw_qsb = Adw.SwitchRow(title="QSB Multipath Fading", subtitle="Simulate ±6 dB slow mobile RF signal fading on virtual stations")
-        self.sw_qsb.connect("notify::active", self._on_qsb_toggled)
-        grp_boot.add(self.sw_qsb)
-
-        lcd_src_row = Adw.ActionRow(
-            title="LCD Display Source",
-            subtitle="Direct ST7565 silicon (0 ms overhead, boot/panic) or RigWire screencap (USB parity)",
-        )
+        lcd_src_row = Adw.ActionRow(title="Display Source", subtitle="Direct ST7565 silicon or RigWire screen capture")
         lcd_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, valign=Gtk.Align.CENTER)
         lcd_seg.add_css_class("linked")
         cur_src = getattr(self._ctx.link, "emu_lcd_source", "silicon")
-        self.btn_lcd_sil = Gtk.ToggleButton(label="ST7565 Silicon", active=(cur_src != "rigwire"))
+        self.btn_lcd_sil = Gtk.ToggleButton(label="ST7565", active=(cur_src != "rigwire"))
         self.btn_lcd_rw = Gtk.ToggleButton(label="RigWire", group=self.btn_lcd_sil, active=(cur_src == "rigwire"))
         self.btn_lcd_sil.connect("toggled", lambda b: self._set_lcd_source("silicon") if b.get_active() else None)
         self.btn_lcd_rw.connect("toggled", lambda b: self._set_lcd_source("rigwire") if b.get_active() else None)
         lcd_seg.append(self.btn_lcd_sil)
         lcd_seg.append(self.btn_lcd_rw)
         lcd_src_row.add_suffix(lcd_seg)
-        grp_boot.add(lcd_src_row)
-        page.add(grp_boot)
+        grp_hw.add(lcd_src_row)
+
+        self.sw_qsb = Adw.SwitchRow(title="QSB Multipath Fading", subtitle="Simulate ±6 dB slow mobile RF signal fading")
+        self.sw_qsb.connect("notify::active", self._on_qsb_toggled)
+        grp_hw.add(self.sw_qsb)
+
+        stop_row = Adw.ActionRow(title="Emulator Daemon", subtitle="Stop the background kern-emu process")
+        btn_stop = Gtk.Button(label="Stop", valign=Gtk.Align.CENTER)
+        btn_stop.add_css_class("destructive-action")
+        btn_stop.connect("clicked", lambda _b: self._stop_daemon_click())
+        stop_row.add_suffix(btn_stop)
+        grp_hw.add(stop_row)
+        page.add(grp_hw)
+
+        # Quiet Native Telemetry Summary
+        grp_stat = Adw.PreferencesGroup(title="Status")
+        self.row_stat_rf = Adw.ActionRow(title="Transceiver &amp; CPU", subtitle="—")
+        self.row_stat_rf.add_css_class("property")
+        grp_stat.add(self.row_stat_rf)
+        self.row_stat_mem = Adw.ActionRow(title="Memory &amp; Power", subtitle="—")
+        self.row_stat_mem.add_css_class("property")
+        grp_stat.add(self.row_stat_mem)
+        page.add(grp_stat)
 
         # Silicon Snapshots
-        grp_snap = Adw.PreferencesGroup(
-            title="Silicon Snapshots",
-            description="Instant &lt; 1 ms checkpoint &amp; rewind of full CPU, SRAM, LCD, BK4829 &amp; BK1080 state",
-        )
-        self.snap_entry = Adw.EntryRow(title="Snapshot Name (default: quick)", show_apply_button=True)
+        grp_snap = Adw.PreferencesGroup(title="Snapshots", description="Capture and restore full CPU, SRAM, LCD, and RF state")
+        self.snap_entry = Adw.EntryRow(title="Snapshot name", show_apply_button=True)
         self.snap_entry.connect("apply", self._on_snap_save)
         self.snap_entry.connect("entry-activated", self._on_snap_save)
         b_qsave = Gtk.Button(label="Quick Save", valign=Gtk.Align.CENTER)
-        b_qsave.add_css_class("suggested-action")
         b_qsave.connect("clicked", lambda _b: self._ctl_and_poll("snapshot_save", name="quick"))
         self.snap_entry.add_suffix(b_qsave)
         grp_snap.add(self.snap_entry)
@@ -851,30 +850,110 @@ class _EmulatorStudioPage:
             self._ctx.toast(f"Emulator {'warm' if warm else 'cold'} reset ({res.get('boot_mode', '')})")
             self.request_poll()
 
-    def _build_and_hotload(self) -> None:
+    def _on_offline_combo_changed(self, combo: Any, _p: Any) -> None:
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(EMU_TARGETS):
+            self._target = EMU_TARGETS[idx][0]
+            self._syms.target = self._target
+
+    def _on_online_combo_changed(self, combo: Any, _p: Any) -> None:
+        if self._syncing:
+            return
+        idx = int(combo.get_selected())
+        if 0 <= idx < len(EMU_TARGETS):
+            self._switch_target_click(EMU_TARGETS[idx][0])
+
+    def _start_selected_target(self) -> None:
+        target = self._target
+        fw = _find_target_firmware(target)
+        if fw is not None:
+            self._ctx.connect_or_start_emulator(
+                firmware_path=str(fw),
+                on_status=lambda m: self._GLib.idle_add(self._ctx.toast, m),
+            )
+            return
+        # Target not built yet: build it first, then start kern-emu on it
+        kern_cli = REPO_ROOT / "kern"
+        if not kern_cli.is_file():
+            self._ctx.connect_or_start_emulator(on_status=lambda m: self._GLib.idle_add(self._ctx.toast, m))
+            return
+        self.btn_start_offline.set_sensitive(False)
+        self.btn_start_offline.set_label(f"Building {target}…")
+        self._ctx.toast(f"Building {target} firmware before starting emulator…")
+
+        def _worker() -> None:
+            cmd = [str(kern_cli), "build"]
+            if target != "UV-K1":
+                cmd.extend(["--target", target])
+            err_msg = ""
+            try:
+                proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=180)
+                if proc.returncode != 0:
+                    tail = [ln.strip() for ln in (proc.stderr or proc.stdout or "").splitlines() if ln.strip()]
+                    err_msg = f"Build failed: {(tail[-1] if tail else 'error')[:120]}"
+            except Exception as exc:
+                err_msg = f"Build error: {exc}"
+            built = _find_target_firmware(target) if not err_msg else None
+
+            def _done() -> bool:
+                self.btn_start_offline.set_sensitive(True)
+                self.btn_start_offline.set_label("Start Emulator")
+                if err_msg:
+                    self._ctx.toast(err_msg)
+                else:
+                    self._ctx.connect_or_start_emulator(
+                        firmware_path=str(built) if built else None,
+                        on_status=lambda m: self._GLib.idle_add(self._ctx.toast, m),
+                    )
+                return False
+
+            self._GLib.idle_add(_done)
+
+        threading.Thread(target=_worker, daemon=True, name="kern-dock-emu-start-target").start()
+
+    def _switch_target_click(self, target: str) -> None:
+        if target == self._target and not self._building:
+            return
+        self._target = target
+        self._syms.target = target
+        fw = _find_target_firmware(target)
+        if fw is not None:
+            r = self._ctx.link.emu_hot_load_firmware(str(fw))
+            if r and r.get("ok"):
+                self._ctx.toast(f"Switched emulator to {target} ({fw.name})")
+                self.request_poll()
+                return
+        # No cached binary for this target yet — build & hot-load it
+        self._build_and_hotload(target_override=target)
+
+    def _build_and_hotload(self, target_override: str | None = None) -> None:
         if self._building:
             return
+        target = target_override or self._target
         kern_cli = REPO_ROOT / "kern"
         if not kern_cli.is_file():
             self._ctx.toast("./kern build script not found in workspace")
             return
         self._building = True
         self.btn_build_load.set_sensitive(False)
-        self.btn_build_load.set_label("Building…")
-        self._ctx.toast("Building Kern firmware for hot-load…")
+        self.btn_build_load.set_label(f"Building {target}…")
+        self._ctx.toast(f"Building {target} firmware for hot-load…")
 
         def _worker() -> None:
             ok_msg, err_msg = "", ""
             try:
-                proc = subprocess.run([str(kern_cli), "build"], cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=180)
+                cmd = [str(kern_cli), "build"]
+                if target != "UV-K1":
+                    cmd.extend(["--target", target])
+                proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=180)
                 if proc.returncode != 0:
                     tail = [ln.strip() for ln in (proc.stderr or proc.stdout or "").splitlines() if ln.strip()]
                     err_msg = f"Build failed: {(tail[-1] if tail else 'error')[:120]}"
                 else:
-                    fw_bin = REPO_ROOT / "target" / "firmware.bin"
+                    fw_bin = _find_target_firmware(target) or (REPO_ROOT / "target" / "firmware.bin")
                     r = self._ctx.link.emu_hot_load_firmware(str(fw_bin))
                     if r and r.get("ok"):
-                        ok_msg = f"Built & hot-loaded {fw_bin.name} ({r.get('size', 0):,} B)"
+                        ok_msg = f"Built & loaded {target} ({fw_bin.name}, {r.get('size', 0):,} B)"
                     else:
                         err_msg = f"Hot-load failed: {(r or {}).get('error', 'error')}"
             except Exception as exc:
@@ -1112,13 +1191,17 @@ class _EmulatorStudioPage:
         iw = data.get("iwdg", {})
         gp = data.get("gpio", {})
 
-        # 1. Hero Header
+        # 1. Top Bar
+        emu_target = str(data.get("target") or ("UV-K10Pro" if data.get("is_k10pro") else "UV-K1"))
+        self._target = emu_target
+        self._syms.target = emu_target
+
         powered = bool(data.get("powered", True))
         turbo = bool(data.get("turbo", False))
         self._powered = powered
         self._turbo = turbo
         if not powered:
-            state_lbl = "Powered Off"
+            state_lbl = "Off"
             dot_cls = "demo"
         elif halted:
             state_lbl = f"Paused ({reason or 'user'})"
@@ -1126,8 +1209,9 @@ class _EmulatorStudioPage:
         else:
             state_lbl = "Running"
             dot_cls = "online"
-        self.hero_title.set_label(f"kern-emu · {mode.title()} · {state_lbl}")
-        self.hero_sub.set_label(f"PC 0x{pc:08X} · {sym_pc}" if sym_pc else f"PC 0x{pc:08X} · {data.get('virtual_ms', 0)} ms")
+        board_lbl = "UV-K10 Pro" if emu_target == "UV-K10Pro" else "UV-K1"
+        self.hero_title.set_label(f"{board_lbl} · {state_lbl}")
+        self.hero_sub.set_label(f"0x{pc:08X} · {sym_pc}" if sym_pc else f"0x{pc:08X} · {mode}")
         self.hero_dot.set_css_classes(["status-dot", dot_cls])
         self.btn_halt_toggle.set_icon_name("media-playback-start-symbolic" if halted else "media-playback-pause-symbolic")
         self.btn_halt_toggle.set_tooltip_text("Resume CPU" if halted else "Pause CPU")
@@ -1135,53 +1219,40 @@ class _EmulatorStudioPage:
         self.btn_step.set_sensitive(powered)
         if powered:
             self.btn_power.remove_css_class("suggested-action")
-            self.btn_power.set_tooltip_text("Power OFF virtual radio")
+            self.btn_power.set_tooltip_text("Power OFF")
         else:
             self.btn_power.add_css_class("suggested-action")
-            self.btn_power.set_tooltip_text("Power ON virtual radio (cold boot)")
+            self.btn_power.set_tooltip_text("Power ON")
         self.btn_speed.set_label("Turbo" if turbo else "1× Real")
         if turbo:
             self.btn_speed.add_css_class("suggested-action")
         else:
             self.btn_speed.remove_css_class("suggested-action")
 
-        # 2. Hero Stat Tiles
+        # 2. Quiet Native Telemetry Rows
         tuned_hz = int(bk.get("tuned_hz", 0))
         rssi = int(bk.get("rssi_dbm", -124))
         s_unit = _dbm_to_s_unit(rssi)
         s_frac = max(0.0, min(1.0, (rssi + 124) / 74.0))
-        rf_val, rf_sub, rf_bar = self._tiles["rf"]
-        rf_val.set_label(f"{tuned_hz / 1e6:.3f} MHz" if tuned_hz else "Idle")
-        rf_sub.set_label(f"{rssi} dBm ({s_unit}) · {bk.get('mod', 'FM')} {bk.get('bw_khz', 25)}k")
-        if rf_bar is not None:
-            rf_bar.set_value(s_frac)
-
         load_pct = int(data.get("cpu_load_pct", 0))
         mips = float(data.get("mips", 0.0))
-        cpu_val, cpu_sub, cpu_bar = self._tiles["cpu"]
-        cpu_val.set_label(f"{load_pct}% · {mips:.1f} MIPS")
-        cpu_sub.set_label("Halted" if halted else ("WFI sleep" if regs.get("wfi") else "Active"))
-        if cpu_bar is not None:
-            cpu_bar.set_value(max(0.0, min(1.0, load_pct / 100.0)))
-
         stk = int(data.get("stack_peak_used", 0))
-        sram_val, sram_sub, sram_bar = self._tiles["sram"]
-        sram_val.set_label(f"{stk / 1024.0:.1f} / 16 KB")
-        sram_sub.set_label(f"HardFaults {data.get('hardfault_count', 0)}")
-        if sram_bar is not None:
-            sram_bar.set_value(max(0.0, min(1.0, stk / 16384.0)))
-
         eff_mv = int(pwr.get("effective_battery_mv", 7600))
-        sag_mv = int(pwr.get("tx_sag_mv", 0))
         temp_c = int(pwr.get("mcu_temp_deci_c", 250)) / 10.0
-        pwr_val, pwr_sub, _ = self._tiles["pwr"]
-        pwr_val.set_label(f"{eff_mv / 1000.0:.2f} V")
-        pwr_sub.set_label(f"{temp_c:.1f}°C · TX -{sag_mv}mV" if sag_mv else f"{temp_c:.1f}°C · {'USB' if pwr.get('usb_vbus') else 'Batt'}")
 
-        # 3. Sync Switches & Spins
+        freq_str = f"{tuned_hz / 1e6:.3f} MHz ({s_unit})" if tuned_hz else "RF Idle"
+        self.row_stat_rf.set_subtitle(f"{freq_str} · CPU {load_pct}% ({mips:.1f} MIPS)")
+        self.row_stat_mem.set_subtitle(
+            f"Stack {stk / 1024.0:.1f} / 16 KB · Faults {data.get('hardfault_count', 0)} · "
+            f"{eff_mv / 1000.0:.2f} V · {temp_c:.1f} °C"
+        )
+
+        # 3. Sync Target Combo, Switches & Spins
         self._syncing = True
         try:
-            self.sw_turbo.set_active(bool(data.get("turbo", False)))
+            tgt_idx = 1 if emu_target == "UV-K10Pro" else 0
+            if int(self.target_combo.get_selected()) != tgt_idx:
+                self.target_combo.set_selected(tgt_idx)
             self.sw_qsb.set_active(bool(bk.get("qsb_fading", False)))
             self.spin_batt.set_value(int(pwr.get("battery_mv", 7600)))
             self.spin_temp.set_value(int(round(temp_c)))

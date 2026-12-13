@@ -286,6 +286,7 @@ class DockRuntime:
         self,
         *,
         wire_url: str | None = None,
+        firmware_path: str | None = None,
         on_status: Callable[[str], None] | None = None,
         on_error: Callable[[str], None] | None = None,
     ) -> None:
@@ -320,8 +321,11 @@ class DockRuntime:
             import time as _time
 
             try:
+                cmd = [_sys.executable, st["emu_script"], "start", "--daemon", "--turbo", "--provision", "--json"]
+                if firmware_path:
+                    cmd.extend(["--firmware", str(firmware_path)])
                 proc = _sub.run(
-                    [_sys.executable, st["emu_script"], "start", "--daemon", "--turbo", "--provision", "--json"],
+                    cmd,
                     capture_output=True,
                     text=True,
                     timeout=60,

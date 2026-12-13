@@ -119,6 +119,10 @@ pub fn init() {
         KEY_LED.set_low();
     }
 
+    // BK1080 / Si4732 (0x11) shared SW I2C: MUST stay SPEED_LOW with SDA pull-up enabled;
+    // high slew edges ring on SCL and cause Si4732 multi-byte reads to corrupt to 0xFF.
+    FM_SCL.set_pull(pac::gpio::PULL_UP);
+    FM_SDA.set_pull(pac::gpio::PULL_UP);
     FM_SCL.configure_output_od(pac::gpio::SPEED_LOW);
     FM_SDA.configure_output_od(pac::gpio::SPEED_LOW);
     FM_SCL.set_high();
@@ -143,7 +147,8 @@ pub fn init() {
         pac::gpio::PIN_0 | pac::gpio::PIN_1 | pac::gpio::PIN_2 | pac::gpio::PIN_4,
     );
     py32_hal::gpio::set_pins_analog(pac::gpio::GPIOB_BASE, pac::gpio::PIN_0 | pac::gpio::PIN_1);
-    // Park unused GPIOC (all except PC13 PTT) and GPIOF pins to analog to minimize leakage/EMI.
+    // Park unused GPIOC (preserving PC13 PTT and PC14/PC15 32.768 kHz LSE crystal)
+    // and unused GPIOF (preserving PF0/PF1 HSE crystal, PF2 LCD_A0, PF5/6/9 BK4829, PF8 KB_COL0).
     py32_hal::gpio::set_pins_analog(
         pac::gpio::GPIOC_BASE,
         pac::gpio::PIN_0
@@ -158,17 +163,11 @@ pub fn init() {
             | pac::gpio::PIN_9
             | pac::gpio::PIN_10
             | pac::gpio::PIN_11
-            | pac::gpio::PIN_12
-            | pac::gpio::PIN_14
-            | pac::gpio::PIN_15,
+            | pac::gpio::PIN_12,
     );
     py32_hal::gpio::set_pins_analog(
         pac::gpio::GPIOF_BASE,
-        pac::gpio::PIN_0
-            | pac::gpio::PIN_1
-            | pac::gpio::PIN_3
-            | pac::gpio::PIN_4
-            | pac::gpio::PIN_7,
+        pac::gpio::PIN_3 | pac::gpio::PIN_4 | pac::gpio::PIN_7,
     );
 
     // Enable hardware GPIO glitch filters on slow mechanical inputs (PTT PC13, keypad rows

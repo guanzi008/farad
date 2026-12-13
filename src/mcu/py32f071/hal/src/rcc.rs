@@ -324,17 +324,28 @@ pub fn probe_sysclk_hz() -> u32 {
 
         let base_clk = match sws {
             0x00000010 => {
-                // PLL used as system clock
+                // PLL used as system clock (PLLSRC[1:0]: 2 = HSI, 3 = HSE)
                 let pllcfgr = rcc::RCC_PLLCFGR.read_volatile();
+                let pllsrc = pllcfgr & 0x03;
                 let pllmul = if ((pllcfgr >> 2) & 0x03) == 1 { 3 } else { 2 };
-                let src = if hsi_base >= 16_000_000 {
+                let src = if pllsrc == 3 {
+                    #[cfg(feature = "target_k10pro")]
+                    { 16_000_000 }
+                    #[cfg(not(feature = "target_k10pro"))]
+                    { 24_000_000 }
+                } else if hsi_base >= 16_000_000 {
                     hsi_base
                 } else {
                     24_000_000
                 };
                 pllmul * src
             }
-            0x00000008 => 24_000_000,
+            0x00000008 => {
+                #[cfg(feature = "target_k10pro")]
+                { 16_000_000 }
+                #[cfg(not(feature = "target_k10pro"))]
+                { 24_000_000 }
+            }
             _ => {
                 // HSI direct
                 let hsidiv_exp = (rcc::RCC_CR.read_volatile() >> 11) & 0x07;
@@ -342,22 +353,47 @@ pub fn probe_sysclk_hz() -> u32 {
             }
         };
 
-        // Apply AHB prescaler (HPRE[3:0])
-        let hpre = (cfgr >> 4) & 0x0F;
-        let shift = if hpre >= 8 { (hpre - 7).min(9) } else { 0 };
+        // Apply AHB prescaler (PY32F071 RCC_CFGR.HPRE is bits [11:8])
+        let hpre = (cfgr >> 8) & 0x0F;
+        let shift = if hpre >= 8 {
+            if hpre < 12 { hpre - 7 } else { hpre - 6 }
+        } else {
+            0
+        };
         base_clk >> shift
     }
 }
 
 unsafe fn switch_to_hsi_disable_pll() {
     unsafe {
+        // Ensure HSI is powered ON and ready before switching SYSCLK to HSI.
+        // Bootloaders running on HSE+PLL (e.g. UV-K10 Pro 8.0x) may hand off with HSION cleared;
+        // switching SW=HSI without HSION set deadlocks SWS forever.
+        let cr0 = rcc::RCC_CR.read_volatile();
+        if (cr0 & rcc::CR_HSION) == 0 || (cr0 & (0b111 << 11)) != 0 {
+            rcc::RCC_CR.write_volatile((cr0 & !(0b111 << 11)) | rcc::CR_HSION);
+        }
+        let mut t = 100_000u32;
+        while (rcc::RCC_CR.read_volatile() & rcc::CR_HSIRDY) == 0 && t > 0 {
+            t -= 1;
+            core::hint::spin_loop();
+        }
+
         let cfgr = rcc::RCC_CFGR.read_volatile();
         rcc::RCC_CFGR.write_volatile((cfgr & !rcc::CFGR_SW_MASK) | rcc::CFGR_SW_HSI);
-        while (rcc::RCC_CFGR.read_volatile() & rcc::CFGR_SWS_MASK) != rcc::CFGR_SWS_HSI {}
+        let mut t = 100_000u32;
+        while (rcc::RCC_CFGR.read_volatile() & rcc::CFGR_SWS_MASK) != rcc::CFGR_SWS_HSI && t > 0 {
+            t -= 1;
+            core::hint::spin_loop();
+        }
 
         let cr = rcc::RCC_CR.read_volatile();
         rcc::RCC_CR.write_volatile(cr & !rcc::CR_PLLON);
-        while (rcc::RCC_CR.read_volatile() & rcc::CR_PLLRDY) != 0 {}
+        let mut t = 100_000u32;
+        while (rcc::RCC_CR.read_volatile() & rcc::CR_PLLRDY) != 0 && t > 0 {
+            t -= 1;
+            core::hint::spin_loop();
+        }
     }
 }
 
@@ -490,6 +526,17 @@ pub fn set_sysclk_24mhz() {
 #[inline]
 pub fn set_sysclk_32mhz() {
     set_sysclk_index(2);
+}
+
+/// Adopt an already-configured 48 MHz bootloader clock (used on UV-K10 Pro 8.0x) without
+/// tearing down the active PLL/oscillator during early boot.
+pub fn adopt_boot_48mhz_if_ready() -> bool {
+    if sysclk_hz() == 48_000_000 {
+        CURRENT_SYSCLK_IDX.store(3, Ordering::Relaxed);
+        resync_adc_prescaler(48_000_000);
+        return true;
+    }
+    false
 }
 
 #[inline]
