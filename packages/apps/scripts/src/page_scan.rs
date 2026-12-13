@@ -8,9 +8,9 @@ use core::mem::MaybeUninit;
 use kern_sdk::{KrxApiTable, KrxDirEntry, krx_entry};
 use shared::*;
 
-const DEMO_BOUNCE: &[u8] = b"--@perm 31\nlocal x=20\nlocal y=18\nlocal dx=3\nlocal dy=2\nfunction step(v,d,lo,hi)\n  v=v+d\n  if v<lo or v>hi then return -d end\n  return d\nend\nwhile true do\n  gfx.clear()\n  gfx.rect(0,9,128,55,1)\n  gfx.fill(x,y,8,8,1)\n  gfx.text(4,17,\"BOUNCE\")\n  dx=step(x,dx,2,118)\n  dy=step(y,dy,20,54)\n  x=x+dx\n  y=y+dy\n  sys.wait(40)\nend\n";
+const DEMO_BOUNCE: &[u8] = b"--@perm 31\nlocal x=20\nlocal y=18\nlocal dx=3\nlocal dy=2\nwhile true do\n  gfx.clear()\n  gfx.rect(0,9,128,55,1)\n  gfx.fill(x,y,8,8,1)\n  gfx.text(4,17,\"BOUNCE\")\n  x=x+dx\n  y=y+dy\n  if x<2 or x>118 then dx=-dx end\n  if y<20 or y>54 then dy=-dy end\n  sys.wait(40)\nend\n";
 
-const DEMO_SYSMON: &[u8] = b"--@perm 17\ncls()\nprint(\"System Monitor\")\nfor i = 1, 5 do\n  print(\"Batt:\", sys.batt(), \"%\", sys.mv(), \"mV\")\n  print(\"RSSI:\", rf.rssi(), \"dBm\")\n  sys.wait(500)\nend\nprint(\"Done\")\n";
+const DEMO_SYSMON: &[u8] = b"--@perm 17\ncls()\nprint(\"System Monitor\")\nfor i=1,5 do\n  print(\"Batt:\",sys.batt(),\"%\",sys.mv(),\"mV\")\n  print(\"RSSI:\",rf.rssi(),\"dBm\")\n  sys.wait(500)\nend\nprint(\"Done\")\n";
 
 #[inline(never)]
 fn parse_perm_hdr(buf: &[u8], len: usize) -> u8 {
@@ -47,41 +47,51 @@ fn parse_perm_hdr(buf: &[u8], len: usize) -> u8 {
 #[inline(never)]
 fn scan_scripts(api: &KrxApiTable, st: &mut ScriptState) {
     st.count = 0;
-    let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
-    let ent = unsafe { ent_u.assume_init_mut() };
+    let mut batch_u = MaybeUninit::<[KrxDirEntry; 4]>::uninit();
+    let batch = unsafe { batch_u.assume_init_mut() };
     let mut off = 0u32;
     let mut has_lua = false;
-    while (st.count as usize) < MAX_SCRIPTS
-        && api.list_dir_page(b"/user/scripts", off, core::slice::from_mut(ent)) > 0
-    {
-        off += 1;
-        if ent.is_dir != 0 {
-            continue;
+    while (st.count as usize) < MAX_SCRIPTS {
+        let got = api.list_dir_page(b"/user/scripts", off, batch);
+        if got == 0 {
+            break;
         }
-        let idx = st.count as usize;
-        let dst = unsafe { st.names.get_unchecked_mut(idx) };
-        fill_bytes(dst, 0);
-        let mut start = 0usize;
-        let mut len = 0usize;
-        while len < 20 && byte_at(&ent.name, len) != 0 {
-            if byte_at(&ent.name, len) == b'/' {
-                start = len + 1;
+        off += got as u32;
+        let mut bi = 0usize;
+        while bi < got && (st.count as usize) < MAX_SCRIPTS {
+            let ent = unsafe { batch.get_unchecked(bi) };
+            bi += 1;
+            if ent.is_dir != 0 {
+                continue;
             }
-            len += 1;
+            let idx = st.count as usize;
+            let dst = unsafe { st.names.get_unchecked_mut(idx) };
+            fill_bytes(dst, 0);
+            let mut start = 0usize;
+            let mut len = 0usize;
+            while len < 20 && byte_at(&ent.name, len) != 0 {
+                if byte_at(&ent.name, len) == b'/' {
+                    start = len + 1;
+                }
+                len += 1;
+            }
+            let short = subslice(&ent.name, start, len);
+            if short.len() >= 4 && byte_at(short, short.len() - 3) == b'l' {
+                has_lua = true;
+            }
+            let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(19)));
+            let plen = build_script_path(st, idx);
+            let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.scratch);
+            let pm = if n > 0 { parse_perm_hdr(&st.scratch, n as usize) } else { PERM_DEFAULT };
+            unsafe {
+                *st.perms.get_unchecked_mut(idx) = pm;
+                *st.sizes.get_unchecked_mut(idx) = ent.size.min(65535) as u16;
+            }
+            st.count += 1;
         }
-        let short = subslice(&ent.name, start, len);
-        if short.len() >= 4 && byte_at(short, short.len() - 3) == b'l' {
-            has_lua = true;
+        if got < 4 {
+            break;
         }
-        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(19)));
-        let plen = build_script_path(st, idx);
-        let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.scratch);
-        let pm = if n > 0 { parse_perm_hdr(&st.scratch, n as usize) } else { PERM_DEFAULT };
-        unsafe {
-            *st.perms.get_unchecked_mut(idx) = pm;
-            *st.sizes.get_unchecked_mut(idx) = ent.size.min(65535) as u16;
-        }
-        st.count += 1;
     }
     if !has_lua {
         let _ = api.write_file(b"/user/scripts/bounce.lua", DEMO_BOUNCE);

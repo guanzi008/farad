@@ -110,7 +110,7 @@ pub fn load_entries_window<D: kernfs::BlockDevice>(
 ) -> &'static [LauncherEntry] {
     #[cfg(feature = "filesystem")]
     if let Some(s) = &mut _storage {
-        catalog::get_catalog().scan_window(*s, window_offset);
+        catalog::get_catalog().begin_scan_window(*s, window_offset);
     }
 
     unsafe {
@@ -223,6 +223,7 @@ impl LauncherApp {
     pub fn is_animating(&self) -> bool {
         self.pending_window != u16::MAX
             || self.icon_cursor < 6
+            || catalog::get_catalog().is_hydrating()
             || (self.is_list_mode && self.scroller.is_animating())
     }
 
@@ -318,6 +319,34 @@ impl LauncherApp {
                 }
             }
             return self.icon_cursor < 6;
+        }
+        false
+    }
+
+    #[inline(never)]
+    fn hydrate_one_entry(&mut self) -> bool {
+        #[cfg(feature = "filesystem")]
+        {
+            let cat = catalog::get_catalog();
+            if cat.is_hydrating() {
+                let fs = crate::services::storage_mut();
+                if let Some((pkg_idx, _)) = cat.step_hydrate(fs, None) {
+                    // If this package is on the currently visible grid page, queue its 16x16 icon
+                    if !self.is_list_mode && cat.entries[pkg_idx].icon_16_off != 0 {
+                        let page_start = (self.icon_page as usize) * 6;
+                        for s in 0..6 {
+                            if let Some(ent) = self.entry_at(page_start + s)
+                                && ent.target == LauncherTarget::Package(pkg_idx as u8)
+                                && ent.icon_slot == 0xFF
+                            {
+                                self.icon_cursor = self.icon_cursor.min(s as u8);
+                                break;
+                            }
+                        }
+                    }
+                    return true;
+                }
+            }
         }
         false
     }
@@ -512,7 +541,13 @@ impl LauncherApp {
         match *event {
             Event::Tick => {
                 self.tick_counter = self.tick_counter.wrapping_add(1);
-                if self.flush_pending_window() || self.stream_one_icon() {
+                if self.flush_pending_window() {
+                    return EventResult::Consumed;
+                }
+                // Yield background hydration/icon streaming whenever kinetic list scroll is active!
+                if !(self.is_list_mode && self.scroller.is_animating())
+                    && (self.hydrate_one_entry() || self.stream_one_icon())
+                {
                     return EventResult::Consumed;
                 }
                 if self.is_pressed && self.menu_hold_ticks > 0 {
