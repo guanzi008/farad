@@ -71,7 +71,11 @@ pub fn init() {
     // Bind DMA1 Channel 2 -> SPI1_TX (0x04)
     DmaChannel::new(CH_SPI1_TX).remap(req::SPI1_TX);
 
-    // BR=/4 (12 MHz @ 48 MHz PCLK)
+    // K10 Pro ST7567/ST7565 glass uses stock PCLK/16 (3 MHz @ 48 MHz, CR1=0x035F);
+    // K1/K5 uses PCLK/4 (12 MHz @ 48 MHz).
+    #[cfg(feature = "target_k10pro")]
+    set_spi_br(SPI1, 0b011);
+    #[cfg(not(feature = "target_k10pro"))]
     set_spi_br(SPI1, 0b001);
 }
 
@@ -117,6 +121,9 @@ pub fn init_spi2() {
     set_spi_br(SPI2, spi2_br_for_pclk(rcc::sysclk_hz()));
 }
 
+#[cfg(feature = "target_k10pro")]
+static SPI1_BASE_BR: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0b011);
+#[cfg(not(feature = "target_k10pro"))]
 static SPI1_BASE_BR: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0b001);
 
 /// Dynamic baud rate prescalers for SPI1 (LCD interface).
@@ -153,6 +160,9 @@ fn set_spi_br(spi_inst: pac::spi::SpiInstance, br: u32) {
 
 /// Dynamically adjust SPI1 baudrate prescaler without resetting peripheral state.
 pub fn set_spi1_speed(speed: Spi1Speed) {
+    #[cfg(feature = "target_k10pro")]
+    let base = (speed as u8).max(0b011); // Cap K10 Pro ST7567/ST7565 at <= 3 MHz (PCLK/16)
+    #[cfg(not(feature = "target_k10pro"))]
     let base = speed as u8;
     SPI1_BASE_BR.store(base, core::sync::atomic::Ordering::Relaxed);
     let br = if rcc::sysclk_hz() > 48_000_000 {
@@ -258,6 +268,7 @@ unsafe fn drain_rx_ovr(spi: pac::spi::SpiInstance) {
 }
 
 /// DMA-accelerated TX burst helper shared by `SPI1` (`CH_SPI1_TX`) and `SPI2` (`CH_SPI2_TX`).
+#[cfg(not(feature = "target_k10pro"))]
 fn dma_write_instance(spi: pac::spi::SpiInstance, dma_ch: u8, data: &[u8]) -> Result<(), SpiError> {
     if data.len() < 8 || data.len() > u16::MAX as usize {
         for &b in data {
@@ -287,10 +298,21 @@ fn dma_write_instance(spi: pac::spi::SpiInstance, dma_ch: u8, data: &[u8]) -> Re
     idle
 }
 
-/// Transmit a slice of bytes over SPI1 (uses `DMA1_Ch2` for slices `>= 8 B`).
+/// Transmit a slice of bytes over SPI1 (uses `DMA1_Ch2` for slices `>= 8 B` on K1/K5;
+/// stock-parity polling on `target_k10pro` matching verified `CR2 = 0x0000` display path).
 #[inline]
 pub fn write_bytes(data: &[u8]) -> Result<(), SpiError> {
-    dma_write_instance(SPI1, CH_SPI1_TX, data)
+    #[cfg(feature = "target_k10pro")]
+    {
+        for &b in data {
+            transfer_byte_instance(SPI1, b)?;
+        }
+        Ok(())
+    }
+    #[cfg(not(feature = "target_k10pro"))]
+    {
+        dma_write_instance(SPI1, CH_SPI1_TX, data)
+    }
 }
 
 /// Start a non-blocking `DMA1_Ch2` TX burst on SPI1 (caller MUST keep `data` alive until

@@ -169,7 +169,7 @@ def classify_usb_mode(vid: str, pid: str, pretty_name: str) -> tuple[str, bool]:
         return "stock_bl", True
     if vp in ("1a86:7523", "1a86:5523", "1a86:55d4", "10c4:ea60", "0403:6001", "067b:2303"):
         return "stock_bl", True
-    is_qs = any(k in low for k in ("quansheng", "uv-k", "kern", "rigwire", "ch340", "ch341"))
+    is_qs = any(k in low for k in ("quansheng", "uv-k", "k8 cps", "kern", "rigwire", "ch340", "ch341"))
     return "rigwire", is_qs
 
 
@@ -319,11 +319,17 @@ def probe_bootloader_beacon(port: str, duration_s: float = 0.85) -> dict[str, st
         deadline = time.monotonic() + duration_s
         while time.monotonic() < deadline:
             msg = proto.fetch_message()
-            if msg and msg[0] == _flasher.MSG_NOTIFY_DEV_INFO:
+            if msg and msg[0] in (_flasher.MSG_NOTIFY_DEV_INFO, _flasher.MSG_K10_DEV_INFO):
                 data = msg[1]
                 uid = data[:16].hex()
                 ver = data[16:].split(b"\x00")[0].decode("utf-8", errors="ignore").strip()
-                return {"version": ver or "Stock BL", "uid": uid}
+                is_k10 = msg[0] == _flasher.MSG_K10_DEV_INFO
+                return {
+                    "version": ver or ("8.02" if is_k10 else "7.00"),
+                    "uid": uid,
+                    "protocol": "k10-8.0x" if is_k10 else "k1-7.0x",
+                    "model": "k10-pro" if is_k10 else "k1",
+                }
             time.sleep(0.01)
     finally:
         try:
@@ -345,7 +351,7 @@ def detect_hardware_model(
             (port_info.model if port_info else ""),
         ]
     ).lower()
-    if "k10" in blob:
+    if "k10" in blob or "k8 cps" in blob or "k8-cps" in blob or "8.01." in blob or "8.02." in blob:
         return "k10-pro"
     if "5r" in blob:
         return "uv5r-plus"

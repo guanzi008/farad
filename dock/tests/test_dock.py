@@ -1015,6 +1015,44 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertIn(DISPLAY_CFG_PATH, mem.files)
         self.assertIn(AUDIO_CFG_PATH, mem.files)
 
+    def test_k10_pro_crc16_x25_k8_cps_and_xor128_unpack(self) -> None:
+        import struct
+        import flasher as _flasher
+        from kern_dock.device.firmware import inspect_firmware_file
+        from kern_dock.device.usb import classify_usb_mode, detect_hardware_model
+
+        # 1. Verified CRC-16/X25 test vector matching K10 Pro bootloader 0x08000784
+        self.assertEqual(_flasher.Protocol.crc16_x25(b"123456789"), 0x906E)
+
+        # 2. Protocol.make_packet switches between XMODEM (K1) and X25 (K10 Pro)
+        p = _flasher.Protocol("dummy")
+        p.use_x25 = False
+        pkt_k1 = p.make_packet(_flasher.MSG_PROG_FW, bytes(268))
+        p.use_x25 = True
+        pkt_k10 = p.make_packet(_flasher.MSG_K10_PROG_FW, bytes(272))
+        # Decrypt body+crc and verify CRC-16/X25 matches
+        enc = bytearray(pkt_k10[4:-2])
+        p.obfuscate(enc)
+        body, crc = bytes(enc[:-2]), struct.unpack_from("<H", enc, len(enc) - 2)[0]
+        self.assertEqual(crc, _flasher.Protocol.crc16_x25(body))
+        self.assertNotEqual(pkt_k1, pkt_k10)
+
+        # 3. K8 CPS USB classification & model detection
+        mode, is_qs = classify_usb_mode("36b7", "0001", "QUANSHENG K8 CPS")
+        self.assertEqual(mode, "stock_bl")
+        self.assertTrue(is_qs)
+        self.assertEqual(detect_hardware_model("QUANSHENG K8 CPS"), "k10-pro")
+
+        # 4. Official K10 Pro XOR-128 stock container inspection (if present in inspo/)
+        k10_bin = Path(__file__).resolve().parents[2] / "inspo" / "k10pro" / "K10PRO_ENG_v8.02.16_publish.bin"
+        if k10_bin.is_file():
+            info = inspect_firmware_file(k10_bin)
+            self.assertEqual(info["format"], "Quansheng Packed (XOR-128)")
+            self.assertEqual(info["version"], "8.02.16")
+            self.assertIn("uv-k10pro", info["targets"])
+            self.assertTrue(info["vector_ok"])
+            self.assertEqual(info["reset_pc"] & ~1, 0x080020D4)
+
 
 if __name__ == "__main__":
     unittest.main()

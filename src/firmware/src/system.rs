@@ -16,6 +16,8 @@ pub use headless::{
     restore_from_backup, restore_from_config, set_headless,
 };
 pub use power::WAKE_EXTI_FLAGS;
+#[cfg(feature = "target_k10pro")]
+pub use power::on_systick_k10pro_power_sense;
 pub use remote::{note_wire_activity, set_wire_tx};
 
 use crate::hardware::SystemHardware;
@@ -292,6 +294,8 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, _boot_start_ms: u32) -
 
         // 1. Poll hardware keyboard matrix every 5ms
         if let Some(dt) = timer_due(&mut last_key_tick, now, 5) {
+            #[cfg(feature = "target_k10pro")]
+            power::poll_k10pro_power_switch(hw);
             poll_keypad_tick(hw, dt.min(50) as u16);
             headless::service_deferred(hw, &mut dirty_render);
         }

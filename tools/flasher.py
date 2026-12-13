@@ -45,11 +45,19 @@ MSG_PROG_FW         = 0x0519
 MSG_PROG_FW_RESP    = 0x051A
 MSG_REBOOT          = 0x05DD
 
-# UV-K10 Pro (8.01.xx / 8.02.xx bootloader, verified against radio-dump.bin)
+# UV-K10 Pro (8.01.xx / 8.02.xx bootloader & K8 CPS, verified against radio-dump.bin)
+MSG_K10_HELLO        = 0x02BC
+MSG_K10_HELLO_RESP   = 0x02BD
+MSG_K10_PROV_WRITE   = 0x02BE
+MSG_K10_PROV_RESP    = 0x02BF
 MSG_K10_DEV_INFO     = 0x02C0
 MSG_K10_BL_VER       = 0x02D8
 MSG_K10_PROG_FW      = 0x02C1
 MSG_K10_PROG_FW_RESP = 0x02C2
+MSG_K10_FLASH_READ   = 0x02C3
+MSG_K10_FLASH_RRESP  = 0x02C4
+MSG_K10_FLASH_WRITE  = 0x02C5
+MSG_K10_FLASH_WRESP  = 0x02C6
 
 OBFUS_TBL = [
   0x16, 0x6c, 0x14, 0xe6, 0x2e, 0x91, 0x0d, 0x40,
@@ -171,6 +179,7 @@ class Protocol:
         self.rx_buffer = bytearray()
         self.verbose = False
         self.total_rx = 0
+        self.use_x25 = False  # True for UV-K10 Pro (8.0x) / K8 CPS (CRC-16/X25: poly 0x8408, init 0xFFFF, xorout 0xFFFF)
 
     def connect(self):
         try:
@@ -184,6 +193,8 @@ class Protocol:
         if self.ser: self.ser.close()
 
     def crc16(self, data):
+        if self.use_x25:
+            return self.crc16_x25(data)
         crc = 0
         for b in data:
             crc ^= b << 8
@@ -194,25 +205,39 @@ class Protocol:
                     crc = (crc << 1) & 0xFFFF
         return crc & 0xFFFF
 
+    @staticmethod
+    def crc16_x25(data):
+        """CRC-16/X25 (IBM-SDLC): reflected poly 0x8408, init 0xFFFF, xorout 0xFFFF (check b'123456789' -> 0x906E)."""
+        crc = 0xFFFF
+        for b in data:
+            crc ^= b
+            for _ in range(8):
+                if crc & 1:
+                    crc = (crc >> 1) ^ 0x8408
+                else:
+                    crc >>= 1
+        return (~crc) & 0xFFFF
+
     def obfuscate(self, data):
         for i in range(len(data)):
             data[i] ^= OBFUS_TBL[i % 16]
 
-    def make_packet(self, msg_type, payload=b''):
+    def make_packet(self, msg_type, payload=b'', declared_len=None, use_xor=True):
         # Body Construction
-        inner_len = len(payload)
+        inner_len = len(payload) if declared_len is None else int(declared_len)
         msg_body = bytearray(struct.pack('<HH', msg_type, inner_len) + payload)
         
         # Padding (Even Length)
         if len(msg_body) % 2 != 0:
             msg_body.append(0x00)
             
-        # CRC
+        # CRC (CRC-16/X25 for UV-K10 Pro 8.0x / K8 CPS, CRC-16/XMODEM for UV-K1/K5 7.0x)
         crc = self.crc16(msg_body)
         
         # Encrypt Body+CRC
         to_obfus = bytearray(msg_body) + struct.pack('<H', crc)
-        self.obfuscate(to_obfus)
+        if use_xor:
+            self.obfuscate(to_obfus)
         
         # Packet Wrap
         pkt = bytearray()
@@ -222,8 +247,8 @@ class Protocol:
         pkt += struct.pack('<H', 0xBADC)
         return pkt
 
-    def send(self, msg_type, payload=b''):
-        pkt = self.make_packet(msg_type, payload)
+    def send(self, msg_type, payload=b'', declared_len=None, use_xor=True):
+        pkt = self.make_packet(msg_type, payload, declared_len=declared_len, use_xor=use_xor)
         if self.verbose: log_debug(f"TX: {pkt.hex()}")
         self.ser.write(pkt)
 
@@ -333,6 +358,7 @@ def flash_process(proto, fw_data):
     log_ok(f"Bootloader Found ({bl_tag}): {BOLD}{ver}{RESET} (UID: {uid.hex()[:8]}...)")
     
     # 2. Handshake Reply
+    proto.use_x25 = is_k10
     beacon_cmd = MSG_K10_DEV_INFO if is_k10 else MSG_NOTIFY_DEV_INFO
     ver_cmd = MSG_K10_BL_VER if is_k10 else MSG_NOTIFY_BL_VER
     prog_cmd = MSG_K10_PROG_FW if is_k10 else MSG_PROG_FW
@@ -387,9 +413,10 @@ def flash_process(proto, fw_data):
         while not success and attempts < 3:
             proto.send(prog_cmd, payload)
             
-            # Wait ACK
+            # Wait ACK (page 0 on K10 Pro erases 120 KiB of internal flash first)
+            ack_timeout = 6.0 if (is_k10 and page == 0) else 3.0
             ack_wait = time.time()
-            while time.time() - ack_wait < 3.0:
+            while time.time() - ack_wait < ack_timeout:
                 resp = proto.fetch_message()
                 if not resp: 
                     time.sleep(0.005)
@@ -429,8 +456,9 @@ def flash_process(proto, fw_data):
         
     print() # Newline
     
-    # Reboot
-    proto.send(MSG_REBOOT)
+    # Reboot (K10 Pro 8.0x auto-finalizes & reboots on final page)
+    if not is_k10:
+        proto.send(MSG_REBOOT)
 
 # ========== KFW CONTAINER LOADER ==========
 

@@ -124,9 +124,16 @@ pub fn init() {
     FM_SCL.set_high();
     FM_SDA.set_high();
 
-    for &pin in &[LCD_A0, LCD_CS, FLASH_CS, BK_SDA, BK_CSN] {
-        pin.configure_output(pac::gpio::SPEED_LOW);
+    // LCD_CS (PB2) and LCD_A0 (PF2): stock K10 Pro latches ODR=1 first, then PULL_UP + SPEED_HIGH (0b11)
+    // so command/data transitions on PF2 (NRST_MODE=GPIO) meet ST7567/ST7565 setup/hold cleanly.
+    for &pin in &[LCD_A0, LCD_CS] {
         pin.set_high();
+        pin.set_pull(pac::gpio::PULL_UP);
+        pin.configure_output(pac::gpio::SPEED_HIGH);
+    }
+    for &pin in &[FLASH_CS, BK_SDA, BK_CSN] {
+        pin.set_high();
+        pin.configure_output(pac::gpio::SPEED_LOW);
     }
     BK_SCL.configure_output(pac::gpio::SPEED_MEDIUM);
     BK_SCL.set_high();

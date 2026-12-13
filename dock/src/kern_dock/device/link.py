@@ -541,9 +541,18 @@ class DockLink:
                     self.port = port
                     self.link_mode = "stock_bl"
                     self.bootloader_info = bl
-                    self.volume_name = f"Bootloader {bl['version']}"
-                    self.detected_model = model_override or detect_hardware_model(
-                        port_info.pretty_name if port_info else "", port_info=port_info
+                    self.volume_name = (
+                        f"UV-K10 Pro BL {bl['version']}"
+                        if bl.get("protocol") == "k10-8.0x"
+                        else f"Bootloader {bl['version']}"
+                    )
+                    self.detected_model = model_override or (
+                        "k10-pro"
+                        if bl.get("model") == "k10-pro"
+                        else detect_hardware_model(
+                            f"{port_info.pretty_name if port_info else ''} {bl.get('version', '')}",
+                            port_info=port_info,
+                        )
                     )
                     self.connected = True
                     self.last_fb = bytes(1024)

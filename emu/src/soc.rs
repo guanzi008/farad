@@ -258,6 +258,8 @@ pub struct Py32Soc {
     pub bk1080: Bk1080Chip,
     pub keypad: KeypadMatrix,
     pub boot_vector_base: u32,
+    /// True when emulating Quansheng UV-K10 Pro (`0x0800_2000`, `LCD_A0=PF2`, `BK4829=PF5/PF6/PF9`, `PB7` power sense).
+    pub is_k10pro: bool,
     /// Hardware SRAM data watchpoints: `(addr, len, mode)` where bit0=read, bit1=write.
     pub watchpoints: Vec<(u32, u32, u8)>,
     /// Latched watchpoint trigger `(addr, value, is_write)`.
@@ -433,6 +435,7 @@ impl Py32Soc {
             bk1080: Bk1080Chip::new(),
             keypad: KeypadMatrix::new(),
             boot_vector_base,
+            is_k10pro: boot_vector_base == FLASH_BASE + 0x2000,
             watchpoints: Vec::new(),
             watchpoint_hit: None,
             active_cycles: 0,
@@ -562,9 +565,10 @@ impl Py32Soc {
             img
         };
 
-        self.flash[APP_FLASH_OFFSET..FLASH_LEN].fill(0xFF);
+        self.flash[0x2000..FLASH_LEN].fill(0xFF);
         let vtor = load_firmware_into_flash(&mut self.flash, src)?;
         self.boot_vector_base = vtor;
+        self.is_k10pro = vtor == FLASH_BASE + 0x2000;
         self.has_external_bootloader = false;
         self.force_boot_mode("firmware");
         Ok(vtor)
@@ -824,16 +828,39 @@ impl Py32Soc {
         }
     }
 
+    #[inline]
+    fn lcd_dc_high(&self) -> bool {
+        if self.is_k10pro {
+            self.gpio[5].pin_out_high(2) // PF2 on UV-K10 Pro
+        } else {
+            self.gpio[0].pin_out_high(6) // PA6 on UV-K1 / UV-K5v3
+        }
+    }
+
     pub fn backlight_on(&self) -> bool {
-        self.gpio[5].pin_out_high(8) // PF8
+        if self.is_k10pro {
+            self.gpio[1].pin_out_high(6)
+                || self.gpio[0].pin_out_high(15)
+                || self.gpio[1].pin_out_high(5)
+        } else {
+            self.gpio[5].pin_out_high(8) // PF8
+        }
     }
 
     pub fn flashlight_on(&self) -> bool {
-        self.gpio[2].pin_out_high(13) // PC13
+        if self.is_k10pro {
+            false
+        } else {
+            self.gpio[2].pin_out_high(13) // PC13
+        }
     }
 
     pub fn audio_pa_on(&self) -> bool {
-        self.gpio[0].pin_out_high(8) // PA8
+        if self.is_k10pro {
+            self.gpio[0].pin_out_high(6) // PA6 on UV-K10 Pro
+        } else {
+            self.gpio[0].pin_out_high(8) // PA8 on UV-K1 / UV-K5v3
+        }
     }
 
     #[inline]
@@ -974,16 +1001,27 @@ impl Py32Soc {
         let flash_cs_low = !self.gpio[0].pin_out_high(3);
         self.spiflash.set_cs(flash_cs_low);
 
-        // BK4829 3-wire: PF9 = CSN, PB8 = SCL, PB9 = SDA
-        let csn = self.gpio[5].pin_out_high(9);
-        let scl = self.gpio[1].pin_out_high(8);
-        let sda = self.gpio[1].pin_out_high(9);
-        self.bk4829.on_pins(csn, scl, sda);
+        if self.is_k10pro {
+            // UV-K10 Pro: BK4829 = PF9(CSN), PF5(SCL), PF6(SDA); BK1080 = PB8(SCL), PB9(SDA)
+            let csn = self.gpio[5].pin_out_high(9);
+            let scl = self.gpio[5].pin_out_high(5);
+            let sda = self.gpio[5].pin_out_high(6);
+            self.bk4829.on_pins(csn, scl, sda);
 
-        // BK1080 FM Broadcast I2C: PF5 = SCL, PF6 = SDA
-        let fm_scl = self.gpio[5].pin_out_high(5);
-        let fm_sda = self.gpio[5].pin_out_high(6);
-        self.bk1080.on_pins(fm_scl, fm_sda);
+            let fm_scl = self.gpio[1].pin_out_high(8);
+            let fm_sda = self.gpio[1].pin_out_high(9);
+            self.bk1080.on_pins(fm_scl, fm_sda);
+        } else {
+            // UV-K1 / UV-K5v3: BK4829 = PF9(CSN), PB8(SCL), PB9(SDA); BK1080 = PF5(SCL), PF6(SDA)
+            let csn = self.gpio[5].pin_out_high(9);
+            let scl = self.gpio[1].pin_out_high(8);
+            let sda = self.gpio[1].pin_out_high(9);
+            self.bk4829.on_pins(csn, scl, sda);
+
+            let fm_scl = self.gpio[5].pin_out_high(5);
+            let fm_sda = self.gpio[5].pin_out_high(6);
+            self.bk1080.on_pins(fm_scl, fm_sda);
+        }
     }
 
     fn peek_mem_byte(&self, addr: u32) -> u8 {
@@ -1061,7 +1099,7 @@ impl Py32Soc {
             let count = self.dma[1].cndtr;
             let minc = (self.dma[1].ccr & (1 << 7)) != 0;
             let cs_active = !self.gpio[1].pin_out_high(2);
-            let dc_high = self.gpio[0].pin_out_high(6);
+            let dc_high = self.lcd_dc_high();
             for i in 0..count {
                 let src = if minc {
                     self.dma[1].cmar.wrapping_add(i)
@@ -1370,19 +1408,44 @@ impl Py32Soc {
                 let p = &self.gpio[port_idx];
                 let mut idr = p.base_idr();
                 if port_idx == 1 {
-                    // GPIOB: overlay keypad rows/PTT and BK4829 SDA (PB9) when input
+                    // GPIOB: overlay keypad rows/PTT, PB7 power sense (K10 Pro), and PB9 SDA
                     idr = self.keypad.overlay_gpiob_idr(idr, p.moder, p.odr);
-                    if ((p.moder >> 18) & 0b11) == 0b00 {
+                    if self.is_k10pro {
+                        if self.powered {
+                            idr |= 1 << 7; // PB7 POWER_SENSE = HIGH when knob ON
+                        } else {
+                            idr &= !(1 << 7);
+                        }
+                        if ((p.moder >> 18) & 0b11) == 0b00 {
+                            if self.bk1080.sda_level() {
+                                idr |= 1 << 9;
+                            } else {
+                                idr &= !(1 << 9);
+                            }
+                        }
+                    } else if ((p.moder >> 18) & 0b11) == 0b00 {
                         if self.bk4829.sda_level() {
                             idr |= 1 << 9;
                         } else {
                             idr &= !(1 << 9);
                         }
                     }
+                } else if port_idx == 2 && self.is_k10pro {
+                    // GPIOC: PC13 = active-low PTT on UV-K10 Pro
+                    if (self.keypad.held_mask & (1 << 20)) != 0 {
+                        idr &= !(1 << 13);
+                    } else {
+                        idr |= 1 << 13;
+                    }
                 } else if port_idx == 5 {
-                    // GPIOF: overlay BK1080 FM I2C SDA (PF6) when input
+                    // GPIOF: PF6 = BK4829 SDA (K10 Pro) or BK1080 SDA (K1/K5)
                     if ((p.moder >> 12) & 0b11) == 0b00 {
-                        if self.bk1080.sda_level() {
+                        let sda = if self.is_k10pro {
+                            self.bk4829.sda_level()
+                        } else {
+                            self.bk1080.sda_level()
+                        };
+                        if sda {
                             idr |= 1 << 6;
                         } else {
                             idr &= !(1 << 6);
@@ -1440,7 +1503,7 @@ impl Py32Soc {
             0x4001_300C => {
                 // SPI1 8-bit TX -> ST7565 LCD when PB2 (LCD_CS) is LOW
                 if !self.gpio[1].pin_out_high(2) {
-                    let dc_high = self.gpio[0].pin_out_high(6);
+                    let dc_high = self.lcd_dc_high();
                     self.lcd.spi_byte(dc_high, val);
                 }
                 self.spi1_rx = 0xFF;
@@ -1617,7 +1680,7 @@ impl Py32Soc {
             0x4001_300C => {
                 let b = (val & 0xFF) as u8;
                 if !self.gpio[1].pin_out_high(2) {
-                    let dc_high = self.gpio[0].pin_out_high(6);
+                    let dc_high = self.lcd_dc_high();
                     self.lcd.spi_byte(dc_high, b);
                 }
                 self.spi1_rx = 0xFF;
@@ -1955,8 +2018,10 @@ fn load_firmware_into_flash(flash: &mut [u8], img: &[u8]) -> std::io::Result<u32
         } else {
             0
         };
-        let dst_off = if (0x0800_0000..0x0800_2800).contains(&rst_vec) {
+        let dst_off = if (0x0800_0000..0x0800_2000).contains(&rst_vec) {
             0
+        } else if (0x0800_2000..0x0800_2800).contains(&rst_vec) {
+            0x2000
         } else {
             APP_FLASH_OFFSET
         };
@@ -2172,5 +2237,38 @@ mod tests {
         let vtor = soc.load_firmware_bytes(&packed_page).unwrap();
         assert_eq!(vtor, FLASH_BASE + APP_FLASH_OFFSET as u32);
         assert!(!soc.stock_dfu_active);
+    }
+
+    #[test]
+    fn k10pro_board_autodetect_lcd_a0_rgb_and_power_sense() {
+        // Raw UV-K10 Pro firmware image with vector table at 0x0800_2000 (8 KiB 8.0x bootloader)
+        let mut k10_img = vec![0xFFu8; 256];
+        k10_img[0..4].copy_from_slice(&0x2000_3F00u32.to_le_bytes());
+        k10_img[4..8].copy_from_slice(&0x0800_2101u32.to_le_bytes());
+        let mut soc = Py32Soc::new(&k10_img, None, true, FlashInitMode::Normal).unwrap();
+        let vtor = soc.load_firmware_bytes(&k10_img).unwrap();
+        assert_eq!(vtor, 0x0800_2000, "K10 Pro raw binary must load at 0x0800_2000");
+        assert!(soc.is_k10pro, "K10 Pro board profile must auto-detect from 0x0800_2000 VTOR");
+
+        // PF2 drives LCD_A0 on K10 Pro (not PA6)
+        soc.gpio[5].odr &= !(1 << 2);
+        assert!(!soc.lcd_dc_high());
+        soc.gpio[5].odr |= 1 << 2;
+        assert!(soc.lcd_dc_high());
+
+        // RGB backlight (PB6 / PA15 / PB5)
+        soc.gpio[1].odr &= !((1 << 6) | (1 << 5));
+        soc.gpio[0].odr &= !(1 << 15);
+        assert!(!soc.backlight_on());
+        soc.gpio[1].odr |= 1 << 6;
+        assert!(soc.backlight_on());
+
+        // PB7 POWER_SENSE reflects powered state
+        soc.powered = true;
+        let idr_on = soc.read_u32(0x5000_0410);
+        assert_ne!(idr_on & (1 << 7), 0, "PB7 must read HIGH when powered");
+        soc.powered = false;
+        let idr_off = soc.read_u32(0x5000_0410);
+        assert_eq!(idr_off & (1 << 7), 0, "PB7 must read LOW when power knob is OFF");
     }
 }

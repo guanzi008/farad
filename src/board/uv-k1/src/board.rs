@@ -345,10 +345,12 @@ impl kern_platform_traits::display::CommandDisplayBus for LcdBus {
     }
     #[inline(always)]
     fn dc_low(&mut self) {
+        Py32Spi1.wait_idle();
         board_pins::LCD_A0.set_low();
     }
     #[inline(always)]
     fn dc_high(&mut self) {
+        Py32Spi1.wait_idle();
         board_pins::LCD_A0.set_high();
     }
 }

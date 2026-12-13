@@ -24,6 +24,7 @@ from ...device.firmware import (
     fetch_github_releases,
     flash_via_stock_bootloader,
     inspect_firmware_file,
+    k8_cps_backup_flash,
     parse_github_repo_slug,
     send_bootloader_reboot,
 )
@@ -118,13 +119,15 @@ class FirmwareView:
         bt_box = wrap_actions()
         self.bl_probe_btn = Gtk.Button(label="Re-Probe Beacon")
         self.bl_probe_btn.connect("clicked", lambda _b: self._reprobe_bootloader())
+        self.bl_k8_bak_btn = Gtk.Button(label="K8 CPS Flash Backup…", tooltip_text="Read stock UV-K10 Pro SPI NOR flash (0x02BC/0x02C3 CRC-16/X25)")
+        self.bl_k8_bak_btn.connect("clicked", lambda _b: self._backup_k8_cps_flash())
         self.bl_torch_btn = Gtk.Button(label="Toggle PC13 Torch", visible=False)
         self.bl_torch_btn.connect("clicked", lambda _b: self._toggle_bl_torch())
         self.bl_rec_btn = Gtk.Button(label="Boot Recovery", visible=False)
         self.bl_rec_btn.connect("clicked", lambda _b: self._boot_emu_recovery())
         self.bl_emu_btn = Gtk.Button(label="Emulator Studio", visible=False)
         self.bl_emu_btn.connect("clicked", lambda _b: self._on_open_tab("plugin:kern.emulator-studio:studio") if self._on_open_tab else None)
-        for b in (self.bl_probe_btn, self.bl_torch_btn, self.bl_rec_btn, self.bl_emu_btn):
+        for b in (self.bl_probe_btn, self.bl_k8_bak_btn, self.bl_torch_btn, self.bl_rec_btn, self.bl_emu_btn):
             bt_box.append(b)
         self.bl_tools_row.add_suffix(bt_box)
         grp_state.add(self.bl_tools_row)
@@ -296,13 +299,53 @@ class FirmwareView:
                 if bl:
                     lk.bootloader_info = bl
                     self.refresh()
-                    self._on_toast(f"Bootloader {bl['version']} beacon OK")
+                    proto_lbl = "UV-K10 Pro 8.0x" if bl.get("protocol") == "k10-8.0x" else "UV-K1/K5 7.0x"
+                    self._on_toast(f"{proto_lbl} Bootloader {bl['version']} beacon OK")
                 else:
-                    self._on_toast("No 0x0518 bootloader beacon received")
+                    self._on_toast("No 0x0518 / 0x02C0 bootloader beacon received")
                 return False
             GLib.idle_add(_done)
 
         threading.Thread(target=_w, daemon=True).start()
+
+    def _backup_k8_cps_flash(self) -> None:
+        lk = self.runtime.link
+        if not (lk.connected and lk.port and not lk.demo_mode):
+            self._on_toast("Connect a UV-K10 Pro (K8 CPS) over USB first")
+            return
+        dlg = Gtk.FileDialog(title="Save K8 CPS External Flash Backup", initial_name="k10pro_stock_flash.bin")
+
+        def _picked(d: Any, res: Any) -> None:
+            try:
+                out_path = d.save_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not out_path:
+                return
+            port = lk.port
+            self.runtime.flashing_active = True
+            self._on_progress(0.02, "Backing up K8 CPS SPI flash…")
+
+            def _worker() -> None:
+                try:
+                    r = k8_cps_backup_flash(
+                        port,
+                        progress_cb=lambda f, t: GLib.idle_add(self._on_progress, f, t),
+                    )
+                    Path(out_path).write_bytes(r["data"])
+                    GLib.idle_add(
+                        self._on_toast,
+                        f"Saved K8 CPS backup ({r['size']:,} B, FW {r['version']}) in {r['elapsed_s']:.1f}s",
+                    )
+                except Exception as exc:
+                    GLib.idle_add(self._on_toast, f"K8 CPS backup failed: {exc}")
+                finally:
+                    self.runtime.flashing_active = False
+                    GLib.idle_add(self._on_progress, None, "")
+
+            threading.Thread(target=_worker, daemon=True, name="kern-dock-k8-backup").start()
+
+        dlg.save(self.win, None, _picked)
 
     def _toggle_bl_torch(self) -> None:
         lk = self.runtime.link
@@ -478,8 +521,10 @@ class FirmwareView:
         if in_bl:
             ver = lk.bootloader_info.get("version", "")
             uid = lk.bootloader_info.get("uid", "")
-            self.bl_row.set_title("Bootloader Ready")
-            sub = f"Version {ver}" if ver else "Ready to flash"
+            is_k10 = lk.bootloader_info.get("protocol") == "k10-8.0x" or str(ver).startswith(("8.01", "8.02"))
+            self.bl_row.set_title("UV-K10 Pro Bootloader Ready" if is_k10 else "Bootloader Ready")
+            proto_note = "8.0x · CRC-16/X25" if is_k10 else "7.0x · CRC-16/XMODEM"
+            sub = f"Version {ver} ({proto_note})" if ver else f"Ready to flash ({proto_note})"
             if uid:
                 sub += f" · UID {uid[:8]}"
             self.bl_row.set_subtitle(GLib.markup_escape_text(sub))
@@ -506,6 +551,7 @@ class FirmwareView:
             self.bl_uid_row.set_subtitle(GLib.markup_escape_text(uid_full))
         self.bl_tools_row.set_visible(bool(in_bl))
         self.bl_probe_btn.set_visible(bool(in_bl and not lk.demo_mode))
+        self.bl_k8_bak_btn.set_visible(bool(in_bl and not lk.demo_mode and not lk.emu_ctl_port))
         self.bl_torch_btn.set_visible(bool(in_bl and lk.emu_ctl_port))
         self.bl_rec_btn.set_visible(bool(in_bl and lk.emu_ctl_port))
         self.bl_emu_btn.set_visible(bool(in_bl and lk.emu_ctl_port and self._on_open_tab))

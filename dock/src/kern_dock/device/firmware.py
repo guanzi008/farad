@@ -130,6 +130,47 @@ def download_firmware_url(
     return dest, info
 
 
+_QUANSHENG_XOR128 = bytes.fromhex(
+    "47 22 C0 52 5D 57 48 94 B1 60 60 DB 6F E3 4C 7C "
+    "D8 4A D6 8B 30 EC 25 E0 4C D9 00 7F BF E3 54 05 "
+    "E9 3A 97 6B B0 6E 0C FB B1 1A E2 C9 C1 56 47 E9 "
+    "BA F1 42 B6 67 5F 0F 96 F7 C9 3C 84 1B 26 E1 4E "
+    "3B 6F 66 E6 A0 6A B0 BF C6 A5 70 3A BA 18 9E 27 "
+    "1A 53 5B 71 B1 94 1E 18 F2 D6 81 02 22 FD 5A 28 "
+    "91 DB BA 5D 64 C6 FE 86 83 9C 50 1C 73 03 11 D6 "
+    "AF 30 F4 2C 77 B2 7D BB 3F 29 28 57 22 D6 92 8B"
+)
+
+
+def unpack_quansheng_xor128(data: bytes) -> tuple[bytes, str] | None:
+    """
+    Detect and unpack an official Quansheng XOR-128 firmware container (e.g. `K10PRO_ENG_v8.02.16_publish.bin`).
+    Verifies trailing CRC-16/XMODEM, strips the 16-byte ASCII version tag at offset 0x2000, and validates vectors.
+    """
+    import binascii
+
+    if len(data) < 0x2000 + 18 or len(data) > FLASH_TOTAL_BYTES + 18:
+        return None
+    body = data[:-2]
+    stored_crc = struct.unpack_from("<H", data, len(body))[0]
+    if binascii.crc_hqx(body, 0) != stored_crc:
+        return None
+    dec = bytes(b ^ _QUANSHENG_XOR128[i & 0x7F] for i, b in enumerate(body))
+    ver_field = dec[0x2000 : 0x2010]
+    ver_raw, sep, pad = ver_field.partition(b"\x00")
+    if not sep or any(pad) or not ver_raw:
+        return None
+    try:
+        ver_str = ver_raw.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    raw = dec[:0x2000] + dec[0x2010:]
+    ok, _sp, _rst = _check_armv6m_vectors(raw)
+    if not ok:
+        return None
+    return raw, ver_str
+
+
 def _check_armv6m_vectors(raw_fw: bytes) -> tuple[bool, int, int]:
     """Sanity-check Cortex-M0+ initial SP & Thumb Reset_Handler vector."""
     if len(raw_fw) < 8:
@@ -220,29 +261,42 @@ def inspect_firmware_file(
                 f" · {len(raw_fw):,} B · {trust_label}{mod_note}"
             ),
         }
-    if len(data) < 256 or len(data) > FLASH_TOTAL_BYTES:
+    if len(data) < 256 or len(data) > FLASH_TOTAL_BYTES + 32:
         raise ValueError(f"Unexpected firmware size: {len(data):,} B")
     vec_ok, sp, reset = _check_armv6m_vectors(data)
     fmt_label = "Raw BIN"
-    if not vec_ok and len(data) >= 16:
-        obfus = bytes((0x16, 0x6C, 0x14, 0xE6, 0x2E, 0x91, 0x0D, 0x40, 0x21, 0x35, 0xD5, 0x40, 0x13, 0x03, 0xE9, 0x80))
-        unpacked_hdr = bytes(data[i] ^ obfus[i] for i in range(16))
-        p_ok, p_sp, p_rst = _check_armv6m_vectors(unpacked_hdr)
-        if p_ok:
-            vec_ok, sp, reset = True, p_sp, p_rst
-            fmt_label = "Packed BIN (XOR)"
-    pages = max(1, math.ceil(len(data) / 256.0))
-    sha_short = hashlib.sha256(data).hexdigest()[:12]
+    ver_label = p.stem
+    targets_out = ["raw"]
+    fw_out = data
+    if not vec_ok:
+        unpacked_qs = unpack_quansheng_xor128(data)
+        if unpacked_qs is not None:
+            fw_out, ver_label = unpacked_qs
+            vec_ok, sp, reset = _check_armv6m_vectors(fw_out)
+            fmt_label = "Quansheng Packed (XOR-128)"
+            if ver_label.startswith(("8.01", "8.02")):
+                targets_out = ["uv-k10pro"]
+        elif len(data) >= 16:
+            obfus = bytes((0x16, 0x6C, 0x14, 0xE6, 0x2E, 0x91, 0x0D, 0x40, 0x21, 0x35, 0xD5, 0x40, 0x13, 0x03, 0xE9, 0x80))
+            unpacked_hdr = bytes(data[i] ^ obfus[i] for i in range(16))
+            p_ok, p_sp, p_rst = _check_armv6m_vectors(unpacked_hdr)
+            if p_ok:
+                vec_ok, sp, reset = True, p_sp, p_rst
+                fmt_label = "Packed BIN (XOR)"
+    if len(fw_out) > FLASH_TOTAL_BYTES:
+        raise ValueError(f"Unexpected firmware size: {len(fw_out):,} B")
+    pages = max(1, math.ceil(len(fw_out) / 256.0))
+    sha_short = hashlib.sha256(fw_out).hexdigest()[:12]
     return {
         "format": fmt_label,
-        "version": p.stem,
+        "version": ver_label,
         "sec_cnt": 0,
         "krx_abi": "",
-        "targets": ["raw"],
-        "fw_bytes": data,
-        "size": len(data),
+        "targets": targets_out,
+        "fw_bytes": fw_out,
+        "size": len(fw_out),
         "pages": pages,
-        "flash_pct": min(1.0, len(data) / float(FLASH_TOTAL_BYTES)),
+        "flash_pct": min(1.0, len(fw_out) / float(FLASH_TOTAL_BYTES)),
         "ascon_ok": False,
         "signed": False,
         "trusted": False,
@@ -253,7 +307,7 @@ def inspect_firmware_file(
         "sha256_short": sha_short,
         "parts_count": 1,
         "modules_count": 0,
-        "summary": f"{fmt_label} · {p.name} · {len(data):,} B",
+        "summary": f"{fmt_label} · {ver_label} · {len(fw_out):,} B",
     }
 
 
@@ -311,6 +365,7 @@ def flash_via_stock_bootloader(
             raise TimeoutError("Bootloader beacon timeout — ensure radio is in DFU / PTT+Power-On mode")
 
         uid, ver, is_k10 = dev_info
+        proto.use_x25 = is_k10
         beacon_cmd = _flasher.MSG_K10_DEV_INFO if is_k10 else _flasher.MSG_NOTIFY_DEV_INFO
         ver_cmd = _flasher.MSG_K10_BL_VER if is_k10 else _flasher.MSG_NOTIFY_BL_VER
         prog_cmd = _flasher.MSG_K10_PROG_FW if is_k10 else _flasher.MSG_PROG_FW
@@ -358,9 +413,10 @@ def flash_via_stock_bootloader(
                 payload[12 : 12 + len(chunk)] = chunk
 
             ok = False
+            ack_timeout = 6.0 if (is_k10 and page == 0) else 3.0
             for _attempt in range(3):
                 proto.send(prog_cmd, payload)
-                wait_end = time.monotonic() + 3.0
+                wait_end = time.monotonic() + ack_timeout
                 while time.monotonic() < wait_end:
                     resp = proto.fetch_message()
                     if not resp:
@@ -387,14 +443,21 @@ def flash_via_stock_bootloader(
                 frac = 0.10 + 0.88 * ((page + 1) / float(total_pages))
                 progress_cb(frac, f"Flashing page {page + 1}/{total_pages}")
 
-        try:
-            proto.send(_flasher.MSG_REBOOT)
-            time.sleep(0.06)
-        except Exception:
-            pass
+        if not is_k10:
+            try:
+                proto.send(_flasher.MSG_REBOOT)
+                time.sleep(0.06)
+            except Exception:
+                pass
         if progress_cb:
             progress_cb(1.0, "Complete — rebooting radio")
-        return {"bootloader": ver, "uid": uid, "pages": total_pages, "elapsed_s": time.monotonic() - t_start}
+        return {
+            "bootloader": ver,
+            "protocol": "k10-8.0x" if is_k10 else "k1-7.0x",
+            "uid": uid,
+            "pages": total_pages,
+            "elapsed_s": time.monotonic() - t_start,
+        }
     finally:
         try:
             ser.close()
@@ -412,6 +475,87 @@ def send_bootloader_reboot(port: str) -> None:
     try:
         proto.send(_flasher.MSG_REBOOT)
         time.sleep(0.06)
+    finally:
+        try:
+            ser.close()
+        except Exception:
+            pass
+
+
+def k8_cps_backup_flash(
+    port: str,
+    *,
+    start_addr: int = 0x000000,
+    length: int = 0x1FF000,
+    progress_cb: Callable[[float, str], None] | None = None,
+) -> dict[str, Any]:
+    """
+    Read external SPI NOR flash from a stock UV-K10 Pro (`K8 CPS` USB CDC) using the verified
+    `0x02BC` hello + `0x02C3`/`0x02C4` CRC-16/X25 protocol (safe read-only backup).
+    """
+    if _flasher is None:
+        raise RuntimeError("tools/flasher.py unavailable")
+    ser = _flasher.open_port(port, baudrate=_flasher.BAUDRATE, timeout=0.0001, write_timeout=2.0)
+    proto = _flasher.Protocol(port)
+    proto.ser = ser
+    proto.use_x25 = True
+    try:
+        ser.reset_input_buffer()
+        if progress_cb:
+            progress_cb(0.01, "Handshaking K8 CPS (0x02BC)…")
+        session = int(time.time()) & 0xFFFFFFFF
+        utc = session
+        hello_payload = struct.pack("<II", session, utc) + bytes(16)
+        proto.send(_flasher.MSG_K10_HELLO, hello_payload, declared_len=4, use_xor=True)
+
+        ver = ""
+        t_end = time.monotonic() + 2.5
+        while time.monotonic() < t_end:
+            msg = proto.fetch_message()
+            if msg and msg[0] == _flasher.MSG_K10_HELLO_RESP:
+                ver = msg[1][:16].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
+                break
+            time.sleep(0.005)
+        if not ver:
+            raise TimeoutError("No K8 CPS 0x02BD hello response (ensure radio is powered ON in normal stock mode)")
+
+        end_addr = min(0x1FF000, start_addr + length)
+        total = max(1, end_addr - start_addr)
+        out = bytearray()
+        addr = start_addr
+        t0 = time.monotonic()
+        while addr < end_addr:
+            cnt = min(128, end_addr - addr)
+            req = struct.pack("<IHHI", addr, cnt, 0, session)
+            chunk: bytes | None = None
+            for _attempt in range(3):
+                proto.send(_flasher.MSG_K10_FLASH_READ, req, declared_len=12, use_xor=True)
+                w_end = time.monotonic() + 1.5
+                while time.monotonic() < w_end:
+                    resp = proto.fetch_message()
+                    if resp and resp[0] == _flasher.MSG_K10_FLASH_RRESP and len(resp[1]) >= 8 + cnt:
+                        r_addr, r_cnt = struct.unpack_from("<IH", resp[1], 0)
+                        if r_addr == addr and r_cnt == cnt:
+                            chunk = bytes(resp[1][8 : 8 + cnt])
+                            break
+                    time.sleep(0.002)
+                if chunk is not None:
+                    break
+            if chunk is None:
+                raise RuntimeError(f"K8 CPS flash read failed at 0x{addr:06X}")
+            out.extend(chunk)
+            addr += cnt
+            if progress_cb and ((addr - start_addr) % 4096 == 0 or addr >= end_addr):
+                frac = 0.02 + 0.98 * ((addr - start_addr) / float(total))
+                progress_cb(frac, f"Reading K8 CPS flash 0x{addr:06X} / 0x{end_addr:06X}…")
+
+        return {
+            "version": ver,
+            "start_addr": start_addr,
+            "size": len(out),
+            "data": bytes(out),
+            "elapsed_s": time.monotonic() - t0,
+        }
     finally:
         try:
             ser.close()

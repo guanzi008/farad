@@ -54,11 +54,22 @@ impl<B: CommandDisplayBus> St7565<B> {
 
     pub fn init(&mut self) {
         // Packed init steps: [cmd_len, cmd_bytes..., delay_ms]
+        // K10 Pro ST7567/ST7565 glass requires 120 ms after 0xE2 reset and 40 ms after 0x2F booster
+        // (verified against stock K10PRO_ENG_v8.02.16_publish.bin `0x080194A0`).
+        #[cfg(feature = "target_k10pro")]
+        const RESET_MS: u8 = 120;
+        #[cfg(not(feature = "target_k10pro"))]
+        const RESET_MS: u8 = 20;
+        #[cfg(feature = "target_k10pro")]
+        const BOOSTER_MS: u8 = 40;
+        #[cfg(not(feature = "target_k10pro"))]
+        const BOOSTER_MS: u8 = 20;
+
         static INIT_SEQ: [u8; 27] = [
-            1, 0xE2, 20, // Software Reset
+            1, 0xE2, RESET_MS, // Software Reset
             9, 0xA2, 0xC0, 0xA1, 0xA6, 0xA4, 0x24, 0x81, 31, 0x2B, 1, // Bias..power step 1
             1, 0x2E, 1, // VB=1, VR=1, VF=0
-            4, 0x2F, 0x2F, 0x2F, 0x2F, 20, // VB=1, VR=1, VF=1 x4
+            4, 0x2F, 0x2F, 0x2F, 0x2F, BOOSTER_MS, // VB=1, VR=1, VF=1 x4
             2, 0x40, 0xAF, 0, // Start line 0 & ON
         ];
         let mut i = 0usize;

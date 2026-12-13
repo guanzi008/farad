@@ -55,40 +55,87 @@ fn flush_pending_config_safe(hw: &mut SystemHardware) {
     }
 }
 
-/// UV-K10 Pro rotary power-switch (`PB7`, active-high with pull-down) monitor.
-///
-/// Once `PB7` has been observed HIGH (knob ON), 7 consecutive LOW 10 ms samples (~70 ms)
-/// latch a power-off event: safely quench RF TX/PA, flush pending preferences, and reset
-/// into the resident `8.0x` bootloader so turning the knob back ON with PTT enters DFU.
+/// Atomic latch set by `SysTick` ISR once `PB7` (`POWER_SENSE`) has been observed HIGH and then
+/// LOW for 7 consecutive 10 ms samples (~70 ms), requesting a clean foreground shutdown & reset.
 #[cfg(feature = "target_k10pro")]
-pub(super) fn poll_k10pro_power_switch(hw: &mut SystemHardware) {
-    static mut SEEN_HIGH: bool = false;
-    static mut LOW_STREAK: u8 = 0;
+static K10PRO_POWER_OFF_PENDING: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
 
-    if bsp::pins::POWER_SENSE.is_high() {
-        unsafe {
-            SEEN_HIGH = true;
-            LOW_STREAK = 0;
+/// Latched once `PB7` (`POWER_SENSE`) has been observed HIGH since boot (guards USB-only bench
+/// power from reboot-looping, while arming both `SysTick` ISR and STOP-mode `EXTI7` power-off).
+#[cfg(feature = "target_k10pro")]
+static K10PRO_SEEN_HIGH: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+/// 1 kHz `SysTick` ISR sampler for the UV-K10 Pro rotary power-switch (`PB7`, active-high w/ pull-down).
+///
+/// Architecture (exceeds `boot-power-switch.md` spec):
+/// 1. Samples `PB7` every 10 ms in ISR context so rapid OFF→ON flips or busy foreground loops
+///    never miss a power-off edge.
+/// 2. Debounces 7 consecutive LOW samples (~70 ms) after `PB7` has been seen HIGH, latching
+///    `K10PRO_POWER_OFF_PENDING` for graceful foreground PA-quench + config-flush + reboot.
+/// 3. **Failsafe Dead-Man Reset (500 ms)**: if foreground code is hung/blocked and fails to
+///    service the latch within 500 ms, the ISR directly issues `SYSRESETREQ` into the resident
+///    `8.0x` bootloader so turning the knob OFF *always* recovers without a battery pull.
+/// 4. **STOP-Mode Instant Wake**: `run_stop_sleep_cycle()` arms `EXTI7` (`PB7` falling edge) so
+///    turning the knob OFF during Deep Sleep wakes and resets immediately even with `SysTick` halted.
+#[cfg(feature = "target_k10pro")]
+pub fn on_systick_k10pro_power_sense() {
+    use core::sync::atomic::{AtomicU8, Ordering};
+    static TICK_DIV: AtomicU8 = AtomicU8::new(0);
+    static LOW_STREAK: AtomicU8 = AtomicU8::new(0);
+    static FAILSAFE_TICKS: AtomicU8 = AtomicU8::new(0);
+
+    // Sample every 10 ms (100 Hz)
+    let div = TICK_DIV.load(Ordering::Relaxed).wrapping_add(1);
+    if div < 10 {
+        TICK_DIV.store(div, Ordering::Relaxed);
+        return;
+    }
+    TICK_DIV.store(0, Ordering::Relaxed);
+
+    if K10PRO_POWER_OFF_PENDING.load(Ordering::Acquire) {
+        // Dead-man failsafe: 50 * 10 ms = 500 ms grace window for graceful foreground flush
+        let ft = FAILSAFE_TICKS.load(Ordering::Relaxed).saturating_add(1);
+        FAILSAFE_TICKS.store(ft, Ordering::Relaxed);
+        if ft >= 50 {
+            kernel::power::PowerControl::reboot();
         }
         return;
     }
-    let trigger = unsafe {
-        if !SEEN_HIGH {
-            false
-        } else {
-            LOW_STREAK = LOW_STREAK.saturating_add(1);
-            LOW_STREAK >= 7
+
+    if bsp::pins::POWER_SENSE.is_high() {
+        K10PRO_SEEN_HIGH.store(true, Ordering::Relaxed);
+        LOW_STREAK.store(0, Ordering::Relaxed);
+    } else if K10PRO_SEEN_HIGH.load(Ordering::Relaxed) {
+        let streak = LOW_STREAK.load(Ordering::Relaxed).saturating_add(1);
+        LOW_STREAK.store(streak, Ordering::Relaxed);
+        if streak >= 7 {
+            FAILSAFE_TICKS.store(0, Ordering::Relaxed);
+            K10PRO_POWER_OFF_PENDING.store(true, Ordering::Release);
         }
-    };
-    if trigger {
-        #[cfg(feature = "radio")]
-        if hw.radio.is_tx() {
-            hw.radio.stop_tx_now();
-        }
-        #[cfg(feature = "filesystem")]
-        flush_pending_config_safe(hw);
-        kernel::power::PowerControl::reboot();
     }
+}
+
+/// UV-K10 Pro foreground power-off handler: services the `SysTick`-latched `PB7` power-off request
+/// by quenching RF TX/PA, muting audio PA, flushing dirty preferences (outside active NOR writes),
+/// blanking LCD/RGB, and resetting into the resident `8.0x` bootloader so PTT+Power-ON reliably
+/// enters DFU.
+#[cfg(feature = "target_k10pro")]
+pub(super) fn poll_k10pro_power_switch(hw: &mut SystemHardware) {
+    if !K10PRO_POWER_OFF_PENDING.load(core::sync::atomic::Ordering::Acquire) {
+        return;
+    }
+    #[cfg(feature = "radio")]
+    if hw.radio.is_tx() {
+        hw.radio.stop_tx_now();
+    }
+    hw.audio.disable();
+    #[cfg(feature = "filesystem")]
+    flush_pending_config_safe(hw);
+    hw.backlight.turn_off();
+    hw.lcd.turn_off();
+    kernel::power::PowerControl::reboot();
 }
 
 fn suspend_peripherals(hw: &mut SystemHardware, turn_off_lcd: bool) {
@@ -208,16 +255,19 @@ fn run_stop_sleep_cycle() {
 
     py32_hal::exti::select_port(15, py32_hal::exti::Port::GpioB);
     py32_hal::exti::enable_line(15, py32_hal::exti::TriggerEdge::Falling);
+    #[cfg(feature = "target_k10pro")]
+    {
+        py32_hal::exti::select_port(7, py32_hal::exti::Port::GpioB);
+        py32_hal::exti::enable_line(7, py32_hal::exti::TriggerEdge::Falling);
+    }
     #[cfg(feature = "uart")]
     {
         py32_hal::exti::select_port(10, py32_hal::exti::Port::GpioA);
         py32_hal::exti::enable_line(10, py32_hal::exti::TriggerEdge::Falling);
     }
-    let exti_mask: u32 = if cfg!(feature = "uart") {
-        (1 << 15) | (1 << 10)
-    } else {
-        1 << 15
-    };
+    let exti_mask: u32 = (1 << 15)
+        | if cfg!(feature = "uart") { 1 << 10 } else { 0 }
+        | if cfg!(feature = "target_k10pro") { 1 << 7 } else { 0 };
     let wakeup_mask: u32 = exti_mask | (1 << py32_hal::exti::LINE_LPTIM1);
     py32_hal::exti::enable_lines(1 << py32_hal::exti::LINE_LPTIM1);
     py32_hal::exti::clear_pending_mask(wakeup_mask);
@@ -262,6 +312,16 @@ fn run_stop_sleep_cycle() {
         });
 
         py32_hal::wdt::Watchdog::feed();
+
+        #[cfg(feature = "target_k10pro")]
+        if K10PRO_SEEN_HIGH.load(core::sync::atomic::Ordering::Relaxed)
+            && !bsp::pins::POWER_SENSE.is_high()
+        {
+            cortex_m::asm::delay(320_000); // ~20 ms @ 16 MHz HSI debounce
+            if !bsp::pins::POWER_SENSE.is_high() {
+                kernel::power::PowerControl::reboot();
+            }
+        }
 
         #[cfg(feature = "uart")]
         if (WAKE_EXTI_FLAGS.load(core::sync::atomic::Ordering::Acquire) & (1 << 10)) != 0 {

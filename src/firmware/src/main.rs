@@ -113,6 +113,8 @@ pub fn kern_fs()
 fn SysTick() {
     hal::delay::on_systick();
     drivers::backlight::systick_pwm_tick(&mut bsp::BspBacklight);
+    #[cfg(feature = "target_k10pro")]
+    crate::system::on_systick_k10pro_power_sense();
 }
 
 /// EXTI lines 4..=15 interrupt handler (deep-sleep Exit key PB15 & UART RX PA10 wake).
