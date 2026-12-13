@@ -382,6 +382,7 @@ impl Orchestrator {
         let was_locked = self.lock_mgr.is_locked;
         let was_f_active = self.lock_mgr.is_f_active;
         let was_f_drawer_animating = self.lock_mgr.is_f_drawer_animating();
+        let was_overlay = self.lock_mgr.is_overlay_active();
 
         let is_modal_active = crate::orchestrator::compositor::active_modal_mut().is_active();
         let can_sleep =
@@ -412,7 +413,8 @@ impl Orchestrator {
         let state_changed = was_locked != self.lock_mgr.is_locked
             || was_f_active != self.lock_mgr.is_f_active
             || was_f_drawer_animating
-            || self.lock_mgr.is_f_drawer_animating();
+            || self.lock_mgr.is_f_drawer_animating()
+            || was_overlay != self.lock_mgr.is_overlay_active();
 
         if was_locked != self.lock_mgr.is_locked {
             if self.lock_mgr.is_locked {
@@ -536,6 +538,13 @@ impl Orchestrator {
             return false;
         }
         let mut handled = false;
+        if matches!(event, Event::Key { state: KeyState::Pressed, .. }) {
+            let modal = crate::orchestrator::compositor::active_modal_mut();
+            if modal.toast.is_active {
+                modal.toast.dismiss();
+                handled = true;
+            }
+        }
         if matches!(event, Event::Tick)
             && crate::orchestrator::compositor::active_modal_mut()
                 .tick(gfx::views::repeater::tick_dt_ms())

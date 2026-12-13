@@ -432,6 +432,11 @@ impl KeypadLockManager {
                 }
             } else if *state == KeyState::Pressed {
                 self.reset_hold_tracking();
+                if self.toast != LockToast::None {
+                    self.toast = LockToast::None;
+                    self.toast_remaining_ms = 0;
+                    self.sheet_anim.reset_closed();
+                }
             }
         }
 
@@ -817,5 +822,25 @@ mod tests {
             mgr.handle_event(&Event::Tick, 400, 3000, 1000, false);
         }
         assert!(!mgr.is_locked);
+    }
+
+    #[test]
+    fn any_key_dismisses_unlocked_toast() {
+        let mut mgr = KeypadLockManager::new();
+        mgr.show_toast(LockToast::Unlocked);
+        assert!(mgr.is_overlay_active());
+        let intercepted = mgr.handle_event(
+            &Event::Key {
+                code: KeyCode::Down,
+                state: KeyState::Pressed,
+            },
+            400,
+            3000,
+            0,
+            false,
+        );
+        assert!(!intercepted);
+        assert_eq!(mgr.toast, LockToast::None);
+        assert!(!mgr.is_overlay_active());
     }
 }
