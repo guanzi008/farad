@@ -53,10 +53,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             }
             return 1;
         }
-        // Image viewing intent: open supported image/splash formats directly in Gallery
+        // Image & animation viewing intent: open supported formats directly in Gallery
         if _cmd == CMD_LOAD_DETAIL
             && st.preview_off == 0
-            && (ends_with_ci(path, b".rle")
+            && (ends_with_ci(path, b".anm")
+                || ends_with_ci(path, b".gif")
+                || ends_with_ci(path, b".rle")
                 || ends_with_ci(path, b".bmp")
                 || ends_with_ci(path, b".pbm")
                 || ends_with_ci(path, b".raw")

@@ -42,6 +42,29 @@ fn init_system_services(
     crate::hardware::SystemHardware::sync_usb_telemetry(&mut hw.usb, master_cfg);
 }
 
+/// Parse a 16-byte `ANIM` header into `(codec, frame_count, frame_ms)`.
+fn parse_anim_header(hdr: &[u8; 16]) -> Option<(u8, u16, u32)> {
+    if &hdr[0..4] != b"ANIM" || hdr[4] != 1 || hdr[5] > 2 {
+        return None;
+    }
+    let fc = u16::from_le_bytes([hdr[6], hdr[7]]).max(1);
+    let fm = u16::from_le_bytes([hdr[8], hdr[9]]).clamp(30, 1000) as u32;
+    Some((hdr[5], fc, fm))
+}
+
+/// Apply one compressed `ANIM` frame (PackBits full-frame or XOR-Delta onto `dst`).
+fn apply_anim_packbits(src: &[u8], dst: &mut [u8], delta_buf: &mut [u8], xor_delta: bool) -> bool {
+    if xor_delta {
+        let n = utils::codec::packbits_decompress_clamped(src, delta_buf);
+        for i in 0..n.min(dst.len()) {
+            dst[i] ^= delta_buf[i];
+        }
+        n > 0
+    } else {
+        utils::codec::packbits_decompress_clamped(src, dst) > 0
+    }
+}
+
 #[inline(never)]
 pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let disp_cfg = &master_cfg.display;
@@ -74,17 +97,15 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let canvas = crate::system_canvas();
     let mut anim_hdr = [0u8; 16];
     let splash_path = disp_cfg.splash_path_str();
-    let is_anim = !splash_path.is_empty()
+    let anim_meta = if !splash_path.is_empty()
         && hw.filesystem.read_file_at(splash_path, 0, &mut anim_hdr) == Ok(16)
-        && &anim_hdr[0..4] == b"ANIM";
-    let (anim_codec, anim_frames, anim_ms) = if is_anim {
-        let codec = anim_hdr[5];
-        let fc = u16::from_le_bytes([anim_hdr[6], anim_hdr[7]]).max(1);
-        let fm = u16::from_le_bytes([anim_hdr[8], anim_hdr[9]]).clamp(30, 1000) as u32;
-        (codec, fc, fm)
+    {
+        parse_anim_header(&anim_hdr)
     } else {
-        (0u8, 0u16, 0u32)
+        None
     };
+    let is_anim = anim_meta.is_some();
+    let (anim_codec, anim_frames, anim_ms) = anim_meta.unwrap_or((0, 0, 0));
 
     let base_vram: &[u8; 1024] = unsafe {
         let slice = &mut crate::runtime::transient_arena_bytes_mut()[..1024];
@@ -122,22 +143,12 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
                             == Ok(flen)
                         {
                             anim_off += flen;
-                            if anim_codec == 2 && anim_idx > 0 {
-                                let n = utils::codec::packbits_decompress_clamped(
-                                    &scratch[..flen],
-                                    delta_buf,
-                                );
-                                let dst = canvas.buffer_flat_mut();
-                                for i in 0..n {
-                                    dst[i] ^= delta_buf[i];
-                                }
-                                n > 0
-                            } else {
-                                utils::codec::packbits_decompress_clamped(
-                                    &scratch[..flen],
-                                    canvas.buffer_flat_mut(),
-                                ) > 0
-                            }
+                            apply_anim_packbits(
+                                &scratch[..flen],
+                                canvas.buffer_flat_mut(),
+                                delta_buf,
+                                anim_codec == 2 && anim_idx > 0,
+                            )
                         } else {
                             false
                         }
@@ -317,4 +328,57 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
     py32_hal::rcc::set_sysclk_index(master_cfg.system.cpu_clock);
 
     adc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_anim_packbits, parse_anim_header};
+
+    #[test]
+    fn anim_header_parses_and_clamps_timing() {
+        let mut hdr = [0u8; 16];
+        hdr[0..4].copy_from_slice(b"ANIM");
+        hdr[4] = 1;
+        hdr[5] = 2;
+        hdr[6..8].copy_from_slice(&12u16.to_le_bytes());
+        hdr[8..10].copy_from_slice(&10u16.to_le_bytes()); // below 30ms floor
+        assert_eq!(parse_anim_header(&hdr), Some((2, 12, 30)));
+
+        hdr[5] = 9; // invalid codec
+        assert_eq!(parse_anim_header(&hdr), None);
+
+        hdr[5] = 1;
+        hdr[0] = b'X'; // bad FourCC
+        assert_eq!(parse_anim_header(&hdr), None);
+    }
+
+    #[test]
+    fn anim_packbits_and_xor_delta_roundtrip() {
+        let mut fb = [0u8; 1024];
+        let mut delta = [0u8; 1024];
+        // Frame 0: PackBits repeat 128 x 0xAA (8 times = 1024 B)
+        let mut f0 = [0u8; 16];
+        for i in 0..8 {
+            f0[i * 2] = 0x81; // 257 - 129 = 128 bytes
+            f0[i * 2 + 1] = 0xAA;
+        }
+        assert!(apply_anim_packbits(&f0, &mut fb, &mut delta, false));
+        assert!(fb.iter().all(|&b| b == 0xAA));
+
+        // Frame 1 (XOR delta): flip first 4 bytes (0xFF), keep remaining 1020 bytes unchanged (0x00)
+        let f1_delta: [u8; 18] = [
+            0xFD, 0xFF, // 4 x 0xFF
+            0x85, 0x00, // 124 x 0x00
+            0x81, 0x00, // 128 x 0x00
+            0x81, 0x00, // 128 x 0x00
+            0x81, 0x00, // 128 x 0x00
+            0x81, 0x00, // 128 x 0x00
+            0x81, 0x00, // 128 x 0x00
+            0x81, 0x00, // 128 x 0x00
+            0x81, 0x00, // 128 x 0x00
+        ];
+        assert!(apply_anim_packbits(&f1_delta, &mut fb, &mut delta, true));
+        assert!(fb[..4].iter().all(|&b| b == 0x55));
+        assert!(fb[4..].iter().all(|&b| b == 0xAA));
+    }
 }
