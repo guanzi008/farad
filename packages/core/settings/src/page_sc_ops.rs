@@ -148,13 +148,9 @@ fn sc_pick_render(api: &KrxApiTable, st: &mut SharedState, has_torch: bool) {
                 let is_sel = row == sel;
                 let fl = u8::from(is_sel);
                 draw_row(api, y, lbl, b"", (aic as u16) | ((fl as u16) << 8), st.anim_tick);
-                // Crisp radio button on the right (rounded ring + filled center dot when active)
+                // Crisp 7x7 circular radio button on the right
                 let col = if is_sel { kern_sdk::COLOR_CLEAR } else { kern_sdk::COLOR_FILL };
-                api.draw_rect(114, y + 3, 6, 6, col);
-                api.clear_corners(114, y + 3, 6, 6);
-                if h == cur_act {
-                    api.fill_rect(116, y + 5, 2, 2, col);
-                }
+                draw_radio(api, 114, y + 3, h == cur_act, col);
             }
         }
         row += 1;

@@ -265,14 +265,14 @@ pub const FLAG_SHORTCUT: u8 = 1 << 7;
 
 pub const MAX_BP: usize = 8;
 
-pub const MAX_SC_APPS: usize = 11;
+pub const MAX_SC_APPS: usize = 16;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ShortcutCache {
     pub keys_cfg: [u8; 64],
     pub app_hashes: [u16; MAX_SC_APPS],
-    pub app_names: [[u8; 12]; MAX_SC_APPS],
+    pub app_names: [[u8; 11]; MAX_SC_APPS],
     pub app_icons: [u8; MAX_SC_APPS],
     pub app_is_action: u16,
     pub app_n: u8,
@@ -290,7 +290,7 @@ pub struct BandplanCache {
 pub union ViewCache {
     pub sc: ShortcutCache,
     pub bp: BandplanCache,
-    pub raw: [u8; 232],
+    pub raw: [u8; 292],
 }
 
 /// Resident shared state (`~644 B`, 4-byte aligned, permanently live in Zone B root).
@@ -404,7 +404,7 @@ impl SharedState {
             sheet_title: [0; 16],
             sheet_buf: [0; 120],
             fmt_buf: [0; 20],
-            cache: ViewCache { raw: [0; 232] },
+            cache: ViewCache { raw: [0; 292] },
             hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
         }
     }
@@ -457,7 +457,7 @@ impl SharedState {
         unsafe { &mut self.cache.bp }
     }
     #[inline(always)]
-    pub fn raw_mut(&mut self) -> &mut [u8; 232] {
+    pub fn raw_mut(&mut self) -> &mut [u8; 292] {
         unsafe { &mut self.cache.raw }
     }
 }
@@ -873,6 +873,24 @@ pub const HANDOFF_NAV: u8 = 0x4E; // 'N'
 pub fn save_nav_frame(api: &KrxApiTable, st: &SharedState) {
     let nav = unsafe { core::slice::from_raw_parts(&st.view as *const u8, 10) };
     let _ = api.ipc_handoff_put(HANDOFF_NAV, nav);
+}
+
+/// Draw a crisp 7x7 true circular radio button (with centered 3x3 round dot when `checked`).
+#[inline(never)]
+pub fn draw_radio(api: &KrxApiTable, x: i16, y: i16, checked: bool, col: u8) {
+    // Packed `(dx<<4)|dy, (w<<4)|h`: 8 ring spans + 2 center dot spans
+    const SPANS: [[u8; 2]; 10] = [
+        [0x20, 0x31], [0x26, 0x31], [0x02, 0x13], [0x62, 0x13],
+        [0x11, 0x11], [0x51, 0x11], [0x15, 0x11], [0x55, 0x11],
+        [0x32, 0x13], [0x23, 0x31],
+    ];
+    let n = if checked { 10usize } else { 8usize };
+    let mut i = 0usize;
+    while i < n {
+        let [xy, wh] = unsafe { *SPANS.get_unchecked(i) };
+        api.fill_rect(x + (xy >> 4) as i16, y + (xy & 0xF) as i16, wh >> 4, wh & 0xF, col);
+        i += 1;
+    }
 }
 
 #[inline(never)]

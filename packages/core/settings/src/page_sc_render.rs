@@ -42,7 +42,7 @@ fn push_sc_entry(
     }
     let dst = unsafe { sc.app_names.get_unchecked_mut(idx) };
     fill_bytes(dst, 0);
-    let _ = copy_bytes(dst, 0, subslice(label, 0, label.len().min(11)));
+    let _ = copy_bytes(dst, 0, subslice(label, 0, label.len().min(10)));
     let c0 = byte_at(dst, 0);
     if c0 >= b'a' && c0 <= b'z' {
         set_byte(dst, 0, c0 - 32);
@@ -72,25 +72,29 @@ fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
 
         let mut aicon = icon::APPS;
         let mut found_act = false;
-        let hdr = subslice_mut(&mut st.sheet_buf, 0, 192);
-        let rlen = api.read_file_at(full, 0, hdr);
-        if rlen >= 28 && rd16(hdr, 0) == 0xDEC0 {
+        let hdr = subslice_mut(&mut st.sheet_buf, 0, 32);
+        if api.read_file_at(full, 0, hdr) >= 24 && rd16(hdr, 0) == 0xDEC0 {
+            let hdr_len = (rd16(hdr, 8) as usize).min(2048);
             let mut act_off = 0u32;
             let mut act_sz = 0usize;
             let mut soff = 24usize;
-            let lim = (rlen as usize).min(192);
-            while soff + 4 <= lim {
-                let sid = rd16(hdr, soff);
-                let slen = rd16(hdr, soff + 2) as usize;
-                if slen < 4 {
+            while soff + 4 <= hdr_len {
+                let thdr = subslice_mut(&mut st.sheet_buf, 0, 32);
+                let nr = api.read_file_at(full, soff as u32, thdr) as usize;
+                if nr < 4 {
                     break;
                 }
-                if sid == 1 && soff + 29 <= lim {
-                    let ic = byte_at(hdr, soff + 27);
+                let sid = rd16(thdr, 0);
+                let slen = rd16(thdr, 2) as usize;
+                if slen < 4 || soff + slen > hdr_len {
+                    break;
+                }
+                if sid == 1 && nr >= 29 {
+                    let ic = byte_at(thdr, 27);
                     if ic != 0 {
                         aicon = ic;
                     }
-                } else if sid == 0x000B {
+                } else if sid == 0x000B && slen >= 20 {
                     act_off = (soff + 4) as u32;
                     act_sz = slen - 4;
                 }

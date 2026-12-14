@@ -63,11 +63,7 @@ fn render_presets(api: &KrxApiTable, st: &mut SharedState) {
             api.draw_text(109, y + 8, hex, FONT_TOMTHUMB, col, ALIGN_RIGHT);
 
             if row < PRESET_COUNT {
-                api.draw_rect(114, y + 3, 6, 6, col);
-                api.clear_corners(114, y + 3, 6, 6);
-                if row == committed {
-                    api.fill_rect(116, y + 5, 2, 2, col);
-                }
+                draw_radio(api, 114, y + 3, row == committed, col);
             }
         }
         row += 1;
