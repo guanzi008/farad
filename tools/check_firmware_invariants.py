@@ -70,9 +70,7 @@ KNOWN_DRIVER_MCU_DEBT = set()
 
 # Shrinking allowlist of firmware files with legacy direct RF chip/TX calls (Blueprint Rev 2 §C).
 # Any NEW file in src/firmware/src/ calling chip_mut() or direct TX-capable chip methods fails CI.
-KNOWN_RF_BYPASS_DEBT = {
-    "src/firmware/src/hardware.rs",
-}
+KNOWN_RF_BYPASS_DEBT = set()
 
 
 def check_apps_and_drivers_isolation():

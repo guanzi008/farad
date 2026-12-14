@@ -191,16 +191,17 @@ pub struct SystemHardware<'a> {
 pub fn apply_audio_hardware(
     audio_cfg: &crate::config::AudioConfig,
     audio: &mut AudioAmplifier<bsp::BspAudioPa>,
-    radio: &mut Bk4829<'_, bsp::RadioBus>,
+    radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
 ) {
     audio.set_volume(audio_cfg.volume);
-    radio.set_volume_level(audio_cfg.volume);
     // BK4829 REG_70 tone gain > ~44 drives the internal AfType::Beep limiter into harmonic
     // clipping and frequency pulling; keep UI beep synthesis strictly in the clean sine region.
     const BEEP_GAIN_LUT: [u8; 11] = [0, 5, 8, 12, 16, 20, 25, 30, 35, 40, 44];
-    radio.set_tone_gain(BEEP_GAIN_LUT[(audio_cfg.beep_gain as usize).min(10)]);
-    radio.set_mic_gain(audio_cfg.mic_gain);
-    radio.set_audio_profile(audio_cfg.audio_profile);
+    radio.apply_audio_levels(
+        audio_cfg.volume,
+        BEEP_GAIN_LUT[(audio_cfg.beep_gain as usize).min(10)],
+        audio_cfg.mic_gain,
+    );
 }
 
 pub fn init_radio_and_audio(
@@ -208,10 +209,11 @@ pub fn init_radio_and_audio(
     audio: &mut AudioAmplifier<bsp::BspAudioPa>,
     audio_cfg: &crate::config::AudioConfig,
 ) {
-    let chip = radio.chip_mut();
-    let _ = chip.init();
+    radio.configure_transceiver(|c| {
+        let _ = c.init();
+    });
     audio.init();
-    apply_audio_hardware(audio_cfg, audio, chip);
+    apply_audio_hardware(audio_cfg, audio, radio);
 }
 
 pub fn set_radio_xtal_trim(
@@ -225,7 +227,7 @@ pub fn apply_active_calibration(
     radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
 ) {
     let calib = crate::calibration_mut();
-    radio.chip_mut().attach_calibration(calib);
+    radio.configure_transceiver(|c| c.attach_calibration(calib));
     crate::power_service()
         .battery_driver
         .load_calibration_curve(calib.battery_curve());
@@ -273,7 +275,7 @@ impl<'a> SystemHardware<'a> {
             config.hw_dirty &= !crate::config::HW_DIRTY_KEYS;
         }
         if (config.hw_dirty & crate::config::HW_DIRTY_AUDIO) != 0 {
-            apply_audio_hardware(&config.audio, &mut self.audio, self.radio.chip_mut());
+            apply_audio_hardware(&config.audio, &mut self.audio, &mut self.radio);
             config.hw_dirty &= !crate::config::HW_DIRTY_AUDIO;
         }
         if (config.hw_dirty & crate::config::HW_DIRTY_DISPLAY) != 0 {

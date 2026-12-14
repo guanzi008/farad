@@ -197,6 +197,32 @@ impl<R> Radio<R> {
         &mut self.chip
     }
 
+    /// Initialize the underlying RF transceiver through its `Driver` contract.
+    #[inline(always)]
+    pub fn init_hardware(&mut self) -> Result<(), ()>
+    where
+        R: crate::dev::Driver,
+    {
+        self.chip.init()
+    }
+
+    /// Apply baseband volume, tone gain, and mic gain through `RfAudioPath`.
+    #[inline(always)]
+    pub fn apply_audio_levels(&mut self, volume: u8, tone_gain: u8, mic_gain: u8)
+    where
+        R: super::af::RfAudioPath,
+    {
+        self.chip.set_rf_volume(volume);
+        self.chip.set_tone_gain(tone_gain);
+        self.chip.set_mic_gain(mic_gain);
+    }
+
+    /// Board/driver-level configuration hook (e.g., attaching active calibration tables).
+    #[inline(always)]
+    pub fn configure_transceiver(&mut self, f: impl FnOnce(&mut R)) {
+        f(&mut self.chip);
+    }
+
     #[inline(always)]
     pub fn chip(&self) -> &R {
         &self.chip
