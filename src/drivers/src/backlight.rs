@@ -7,33 +7,37 @@ use core::sync::atomic::AtomicU16;
 pub use kern_platform_traits::display::BacklightOutput;
 
 pub static BACKLIGHT_DUTY: AtomicU8 = AtomicU8::new(0);
-#[cfg(not(feature = "rgb_backlight"))]
 static BACKLIGHT_ACC: AtomicU8 = AtomicU8::new(0);
-/// Packed 3x3-bit RGB perceptual levels (`r | (g << 3) | (b << 6)`, each `0..=7`) on RGB targets.
+/// Packed 3x3-bit raw RGB levels (`r | (g << 3) | (b << 6)`, `0..=7`) for RigWire telemetry.
 #[cfg(feature = "rgb_backlight")]
 pub static RGB_LEVELS: AtomicU16 = AtomicU16::new(7 | (4 << 3));
-/// Packed 3x4-bit Delta-Sigma accumulators (`a0 | (a1 << 4) | (a2 << 8)`, each `0..=15`).
+/// Packed 3x5-bit luminance-normalized channel duties (`0..=16` each: `r | (g << 5) | (b << 10)`).
+/// Precomputed in `set_rgb_color()` so the 1 kHz ISR does zero multiply/divide/table lookup.
+#[cfg(feature = "rgb_backlight")]
+static RGB_DUTY: AtomicU16 = AtomicU16::new(12 | (4 << 5));
+/// Packed 3x4-bit Stage-2 color Delta-Sigma accumulators (`a0 | (a1 << 4) | (a2 << 8)`).
 #[cfg(feature = "rgb_backlight")]
 static RGB_ACC: AtomicU16 = AtomicU16::new(0);
 
-/// 8 eye-calibrated gamma-2.2 steps (`0..=7`) over power-of-two denominator `16` (branchless `& 0xF`).
+/// 8 eye-calibrated gamma-2.2 steps (`0..=7`) over denominator `16`.
 #[cfg(feature = "rgb_backlight")]
 const GAMMA_16: [u8; 8] = [0, 1, 2, 4, 6, 9, 12, 16];
 
 /// 7 visually distinct ham-radio 128x64 LCD presets ordered most-to-least common (`r | (g << 3) | (b << 6)`).
 #[cfg(feature = "rgb_backlight")]
 const RGB_PRESETS: [u16; 7] = [
-    7 | (4 << 3),            // 0: Amber      (16,  6,  0) — classic Kenwood/avionics orange-amber
-    (5 << 3) | (7 << 6),     // 1: Ice Cyan   ( 0,  9, 16) — crisp modern aqua FSTN peak
-    7 << 3,                  // 2: Emerald    ( 0, 16,  0) — classic green LCD, brightest per mA
-    7 << 6,                  // 3: Cobalt     ( 0,  0, 16) — deep royal blue
-    7,                       // 4: Night Red  (16,  0,  0) — pure 630nm dark-adapted night vision
-    7 | (6 << 3) | (2 << 6), // 5: Warm Gold  (16, 12,  2) — soft warm incandescent reading light
-    6 | (7 << 6),            // 6: Violet     (12,  0, 16) — low-glare magenta-purple
+    7 | (4 << 3),            // 0: Amber      — classic Kenwood/avionics orange-amber
+    (5 << 3) | (7 << 6),     // 1: Ice Cyan   — crisp modern aqua FSTN peak
+    7 << 3,                  // 2: Emerald    — classic green LCD
+    7 << 6,                  // 3: Cobalt     — deep royal blue
+    7,                       // 4: Night Red  — pure 630nm dark-adapted night vision
+    7 | (6 << 3) | (2 << 6), // 5: Warm Gold  — soft warm incandescent reading light
+    6 | (7 << 6),            // 6: Violet     — low-glare magenta-purple
 ];
 
-/// Apply a display backlight color preset (`0..=6`) or custom perceptual RGB triplet (`theme == 7`)
-/// to the 3-channel RGB Delta-Sigma PWM controller. Zero-cost no-op on monochrome targets.
+/// Apply a display backlight color preset (`0..=6`) or custom perceptual RGB triplet (`theme == 7`),
+/// normalizing total luminous flux to `16` so changing colors never alters backlight brightness.
+/// Zero-cost no-op on monochrome targets.
 #[inline(always)]
 pub fn set_rgb_color(theme: u8, custom: [u8; 3]) {
     #[cfg(feature = "rgb_backlight")]
@@ -45,7 +49,29 @@ pub fn set_rgb_color(theme: u8, custom: [u8; 3]) {
                 | ((custom[1].min(7) as u16) << 3)
                 | ((custom[2].min(7) as u16) << 6)
         };
+        let raw = [
+            GAMMA_16[(packed & 7) as usize] as u16,
+            GAMMA_16[((packed >> 3) & 7) as usize] as u16,
+            GAMMA_16[((packed >> 6) & 7) as usize] as u16,
+        ];
+        let sum = raw[0] + raw[1] + raw[2];
+        let norm = if sum == 0 {
+            [0u16; 3]
+        } else {
+            let mut out = [0u16; 3];
+            let mut i = 0usize;
+            while i < 3 {
+                if raw[i] > 0 {
+                    // Constant luminous flux (sum ~ 16): preserves hue while decoupling brightness.
+                    out[i] = ((raw[i] * 16 + (sum >> 1)) / sum).clamp(1, 16);
+                }
+                i += 1;
+            }
+            out
+        };
+        let duty_packed = norm[0] | (norm[1] << 5) | (norm[2] << 10);
         RGB_LEVELS.store(packed, Ordering::Relaxed);
+        RGB_DUTY.store(duty_packed, Ordering::Relaxed);
         RGB_ACC.store(0, Ordering::Relaxed);
     }
     #[cfg(not(feature = "rgb_backlight"))]
@@ -88,11 +114,11 @@ pub fn needs_software_pwm() -> bool {
         if duty < 10 {
             return true;
         }
-        let p = RGB_LEVELS.load(Ordering::Relaxed);
-        let r = p & 7;
-        let g = (p >> 3) & 7;
-        let b = (p >> 6) & 7;
-        (r > 0 && r < 7) || (g > 0 && g < 7) || (b > 0 && b < 7)
+        let d = RGB_DUTY.load(Ordering::Relaxed);
+        let r = d & 0x1F;
+        let g = (d >> 5) & 0x1F;
+        let b = (d >> 10) & 0x1F;
+        (r > 0 && r < 16) || (g > 0 && g < 16) || (b > 0 && b < 16)
     }
     #[cfg(not(feature = "rgb_backlight"))]
     {
@@ -106,7 +132,11 @@ pub fn hardware_pwm_permille() -> u16 {
     (BACKLIGHT_DUTY.load(Ordering::Relaxed).min(10) as u16) * 100
 }
 
-/// SysTick 1 kHz Delta-Sigma Rate Multiplier Software PWM Tick (called inside SysTick interrupt handler)
+/// SysTick 1 kHz Two-Stage Decoupled Delta-Sigma Software PWM Tick.
+///
+/// Stage 1 modulates master brightness (`duty` in `0..=10`). On RGB targets, Stage 2 advances
+/// the luminance-normalized color mix (`0..=16` per channel) **only on Stage-1 ON ticks**,
+/// guaranteeing zero color shift at every brightness level with zero ISR multiplication.
 #[inline(always)]
 pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
     let duty = BACKLIGHT_DUTY.load(Ordering::Relaxed);
@@ -115,21 +145,29 @@ pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
         return;
     }
 
+    // Stage 1: Master brightness Delta-Sigma (10-step, 0..=10)
+    if duty < 10 {
+        let acc = BACKLIGHT_ACC.load(Ordering::Relaxed);
+        let next = acc + duty;
+        if next >= 10 {
+            BACKLIGHT_ACC.store(next - 10, Ordering::Relaxed);
+        } else {
+            BACKLIGHT_ACC.store(next, Ordering::Relaxed);
+            out.set_output(false, 0);
+            return;
+        }
+    }
+
     #[cfg(feature = "rgb_backlight")]
     {
-        let lvls = RGB_LEVELS.load(Ordering::Relaxed);
+        // Stage 2: Luminance-normalized color mix (only clocked when Stage 1 is ON -> zero hue drift!)
+        let duties = RGB_DUTY.load(Ordering::Relaxed);
         let acc_in = RGB_ACC.load(Ordering::Relaxed);
         let mut acc_out = 0u16;
         let mut mask = 0u8;
-        let full = duty >= 10;
         let mut ch = 0u32;
         while ch < 3 {
-            let g = GAMMA_16[((lvls >> (ch * 3)) & 7) as usize];
-            let eff = if full {
-                g
-            } else {
-                (((g as u16 * duty as u16 + 5) * 205) >> 11) as u8
-            };
+            let eff = ((duties >> (ch * 5)) & 0x1F) as u8;
             if eff >= 16 {
                 mask |= 1u8 << ch;
             } else if eff > 0 {
@@ -142,27 +180,11 @@ pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
         }
         RGB_ACC.store(acc_out, Ordering::Relaxed);
         out.set_output(mask != 0, mask);
-        return;
     }
 
     #[cfg(not(feature = "rgb_backlight"))]
     {
-        if duty >= 10 {
-            out.set_output(true, 0b111);
-            return;
-        }
-        // Delta-Sigma (Bresenham) rate dispersal:
-        // Distributes pulses evenly across the tick train, maximizing frequency
-        // (up to 10 kHz) and eliminating low-frequency beat patterns against ST7565 LCD scan.
-        let acc = BACKLIGHT_ACC.load(Ordering::Relaxed);
-        let next = acc + duty;
-        if next >= 10 {
-            BACKLIGHT_ACC.store(next - 10, Ordering::Relaxed);
-            out.set_output(true, 0b111);
-        } else {
-            BACKLIGHT_ACC.store(next, Ordering::Relaxed);
-            out.set_output(false, 0);
-        }
+        out.set_output(true, 0b111);
     }
 }
 
@@ -435,7 +457,7 @@ mod tests {
         }
         assert_eq!(out.0, [16, 0, 0]);
 
-        // Custom (theme=7) with (R=7, G=3, B=1) -> GAMMA_16 = [16, 4, 1] over 16 ticks
+        // Custom (theme=7) with (R=7, G=3, B=1) -> raw [16, 4, 1], sum=21 -> normalized [12, 3, 1] (sum=16)
         set_rgb_color(7, [7, 3, 1]);
         assert_eq!(current_rgb_bytes(), [255, 109, 36]);
         assert!(needs_software_pwm());
@@ -443,6 +465,35 @@ mod tests {
         for _ in 0..16 {
             systick_pwm_tick(&mut out2);
         }
-        assert_eq!(out2.0, [16, 4, 1]);
+        assert_eq!(out2.0, [12, 3, 1]);
+        assert_eq!(out2.0[0] + out2.0[1] + out2.0[2], 16);
+
+        // Dimming to duty=5 (50%) must preserve the EXACT 12:3:1 color ratio over 32 ticks (16 ON ticks)
+        BACKLIGHT_DUTY.store(5, Ordering::Relaxed);
+        BACKLIGHT_ACC.store(0, Ordering::Relaxed);
+        RGB_ACC.store(0, Ordering::Relaxed);
+        let mut out_dim = CountOut([0; 3]);
+        for _ in 0..32 {
+            systick_pwm_tick(&mut out_dim);
+        }
+        assert_eq!(out_dim.0, [12, 3, 1]);
+
+        // Every preset 0..=6 and Custom (7,7,7) must stay luminance-normalized (sum in 15..=17)
+        BACKLIGHT_DUTY.store(10, Ordering::Relaxed);
+        for theme in 0..=6 {
+            set_rgb_color(theme, [0, 0, 0]);
+            let mut o = CountOut([0; 3]);
+            for _ in 0..16 {
+                systick_pwm_tick(&mut o);
+            }
+            let total = o.0[0] + o.0[1] + o.0[2];
+            assert!((15..=17).contains(&total), "theme {theme} sum={total}");
+        }
+        set_rgb_color(7, [7, 7, 7]);
+        let mut ow = CountOut([0; 3]);
+        for _ in 0..16 {
+            systick_pwm_tick(&mut ow);
+        }
+        assert_eq!(ow.0, [5, 5, 5]);
     }
 }
