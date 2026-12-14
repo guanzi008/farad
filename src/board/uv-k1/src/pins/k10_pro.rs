@@ -14,6 +14,20 @@ pub const HAS_EXTRA_KEY_ROW: bool = true;
 /// External `32.768 kHz` LSE crystal (`X400`) + VBAT backup domain retained across power-off.
 pub const HAS_VBAT_RTC: bool = true;
 
+/// Ordered external SPI flash locations probed for factory calibration during first-boot format.
+/// Native UV-K10 Pro 8.0x factory calibration lives at `0x020000` (512 B); `0x010000` is a fallback
+/// for pre-migrated canonical blocks.
+pub const FACTORY_CALIB_SLOTS: &[calib::FactoryCalibSlot] = &[
+    calib::FactoryCalibSlot {
+        flash_addr: 0x02_0000,
+        format: calib::FactoryCalibFormat::QuanshengK10Pro,
+    },
+    calib::FactoryCalibSlot {
+        flash_addr: 0x01_0000,
+        format: calib::FactoryCalibFormat::QuanshengK1,
+    },
+];
+
 // ── LCD (ST7565 via HW SPI1) ────────────────────────────────────────────────
 pub const LCD_A0: Pin = Pin::new(gpio::GPIOF_BASE, 2);
 pub const LCD_CS: Pin = Pin::new(gpio::GPIOB_BASE, 2);
@@ -303,5 +317,84 @@ pub fn restore_from_stop(saved: &[u32; 6]) {
         }
         let _ = idx;
         col.set_high();
+    }
+}
+
+/// UV-K10 Pro true soft-off STOP mode (`PB7` potentiometer switch does not cut VBAT).
+///
+/// Parks all GPIOs to zero-backfeed Analog No-Pull (keeping audio PA `PA6`, key LED `PA13`, and
+/// RGB backlight `PA15`/`PB5`/`PB6` driven LOW, `PB7` as input pull-down, and **`PC14`/`PC15`
+/// `32.768 kHz` LSE crystal untouched**), resets non-essential peripherals while preserving `RTC`
+/// and `PWR`, and sleeps in `PWR_CR1_LPR | PWR_CR1_VOS_1V0` STOP via `EXTI7` rising-edge `WFE`.
+/// Once `PB7` debounces HIGH for `7 x 10 ms`, resets cleanly through the `8.0x` stock bootloader.
+#[cfg(all(target_arch = "arm", not(test)))]
+#[inline(never)]
+pub fn enter_k10pro_soft_off_stop() -> ! {
+    use py32_pac::{gpio as g, rcc};
+
+    cortex_m::interrupt::disable();
+
+    AUDIO_PA.set_low();
+    LCD_RLED.set_low();
+    LCD_GLED.set_low();
+    LCD_BLED.set_low();
+    #[cfg(not(feature = "swd_debug"))]
+    KEY_LED.set_low();
+
+    unsafe {
+        // Hold non-essential peripherals in reset while keeping RTC, PWR, SYSCFG, and DBG alive.
+        let keep_apb1 = rcc::APB1ENR_RTCAPB | rcc::APB1ENR_PWR;
+        let keep_apb2 = rcc::APB2ENR_SYSCFG | (1 << 27); // SYSCFGEN | DBGEN
+        rcc::RCC_AHBRSTR.write_volatile(rcc::AHBENR_DMA1);
+        rcc::RCC_APBRSTR1.write_volatile(!keep_apb1);
+        rcc::RCC_APBRSTR2.write_volatile(!keep_apb2);
+
+        // Zero-backfeed GPIO parking: Analog No-Pull everywhere except PA6/PA13/PA15/PB5/PB6
+        // outputs driven LOW, PB7 pull-down switch input, and PC14/PC15 (LSE crystal) untouched.
+        const fn out_clear(pin: u32) -> u32 {
+            2u32 << (pin * 2) // 0b11 (analog) & ~0b10 -> 0b01 (output)
+        }
+        let gpioa_pupdr = (g::GPIOA_BASE + g::PUPDR_OFFSET) as *mut u32;
+        let gpioa_moder = (g::GPIOA_BASE + g::MODER_OFFSET) as *mut u32;
+        let gpiob_pupdr = (g::GPIOB_BASE + g::PUPDR_OFFSET) as *mut u32;
+        let gpiob_moder = (g::GPIOB_BASE + g::MODER_OFFSET) as *mut u32;
+        let gpiof_pupdr = (g::GPIOF_BASE + g::PUPDR_OFFSET) as *mut u32;
+        let gpiof_moder = (g::GPIOF_BASE + g::MODER_OFFSET) as *mut u32;
+
+        gpioa_pupdr.write_volatile(0);
+        gpioa_moder.write_volatile(
+            0xFFFF_FFFFu32 & !(out_clear(6) | out_clear(13) | out_clear(15)),
+        );
+        gpiob_pupdr.write_volatile((g::PULL_DOWN as u32) << (7 * 2));
+        gpiob_moder.write_volatile(
+            0xFFFF_FFFFu32 & !(out_clear(5) | out_clear(6) | (3u32 << (7 * 2))),
+        );
+        // Park PC13 (PTT) analog no-pull; leave PC14/PC15 (32.768 kHz LSE) untouched.
+        PTT.set_pull(g::PULL_NONE);
+        py32_hal::gpio::set_pins_analog(g::GPIOC_BASE, g::PIN_13);
+        gpiof_pupdr.write_volatile(0);
+        gpiof_moder.write_volatile(0xFFFF_FFFFu32);
+    }
+
+    py32_hal::rcc::enable_pwr();
+    py32_hal::rcc::enable_syscfg();
+    py32_hal::exti::select_port(7, py32_hal::exti::Port::GpioB);
+    py32_hal::exti::enable_event_line(7, py32_hal::exti::TriggerEdge::Rising);
+
+    loop {
+        let mut on = 0u8;
+        while on < 7 && POWER_SENSE.is_high() {
+            on += 1;
+            // Pure CPU loop (~10 ms on post-STOP HSI) so TIM2/SysTick stay held in reset.
+            cortex_m::asm::delay(80_000);
+        }
+        if on == 7 {
+            cortex_m::peripheral::SCB::sys_reset();
+        }
+        py32_hal::exti::clear_pending(7);
+        if POWER_SENSE.is_high() {
+            continue;
+        }
+        py32_hal::pwr::enter_stop_wfe();
     }
 }

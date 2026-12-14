@@ -27,6 +27,7 @@ pub struct BoardSpec {
     pub has_extra_key_row: bool,
     pub flash_base: u32,
     pub factory_cert_addr: usize,
+    pub factory_calib_slots: &'static [calib::FactoryCalibSlot],
 }
 
 /// Resolved hardware profile for the active target.
@@ -48,4 +49,5 @@ pub const BOARD_SPEC: BoardSpec = BoardSpec {
     has_extra_key_row: HAS_EXTRA_KEY_ROW,
     flash_base: py32_hal::flash::FIRMWARE_MIN_ADDR,
     factory_cert_addr: py32_hal::uid::FACTORY_CERT_ADDR,
+    factory_calib_slots: FACTORY_CALIB_SLOTS,
 };

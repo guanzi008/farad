@@ -118,18 +118,14 @@ fn rescue_raw_calibration(
     fs: &mut KernFS<Py25q16FlashDriver<bsp::FlashBus>>,
     raw_calib: &mut [u8; 512],
 ) -> bool {
-    #[cfg(feature = "target_k10pro")]
-    {
-        if fs.dev.read_data(0x020000, raw_calib).is_ok()
-            && calib::CalibrationBlock::is_k10pro_factory_layout(raw_calib)
+    for slot in bsp::pins::FACTORY_CALIB_SLOTS {
+        if fs.dev.read_data(slot.flash_addr, raw_calib).is_ok()
+            && calib::normalize_factory_calib(slot.format, raw_calib)
         {
-            let converted = calib::CalibrationBlock::from_k10pro_factory(raw_calib);
-            raw_calib.copy_from_slice(converted.to_bytes());
             return true;
         }
     }
-    fs.dev.read_data(0x010000, raw_calib).is_ok()
-        && crate::services::calibration::is_valid_calibration(raw_calib)
+    false
 }
 
 #[cfg(feature = "filesystem")]

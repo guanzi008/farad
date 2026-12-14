@@ -20,6 +20,66 @@
 //! - 0x188..0x18F (  8 B): Calibration Misc (XTAL trim, LNA/Mixer masks, Volume/DAC gains)
 //! - 0x190..0x1FF (112 B): Reserved / Alignment padding to 512 bytes
 
+/// Factory calibration binary layout used by OEM stock firmware in external NOR/EEPROM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FactoryCalibFormat {
+    /// Canonical 512 B Quansheng UV-K1 / UV-K5v3 layout (`0x000..0x0BF` 2x96 B squelch,
+    /// `0x0C0` RSSI, `0x0D0` 7x16 B TX PA, `0x140` 6x u16 battery, `0x188` XTAL).
+    QuanshengK1 = 0,
+    /// Quansheng UV-K10 Pro 8.0x 512 B layout (`0x000..0x0A7` 7x24 B linear squelch+RSSI,
+    /// `0x0A8` 7x16 B TX PA + gain nibble, `0x118` 6x u16 battery, `0x160` XTAL, `0x162` Si4732 REFCLK).
+    QuanshengK10Pro = 1,
+}
+
+/// Compile-time declarative factory calibration probe location on external flash/EEPROM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FactoryCalibSlot {
+    pub flash_addr: u32,
+    pub format: FactoryCalibFormat,
+}
+
+/// Validate and normalize a raw 512 B factory sector matching `format` into Kern's canonical
+/// 512 B `CalibrationBlock` in-place. Returns `true` if valid factory data was found.
+///
+/// When called with a compile-time constant `FactoryCalibFormat`, LLVM dead-code eliminates
+/// all unused format converters (0 bytes of Flash overhead for other targets).
+#[inline(always)]
+pub fn normalize_factory_calib(format: FactoryCalibFormat, buf: &mut [u8; 512]) -> bool {
+    match format {
+        FactoryCalibFormat::QuanshengK1 => {
+            if !CalibrationBlock::is_k1_factory_layout(buf) {
+                return false;
+            }
+            let mut blk = unsafe {
+                core::ptr::read_unaligned(buf.as_ptr() as *const CalibrationBlock)
+            };
+            let _ = blk.sanitize_in_place();
+            buf.copy_from_slice(blk.to_bytes());
+            true
+        }
+        FactoryCalibFormat::QuanshengK10Pro => {
+            if !CalibrationBlock::is_k10pro_factory_layout(buf) {
+                return false;
+            }
+            let converted = CalibrationBlock::from_k10pro_factory(buf);
+            buf.copy_from_slice(converted.to_bytes());
+            true
+        }
+    }
+}
+
+/// Auto-detect and normalize any supported factory calibration layout in-place.
+pub fn normalize_any_factory_calib(buf: &mut [u8; 512]) -> Option<FactoryCalibFormat> {
+    if normalize_factory_calib(FactoryCalibFormat::QuanshengK10Pro, buf) {
+        Some(FactoryCalibFormat::QuanshengK10Pro)
+    } else if normalize_factory_calib(FactoryCalibFormat::QuanshengK1, buf) {
+        Some(FactoryCalibFormat::QuanshengK1)
+    } else {
+        None
+    }
+}
+
 /// Squelch parameter table for one frequency bank (96 bytes).
 /// Contains 6 tables of 16 bytes for levels 0..9 (entries 10..15 reserved).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -605,6 +665,32 @@ impl CalibrationBlock {
     pub fn pa_gain_nibble(&self, freq_hz: u32) -> Option<u8> {
         let g = self.tx_power[get_band_index(freq_hz)]._pad[0];
         if g > 0 && g <= 63 { Some(g) } else { None }
+    }
+
+    /// Fast structural validation of a canonical 512 B Quansheng UV-K1 / UV-K5v3 calibration block
+    /// (rejects erased `0x00`/`0xFF` pages and non-monotonic / out-of-range battery curves).
+    pub fn is_k1_factory_layout(raw: &[u8; 512]) -> bool {
+        let first = raw[0];
+        if (first == 0x00 || first == 0xFF) && raw[1..64].iter().all(|&b| b == first) {
+            return false;
+        }
+        let mut batt = [0u16; 6];
+        let mut i = 0;
+        while i < 6 {
+            batt[i] = u16::from_le_bytes([raw[0x140 + i * 2], raw[0x141 + i * 2]]);
+            i += 1;
+        }
+        if batt[3].wrapping_sub(1800) > 800 {
+            return false;
+        }
+        i = 0;
+        while i < 5 {
+            if batt[i + 1] <= batt[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
     }
 
     /// Detect whether a raw 512 B factory flash block uses the Quansheng UV-K10 Pro (`0x020000`) layout:
@@ -1426,5 +1512,21 @@ mod tests {
         assert_eq!(sql_v.close_rssi, 106); // 90 + 2*8
         assert_eq!(sql_v.open_noise, 54); // 60 - 2*3
         assert_eq!(sql_v.close_noise, 64); // 70 - 2*3
+
+        // Declarative normalize_factory_calib & auto-detect round-trip
+        let mut k10_buf = raw;
+        assert_eq!(
+            normalize_any_factory_calib(&mut k10_buf),
+            Some(FactoryCalibFormat::QuanshengK10Pro)
+        );
+        assert!(CalibrationBlock::is_k1_factory_layout(&k10_buf));
+        assert_eq!(
+            u16::from_le_bytes([k10_buf[0x146], k10_buf[0x147]]),
+            batt[3]
+        );
+
+        // Erased flash sector must be rejected by both formats
+        let mut blank = [0xFFu8; 512];
+        assert_eq!(normalize_any_factory_calib(&mut blank), None);
     }
 }

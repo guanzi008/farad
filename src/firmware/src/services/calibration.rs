@@ -97,22 +97,7 @@ pub fn is_valid_calibration(calib: &[u8]) -> bool {
     if calib.len() < 512 {
         return false;
     }
-    let first = calib[0];
-    if (first == 0x00 || first == 0xFF) && calib[1..64].iter().all(|&b| b == first) {
-        return false;
-    }
-    let b = CalibrationBlock::from_bytes(unsafe { &*(calib.as_ptr() as *const [u8; 512]) });
-    if b.battery_curve[3].wrapping_sub(1800) > 800 {
-        return false;
-    }
-    let mut i = 0;
-    while i < 5 {
-        if b.battery_curve[i + 1] <= b.battery_curve[i] {
-            return false;
-        }
-        i += 1;
-    }
-    true
+    CalibrationBlock::is_k1_factory_layout(unsafe { &*(calib.as_ptr() as *const [u8; 512]) })
 }
 
 pub(crate) fn read_valid_calib<D: BlockDevice>(

@@ -10,6 +10,18 @@ pub const HAS_EXTRA_KEY_ROW: bool = false;
 /// Rotary power switch cuts VDD/VBAT completely; no LSE crystal or VBAT backup cell.
 pub const HAS_VBAT_RTC: bool = false;
 
+/// Ordered external SPI flash locations probed for factory calibration during first-boot format.
+pub const FACTORY_CALIB_SLOTS: &[calib::FactoryCalibSlot] = &[
+    calib::FactoryCalibSlot {
+        flash_addr: 0x01_0000,
+        format: calib::FactoryCalibFormat::QuanshengK1,
+    },
+    calib::FactoryCalibSlot {
+        flash_addr: 0x1E_0000,
+        format: calib::FactoryCalibFormat::QuanshengK1,
+    },
+];
+
 // ── LCD (ST7565 via HW SPI1) ────────────────────────────────────────────────
 pub const LCD_A0: Pin = Pin::new(gpio::GPIOA_BASE, 6);
 pub const LCD_CS: Pin = Pin::new(gpio::GPIOB_BASE, 2);

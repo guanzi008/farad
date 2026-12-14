@@ -14,4 +14,5 @@ cortex-m = { workspace = true }
 py32-hal = { path = "../../mcu/py32f071/hal" }
 py32-pac = { path = "../../mcu/py32f071/pac", package = "py32f071-pac" }
 utils = { path = "../../util" }
+calib = { path = "../../calib" }
 kern-platform-traits = { path = "../../hal-traits" }
