@@ -89,10 +89,10 @@ props! {
         SHADING_MODE         = (0, 9)  0..=2   / 1,
         UI_ANIMATIONS        = (0, 10) 0..=3   / 1,
         REFRESH_RATE         = (0, 11) 0..=3   / 1,
-        BACKLIGHT_COLOR      = (0, 12) 0..=8   / 1,
-        BACKLIGHT_R          = (0, 13) 0..=15  / 1,
-        BACKLIGHT_G          = (0, 14) 0..=15  / 1,
-        BACKLIGHT_B          = (0, 15) 0..=15  / 1,
+        BACKLIGHT_COLOR      = (0, 12) 0..=7   / 1,
+        BACKLIGHT_R          = (0, 13) 0..=7   / 1,
+        BACKLIGHT_G          = (0, 14) 0..=7   / 1,
+        BACKLIGHT_B          = (0, 15) 0..=7   / 1,
         // Audio (domain 1)
         VOLUME               = (1, 1)  0..=10  / 1,
         KEY_BEEP             = (1, 2)  0..=6   / 1,
@@ -116,7 +116,7 @@ props! {
         F_DRAWER             = (2, 8)  0..=1   / 1,
         // System (domain 3)
         MODEL                = (3, 1)  0..=2   / 1,
-        UART_BAUD            = (3, 2)  0..=1   / 1,
+        UART_BAUD            = (3, 2)  0..=5   / 1,
         CPU_CLOCK            = (3, 3)  0..=4   / 1,
         TX_LOCK              = (3, 4)  0..=1   / 1,
         // Battery (domain 4)
@@ -231,7 +231,7 @@ pub const fn lookup_bounds(id: u8) -> Option<(u8, u8, u8)> {
 /// Canonical NUL-separated choice option lists and timing lookup tables for OS properties.
 pub mod options {
     pub const BACKLIGHT_TIME: &str = "Off\05s\010s\030s\01m\0Always On\0";
-    pub const BACKLIGHT_COLOR: &str = "Daylight\0Warm Amber\0Night Red\0Ice Cyan\0Tactical Grn\0Paper Warm\0Arctic Blue\0Ultraviolet\0Custom\0";
+    pub const BACKLIGHT_COLOR: &str = "Amber\0Night Red\0Ice Cyan\0Emerald\0Warm Paper\0Cobalt\0Violet\0Custom\0";
     pub const SHADING: &str = "Grayscale\0Dither\0Monochrome\0";
     pub const ANIMATION: &str = "Off\0Fast\0Normal\0Smooth\0";
 
@@ -263,7 +263,7 @@ pub mod options {
 
     pub const CPU_CLOCK_48: &str = "16 MHz\024 MHz\032 MHz\048 MHz\0";
     pub const CPU_CLOCK_72: &str = "16 MHz\024 MHz\032 MHz\048 MHz\072 MHz\0";
-    pub const UART_BAUD: &str = "115200\038400\0";
+    pub const UART_BAUD: &str = "115200\038400\0230400\0460800\0921600\01.5M\0";
 
     pub const HOLD_DELAY_CS: [u8; 4] = [25, 35, 50, 75];
     pub const REPEAT_RATE_MS: [u8; 4] = [30, 50, 80, 120];

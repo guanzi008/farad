@@ -445,7 +445,7 @@ def _encode_cstr(text: str, width: int) -> bytes:
 
 def default_display_cfg_bytes() -> bytes:
     body = _DISPLAY_STRUCT.pack(
-        DISPLAY_CFG_VERSION, 1, 10, 0, 50, 0, 1, 1, 2, 1, 2, 1, 0, 15, 6, 0,
+        DISPLAY_CFG_VERSION, 1, 10, 0, 50, 0, 1, 1, 2, 1, 2, 1, 0, 7, 3, 0,
         _encode_cstr("/user/splash/01_quansheng.rle", 32),
         0,
     )[:-4]

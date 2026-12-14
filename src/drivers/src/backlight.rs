@@ -7,26 +7,30 @@ pub use kern_platform_traits::display::BacklightOutput;
 pub static BACKLIGHT_DUTY: AtomicU8 = AtomicU8::new(0);
 #[cfg(not(feature = "rgb_backlight"))]
 static BACKLIGHT_ACC: AtomicU8 = AtomicU8::new(0);
-/// Active RGB channel levels (`0..=15` per channel: R, G, B) on RGB-capable targets.
+/// Active RGB channel perceptual levels (`0..=7` per channel: R, G, B) on RGB-capable targets.
 #[cfg(feature = "rgb_backlight")]
-pub static RGB_LEVELS: [AtomicU8; 3] = [AtomicU8::new(15), AtomicU8::new(15), AtomicU8::new(15)];
+pub static RGB_LEVELS: [AtomicU8; 3] = [AtomicU8::new(7), AtomicU8::new(3), AtomicU8::new(0)];
 #[cfg(feature = "rgb_backlight")]
 static RGB_ACC: [AtomicU8; 3] = [AtomicU8::new(0), AtomicU8::new(0), AtomicU8::new(0)];
 
-/// Scientifically curated 4-bit `(R, G, B)` presets optimized for 128x64 monochrome ham radio LCDs.
+/// 8 eye-calibrated gamma-2.2 steps (`0..=7`) mapped to 1 kHz Delta-Sigma PWM denominator `12`.
+/// Flicker-free at every non-zero step (`83..417 Hz`) and allows tickless `WFI` at `0` or `7`.
 #[cfg(feature = "rgb_backlight")]
-pub const RGB_PRESETS: [[u8; 3]; 8] = [
-    [15, 15, 15], // 0: Daylight (max daytime/shack contrast)
-    [15, 6, 0],   // 1: Warm Amber (classic avionics / ham amber, zero blue glare)
-    [15, 0, 0],   // 2: Night Red (scotopic dark-adapted night vision)
-    [0, 14, 15],  // 3: Ice Cyan (high-acuity FSTN peak)
-    [0, 15, 2],   // 4: Tactical Green (peak 555 nm brightness per mA)
-    [15, 12, 6],  // 5: Paper Warm (soft low-fatigue reading)
-    [2, 8, 15],   // 6: Arctic Blue (clean cool blue)
-    [10, 2, 15],  // 7: Ultraviolet (low-glare violet)
+const GAMMA_12: [u8; 8] = [0, 1, 2, 3, 5, 7, 9, 12];
+
+/// 7 curated high-legibility ham radio 128x64 monochrome LCD presets (`0..=7` perceptual R, G, B).
+#[cfg(feature = "rgb_backlight")]
+pub const RGB_PRESETS: [[u8; 3]; 7] = [
+    [7, 3, 0], // 0: Amber (classic avionics / ham amber, zero blue glare)
+    [7, 0, 0], // 1: Night Red (scotopic dark-adapted night vision)
+    [0, 6, 7], // 2: Ice Cyan (high-acuity FSTN peak)
+    [0, 7, 1], // 3: Emerald (peak 555 nm perceived brightness per mA)
+    [7, 5, 2], // 4: Warm Paper (soft incandescent low-fatigue reading)
+    [1, 4, 7], // 5: Cobalt (clean cool blue)
+    [5, 1, 7], // 6: Violet (low-glare violet)
 ];
 
-/// Apply a display backlight color preset (`0..=7`) or custom 4-bit RGB triplet (`theme == 8`)
+/// Apply a display backlight color preset (`0..=6`) or custom perceptual RGB triplet (`theme == 7`)
 /// to the 3-channel RGB Delta-Sigma PWM controller. Zero-cost no-op on monochrome targets.
 #[inline(always)]
 pub fn set_rgb_color(theme: u8, custom: [u8; 3]) {
@@ -35,11 +39,14 @@ pub fn set_rgb_color(theme: u8, custom: [u8; 3]) {
         let rgb = if (theme as usize) < RGB_PRESETS.len() {
             RGB_PRESETS[theme as usize]
         } else {
-            [custom[0].min(15), custom[1].min(15), custom[2].min(15)]
+            [custom[0].min(7), custom[1].min(7), custom[2].min(7)]
         };
         RGB_LEVELS[0].store(rgb[0], Ordering::Relaxed);
         RGB_LEVELS[1].store(rgb[1], Ordering::Relaxed);
         RGB_LEVELS[2].store(rgb[2], Ordering::Relaxed);
+        RGB_ACC[0].store(0, Ordering::Relaxed);
+        RGB_ACC[1].store(0, Ordering::Relaxed);
+        RGB_ACC[2].store(0, Ordering::Relaxed);
     }
     #[cfg(not(feature = "rgb_backlight"))]
     {
@@ -52,10 +59,11 @@ pub fn set_rgb_color(theme: u8, custom: [u8; 3]) {
 pub fn current_rgb_bytes() -> [u8; 3] {
     #[cfg(feature = "rgb_backlight")]
     {
+        const TO_U8: [u8; 8] = [0, 36, 73, 109, 146, 182, 219, 255];
         [
-            RGB_LEVELS[0].load(Ordering::Relaxed).min(15) * 17,
-            RGB_LEVELS[1].load(Ordering::Relaxed).min(15) * 17,
-            RGB_LEVELS[2].load(Ordering::Relaxed).min(15) * 17,
+            TO_U8[RGB_LEVELS[0].load(Ordering::Relaxed).min(7) as usize],
+            TO_U8[RGB_LEVELS[1].load(Ordering::Relaxed).min(7) as usize],
+            TO_U8[RGB_LEVELS[2].load(Ordering::Relaxed).min(7) as usize],
         ]
     }
     #[cfg(not(feature = "rgb_backlight"))]
@@ -82,7 +90,7 @@ pub fn needs_software_pwm() -> bool {
         let r = RGB_LEVELS[0].load(Ordering::Relaxed);
         let g = RGB_LEVELS[1].load(Ordering::Relaxed);
         let b = RGB_LEVELS[2].load(Ordering::Relaxed);
-        (r > 0 && r < 15) || (g > 0 && g < 15) || (b > 0 && b < 15)
+        (r > 0 && r < 7) || (g > 0 && g < 7) || (b > 0 && b < 7)
     }
     #[cfg(not(feature = "rgb_backlight"))]
     {
@@ -96,7 +104,7 @@ pub fn hardware_pwm_permille() -> u16 {
     (BACKLIGHT_DUTY.load(Ordering::Relaxed).min(10) as u16) * 100
 }
 
-/// SysTick 20 kHz Delta-Sigma Rate Multiplier Software PWM Tick (called inside 50 µs SysTick interrupt handler)
+/// SysTick 1 kHz Delta-Sigma Rate Multiplier Software PWM Tick (called inside SysTick interrupt handler)
 #[inline(always)]
 pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
     let duty = BACKLIGHT_DUTY.load(Ordering::Relaxed);
@@ -107,19 +115,20 @@ pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
 
     #[cfg(feature = "rgb_backlight")]
     {
-        let d = duty.min(10);
+        let d = duty.min(10) as u16;
         let mut mask = 0u8;
         let mut ch = 0usize;
         while ch < 3 {
-            let lvl = RGB_LEVELS[ch].load(Ordering::Relaxed).min(15);
-            let eff = (d * lvl + 1) >> 1; // 0..=75
-            if eff >= 75 {
+            let g = GAMMA_12[RGB_LEVELS[ch].load(Ordering::Relaxed).min(7) as usize] as u16;
+            // Exact `(d * g + 5) / 10` over `0..=120` with zero division: `((x + 5) * 205) >> 11`
+            let eff = (((d * g + 5) * 205) >> 11) as u8;
+            if eff >= 12 {
                 mask |= 1u8 << ch;
             } else if eff > 0 {
                 let acc = RGB_ACC[ch].load(Ordering::Relaxed);
                 let next = acc + eff;
-                if next >= 75 {
-                    RGB_ACC[ch].store(next - 75, Ordering::Relaxed);
+                if next >= 12 {
+                    RGB_ACC[ch].store(next - 12, Ordering::Relaxed);
                     mask |= 1u8 << ch;
                 } else {
                     RGB_ACC[ch].store(next, Ordering::Relaxed);

@@ -13,10 +13,10 @@ pub struct DisplayConfig {
     pub shading_mode: u8, // 0=Grayscale (2-bit FRC), 1=Dither (1-bit Bayer), 2=Monochrome (1-bit Binary)
     pub ui_animations: u8, // 0=Off, 1=Fast, 2=Normal, 3=Smooth
     pub refresh_rate: u8, // Animation tick: 0=50ms (Quiet), 1=18ms (Std), 2=15ms (Turbo), 3=12ms (Ultra)
-    pub backlight_color: u8, // K10 Pro RGB theme: 0..=7 presets, 8=Custom
-    pub backlight_r: u8,     // Custom RGB Red channel (0..=15)
-    pub backlight_g: u8,     // Custom RGB Green channel (0..=15)
-    pub backlight_b: u8,     // Custom RGB Blue channel (0..=15)
+    pub backlight_color: u8, // K10 Pro RGB theme: 0..=6 presets, 7=Custom
+    pub backlight_r: u8,     // Custom RGB Red channel (0..=7 perceptual gamma steps)
+    pub backlight_g: u8,     // Custom RGB Green channel (0..=7 perceptual gamma steps)
+    pub backlight_b: u8,     // Custom RGB Blue channel (0..=7 perceptual gamma steps)
     pub splash_path: [u8; 32], // e.g. "/user/splash/01_quansheng.rle" (offset 16..48)
     pub _reserved: [u8; 12], // Pads DisplayConfig to exact 64 B (2^6)
     pub crc32: u32,
@@ -54,9 +54,9 @@ impl DisplayConfig {
             shading_mode: 1,         // Dither (1-bit Bayer) by default: 100% flicker-free on ST7565
             ui_animations: 2,        // Normal kinetic animations by default
             refresh_rate: 1,         // 18 ms animation tick by default
-            backlight_color: 0,      // Daylight white by default (K10 Pro RGB PWM ready)
-            backlight_r: 15,         // Warm Amber custom default (#F60)
-            backlight_g: 6,
+            backlight_color: 0,      // Amber by default (K10 Pro RGB PWM ready)
+            backlight_r: 7,          // Custom default (Amber: 7, 3, 0)
+            backlight_g: 3,
             backlight_b: 0,
             splash_path: *b"/user/splash/01_quansheng.rle\0\0\0",
             _reserved: [0; 12],

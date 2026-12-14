@@ -39,7 +39,7 @@ fn cur_count(st: &SharedState) -> u8 {
         VIEW_SHORTCUTS => 21,
         VIEW_BANDPLANS => st.bp_count,
         VIEW_SC_PICK => st.sc_target_count,
-        VIEW_RGB => 9,
+        VIEW_RGB => 8,
         VIEW_RGB_CUSTOM => 3,
         _ => 0,
     }
