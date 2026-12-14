@@ -4,7 +4,10 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, krx_entry, prop};
+use kern_sdk::{
+    KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT, KRX_SYS_INFO_FLAG_HAS_GNSS, KRX_SYS_INFO_FLAG_HAS_RGB_BL,
+    KRX_SYS_INFO_FLAG_HAS_SI4732, KRX_SYS_INFO_FLAG_HAS_SOFT_PWR, KrxApiTable, krx_entry, prop,
+};
 use shared::*;
 
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -84,6 +87,35 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         let p = push_u16_dec(&mut st.fmt_buf, 0, cnt, 1);
         let p = copy_bytes(&mut st.fmt_buf, p, b" active");
         kv_row(api, ypr, b"Processes", subslice(&st.fmt_buf, 0, p));
+    }
+
+    let yhw = 343 - sy;
+    if yhw >= 6 && yhw <= 65 {
+        let fl = st.info.flags;
+        let mut p = 0usize;
+        let caps: [(u16, &[u8]); 5] = [
+            (KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT, b"Torch"),
+            (KRX_SYS_INFO_FLAG_HAS_RGB_BL, b"RGB"),
+            (KRX_SYS_INFO_FLAG_HAS_SOFT_PWR, b"SoftPwr"),
+            (KRX_SYS_INFO_FLAG_HAS_GNSS, b"GNSS"),
+            (KRX_SYS_INFO_FLAG_HAS_SI4732, b"HF"),
+        ];
+        let mut i = 0usize;
+        while i < caps.len() {
+            let (bit, name) = unsafe { *caps.get_unchecked(i) };
+            if (fl & bit) != 0 {
+                if p > 0 {
+                    set_byte(&mut st.fmt_buf, p, b' ');
+                    p += 1;
+                }
+                p = copy_bytes(&mut st.fmt_buf, p, name);
+            }
+            i += 1;
+        }
+        if p == 0 {
+            p = copy_bytes(&mut st.fmt_buf, 0, b"Standard");
+        }
+        kv_row(api, yhw, b"Features", subslice(&st.fmt_buf, 0, p));
     }
 
     0

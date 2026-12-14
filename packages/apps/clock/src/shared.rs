@@ -59,8 +59,9 @@ pub struct State {
     pub cur_sec: u8,
     pub cur_wday: u8,
     pub cur_ms: u16,
-    pub time_src: u8,   // 0=RTC, 1=Manual
-    pub edit_mode: u8,  // 0=View, 1=Editing
+    pub time_src: u8,     // 0=RTC, 1=Manual
+    pub has_vbat_rtc: u8, // 1=VBAT-backed persistent RTC (e.g. K10 Pro)
+    pub edit_mode: u8,    // 0=View, 1=Editing
     pub edit_field: u8, // 0=Hr, 1=Min, 2=Yr, 3=Mon, 4=Day
 
     // Stopwatch

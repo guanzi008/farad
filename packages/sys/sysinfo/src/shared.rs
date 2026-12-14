@@ -13,7 +13,7 @@ pub const PAGE_ID: u8 = 2;
 pub const PAGE_REG: u8 = 3;
 
 /// Total continuous scroll height (`y = 9..62` = `53 px` viewport).
-pub const CONTENT_H: i16 = 508;
+pub const CONTENT_H: i16 = 518;
 pub const VIEW_H: i16 = 53;
 pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
 

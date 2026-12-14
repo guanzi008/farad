@@ -117,8 +117,7 @@ fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
     } else if st.view == VIEW_SUBMENU && st.slice_start == 3 {
         let mut si = core::mem::MaybeUninit::<kern_sdk::KrxSysInfo>::zeroed();
         let has_rgb = api.sys_info(unsafe { si.assume_init_mut() })
-            && (unsafe { si.assume_init_ref() }.flags
-                & kern_sdk::types::KRX_SYS_INFO_FLAG_HAS_RGB_BL)
+            && (unsafe { si.assume_init_ref() }.flags & kern_sdk::KRX_SYS_INFO_FLAG_HAS_RGB_BL)
                 != 0;
         if !has_rgb {
             st.slice_start = 4;

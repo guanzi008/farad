@@ -19,7 +19,7 @@ typedef struct {
     u8  div_status;    // 0=idle, 1=pass, 2=fail
     u8  last_key;
     u16 key_count;
-    u16 _pad;
+    u16 hw_flags;
     u32 rf_freq_hz;
     i16 rf_bins[64];
 } BenchState;

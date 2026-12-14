@@ -48,7 +48,10 @@ int block_main(u32 op, const KrxApiTable* api, const void* param) {
         draw_kv(api, 4, 31, "MASK:", mask);
         draw_kv(api, 4, 40, "LAST:", st->last_key);
         draw_kv(api, 64, 40, "CNT:", st->key_count);
-        krx_ui_draw_key_badge(api, 4, 45, (const u8*)"M", 1u, (const u8*)"Toggle Torch", 12u);
+        const char* k_act = (st->hw_flags & KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT)
+            ? "Toggle Torch"
+            : ((st->hw_flags & KRX_SYS_INFO_FLAG_HAS_RGB_BL) ? "Cycle RGB BL" : "Wake Light");
+        krx_ui_draw_key_badge(api, 4, 45, (const u8*)"M", 1u, (const u8*)k_act, bench_slen(k_act));
     }
     return 0;
 }

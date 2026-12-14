@@ -52,11 +52,11 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let sy = st.cur_y;
     let fcc = model_fcc_id(st);
 
-    // ── Section: REGULATORY (y = 348..504) ──────────────────────────────────
-    sec_hdr(api, 348 - sy, b"REGULATORY", fcc);
+    // ── Section: REGULATORY (y = 358..514) ──────────────────────────────────
+    sec_hdr(api, 358 - sy, b"REGULATORY", fcc);
 
     // Borderless FCC monogram block
-    let yf = 356 - sy;
+    let yf = 366 - sy;
     if yf + 19 >= 9 && yf <= 62 {
         api.draw_bitmap(4, yf + 3, 15, 11, &FCC_BMP);
         api.draw_text(24, yf + 8, b"FCC Part 15B / 97", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
@@ -66,7 +66,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
 
     // Borderless CE conformity block
-    let yc = 380 - sy;
+    let yc = 390 - sy;
     if yc + 19 >= 9 && yc <= 62 {
         api.draw_bitmap(4, yc + 4, 14, 10, &CE_BMP);
         api.draw_text(24, yc + 8, b"CE RED 2014/53/EU", FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
@@ -88,7 +88,7 @@ Use approved Li-Ion pack.\0";
 
     let mut i = 0u8;
     while i < 10 {
-        let yl = 412 + (i as i16) * 9 - sy;
+        let yl = 422 + (i as i16) * 9 - sy;
         if yl >= 6 && yl <= 65 {
             api.draw_text(4, yl, nth_packed_slice(LINES, i), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
         }

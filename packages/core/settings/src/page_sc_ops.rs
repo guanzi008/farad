@@ -4,7 +4,10 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, Op, icon, krx_entry, nth_packed_slice, sub};
+use kern_sdk::{
+    KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT, KrxApiTable, KrxSysInfo, Op, icon, krx_entry,
+    nth_packed_slice, sub,
+};
 use shared::*;
 
 const SLOT_LABELS: &[u8] =
@@ -31,19 +34,27 @@ fn draw_dashed_sep(api: &KrxApiTable, y: i16) {
     }
 }
 
-/// Map picker row `p` (`0..6+app_n`) to `(is_builtin, idx_in_group)` with Actions grouped before Apps.
+fn has_flashlight(api: &KrxApiTable) -> bool {
+    let mut si = core::mem::MaybeUninit::<KrxSysInfo>::uninit();
+    api.sys_info(unsafe { si.assume_init_mut() })
+        && (unsafe { si.assume_init_ref() }.flags & KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT) != 0
+}
+
+/// Map picker row `p` (`0..builtin_cnt+app_n`) to `(target_id, icon, label, group)` with Actions grouped before Apps.
 #[inline(never)]
-fn resolve_pick_slot(sc: &ShortcutCache, p: usize) -> Option<(u16, u8, &[u8], u8)> {
-    if p < 6 {
+fn resolve_pick_slot(sc: &ShortcutCache, p: usize, has_torch: bool) -> Option<(u16, u8, &[u8], u8)> {
+    let builtin_cnt = if has_torch { 6usize } else { 5usize };
+    if p < builtin_cnt {
+        let bid = if !has_torch && p >= 1 { p + 1 } else { p };
         return Some((
-            p as u16,
-            unsafe { *BUILTIN_ICONS.get_unchecked(p) },
-            nth_packed_slice(BUILTIN_NAMES, p as u8),
+            bid as u16,
+            unsafe { *BUILTIN_ICONS.get_unchecked(bid) },
+            nth_packed_slice(BUILTIN_NAMES, bid as u8),
             0, // group 0 = System
         ));
     }
     let app_n = (sc.app_n as usize).min(MAX_SC_APPS);
-    let mut k = p - 6;
+    let mut k = p - builtin_cnt;
     // Pass 1: Declarative Actions (group 1)
     let mut i = 0usize;
     while i < app_n {
@@ -80,7 +91,7 @@ fn resolve_pick_slot(sc: &ShortcutCache, p: usize) -> Option<(u16, u8, &[u8], u8
 }
 
 #[inline(never)]
-fn sc_open(api: &KrxApiTable, st: &mut SharedState, row: u8) {
+fn sc_open(api: &KrxApiTable, st: &mut SharedState, row: u8, has_torch: bool) {
     if row == 0 {
         let tlen = copy_bytes(&mut st.sheet_title, 0, b"Scope");
         let olen = copy_bytes(&mut st.sheet_buf, 0, CTX_NAMES);
@@ -96,11 +107,11 @@ fn sc_open(api: &KrxApiTable, st: &mut SharedState, row: u8) {
         st.sc_slot = slot;
         let sc = unsafe { &*(st.sc() as *const ShortcutCache) };
         let (cur_act, _) = get_slot_action_override(&sc.keys_cfg, slot, st.sc_scope);
-        let tcnt = 6u8.saturating_add(sc.app_n.min(MAX_SC_APPS as u8));
+        let tcnt = (if has_torch { 6u8 } else { 5u8 }).saturating_add(sc.app_n.min(MAX_SC_APPS as u8));
         let mut sel = 0u8;
         let mut i = 0usize;
         while i < tcnt as usize {
-            if let Some((h, _, _, _)) = resolve_pick_slot(sc, i)
+            if let Some((h, _, _, _)) = resolve_pick_slot(sc, i, has_torch)
                 && h == cur_act
             {
                 sel = i as u8;
@@ -116,7 +127,7 @@ fn sc_open(api: &KrxApiTable, st: &mut SharedState, row: u8) {
 }
 
 #[inline(never)]
-fn sc_pick_render(api: &KrxApiTable, st: &mut SharedState) {
+fn sc_pick_render(api: &KrxApiTable, st: &mut SharedState, has_torch: bool) {
     let sy = st.cur_y;
     let sel = st.sel;
     let tcnt = st.sc_target_count;
@@ -126,7 +137,7 @@ fn sc_pick_render(api: &KrxApiTable, st: &mut SharedState) {
     let mut prev_grp = 0u8;
     let mut row = 0u8;
     while row < tcnt {
-        if let Some((h, aic, lbl, grp)) = resolve_pick_slot(sc, row as usize) {
+        if let Some((h, aic, lbl, grp)) = resolve_pick_slot(sc, row as usize, has_torch) {
             let y = ROW_START_Y + (row as i16) * ROW_STEP_Y - sy;
             // Draw crisp dashed-dot separator between System | Actions | Apps groups
             if row > 0 && grp != prev_grp {
@@ -151,9 +162,9 @@ fn sc_pick_render(api: &KrxApiTable, st: &mut SharedState) {
 }
 
 #[inline(never)]
-fn sc_apply_pick(api: &KrxApiTable, st: &mut SharedState, pick: u8) {
+fn sc_apply_pick(api: &KrxApiTable, st: &mut SharedState, pick: u8, has_torch: bool) {
     let sc = unsafe { &*(st.sc() as *const ShortcutCache) };
-    let Some((target, _, _, _)) = resolve_pick_slot(sc, pick as usize) else {
+    let Some((target, _, _, _)) = resolve_pick_slot(sc, pick as usize, has_torch) else {
         return;
     };
     let slot = st.sc_slot;
@@ -198,15 +209,16 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
+    let torch = has_flashlight(api);
     match cmd as u8 {
-        CMD_SC_OPEN => sc_open(api, st, st.arg0),
-        CMD_SC_APPLY_PICK => sc_apply_pick(api, st, st.arg0),
+        CMD_SC_OPEN => sc_open(api, st, st.arg0, torch),
+        CMD_SC_APPLY_PICK => sc_apply_pick(api, st, st.arg0, torch),
         CMD_SC_TOGGLE_DRAWER => {
             let next = u8::from(byte_at(&st.sc().keys_cfg, 8) == 0);
             set_byte(&mut st.sc_mut().keys_cfg, 8, next);
             save_cfg_crc(api, b"/pref/keys.cfg", &mut st.sc_mut().keys_cfg, 64);
         }
-        CMD_SC_PICK_RENDER => sc_pick_render(api, st),
+        CMD_SC_PICK_RENDER => sc_pick_render(api, st, torch),
         _ => {}
     }
     0

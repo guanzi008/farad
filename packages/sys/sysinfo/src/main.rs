@@ -156,10 +156,10 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             if sy + 64 >= 108 && sy < 268 {
                 let _ = call_paged(api, PAGE_HW, st, 0);
             }
-            if sy + 64 >= 262 && sy < 346 {
+            if sy + 64 >= 262 && sy < 356 {
                 let _ = call_paged(api, PAGE_ID, st, 0);
             }
-            if sy + 64 >= 340 {
+            if sy + 64 >= 350 {
                 let _ = call_paged(api, PAGE_REG, st, 0);
             }
             api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);

@@ -73,6 +73,10 @@ int krx_main(u32 op, const KrxApiTable* api, const void* param) {
         g_st.rf_freq_hz = krx_rf_get_freq(api);
         if (g_st.rf_freq_hz < 18000000u) g_st.rf_freq_hz = 145500000u;
         g_st.aud_vol = krx_prop_get(api, KRX_PROP_VOLUME);
+        KrxSysInfo si;
+        if (krx_sys_info(api, &si)) {
+            g_st.hw_flags = si.flags;
+        }
 
         KrxStatusBar sb;
         for (u8 i = 0; i < sizeof(KrxStatusBar); i++) ((u8*)&sb)[i] = 0u;
@@ -166,7 +170,14 @@ int krx_main(u32 op, const KrxApiTable* api, const void* param) {
                 } else if (g_st.tab == 4u) {
                     run_sys_selftest(api);
                 } else if (g_st.tab == 5u) {
-                    krx_prop_set(api, KRX_PROP_FLASHLIGHT, 2u);
+                    if (g_st.hw_flags & KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT) {
+                        krx_prop_set(api, KRX_PROP_FLASHLIGHT, 2u);
+                    } else if (g_st.hw_flags & KRX_SYS_INFO_FLAG_HAS_RGB_BL) {
+                        u8 col = krx_prop_get(api, KRX_PROP_BACKLIGHT_COLOR);
+                        krx_prop_set(api, KRX_PROP_BACKLIGHT_COLOR, (col >= 6u) ? 0u : (u8)(col + 1u));
+                    } else {
+                        krx_prop_set(api, KRX_PROP_BL_WAKE, 1u);
+                    }
                 }
                 return 1;
             }
@@ -188,6 +199,9 @@ int krx_main(u32 op, const KrxApiTable* api, const void* param) {
 
         static const char ACT_LBL[6][6] = { "Toast", "Modal", "Sweep", "Tone", "Test", "Torch" };
         const char* act = ACT_LBL[g_st.tab];
+        if (g_st.tab == 5u && !(g_st.hw_flags & KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT)) {
+            act = (g_st.hw_flags & KRX_SYS_INFO_FLAG_HAS_RGB_BL) ? "RGB" : "Wake";
+        }
         krx_ui_draw_key_badge(api, 2, 56, (const u8*)"*#", 2u, (const u8*)"Tab", 3u);
         krx_ui_draw_key_badge(api, 40, 56, (const u8*)"M", 1u, (const u8*)act, bench_slen(act));
         krx_ui_draw_key_badge(api, 86, 56, (const u8*)"EXIT", 4u, (const u8*)"Back", 4u);

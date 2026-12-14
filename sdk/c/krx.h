@@ -291,6 +291,11 @@ typedef struct {
 #define KRX_SYS_INFO_FLAG_HAS_CERT       (1u << 0)
 #define KRX_SYS_INFO_FLAG_RDP_PROTECTED  (1u << 1)
 #define KRX_SYS_INFO_FLAG_CALIB_VALID    (1u << 2)
+#define KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT (1u << 3)
+#define KRX_SYS_INFO_FLAG_HAS_RGB_BL     (1u << 4)
+#define KRX_SYS_INFO_FLAG_HAS_SOFT_PWR   (1u << 5)
+#define KRX_SYS_INFO_FLAG_HAS_GNSS       (1u << 6)
+#define KRX_SYS_INFO_FLAG_HAS_SI4732     (1u << 7)
 
 #define KRX_QS1_NONE       0u
 #define KRX_QS1_EMPTY      1u

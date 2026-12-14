@@ -31,13 +31,16 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         api.fill_rect(ux + sx, 31, 18, 2, COLOR_FILL);
     }
 
-    let tag: &[u8] = if st.edit_mode != 0 {
-        nth_packed_slice(b"HOUR\0MIN\0YEAR\0MON\0DAY\0", st.edit_field.min(4))
+    let tag_idx = if st.edit_mode != 0 {
+        st.edit_field.min(4)
     } else if st.time_src != 0 {
-        b"SET"
+        5
+    } else if st.has_vbat_rtc != 0 {
+        6
     } else {
-        b"RTC"
+        7
     };
+    let tag = nth_packed_slice(b"HOUR\0MIN\0YEAR\0MON\0DAY\0SET\0VBAT\0RTC\0", tag_idx);
     let tw = (tag.len() as u8) * 4 + 3;
     api.fill_rect(74 + sx, 14, tw, 7, COLOR_FILL);
     api.clear_corners(74 + sx, 14, tw, 7);

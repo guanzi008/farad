@@ -6,7 +6,8 @@ mod shared;
 
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KrxApiTable, KrxEvent, Op, key, krx_entry, nth_packed_slice, prop, sub,
+    KRX_OP_START, KRX_SYS_INFO_FLAG_HAS_SOFT_PWR, KrxApiTable, KrxEvent, KrxSysInfo, Op, key,
+    krx_entry, nth_packed_slice, prop, sub,
 };
 use shared::*;
 
@@ -411,6 +412,12 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 0,
             );
             st.hud_ms = 2600;
+            let mut si = core::mem::MaybeUninit::<KrxSysInfo>::zeroed();
+            if api.sys_info(unsafe { si.assume_init_mut() }) {
+                st.has_vbat_rtc = u8::from(
+                    (unsafe { si.assume_init_ref() }.flags & KRX_SYS_INFO_FLAG_HAS_SOFT_PWR) != 0,
+                );
+            }
             let mut rtc = [0u8; 7];
             let now_ms = api.ticks_ms();
             if api.call_op(
