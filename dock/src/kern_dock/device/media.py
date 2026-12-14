@@ -19,9 +19,9 @@ SPLASH_DIR = "/user/splash"
 JINGLE_DIR = "/user/jingles"
 ROGER_DIR = "/user/rogers"
 
-DISPLAY_CFG_VERSION = 4
+DISPLAY_CFG_VERSION = 5
 AUDIO_CFG_VERSION = 4
-_DISPLAY_STRUCT = struct.Struct("<13B31sI")  # 48 bytes
+_DISPLAY_STRUCT = struct.Struct("<16B32s12xI")  # 64 bytes
 _AUDIO_STRUCT = struct.Struct("<12B32s32sI")  # 80 bytes
 
 KT_MAGIC = b"KT"
@@ -445,8 +445,8 @@ def _encode_cstr(text: str, width: int) -> bytes:
 
 def default_display_cfg_bytes() -> bytes:
     body = _DISPLAY_STRUCT.pack(
-        DISPLAY_CFG_VERSION, 1, 10, 0, 50, 0, 1, 1, 2, 1, 1, 1, 0,
-        _encode_cstr("/user/splash/01_quansheng.rle", 31),
+        DISPLAY_CFG_VERSION, 1, 10, 0, 50, 0, 1, 1, 2, 1, 2, 1, 0, 15, 6, 0,
+        _encode_cstr("/user/splash/01_quansheng.rle", 32),
         0,
     )[:-4]
     return body + struct.pack("<I", _crc32_le(body))
@@ -469,7 +469,10 @@ def parse_display_cfg(data: bytes | None) -> dict[str, Any]:
         "ui_animations": vals[10],
         "refresh_rate": vals[11],
         "backlight_color": vals[12],
-        "splash_path": _read_cstr(vals[13]),
+        "backlight_r": vals[13],
+        "backlight_g": vals[14],
+        "backlight_b": vals[15],
+        "splash_path": _read_cstr(vals[16]),
     }
 
 
@@ -490,7 +493,10 @@ def patch_display_cfg(data: bytes | None, **updates: Any) -> bytes:
         int(cfg["ui_animations"]),
         int(cfg["refresh_rate"]),
         int(cfg["backlight_color"]),
-        _encode_cstr(str(cfg["splash_path"]), 31),
+        int(cfg["backlight_r"]),
+        int(cfg["backlight_g"]),
+        int(cfg["backlight_b"]),
+        _encode_cstr(str(cfg["splash_path"]), 32),
         0,
     )[:-4]
     return body + struct.pack("<I", _crc32_le(body))

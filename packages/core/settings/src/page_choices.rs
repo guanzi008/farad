@@ -10,9 +10,9 @@ mod shared;
 use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
-/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 24 choice items.
+/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 23 choice items.
 /// Category items: `0..38`; Submenu items: `38 + sub_idx`.
-const CHOICE_ITEMS: [(u8, u8, u8); 24] = [
+const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
     (0, prop::BACKLIGHT_TIME, CH_BL_TIME),
     (8, prop::KEY_BEEP, CH_KEY_BEEP),
     (13, prop::AUTO_LOCK, CH_AUTO_LOCK),
@@ -25,7 +25,6 @@ const CHOICE_ITEMS: [(u8, u8, u8); 24] = [
     (30, prop::UART_BAUD, CH_UART_BAUD),
     (39, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
     (40, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
-    (41, prop::BACKLIGHT_COLOR, CH_BL_COLOR),
     (43, prop::SHADING_MODE, CH_SHADING),
     (44, prop::UI_ANIMATIONS, CH_ANIMATION),
     (45, prop::REFRESH_RATE, CH_REFRESH),
@@ -107,9 +106,9 @@ fn choice_table(id: u8) -> &'static [u8] {
 #[inline(never)]
 fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
     if st.view == VIEW_SUBMENU && st.slice_start == 0 {
-        let mut dbuf = [0u8; 48];
-        let is_anim = api.read_file(b"/pref/display.cfg", &mut dbuf) >= 44
-            && is_anim_splash_ext(cstr_slice(subslice(&dbuf, 13, 44)));
+        let mut dbuf = [0u8; 64];
+        let is_anim = api.read_file(b"/pref/display.cfg", &mut dbuf) >= 48
+            && is_anim_splash_ext(cstr_slice(subslice(&dbuf, 16, 48)));
         st.slice_count = if is_anim { 2 } else { 3 };
         if st.sel >= st.slice_count {
             st.sel = st.slice_count.saturating_sub(1);

@@ -39,6 +39,8 @@ fn cur_count(st: &SharedState) -> u8 {
         VIEW_SHORTCUTS => 21,
         VIEW_BANDPLANS => st.bp_count,
         VIEW_SC_PICK => st.sc_target_count,
+        VIEW_RGB => 9,
+        VIEW_RGB_CUSTOM => 3,
         _ => 0,
     }
 }
@@ -84,6 +86,9 @@ fn step_dir(api: &KrxApiTable, st: &mut SharedState, dir: i8) {
     };
     *s = next;
     scroll_adjust(st, next, total, anim);
+    if st.view == VIEW_RGB {
+        run_page(api, PAGE_RGB, st, CMD_RGB_PREVIEW, 0);
+    }
 }
 
 #[inline(never)]
@@ -229,16 +234,20 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
         finish_list_frame(api, st.cur_y, count);
     } else {
         // Table-driven subview render dispatch `(page_id, cmd)`
-        const VIEW_PAGES: [(u8, u8); 5] = [
+        const VIEW_PAGES: [(u8, u8); 7] = [
             (PAGE_CAT_RENDER, CMD_CAT_RENDER),
             (PAGE_SUB_RENDER, CMD_CAT_RENDER),
             (PAGE_SC_RENDER, CMD_SC_RENDER),
             (PAGE_BANDPLANS, CMD_BP_RENDER),
             (PAGE_SC_OPS, CMD_SC_PICK_RENDER),
+            (PAGE_RGB, CMD_RGB_RENDER),
+            (PAGE_RGB_MIX, 0),
         ];
-        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(4)) };
+        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(6)) };
         run_page(api, pg, st, cmd, 0);
-        finish_list_frame(api, st.cur_y, cur_count(st));
+        if v != VIEW_RGB_CUSTOM {
+            finish_list_frame(api, st.cur_y, cur_count(st));
+        }
     }
     if st.slide_x != 0 {
         let _ = api.call_op(Op::GfxDraw, sub::gfx_draw::SCROLL as usize, (st.slide_x as u8) as usize, 0);

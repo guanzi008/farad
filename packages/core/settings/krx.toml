@@ -3,7 +3,7 @@ output = "settings.krx"
 runtime = "paged"
 page_size = 2048
 cache_blocks = 0
-root_max = 3200
+root_max = 3328
 icon = "APP_SETTINGS"
 caps = [
     "DISPLAY_DIRECT",
@@ -29,6 +29,8 @@ blocks = [
     "page_system.rs",
     "page_sub_render.rs",
     "page_hooks.rs",
+    "page_rgb.rs",
+    "page_rgb_mix.rs",
 ]
 
 icon_8 = """

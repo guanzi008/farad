@@ -393,6 +393,9 @@
 #define KRX_PROP_UI_ANIMATIONS     10u
 #define KRX_PROP_REFRESH_RATE      11u
 #define KRX_PROP_BACKLIGHT_COLOR   12u
+#define KRX_PROP_BACKLIGHT_R       13u
+#define KRX_PROP_BACKLIGHT_G       14u
+#define KRX_PROP_BACKLIGHT_B       15u
 #define KRX_PROP_VOLUME            33u
 #define KRX_PROP_KEY_BEEP          34u
 #define KRX_PROP_MIC_GAIN          35u

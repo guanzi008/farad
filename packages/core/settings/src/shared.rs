@@ -23,6 +23,8 @@ pub const PAGE_DEVICE: u8 = 8;
 pub const PAGE_SYSTEM: u8 = 9;
 pub const PAGE_SUB_RENDER: u8 = 10;
 pub const PAGE_HOOKS: u8 = 11;
+pub const PAGE_RGB: u8 = 12;
+pub const PAGE_RGB_MIX: u8 = 13;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
@@ -31,6 +33,8 @@ pub const VIEW_SUBMENU: u8 = 2;
 pub const VIEW_SHORTCUTS: u8 = 3;
 pub const VIEW_BANDPLANS: u8 = 4;
 pub const VIEW_SC_PICK: u8 = 5;
+pub const VIEW_RGB: u8 = 6;
+pub const VIEW_RGB_CUSTOM: u8 = 7;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
 pub const CAT_COUNT: u8 = 12;
@@ -103,6 +107,7 @@ pub const ACT_SYS_STORAGE: u8 = 27;
 pub const ACT_SYS_CALIB: u8 = 28;
 pub const ACT_SYS_DFU: u8 = 29;
 pub const ACT_AUDIO_VOICE_PROMPT: u8 = 30;
+pub const ACT_RGB_COLOR: u8 = 31;
 
 // ── Item Kinds & Choice Table IDs ────────────────────────────────────────────
 pub const KIND_TOGGLE: u8 = 0;
@@ -210,6 +215,15 @@ pub const CMD_SYS_SEC_TOGGLE: u8 = 6;
 pub const CMD_SYS_SEC_TRIES_OPEN: u8 = 7;
 pub const CMD_SYS_SEC_TRIES_PICK: u8 = 8;
 pub const CMD_SYS_SEC_PIN_MODAL: u8 = 9;
+
+// Page 12: RGB Backlight Presets & Custom Mixer
+pub const CMD_RGB_OPEN: u8 = 0;
+pub const CMD_RGB_RENDER: u8 = 1;
+pub const CMD_RGB_RENDER_CUSTOM: u8 = 2;
+pub const CMD_RGB_PREVIEW: u8 = 3;
+pub const CMD_RGB_CONFIRM: u8 = 4;
+pub const CMD_RGB_ADJUST: u8 = 5;
+pub const CMD_RGB_BACK: u8 = 6;
 
 // ── Modal Tags ───────────────────────────────────────────────────────────────
 pub const MODAL_CHOICE: u8 = 30;

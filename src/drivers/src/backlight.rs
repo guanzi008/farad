@@ -5,57 +5,57 @@ use core::sync::atomic::{AtomicU8, Ordering};
 pub use kern_platform_traits::display::BacklightOutput;
 
 pub static BACKLIGHT_DUTY: AtomicU8 = AtomicU8::new(0);
+#[cfg(not(feature = "rgb_backlight"))]
 static BACKLIGHT_ACC: AtomicU8 = AtomicU8::new(0);
-/// Active RGB channel bitmask (`bit0=R, bit1=G, bit2=B`) on RGB-capable targets.
+/// Active RGB channel levels (`0..=15` per channel: R, G, B) on RGB-capable targets.
 #[cfg(feature = "rgb_backlight")]
-pub static RGB_CHANNEL_MASK: AtomicU8 = AtomicU8::new(0b111);
+pub static RGB_LEVELS: [AtomicU8; 3] = [AtomicU8::new(15), AtomicU8::new(15), AtomicU8::new(15)];
+#[cfg(feature = "rgb_backlight")]
+static RGB_ACC: [AtomicU8; 3] = [AtomicU8::new(0), AtomicU8::new(0), AtomicU8::new(0)];
 
+/// Scientifically curated 4-bit `(R, G, B)` presets optimized for 128x64 monochrome ham radio LCDs.
+#[cfg(feature = "rgb_backlight")]
+pub const RGB_PRESETS: [[u8; 3]; 8] = [
+    [15, 15, 15], // 0: Daylight (max daytime/shack contrast)
+    [15, 6, 0],   // 1: Warm Amber (classic avionics / ham amber, zero blue glare)
+    [15, 0, 0],   // 2: Night Red (scotopic dark-adapted night vision)
+    [0, 14, 15],  // 3: Ice Cyan (high-acuity FSTN peak)
+    [0, 15, 2],   // 4: Tactical Green (peak 555 nm brightness per mA)
+    [15, 12, 6],  // 5: Paper Warm (soft low-fatigue reading)
+    [2, 8, 15],   // 6: Arctic Blue (clean cool blue)
+    [10, 2, 15],  // 7: Ultraviolet (low-glare violet)
+];
+
+/// Apply a display backlight color preset (`0..=7`) or custom 4-bit RGB triplet (`theme == 8`)
+/// to the 3-channel RGB Delta-Sigma PWM controller. Zero-cost no-op on monochrome targets.
 #[inline(always)]
-fn current_rgb_mask() -> u8 {
+pub fn set_rgb_color(theme: u8, custom: [u8; 3]) {
     #[cfg(feature = "rgb_backlight")]
     {
-        RGB_CHANNEL_MASK.load(Ordering::Relaxed)
+        let rgb = if (theme as usize) < RGB_PRESETS.len() {
+            RGB_PRESETS[theme as usize]
+        } else {
+            [custom[0].min(15), custom[1].min(15), custom[2].min(15)]
+        };
+        RGB_LEVELS[0].store(rgb[0], Ordering::Relaxed);
+        RGB_LEVELS[1].store(rgb[1], Ordering::Relaxed);
+        RGB_LEVELS[2].store(rgb[2], Ordering::Relaxed);
     }
     #[cfg(not(feature = "rgb_backlight"))]
     {
-        0b111
+        let _ = (theme, custom);
     }
 }
 
-/// Apply a display backlight color theme (`0=Ambient, 1=White, 2=Amber, 3=Cyan, 4=Emerald, 5=Night Red, 6=Violet`)
-/// to the 3-channel RGB backlight mask (`bit0=R, bit1=G, bit2=B`). Zero-cost no-op on monochrome targets.
-#[inline(always)]
-pub fn set_rgb_color_theme(theme: u8) {
-    #[cfg(feature = "rgb_backlight")]
-    {
-        const MASKS: [u8; 7] = [
-            0b111, // 0: Ambient (neutral white)
-            0b111, // 1: White (R+G+B)
-            0b011, // 2: Amber (R+G)
-            0b110, // 3: Cyan (G+B)
-            0b010, // 4: Emerald (G)
-            0b001, // 5: Night Red (R)
-            0b101, // 6: Violet (R+B)
-        ];
-        let mask = MASKS[(theme as usize).min(MASKS.len() - 1)];
-        RGB_CHANNEL_MASK.store(mask, Ordering::Relaxed);
-    }
-    #[cfg(not(feature = "rgb_backlight"))]
-    {
-        let _ = theme;
-    }
-}
-
-/// Active RGB PWM backlight channels `(R, G, B)` for RigWire telemetry (`[0, 0, 0]` on monochrome targets).
+/// Active RGB PWM backlight channels `(R, G, B)` (`0..=255`) for RigWire telemetry (`[0, 0, 0]` on monochrome targets).
 #[inline(always)]
 pub fn current_rgb_bytes() -> [u8; 3] {
     #[cfg(feature = "rgb_backlight")]
     {
-        let m = RGB_CHANNEL_MASK.load(Ordering::Relaxed);
         [
-            if (m & 1) != 0 { 255 } else { 0 },
-            if (m & 2) != 0 { 255 } else { 0 },
-            if (m & 4) != 0 { 255 } else { 0 },
+            RGB_LEVELS[0].load(Ordering::Relaxed).min(15) * 17,
+            RGB_LEVELS[1].load(Ordering::Relaxed).min(15) * 17,
+            RGB_LEVELS[2].load(Ordering::Relaxed).min(15) * 17,
         ]
     }
     #[cfg(not(feature = "rgb_backlight"))]
@@ -64,14 +64,30 @@ pub fn current_rgb_bytes() -> [u8; 3] {
     }
 }
 
-/// Returns `true` only when intermediate software PWM (`duty` in `1..=9`) is active.
+/// Returns `true` only when intermediate software PWM is active.
 ///
-/// When `duty == 0` (off) or `duty >= 10` (steady full-on), the caller can suspend
+/// When `duty == 0` (off) or `duty >= 10` with full/off channels, the caller can suspend
 /// high-frequency SysTick software PWM ticks and enter tickless `WFI` sleep (Overhaul Plan §3 C1).
 #[inline(always)]
 pub fn needs_software_pwm() -> bool {
     let duty = BACKLIGHT_DUTY.load(Ordering::Relaxed);
-    duty > 0 && duty < 10
+    if duty == 0 {
+        return false;
+    }
+    #[cfg(feature = "rgb_backlight")]
+    {
+        if duty < 10 {
+            return true;
+        }
+        let r = RGB_LEVELS[0].load(Ordering::Relaxed);
+        let g = RGB_LEVELS[1].load(Ordering::Relaxed);
+        let b = RGB_LEVELS[2].load(Ordering::Relaxed);
+        (r > 0 && r < 15) || (g > 0 && g < 15) || (b > 0 && b < 15)
+    }
+    #[cfg(not(feature = "rgb_backlight"))]
+    {
+        duty < 10
+    }
 }
 
 /// Current backlight duty cycle in permille (`0..=1000`) for direct hardware timer PWM (`TIM14`/`TIM16`).
@@ -84,27 +100,55 @@ pub fn hardware_pwm_permille() -> u16 {
 #[inline(always)]
 pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
     let duty = BACKLIGHT_DUTY.load(Ordering::Relaxed);
-    let mask = current_rgb_mask();
     if duty == 0 {
         out.set_output(false, 0);
         return;
     }
-    if duty >= 10 {
-        out.set_output(true, mask);
+
+    #[cfg(feature = "rgb_backlight")]
+    {
+        let d = duty.min(10);
+        let mut mask = 0u8;
+        let mut ch = 0usize;
+        while ch < 3 {
+            let lvl = RGB_LEVELS[ch].load(Ordering::Relaxed).min(15);
+            let eff = (d * lvl + 1) >> 1; // 0..=75
+            if eff >= 75 {
+                mask |= 1u8 << ch;
+            } else if eff > 0 {
+                let acc = RGB_ACC[ch].load(Ordering::Relaxed);
+                let next = acc + eff;
+                if next >= 75 {
+                    RGB_ACC[ch].store(next - 75, Ordering::Relaxed);
+                    mask |= 1u8 << ch;
+                } else {
+                    RGB_ACC[ch].store(next, Ordering::Relaxed);
+                }
+            }
+            ch += 1;
+        }
+        out.set_output(mask != 0, mask);
         return;
     }
 
-    // Delta-Sigma (Bresenham) rate dispersal:
-    // Distributes pulses evenly across the tick train, maximizing frequency
-    // (up to 10 kHz) and eliminating low-frequency beat patterns against ST7565 LCD scan.
-    let acc = BACKLIGHT_ACC.load(Ordering::Relaxed);
-    let next = acc + duty;
-    if next >= 10 {
-        BACKLIGHT_ACC.store(next - 10, Ordering::Relaxed);
-        out.set_output(true, mask);
-    } else {
-        BACKLIGHT_ACC.store(next, Ordering::Relaxed);
-        out.set_output(false, 0);
+    #[cfg(not(feature = "rgb_backlight"))]
+    {
+        if duty >= 10 {
+            out.set_output(true, 0b111);
+            return;
+        }
+        // Delta-Sigma (Bresenham) rate dispersal:
+        // Distributes pulses evenly across the tick train, maximizing frequency
+        // (up to 10 kHz) and eliminating low-frequency beat patterns against ST7565 LCD scan.
+        let acc = BACKLIGHT_ACC.load(Ordering::Relaxed);
+        let next = acc + duty;
+        if next >= 10 {
+            BACKLIGHT_ACC.store(next - 10, Ordering::Relaxed);
+            out.set_output(true, 0b111);
+        } else {
+            BACKLIGHT_ACC.store(next, Ordering::Relaxed);
+            out.set_output(false, 0);
+        }
     }
 }
 

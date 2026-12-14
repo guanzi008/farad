@@ -152,8 +152,8 @@ pub struct MasterConfig {
 }
 
 const _: () = {
-    assert!(core::mem::size_of::<DisplayConfig>() == 48);
-    assert!(core::mem::offset_of!(DisplayConfig, crc32) == 44);
+    assert!(core::mem::size_of::<DisplayConfig>() == 64);
+    assert!(core::mem::offset_of!(DisplayConfig, crc32) == 60);
     assert!(core::mem::size_of::<AudioConfig>() == 80);
     assert!(core::mem::offset_of!(AudioConfig, crc32) == 76);
     assert!(core::mem::size_of::<KeyConfig>() == 64);

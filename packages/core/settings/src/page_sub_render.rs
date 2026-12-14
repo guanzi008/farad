@@ -27,8 +27,8 @@ const SUB_ITEMS: [[u8; 2]; 23] = [
     act(ACT_ASSET_SPLASH),
     chc(prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
     chc(prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
-    // Submenu 1: Display Effects (3..8) — incl. K10 Pro RGB Backlight Color & Animation Speed
-    chc(prop::BACKLIGHT_COLOR, CH_BL_COLOR),
+    // Submenu 1: Display Effects (3..8) — incl. K10 Pro RGB Backlight Picker & Animation Speed
+    act(ACT_RGB_COLOR),
     tog(prop::INVERT_PIXELS),
     chc(prop::SHADING_MODE, CH_SHADING),
     chc(prop::UI_ANIMATIONS, CH_ANIMATION),
@@ -173,6 +173,22 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 nth_packed_slice(choice_cache, ch_ord)
             } else if p_or_a == ACT_ASSET_SPLASH {
                 cstr_slice(&st.str_fields[0])
+            } else if p_or_a == ACT_RGB_COLOR {
+                flags |= FLAG_CHEVRON;
+                let c = api.prop_get(prop::BACKLIGHT_COLOR);
+                if c < 8 {
+                    nth_packed_slice(prop::options::BACKLIGHT_COLOR.as_bytes(), c)
+                } else {
+                    let hx = |v: u8| {
+                        let n = v & 0x0F;
+                        if n < 10 { b'0' + n } else { b'A' + (n - 10) }
+                    };
+                    set_byte(&mut st.fmt_buf, 0, b'#');
+                    set_byte(&mut st.fmt_buf, 1, hx(api.prop_get(prop::BACKLIGHT_R)));
+                    set_byte(&mut st.fmt_buf, 2, hx(api.prop_get(prop::BACKLIGHT_G)));
+                    set_byte(&mut st.fmt_buf, 3, hx(api.prop_get(prop::BACKLIGHT_B)));
+                    subslice(&st.fmt_buf, 0, 4)
+                }
             } else {
                 b""
             };

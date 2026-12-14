@@ -127,14 +127,14 @@ fn set_boot_splash(api: &KrxApiTable, st: &mut GalleryState) {
         }
         copy_bytes(&mut st.path_buf, 0, spath)
     };
-    // Activate in /pref/display.cfg (48 B: byte 7 = boot_splash_mode=1, bytes 13..44 = path, 44..48 = CRC32)
-    let cfg = subslice_mut(&mut st.io_buf, 0, 48);
-    if api.read_file(b"/pref/display.cfg", cfg) >= 48 {
+    // Activate in /pref/display.cfg (64 B: byte 7 = boot_splash_mode=1, bytes 16..48 = path, 60..64 = CRC32)
+    let cfg = subslice_mut(&mut st.io_buf, 0, 64);
+    if api.read_file(b"/pref/display.cfg", cfg) >= 64 {
         set_byte(cfg, 7, 1);
-        fill_bytes(subslice_mut(cfg, 13, 44), 0);
-        let _ = copy_bytes(cfg, 13, subslice(&st.path_buf, 0, sp_len));
-        let cb = api.crc32(subslice(cfg, 0, 44)).to_le_bytes();
-        let _ = copy_bytes(cfg, 44, &cb);
+        fill_bytes(subslice_mut(cfg, 16, 48), 0);
+        let _ = copy_bytes(cfg, 16, subslice(&st.path_buf, 0, sp_len));
+        let cb = api.crc32(subslice(cfg, 0, 60)).to_le_bytes();
+        let _ = copy_bytes(cfg, 60, &cb);
         if api.write_file(b"/pref/display.cfg", cfg) {
             let _ = api.reload_config();
         }

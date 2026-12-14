@@ -77,6 +77,7 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SEC_PASSCODE => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_OPEN, 0),
         ACT_SEC_EXPOSE..=ACT_SEC_DIGITS => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TOGGLE, act - ACT_SEC_PASSCODE),
         ACT_SEC_MAX_TRIES => chain_page(PAGE_SYSTEM, CMD_SYS_SEC_TRIES_OPEN, 0),
+        ACT_RGB_COLOR => chain_page(PAGE_RGB, CMD_RGB_OPEN, 0),
         _ => 0,
     }
 }
@@ -160,6 +161,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                 0
             }
         }
+        VIEW_RGB | VIEW_RGB_CUSTOM => chain_page(PAGE_RGB, CMD_RGB_CONFIRM, 0),
         _ => 0,
     }
 }
@@ -172,6 +174,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
     }
     match st.view {
         VIEW_HOME => 0,
+        VIEW_RGB | VIEW_RGB_CUSTOM => chain_page(PAGE_RGB, CMD_RGB_BACK, 0),
         VIEW_SC_PICK => {
             st.sel = st.sc_slot.saturating_add(2);
             scroll_adjust(st, st.sel, 21, false);
@@ -250,6 +253,9 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             on_modal(api, st, p)
         }
         CMD_OPS_ADJUST => {
+            if st.view == VIEW_RGB_CUSTOM {
+                return chain_page(PAGE_RGB, CMD_RGB_ADJUST, st.arg0);
+            }
             let dir = (st.arg0 as i8) as i16;
             let cur = api.prop_get(st.sel_prop) as i16;
             let step = (st.sel_step as i16).max(1);

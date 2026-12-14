@@ -1,7 +1,7 @@
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct DisplayConfig {
-    pub version: u8,              // 4
+    pub version: u8,              // 5
     pub backlight_mode: u8,       // 0=Off, 1=5s, 2=10s, 3=30s, 4=1m, 5=Always On
     pub backlight_max: u8,        // 1..10
     pub backlight_min: u8,        // 0..10
@@ -13,8 +13,12 @@ pub struct DisplayConfig {
     pub shading_mode: u8, // 0=Grayscale (2-bit FRC), 1=Dither (1-bit Bayer), 2=Monochrome (1-bit Binary)
     pub ui_animations: u8, // 0=Off, 1=Fast, 2=Normal, 3=Smooth
     pub refresh_rate: u8, // Animation tick: 0=50ms (Quiet), 1=18ms (Std), 2=15ms (Turbo), 3=12ms (Ultra)
-    pub backlight_color: u8, // K10 Pro RGB PWM theme: 0=Ambient, 1=White, 2=Amber, 3=Cyan, 4=Emerald, 5=Night Red, 6=Violet
-    pub splash_path: [u8; 31], // e.g. "/user/splash/01_quansheng.rle" (31 B, keeps 48 B block size)
+    pub backlight_color: u8, // K10 Pro RGB theme: 0..=7 presets, 8=Custom
+    pub backlight_r: u8,     // Custom RGB Red channel (0..=15)
+    pub backlight_g: u8,     // Custom RGB Green channel (0..=15)
+    pub backlight_b: u8,     // Custom RGB Blue channel (0..=15)
+    pub splash_path: [u8; 32], // e.g. "/user/splash/01_quansheng.rle" (offset 16..48)
+    pub _reserved: [u8; 12], // Pads DisplayConfig to exact 64 B (2^6)
     pub crc32: u32,
 }
 
@@ -38,7 +42,7 @@ impl DisplayConfig {
 
     pub const fn new() -> Self {
         Self {
-            version: 4,
+            version: 5,
             backlight_mode: 1,
             backlight_max: 10,
             backlight_min: 0,
@@ -50,8 +54,12 @@ impl DisplayConfig {
             shading_mode: 1,         // Dither (1-bit Bayer) by default: 100% flicker-free on ST7565
             ui_animations: 2,        // Normal kinetic animations by default
             refresh_rate: 1,         // 18 ms animation tick by default
-            backlight_color: 0,      // Ambient theme (K10 Pro RGB PWM ready)
-            splash_path: *b"/user/splash/01_quansheng.rle\0\0",
+            backlight_color: 0,      // Daylight white by default (K10 Pro RGB PWM ready)
+            backlight_r: 15,         // Warm Amber custom default (#F60)
+            backlight_g: 6,
+            backlight_b: 0,
+            splash_path: *b"/user/splash/01_quansheng.rle\0\0\0",
+            _reserved: [0; 12],
             crc32: 0,
         }
     }
@@ -91,8 +99,11 @@ impl DisplayConfig {
         };
         backlight.set_mode(mode);
         backlight.set_levels(self.backlight_max, self.backlight_min);
-        drivers::backlight::set_rgb_color_theme(self.backlight_color);
+        drivers::backlight::set_rgb_color(
+            self.backlight_color,
+            [self.backlight_r, self.backlight_g, self.backlight_b],
+        );
     }
 }
 
-crate::config_block!(DisplayConfig, "/pref/display.cfg", 4);
+crate::config_block!(DisplayConfig, "/pref/display.cfg", 5);
