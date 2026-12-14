@@ -42,88 +42,10 @@ fn init_system_services(
     crate::hardware::SystemHardware::sync_usb_telemetry(&mut hw.usb, master_cfg);
 }
 
-/// Parse a 16-byte `ANIM` header into `(codec, frame_count, frame_ms)`.
-fn parse_anim_header(hdr: &[u8; 16]) -> Option<(u8, u16, u32)> {
-    if &hdr[0..4] != b"ANIM" || hdr[4] != 1 || hdr[5] > 2 {
-        return None;
-    }
-    let fc = u16::from_le_bytes([hdr[6], hdr[7]]).max(1);
-    let fm = u16::from_le_bytes([hdr[8], hdr[9]]).clamp(30, 1000) as u32;
-    Some((hdr[5], fc, fm))
-}
-
-/// Apply one compressed `ANIM` frame (PackBits full-frame or XOR-Delta onto `dst`).
-fn apply_anim_packbits(src: &[u8], dst: &mut [u8], delta_buf: &mut [u8], xor_delta: bool) -> bool {
-    if xor_delta {
-        let n = utils::codec::packbits_decompress_clamped(src, delta_buf);
-        for i in 0..n.min(dst.len()) {
-            dst[i] ^= delta_buf[i];
-        }
-        n > 0
-    } else {
-        utils::codec::packbits_decompress_clamped(src, dst) > 0
-    }
-}
-
-#[inline(never)]
-fn step_anim_splash_frame(
-    hw: &mut SystemHardware,
-    canvas: &mut gfx::Canvas,
-    splash_path: &str,
-    anim_codec: u8,
-    anim_idx: u16,
-    anim_off: &mut usize,
-) -> bool {
-    let (scratch, delta_buf) =
-        crate::runtime::transient_arena_bytes_mut()[..2048].split_at_mut(1024);
-    let drew = if anim_codec != 0 {
-        let mut lb = [0u8; 2];
-        if hw.filesystem.read_file_at(splash_path, *anim_off, &mut lb) == Ok(2) {
-            let flen = (u16::from_le_bytes(lb) as usize).min(1024);
-            *anim_off += 2;
-            if hw
-                .filesystem
-                .read_file_at(splash_path, *anim_off, &mut scratch[..flen])
-                == Ok(flen)
-            {
-                *anim_off += flen;
-                apply_anim_packbits(
-                    &scratch[..flen],
-                    canvas.buffer_flat_mut(),
-                    delta_buf,
-                    anim_codec == 2 && anim_idx > 0,
-                )
-            } else {
-                false
-            }
-        } else {
-            false
-        }
-    } else {
-        let ok_r = hw
-            .filesystem
-            .read_file_at(splash_path, *anim_off, canvas.buffer_flat_mut())
-            == Ok(1024);
-        *anim_off += 1024;
-        ok_r
-    };
-    if drew {
-        canvas.sync_planes();
-    }
-    drew
-}
-
 #[inline(never)]
 pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let disp_cfg = &master_cfg.display;
     let audio_cfg = &master_cfg.audio;
-    const SPLASH_DUR_MS: [u16; 5] = [0, 500, 1000, 2000, 3000];
-    let target_splash_ms: u32 = SPLASH_DUR_MS
-        .get(disp_cfg.boot_splash_duration as usize)
-        .copied()
-        .unwrap_or(1000) as u32;
-    let show_splash = target_splash_ms > 0 && disp_cfg.boot_splash_mode != 0;
-
     crate::services::enqueue_jingle_on(
         &mut hw.radio,
         hw.filesystem,
@@ -131,109 +53,35 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
         audio_cfg.jingle_path_str(),
     );
 
-    if !show_splash {
+    if disp_cfg.boot_splash_mode == 0 || disp_cfg.boot_splash_duration == 0 {
         return;
     }
 
-    const FRAMES: u32 = 16;
-    let first_frame = if disp_cfg.boot_splash_anim != 0 {
-        1
-    } else {
-        FRAMES
-    };
-
-    let canvas = crate::system_canvas();
-    let mut anim_hdr = [0u8; 16];
-    let splash_path = disp_cfg.splash_path_str();
-    let anim_meta = if !splash_path.is_empty()
-        && hw.filesystem.read_file_at(splash_path, 0, &mut anim_hdr) == Ok(16)
+    // Delegate rich splash (custom RLE/raw images, ANIM video, transition effects) to `/apps/splash.mod` (0 B ROM).
+    #[cfg(all(feature = "filesystem", feature = "krx_native"))]
+    if crate::runtime::try_launch_boot_module(&mut hw.lcd, hw.filesystem, "/apps/splash.mod", 0)
+        .is_ok()
     {
-        parse_anim_header(&anim_hdr)
-    } else {
-        None
-    };
-    let is_anim = anim_meta.is_some();
-    let (anim_codec, anim_frames, anim_ms) = anim_meta.unwrap_or((0, 0, 0));
+        return;
+    }
 
-    let base_vram: &[u8; 1024] = unsafe {
-        let slice = &mut crate::runtime::transient_arena_bytes_mut()[..1024];
-        if !is_anim {
-            super::splash::render_base_logo(canvas, hw.filesystem, disp_cfg);
-            slice.copy_from_slice(canvas.buffer_flat());
-        }
-        &*(slice.as_ptr() as *const [u8; 1024])
-    };
-
+    // Minimal static ROM fallback when `/apps/splash.mod` is not provisioned.
+    let canvas = crate::system_canvas();
+    super::splash::render_default_banner(canvas);
+    canvas.mark_all_dirty();
+    hw.lcd.blit(canvas);
+    hw.lcd.turn_on();
+    hw.backlight.wake();
     let start_ms = py32_hal::delay::millis();
-    let mut cur_frame = first_frame - 1;
-    let mut anim_idx = 0u16;
-    let mut anim_off = 16usize;
-    let mut next_anim_ms = 0u32;
-    let mut panel_lit = false;
-
-    loop {
+    while py32_hal::delay::millis().wrapping_sub(start_ms) < 500 {
         bsp::Board::wdt_feed();
-        let now_ms = py32_hal::delay::millis();
-        crate::services::tick_tones_on(&mut hw.radio, now_ms);
-        let elapsed = now_ms.wrapping_sub(start_ms);
-
-        let mut drew = false;
-        if is_anim {
-            if elapsed >= next_anim_ms {
-                drew = step_anim_splash_frame(
-                    hw,
-                    canvas,
-                    splash_path,
-                    anim_codec,
-                    anim_idx,
-                    &mut anim_off,
-                );
-                anim_idx = anim_idx.wrapping_add(1);
-                if anim_idx >= anim_frames {
-                    anim_idx = 0;
-                    anim_off = 16;
-                }
-                next_anim_ms = elapsed.wrapping_add(anim_ms);
-            }
-        } else if cur_frame < FRAMES {
-            let next_frame_ms = if !panel_lit {
-                0
-            } else {
-                (target_splash_ms * cur_frame) >> 4
-            };
-            if elapsed >= next_frame_ms {
-                cur_frame += 1;
-                super::splash::apply_splash_anim(
-                    canvas,
-                    base_vram,
-                    disp_cfg.boot_splash_anim,
-                    cur_frame as u8,
-                );
-                drew = true;
-            }
-        }
-        if drew {
-            canvas.mark_all_dirty();
-            hw.lcd.blit(canvas);
-            if !panel_lit {
-                panel_lit = true;
-                hw.lcd.turn_on();
-                hw.backlight.wake();
-            }
-        }
-
-        if elapsed >= target_splash_ms {
-            break;
-        }
-
-        #[cfg(feature = "usb")]
-        let _ = hw.usb.poll();
+        crate::services::tick_tones_on(&mut hw.radio, py32_hal::delay::millis());
         if let Some((code, kernel::event::KeyState::Pressed)) = hw.key_scanner.scan() {
             crate::orchestrator::sink_key(code);
             crate::services::abort_tones_on(&mut hw.radio);
             break;
         }
-        py32_hal::delay::delay_ms(1);
+        py32_hal::delay::delay_ms(4);
     }
 }
 
@@ -350,57 +198,4 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
     py32_hal::rcc::set_sysclk_index(master_cfg.system.cpu_clock);
 
     adc
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{apply_anim_packbits, parse_anim_header};
-
-    #[test]
-    fn anim_header_parses_and_clamps_timing() {
-        let mut hdr = [0u8; 16];
-        hdr[0..4].copy_from_slice(b"ANIM");
-        hdr[4] = 1;
-        hdr[5] = 2;
-        hdr[6..8].copy_from_slice(&12u16.to_le_bytes());
-        hdr[8..10].copy_from_slice(&10u16.to_le_bytes()); // below 30ms floor
-        assert_eq!(parse_anim_header(&hdr), Some((2, 12, 30)));
-
-        hdr[5] = 9; // invalid codec
-        assert_eq!(parse_anim_header(&hdr), None);
-
-        hdr[5] = 1;
-        hdr[0] = b'X'; // bad FourCC
-        assert_eq!(parse_anim_header(&hdr), None);
-    }
-
-    #[test]
-    fn anim_packbits_and_xor_delta_roundtrip() {
-        let mut fb = [0u8; 1024];
-        let mut delta = [0u8; 1024];
-        // Frame 0: PackBits repeat 128 x 0xAA (8 times = 1024 B)
-        let mut f0 = [0u8; 16];
-        for i in 0..8 {
-            f0[i * 2] = 0x81; // 257 - 129 = 128 bytes
-            f0[i * 2 + 1] = 0xAA;
-        }
-        assert!(apply_anim_packbits(&f0, &mut fb, &mut delta, false));
-        assert!(fb.iter().all(|&b| b == 0xAA));
-
-        // Frame 1 (XOR delta): flip first 4 bytes (0xFF), keep remaining 1020 bytes unchanged (0x00)
-        let f1_delta: [u8; 18] = [
-            0xFD, 0xFF, // 4 x 0xFF
-            0x85, 0x00, // 124 x 0x00
-            0x81, 0x00, // 128 x 0x00
-            0x81, 0x00, // 128 x 0x00
-            0x81, 0x00, // 128 x 0x00
-            0x81, 0x00, // 128 x 0x00
-            0x81, 0x00, // 128 x 0x00
-            0x81, 0x00, // 128 x 0x00
-            0x81, 0x00, // 128 x 0x00
-        ];
-        assert!(apply_anim_packbits(&f1_delta, &mut fb, &mut delta, true));
-        assert!(fb[..4].iter().all(|&b| b == 0x55));
-        assert!(fb[4..].iter().all(|&b| b == 0xAA));
-    }
 }

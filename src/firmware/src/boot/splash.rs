@@ -109,29 +109,7 @@ pub fn provision_splashes(
     }
 }
 
-/// Load and render splash from storage supporting both RLE and raw VRAM formats
-#[cfg(feature = "filesystem")]
-pub fn load_and_render_splash(
-    canvas: &mut Canvas,
-    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    path: &str,
-) -> bool {
-    if path.is_empty() {
-        return false;
-    }
-    let buf = &mut crate::data::arena::transient_arena_bytes_mut()[2048..3080];
-    if let Ok(n) = storage.read_file(path, buf) {
-        if n == 1024 || n == 1032 {
-            canvas.load_raw_vram(&buf[n - 1024..n]);
-            return true;
-        } else if n > 0 && render_rle(canvas, &buf[..n]) {
-            return true;
-        }
-    }
-    false
-}
-
-/// Render procedural high-tech KERN banner fallback
+/// Render minimal static KERN banner fallback when `/apps/splash.mod` is not installed.
 pub fn render_default_banner(canvas: &mut Canvas) {
     canvas.clear();
     canvas.draw_rect(4, 12, 120, 40, gfx::Color::Fill);
@@ -140,62 +118,10 @@ pub fn render_default_banner(canvas: &mut Canvas) {
         canvas,
         64,
         35,
-        "KERN FIRMWARE",
+        "KERN OS",
         &gfx::fonts::mumatrix_regular::FONT,
         gfx::Color::Fill,
         gfx::text::Align::Center,
     );
     canvas.sync_planes();
-}
-
-/// Render static base splash logo
-pub fn render_base_logo(
-    canvas: &mut Canvas,
-    #[allow(unused_variables)] storage: &mut kernfs::KernFS<
-        '_,
-        drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>,
-    >,
-    disp_cfg: &crate::config::DisplayConfig,
-) {
-    canvas.clear();
-
-    #[cfg(feature = "filesystem")]
-    {
-        let path = disp_cfg.splash_path_str();
-        if !path.is_empty() && load_and_render_splash(canvas, storage, path) {
-            canvas.sync_planes();
-            return;
-        }
-    }
-
-    #[cfg(feature = "boot_assets")]
-    {
-        if render_rle(canvas, &QUANSHENG_LOGO_RLE) {
-            canvas.sync_planes();
-            return;
-        }
-    }
-
-    render_default_banner(canvas);
-}
-
-fn apply_anim_effect(canvas: &mut Canvas, anim_type: u8, progress: u8) {
-    #[cfg(feature = "animations")]
-    match anim_type {
-        1 => canvas.apply_dither_mask(progress),
-        2 => canvas.apply_invert_dissolve(progress),
-        3 => canvas.apply_curtain_wipe(progress),
-        _ => canvas.sync_planes(),
-    }
-    #[cfg(not(feature = "animations"))]
-    {
-        let _ = (anim_type, progress);
-        canvas.sync_planes();
-    }
-}
-
-/// Apply animation transition to a base VRAM image buffer
-pub fn apply_splash_anim(canvas: &mut Canvas, base_vram: &[u8; 1024], anim_type: u8, progress: u8) {
-    canvas.load_raw_vram(base_vram);
-    apply_anim_effect(canvas, anim_type, progress);
 }

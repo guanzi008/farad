@@ -1,0 +1,12 @@
+name = "Splash"
+output = "splash.mod"
+author = "KERN-SYS"
+type = "module"
+runtime = "resident"
+icon = "APP_SETTINGS"
+caps = [
+    "STORAGE_READ", "DISPLAY_DIRECT", "KEYPAD", "AUDIO_OUTPUT",
+]
+src = "src"
+root = "splash.c"
+root_max = 4096
