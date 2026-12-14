@@ -483,6 +483,9 @@ impl OsCompositor {
             if (rf & kernel::service::radio::RADIO_FLAG_DUAL_WATCH) != 0 {
                 rflags |= kernel::shell::status_bar::SystemIndicators::RF_DUAL_WATCH;
             }
+            if crate::services::radio::radio_env().tx_locked {
+                rflags |= kernel::shell::status_bar::SystemIndicators::RF_TX_LOCKED;
+            }
             ind.rf_flags = rflags;
         }
         let plan = kernel::shell::status_bar::ResolvedStatusPlan::resolve(sb_cfg.context, &ind);

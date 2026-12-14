@@ -13,14 +13,15 @@ use shared::*;
 const SLOT_LABELS: &[u8] =
     b"S1\0S1+\0S2\0S2+\0M+\0F+1\0F+2\0F+3\0F+4\0F+5\0F+6\0F+7\0F+8\0F+9\0F+0\0F+*\0F+M\0F+S1\0F+S2\0";
 const CTX_NAMES: &[u8] = b"Global\0VFO\0Home\0Settings\0Apps\0";
-const BUILTIN_NAMES: &[u8] = b"None\0Flashlight\0Settings\0Lock Keypad\0Home\0Sleep\0";
-const BUILTIN_ICONS: [u8; 6] = [
+const BUILTIN_NAMES: &[u8] = b"None\0Flashlight\0Settings\0Lock Keypad\0Home\0Sleep\0TX Lock\0";
+const BUILTIN_ICONS: [u8; 7] = [
     0,
     icon::APP_TORCH,
     icon::APP_SETTINGS,
     icon::SECURITY,
     icon::HOME,
     icon::SLEEP,
+    icon::SECURITY,
 ];
 
 /// Draw a subtle 50% Bayer-dithered dashed-dot divider line across the list between groups.
@@ -43,7 +44,7 @@ fn has_flashlight(api: &KrxApiTable) -> bool {
 /// Map picker row `p` (`0..builtin_cnt+app_n`) to `(target_id, icon, label, group)` with Actions grouped before Apps.
 #[inline(never)]
 fn resolve_pick_slot(sc: &ShortcutCache, p: usize, has_torch: bool) -> Option<(u16, u8, &[u8], u8)> {
-    let builtin_cnt = if has_torch { 6usize } else { 5usize };
+    let builtin_cnt = if has_torch { 7usize } else { 6usize };
     if p < builtin_cnt {
         let bid = if !has_torch && p >= 1 { p + 1 } else { p };
         return Some((
@@ -107,7 +108,7 @@ fn sc_open(api: &KrxApiTable, st: &mut SharedState, row: u8, has_torch: bool) {
         st.sc_slot = slot;
         let sc = unsafe { &*(st.sc() as *const ShortcutCache) };
         let (cur_act, _) = get_slot_action_override(&sc.keys_cfg, slot, st.sc_scope);
-        let tcnt = (if has_torch { 6u8 } else { 5u8 }).saturating_add(sc.app_n.min(MAX_SC_APPS as u8));
+        let tcnt = (if has_torch { 7u8 } else { 6u8 }).saturating_add(sc.app_n.min(MAX_SC_APPS as u8));
         let mut sel = 0u8;
         let mut i = 0usize;
         while i < tcnt as usize {

@@ -11,7 +11,7 @@ use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
 /// Compact list of `(item_idx, prop_id, choice_table_id)` for the 23 choice items.
-/// Category items: `0..38`; Submenu items: `38 + sub_idx`.
+/// Category items: `0..39`; Submenu items: `39 + sub_idx`.
 const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
     (0, prop::BACKLIGHT_TIME, CH_BL_TIME),
     (8, prop::KEY_BEEP, CH_KEY_BEEP),
@@ -23,19 +23,19 @@ const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
     (25, prop::STARTUP_APP, CH_STARTUP),
     (29, prop::CPU_CLOCK, CH_CPU_CLK),
     (30, prop::UART_BAUD, CH_UART_BAUD),
-    (39, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    (40, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
-    (43, prop::SHADING_MODE, CH_SHADING),
-    (44, prop::UI_ANIMATIONS, CH_ANIMATION),
-    (45, prop::REFRESH_RATE, CH_REFRESH),
-    (46, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
-    (47, prop::AUDIO_FILTER, CH_AF_FILTER),
-    (48, prop::AUDIO_COMPANDER, CH_COMPANDER),
-    (49, prop::SQUELCH_TAIL, CH_SQL_TAIL),
-    (52, prop::HOLD_DELAY, CH_HOLD_DELAY),
-    (53, prop::REPEAT_RATE, CH_REPEAT),
-    (55, prop::PAGER_POLICY, CH_PAGER),
-    (56, prop::SWAP_POLICY, CH_SWAP),
+    (40, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
+    (41, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
+    (44, prop::SHADING_MODE, CH_SHADING),
+    (45, prop::UI_ANIMATIONS, CH_ANIMATION),
+    (46, prop::REFRESH_RATE, CH_REFRESH),
+    (47, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
+    (48, prop::AUDIO_FILTER, CH_AF_FILTER),
+    (49, prop::AUDIO_COMPANDER, CH_COMPANDER),
+    (50, prop::SQUELCH_TAIL, CH_SQL_TAIL),
+    (53, prop::HOLD_DELAY, CH_HOLD_DELAY),
+    (54, prop::REPEAT_RATE, CH_REPEAT),
+    (56, prop::PAGER_POLICY, CH_PAGER),
+    (57, prop::SWAP_POLICY, CH_SWAP),
 ];
 
 const CHOICE_SRCS: [&[u8]; 24] = [
@@ -126,7 +126,7 @@ fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
             }
         }
     }
-    let lo = if st.view == VIEW_SUBMENU { 38u8.saturating_add(st.slice_start) } else { st.slice_start };
+    let lo = if st.view == VIEW_SUBMENU { 39u8.saturating_add(st.slice_start) } else { st.slice_start };
     let hi = lo.saturating_add(st.slice_count);
     let dst = subslice_mut(st.raw_mut(), 0, 160);
     fill_bytes(dst, 0);

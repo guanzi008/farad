@@ -10,14 +10,15 @@ use shared::*;
 const SLOT_LABELS: &[u8] =
     b"S1\0S1+\0S2\0S2+\0M+\0F+1\0F+2\0F+3\0F+4\0F+5\0F+6\0F+7\0F+8\0F+9\0F+0\0F+*\0F+M\0F+S1\0F+S2\0";
 const CTX_NAMES: &[u8] = b"Global\0VFO\0Home\0Settings\0Apps\0";
-const BUILTIN_NAMES: &[u8] = b"None\0Flashlight\0Settings\0Lock Keypad\0Home\0Sleep\0";
-const BUILTIN_ICONS: [u8; 6] = [
+const BUILTIN_NAMES: &[u8] = b"None\0Flashlight\0Settings\0Lock Keypad\0Home\0Sleep\0TX Lock\0";
+const BUILTIN_ICONS: [u8; 7] = [
     0,
     icon::APP_TORCH,
     icon::APP_SETTINGS,
     icon::SECURITY,
     icon::HOME,
     icon::SLEEP,
+    icon::SECURITY,
 ];
 
 #[inline(never)]
@@ -158,7 +159,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 let slot = row - 2;
                 fl |= FLAG_SHORTCUT;
                 let (act, ov) = get_slot_action_override(&sc.keys_cfg, slot, scope);
-                let base_lbl: &[u8] = if act <= 5 {
+                let base_lbl: &[u8] = if act <= 6 {
                     ic = unsafe { *BUILTIN_ICONS.get_unchecked(act as usize) };
                     nth_packed_slice(BUILTIN_NAMES, act as u8)
                 } else {

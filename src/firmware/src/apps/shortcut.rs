@@ -108,6 +108,7 @@ pub enum Shortcut {
     CloseApp = 4,
     LaunchApp(u8) = 5,
     LaunchPendingPkg = 6,
+    TxLock = 7,
 }
 
 impl From<Shortcut> for SysEvent {
@@ -121,6 +122,7 @@ impl From<Shortcut> for SysEvent {
             Shortcut::CloseApp => (4, 0),
             Shortcut::LaunchApp(app_id) => (5, app_id as u16),
             Shortcut::LaunchPendingPkg => (6, 0),
+            Shortcut::TxLock => (7, 0),
         };
         SysEvent {
             target: 0,
@@ -140,6 +142,7 @@ impl From<SysEvent> for Shortcut {
             4 => Shortcut::CloseApp,
             5 => Shortcut::LaunchApp(evt.arg as u8),
             6 => Shortcut::LaunchPendingPkg,
+            7 => Shortcut::TxLock,
             _ => Shortcut::None,
         }
     }
@@ -151,6 +154,7 @@ pub const TARGET_SETTINGS: u16 = 2;
 pub const TARGET_LOCK_KEYPAD: u16 = 3;
 pub const TARGET_HOME: u16 = 4;
 pub const TARGET_SLEEP: u16 = 5;
+pub const TARGET_TX_LOCK: u16 = 6;
 
 pub struct BuiltinTarget {
     pub cmd: Shortcut,
@@ -159,11 +163,11 @@ pub struct BuiltinTarget {
 }
 
 utils::static_bytes!(
-    static BUILTIN_LABELS = b"Flashlight\0Settings\0Lock Keys\0Home\0Sleep\0None\0Missing\0";
+    static BUILTIN_LABELS = b"Flashlight\0Settings\0Lock Keys\0Home\0Sleep\0TX Lock\0None\0Missing\0";
 );
 
-/// Pure OS built-in system shortcuts ordered 1..=5 matching `TARGET_FLASHLIGHT..=TARGET_SLEEP`.
-pub static BUILTIN_TARGETS: [BuiltinTarget; 5] = [
+/// Pure OS built-in system shortcuts ordered 1..=6 matching `TARGET_FLASHLIGHT..=TARGET_TX_LOCK`.
+pub static BUILTIN_TARGETS: [BuiltinTarget; 6] = [
     BuiltinTarget {
         cmd: Shortcut::Flashlight,
         icon_id: ::abi::icon::APP_TORCH,
@@ -183,6 +187,10 @@ pub static BUILTIN_TARGETS: [BuiltinTarget; 5] = [
     BuiltinTarget {
         cmd: Shortcut::Sleep,
         icon_id: ::abi::icon::SLEEP,
+    },
+    BuiltinTarget {
+        cmd: Shortcut::TxLock,
+        icon_id: ::abi::icon::SECURITY,
     },
 ];
 
@@ -281,7 +289,7 @@ pub fn describe_into(
     out: &mut ShortString,
 ) -> &'static [u8; 8] {
     out.set_str(if starred { "*:" } else { "" });
-    let mut lbl_idx = 5u8;
+    let mut lbl_idx = 6u8;
     if id != TARGET_NONE {
         if (id & 0x8000) == 0 {
             let i = (id as usize).wrapping_sub(1);
@@ -297,11 +305,11 @@ pub fn describe_into(
             }
             return e.resolved_icon_8();
         } else {
-            lbl_idx = 6;
+            lbl_idx = 7;
         }
     }
     out.push_str(utils::format::nth_cstr(&BUILTIN_LABELS, lbl_idx));
-    if lbl_idx == 6 {
+    if lbl_idx == 7 {
         gfx::icons::ICON_FOLDER
     } else {
         gfx::icons::RADIO_OFF
@@ -488,6 +496,7 @@ mod tests {
             Shortcut::Flashlight,
             Shortcut::LockKeypad,
             Shortcut::Sleep,
+            Shortcut::TxLock,
             Shortcut::LaunchApp(42),
             Shortcut::CloseApp,
         ] {

@@ -71,9 +71,10 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::toggle("Key Badges", prop::SHOW_NUMBERS),
     ItemSpec::toggle("App Titles", prop::SHOW_LABELS),
     ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
-    // System (27..31) — direct CPU Clock & UART Baud + dynamic `hook = "settings.system"` (DFU Update)
+    // System (29..34) — CPU Clock, UART Baud, TX Lock + dynamic `hook = "settings.system"`
     ItemSpec::choice("CPU Clock", prop::CPU_CLOCK, CH_CPU_CLK),
     ItemSpec::choice("UART Baud", prop::UART_BAUD, CH_UART_BAUD),
+    ItemSpec::toggle("TX Lock", prop::TX_LOCK),
     ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
     ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
     // Security (31..36)

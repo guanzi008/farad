@@ -14,8 +14,11 @@ pub fn radio_view() -> RadioView {
 /// Strictly read-only: `PVD_TX_QUENCHED` remains latched until `tick_radio_services`
 /// confirms `Radio::tick_10ms` has converged to `!is_tx()`.
 pub fn radio_env() -> RadioEnv {
+    use bsp::BoardSafety as _;
     let pwr = crate::power_service();
     let pvd = crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire);
+    let tx_locked =
+        crate::master_config_ref().system.tx_lock != 0 || bsp::BspSafety.tx_inhibit_asserted();
     RadioEnv {
         mcu_temp_deci_c: pwr.mcu_temp_deci_c,
         vdda_mv: pwr.vdda_mv,
@@ -25,6 +28,7 @@ pub fn radio_env() -> RadioEnv {
         calib_valid: true,
         dry_tx: false,
         pvd_quenched: pvd,
+        tx_locked,
     }
 }
 

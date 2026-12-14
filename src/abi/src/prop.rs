@@ -118,6 +118,7 @@ props! {
         MODEL                = (3, 1)  0..=2   / 1,
         UART_BAUD            = (3, 2)  0..=1   / 1,
         CPU_CLOCK            = (3, 3)  0..=4   / 1,
+        TX_LOCK              = (3, 4)  0..=1   / 1,
         // Battery (domain 4)
         BATTERY_TYPE         = (4, 1)  0..=5   / 1,
         BATTERY_FORMAT       = (4, 2)  0..=8   / 1,

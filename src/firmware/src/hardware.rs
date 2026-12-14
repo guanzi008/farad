@@ -307,6 +307,11 @@ impl<'a> SystemHardware<'a> {
             #[cfg(feature = "usb")]
             self.usb
                 .update_device_identity(config.system.model_str(), config.system.tag_str());
+            #[cfg(feature = "radio")]
+            if config.system.tx_lock != 0 && self.radio.is_tx() {
+                self.radio.stop_tx_now();
+                crate::TX_ACTIVE_IRQ.store(false, core::sync::atomic::Ordering::Release);
+            }
             config.hw_dirty &= !crate::config::HW_DIRTY_SYSTEM;
         }
     }

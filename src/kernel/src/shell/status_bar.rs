@@ -32,6 +32,7 @@ impl SystemIndicators {
     pub const RF_SCANNING: u8 = 1 << 3;
     pub const RF_DUAL_WATCH: u8 = 1 << 4;
     pub const RF_FM_BG: u8 = 1 << 5;
+    pub const RF_TX_LOCKED: u8 = 1 << 6;
 
     pub const HW_TORCH_ON: u8 = 1 << 0;
     pub const HW_KEY_LOCKED: u8 = 1 << 1;
@@ -171,7 +172,9 @@ impl ResolvedStatusPlan {
         if (ind.hw_flags & SystemIndicators::HW_TORCH_ON) != 0 {
             push(&mut plan, Icon::Flashlight);
         }
-        if (ind.hw_flags & SystemIndicators::HW_AUTH_ELEVATED) != 0 {
+        if (ind.hw_flags & SystemIndicators::HW_AUTH_ELEVATED) != 0
+            || (ind.rf_flags & SystemIndicators::RF_TX_LOCKED) != 0
+        {
             push(&mut plan, Icon::Shield);
         }
         if (ind.hw_flags & SystemIndicators::HW_BLE_CONN) != 0 {

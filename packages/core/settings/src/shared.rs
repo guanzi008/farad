@@ -63,8 +63,8 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
     (24, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
     (0, 0),  // Language    (direct sheet)
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
-    (29, 4), // System      (CPU Clock, UART Baud, Reset, Restart + dynamic "settings.system" hooks)
-    (33, 5), // Security
+    (29, 5), // System      (CPU Clock, UART Baud, TX Lock, Reset, Restart + dynamic "settings.system" hooks)
+    (34, 5), // Security
     (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
 ];
 pub const SUB_SLICES: [(u8, u8); 5] = [

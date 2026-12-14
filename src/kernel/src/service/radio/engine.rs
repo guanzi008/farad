@@ -1043,7 +1043,9 @@ impl<R: RadioService> Radio<R> {
 
     #[inline(always)]
     pub fn send_css_tail(&mut self, mode: CssTailMode) {
-        self.chip.send_css_tail(mode);
+        if self.is_tx() {
+            self.chip.send_css_tail(mode);
+        }
     }
 
     #[inline(always)]
@@ -1128,10 +1130,14 @@ impl<R: RadioService> Radio<R> {
     }
 
     fn step_10ms(&mut self, env: &RadioEnv) -> RadioEvent {
-        // 0. Hardware PVD brownout quench guard
-        if env.pvd_quenched && self.is_tx() {
+        // 0. Hardware PVD brownout or global TX-Lock quench guard
+        if (env.pvd_quenched || env.tx_locked) && self.is_tx() {
             self.stop_tx_now();
-            return RadioEvent::TotExpired;
+            return if env.pvd_quenched {
+                RadioEvent::TotExpired
+            } else {
+                RadioEvent::TxEnded
+            };
         }
 
         // 1. 1750 Hz tone burst countdown
@@ -1612,5 +1618,51 @@ mod tests {
         assert_eq!(r.snapshot(0, 0, 0).s_meter, 4);
         r.rssi_avg[0] = -147; // noise floor -> S0
         assert_eq!(r.snapshot(0, 0, 0).s_meter, 0);
+    }
+
+    #[test]
+    fn tx_lock_blocks_every_emission_path_and_quenches_active_tx() {
+        let mut r = Radio::new(MockChip::new());
+        r.tune(VfoSlot::VfoA, 145_500_000, None, None);
+
+        let locked = RadioEnv {
+            tx_locked: true,
+            ..RadioEnv::NOMINAL
+        };
+
+        // 1. Physical PTT, Wire, KRX Proc, 1750 Hz burst, FSK, symbols, and PA diag writes all denied.
+        assert_eq!(
+            r.handle_ptt(PttMode::Momentary, true, 100, Actor::INPUT, &locked),
+            PttOutcome::Started(TxRefusal::TxLocked)
+        );
+        assert_eq!(
+            r.request_tx_start(Actor::Wire(0), tier::FG, TxPayload::Voice, &locked),
+            TxRefusal::TxLocked
+        );
+        assert_eq!(
+            r.request_tx_start(Actor::Proc(4), tier::FG, TxPayload::Baseband, &locked),
+            TxRefusal::TxLocked
+        );
+        assert!(!r.trigger_1750hz(Actor::INPUT, 500, &locked));
+        assert_eq!(
+            r.fsk_send(Actor::Proc(2), b"APRS", &locked),
+            Err(TxRefusal::TxLocked)
+        );
+        assert!(!r.emit_symbol_word(0x1234));
+        assert!(!r.write_diag_reg(0x30, 0xC3FA));
+        assert!(!r.write_diag_reg(0x36, 0xFFFF));
+        assert!(!r.is_tx());
+        assert!(!r.chip().tx_on);
+
+        // 2. Enabling TX Lock mid-transmission immediately quenches active TX on next tick.
+        assert_eq!(
+            r.request_tx_start(Actor::INPUT, tier::EXCL, TxPayload::Voice, &RadioEnv::NOMINAL),
+            TxRefusal::Granted
+        );
+        assert!(r.is_tx());
+        let (ev, _) = r.tick_10ms(&locked);
+        assert_eq!(ev, RadioEvent::TxEnded);
+        assert!(!r.is_tx());
+        assert!(!r.chip().tx_on);
     }
 }

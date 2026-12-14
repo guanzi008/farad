@@ -21,6 +21,7 @@ pub struct RadioEnv {
     pub calib_valid: bool,
     pub dry_tx: bool,
     pub pvd_quenched: bool,
+    pub tx_locked: bool,
 }
 
 impl RadioEnv {
@@ -33,6 +34,7 @@ impl RadioEnv {
         calib_valid: true,
         dry_tx: false,
         pvd_quenched: false,
+        tx_locked: false,
     };
 }
 
@@ -93,6 +95,7 @@ pub enum TxRefusal {
     CalibInvalid = 8,
     PttHeldAtBoot = 9,
     DryTx = 10,
+    TxLocked = 11,
 }
 
 impl TxRefusal {
@@ -161,6 +164,9 @@ impl TxGate {
     ) -> TxRefusal {
         if already_keyed {
             return TxRefusal::ResourceLocked;
+        }
+        if env.tx_locked {
+            return TxRefusal::TxLocked;
         }
         if env.dry_tx {
             return TxRefusal::DryTx;

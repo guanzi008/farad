@@ -230,6 +230,7 @@ pub fn handle_system_ptt(state: kernel::event::KeyState) {
                     | TxRefusal::TotPenalty
                     | TxRefusal::BatteryCritical
                     | TxRefusal::TxInhibited
+                    | TxRefusal::TxLocked
                     | TxRefusal::ThermalCutoff
                     | TxRefusal::ModeRxOnly
             ) && key_beep != 0

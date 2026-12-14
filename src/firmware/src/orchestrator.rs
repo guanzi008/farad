@@ -1029,6 +1029,25 @@ impl Orchestrator {
                     self.lock_mgr.sleep_requested = true;
                 }
             }
+            Shortcut::TxLock => {
+                let cfg = crate::master_config();
+                let locked = cfg.system.tx_lock == 0;
+                let _ = cfg.prop_set(::abi::prop::TX_LOCK, u8::from(locked));
+                if locked {
+                    let r = crate::services::radio_mut();
+                    if r.is_tx() {
+                        r.stop_tx_now();
+                        crate::TX_ACTIVE_IRQ.store(false, core::sync::atomic::Ordering::Release);
+                    }
+                }
+                crate::orchestrator::compositor::active_modal_mut()
+                    .show_toast(if locked { "TX Locked" } else { "TX Unlocked" }, 1200);
+                crate::services::play_dialog_sound(if locked {
+                    crate::services::melody::DialogSoundType::Warning
+                } else {
+                    crate::services::melody::DialogSoundType::Success
+                });
+            }
         }
     }
 
