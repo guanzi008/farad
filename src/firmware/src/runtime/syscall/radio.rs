@@ -340,9 +340,7 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             };
             let mut total_us = 0u32;
             for sym in slice {
-                if crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire)
-                    || crate::master_config_ref().system.tx_lock != 0
-                {
+                if crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire) {
                     r.stop_tx_now();
                     sync_tx_irq(false);
                     return RF_TX_DENIED;

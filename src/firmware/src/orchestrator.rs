@@ -74,6 +74,21 @@ static mut KRX_RET_DEPTH: u8 = 0;
 #[unsafe(link_section = ".uninit")]
 static mut LAUNCH_PATH_SCRATCH: [u8; 32] = [0u8; 32];
 
+/// True only when TX Lock was engaged via the quick-toggle `Shortcut::TxLock`
+/// (Settings / persistent RX-only mode stays quiet with no status-bar shield icon).
+static TX_LOCK_SHORTCUT_ICON: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+#[inline(always)]
+pub fn tx_lock_icon_active() -> bool {
+    TX_LOCK_SHORTCUT_ICON.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline(always)]
+pub fn clear_tx_lock_icon() {
+    TX_LOCK_SHORTCUT_ICON.store(false, core::sync::atomic::Ordering::Relaxed);
+}
+
 /// Push a caller KRX package path + optional `12 B` `NavFrame` bookmark onto the return stack.
 pub fn push_krx_return(path: &str, nav: &[u8]) {
     let pb = path.as_bytes();
@@ -1032,16 +1047,10 @@ impl Orchestrator {
             Shortcut::TxLock => {
                 let cfg = crate::master_config();
                 let locked = cfg.system.tx_lock == 0;
+                TX_LOCK_SHORTCUT_ICON.store(locked, core::sync::atomic::Ordering::Relaxed);
                 let _ = cfg.prop_set(::abi::prop::TX_LOCK, u8::from(locked));
-                if locked {
-                    let r = crate::services::radio_mut();
-                    if r.is_tx() {
-                        r.stop_tx_now();
-                        crate::TX_ACTIVE_IRQ.store(false, core::sync::atomic::Ordering::Release);
-                    }
-                }
                 crate::orchestrator::compositor::active_modal_mut()
-                    .show_toast(if locked { "TX Locked" } else { "TX Unlocked" }, 1200);
+                    .show_toast(if locked { "TX Lock" } else { "TX Open" }, 1000);
                 crate::services::play_dialog_sound(if locked {
                     crate::services::melody::DialogSoundType::Warning
                 } else {

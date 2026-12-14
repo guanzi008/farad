@@ -483,7 +483,9 @@ impl OsCompositor {
             if (rf & kernel::service::radio::RADIO_FLAG_DUAL_WATCH) != 0 {
                 rflags |= kernel::shell::status_bar::SystemIndicators::RF_DUAL_WATCH;
             }
-            if crate::services::radio::radio_env().tx_locked {
+            if crate::master_config_ref().system.tx_lock != 0
+                && crate::orchestrator::tx_lock_icon_active()
+            {
                 rflags |= kernel::shell::status_bar::SystemIndicators::RF_TX_LOCKED;
             }
             ind.rf_flags = rflags;
