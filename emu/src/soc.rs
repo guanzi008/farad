@@ -1617,18 +1617,24 @@ impl Py32Soc {
                 }
                 let p = &self.gpio[port_idx];
                 let mut idr = p.base_idr();
-                if port_idx == 1 {
+                let k10_col_low = |gpio: &[GpioPort; 6]| -> u8 {
+                    let pin_low = |port: &GpioPort, pin: u32| -> bool {
+                        ((port.moder >> (pin * 2)) & 0b11) == 0b01 && ((port.odr >> pin) & 1) == 0
+                    };
+                    let mut col_low = 0u8;
+                    if pin_low(&gpio[5], 8) { col_low |= 1 << 0; } // PF8
+                    if pin_low(&gpio[1], 4) { col_low |= 1 << 1; } // PB4
+                    if pin_low(&gpio[1], 3) { col_low |= 1 << 2; } // PB3
+                    if pin_low(&gpio[0], 14) { col_low |= 1 << 3; } // PA14
+                    col_low
+                };
+                if port_idx == 0 && self.is_k10pro {
+                    // GPIOA: overlay PA8 (KB_ROW5: A/B, V/M, Band) on UV-K10 Pro
+                    idr = self.keypad.overlay_k10pro_gpioa_idr(idr, k10_col_low(&self.gpio));
+                } else if port_idx == 1 {
                     // GPIOB: overlay keypad rows/PTT, PB7 power sense (K10 Pro), and PB9 SDA
                     if self.is_k10pro {
-                        let pin_low = |port: &GpioPort, pin: u32| -> bool {
-                            ((port.moder >> (pin * 2)) & 0b11) == 0b01 && ((port.odr >> pin) & 1) == 0
-                        };
-                        let mut col_low = 0u8;
-                        if pin_low(&self.gpio[5], 8) { col_low |= 1 << 0; } // PF8
-                        if pin_low(&self.gpio[1], 4) { col_low |= 1 << 1; } // PB4
-                        if pin_low(&self.gpio[1], 3) { col_low |= 1 << 2; } // PB3
-                        if pin_low(&self.gpio[0], 14) { col_low |= 1 << 3; } // PA14
-                        idr = self.keypad.overlay_k10pro_gpiob_idr(idr, col_low);
+                        idr = self.keypad.overlay_k10pro_gpiob_idr(idr, k10_col_low(&self.gpio));
                         if self.powered {
                             idr |= 1 << 7; // PB7 POWER_SENSE = HIGH when knob ON
                         } else {
@@ -2574,6 +2580,31 @@ mod tests {
         assert_eq!(soc.read_u32(0x5000_0410) & (1 << 15), 0, "PB15 must read LOW when PF8=0 and Menu held");
         soc.keypad.set_held(2, false);
         assert_ne!(soc.read_u32(0x5000_0410) & (1 << 15), 0, "PB15 must read HIGH when Menu released");
+
+        // K10 Pro extra row PA8: A/B (PF8=0 + bit 20), V/M (PB4=0 + bit 21), Band (PA14=0 + bit 22), Side3 (PB13 + bit 19)
+        soc.keypad.set_held(20, true);
+        assert_eq!(soc.read_u32(0x5000_0010) & (1 << 8), 0, "PA8 must read LOW when PF8=0 and A/B held");
+        soc.keypad.set_held(20, false);
+        assert_ne!(soc.read_u32(0x5000_0010) & (1 << 8), 0, "PA8 must read HIGH when A/B released");
+        soc.gpio[5].odr |= 1 << 8;
+
+        soc.gpio[1].moder = (soc.gpio[1].moder & !(0b11 << 8)) | (0b01 << 8);
+        soc.gpio[1].odr &= !(1 << 4);
+        soc.keypad.set_held(21, true);
+        assert_eq!(soc.read_u32(0x5000_0010) & (1 << 8), 0, "PA8 must read LOW when PB4=0 and V/M held");
+        soc.keypad.set_held(21, false);
+        soc.gpio[1].odr |= 1 << 4;
+
+        soc.gpio[0].moder = (soc.gpio[0].moder & !(0b11 << 28)) | (0b01 << 28);
+        soc.gpio[0].odr &= !(1 << 14);
+        soc.keypad.set_held(22, true);
+        assert_eq!(soc.read_u32(0x5000_0010) & (1 << 8), 0, "PA8 must read LOW when PA14=0 and Band held");
+        soc.keypad.set_held(22, false);
+        soc.gpio[0].odr |= 1 << 14;
+
+        soc.keypad.set_held(19, true);
+        assert_eq!(soc.read_u32(0x5000_0410) & (1 << 13), 0, "PB13 must read LOW when Side3 held");
+        soc.keypad.set_held(19, false);
 
         // dfu_hook VTOR (0x2000_3400) reports bootloader_dfu mode
         soc.scb_vtor = 0x2000_3400;

@@ -137,6 +137,10 @@ pub mod key {
     pub const KEY9: u8 = 17;
     pub const STAR: u8 = 18;
     pub const HASH: u8 = 19;
+    pub const SIDE3: u8 = 20;
+    pub const AB: u8 = 21;
+    pub const VM: u8 = 22;
+    pub const BAND: u8 = 23;
 
     pub const STATE_PRESSED: u32 = 0;
     pub const STATE_RELEASED: u32 = 1;

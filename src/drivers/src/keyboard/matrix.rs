@@ -4,14 +4,14 @@ use super::keys::ALL_KEYS;
 use kern_platform_traits::input::KeyMatrix;
 use kernel::event::KeyCode;
 
-/// Decode the first detected active key from a 19-bit raw matrix bitmask.
+/// Decode the first detected active key from a raw matrix bitmask.
 pub fn first_key_from_mask(mask: u32) -> Option<KeyCode> {
     if mask == 0 {
         return None;
     }
-    for i in 0..19 {
+    for (i, &key) in ALL_KEYS.iter().enumerate() {
         if (mask & (1 << i)) != 0 {
-            return Some(ALL_KEYS[i]);
+            return Some(key);
         }
     }
     None

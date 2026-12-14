@@ -313,4 +313,33 @@ mod tests {
         assert!(!scanner.exti_sleep_ready(550, 100));
         assert!(scanner.exti_sleep_ready(600, 100));
     }
+
+    #[test]
+    fn extra_keys_roundtrip_and_debounce() {
+        let cases = [
+            (20u8, KeyCode::Side3, 19u32),
+            (21u8, KeyCode::Ab, 20u32),
+            (22u8, KeyCode::Vm, 21u32),
+            (23u8, KeyCode::Band, 22u32),
+        ];
+        assert_eq!(KeyCode::from_u8(24), None);
+
+        let mut scanner = KeypadScanner::new(MockMatrix);
+        for (raw_id, code, bit) in cases {
+            assert_eq!(KeyCode::from_u8(raw_id), Some(code));
+            assert_eq!(key_to_bit(code), 1 << bit);
+            assert_eq!(first_key_from_mask(1 << bit), Some(code));
+
+            scanner.scan_mask_with_dt(1 << bit, 5);
+            scanner.scan_mask_with_dt(1 << bit, 5);
+            assert_eq!(scanner.pop_event(), Some((code, KeyState::Pressed)));
+            assert!(scanner.is_key_down(code));
+
+            for _ in 0..4 {
+                scanner.scan_mask_with_dt(0, 5);
+            }
+            assert_eq!(scanner.pop_event(), Some((code, KeyState::Released)));
+            assert!(!scanner.is_key_down(code));
+        }
+    }
 }

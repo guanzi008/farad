@@ -1124,6 +1124,10 @@ pub fn key_name_to_bit(name: &str) -> Option<u8> {
         "0" => Some(16),
         "f" | "fn" | "hash" | "#" => Some(17),
         "ptt" => Some(18),
+        "side3" | "sk3" => Some(19),
+        "ab" | "a/b" => Some(20),
+        "vm" | "v/m" => Some(21),
+        "band" => Some(22),
         _ => None,
     }
 }
@@ -1227,12 +1231,15 @@ impl KeypadMatrix {
         if mask == 0 {
             return idr;
         }
-        // Direct side keys (Side1 -> PB15, Side2 -> PB14)
+        // Direct side keys (Side1 -> PB15, Side2 -> PB14, Side3 -> PB13)
         if (mask & (1 << 0)) != 0 {
             idr &= !(1 << 15);
         }
         if (mask & (1 << 1)) != 0 {
             idr &= !(1 << 14);
+        }
+        if (mask & (1 << 19)) != 0 {
+            idr &= !(1 << 13);
         }
         for col in 0..4usize {
             if (col_low_mask & (1 << col)) == 0 {
@@ -1245,6 +1252,22 @@ impl KeypadMatrix {
                     idr &= !(1 << row_pin);
                 }
             }
+        }
+        idr
+    }
+
+    /// Overlay UV-K10 Pro extra keypad row 5 (`PA8`) driven by `KB_COLS = [PF8, PB4, PB3, PA14]`.
+    /// - Col 0 (`PF8`)  -> A/B  (bit 20)
+    /// - Col 1 (`PB4`)  -> V/M  (bit 21)
+    /// - Col 3 (`PA14`) -> Band (bit 22)
+    pub fn overlay_k10pro_gpioa_idr(&self, base_idr: u32, col_low_mask: u8) -> u32 {
+        let mut idr = base_idr | (1 << 8);
+        let mask = self.held_mask;
+        if ((col_low_mask & (1 << 0)) != 0 && (mask & (1 << 20)) != 0)
+            || ((col_low_mask & (1 << 1)) != 0 && (mask & (1 << 21)) != 0)
+            || ((col_low_mask & (1 << 3)) != 0 && (mask & (1 << 22)) != 0)
+        {
+            idr &= !(1 << 8);
         }
         idr
     }

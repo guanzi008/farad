@@ -67,6 +67,10 @@ export type KrxSys = {
     KEY_MENU: KeyCode,
     KEY_EXIT: KeyCode,
     KEY_F: KeyCode,
+    KEY_SIDE3: KeyCode,
+    KEY_AB: KeyCode,
+    KEY_VM: KeyCode,
+    KEY_BAND: KeyCode,
 
     ticks_ms: () -> number,
     prop_get: (prop_id: number) -> number,

@@ -30,9 +30,7 @@ pub(super) fn tick_dt_ms(last_ms: &mut u32, max_dt: u16) -> u16 {
 
 #[cfg(not(test))]
 use crate::apps::APP_ID_SETTINGS;
-#[cfg(not(test))]
-use crate::apps::APP_ID_VFO;
-use crate::apps::{APP_ID_LAUNCHER, Shortcut};
+use crate::apps::{APP_ID_LAUNCHER, APP_ID_VFO, Shortcut};
 #[cfg(test)]
 use ::abi::CapabilitySet;
 use compositor::OsCompositor;
@@ -449,7 +447,10 @@ impl Orchestrator {
         // When locked, any non-intercepted key event (except Ptt, Side1, Side2) must be sunk
         if self.lock_mgr.is_locked {
             if let Event::Key { code, .. } = *event {
-                if !matches!(code, KeyCode::Ptt | KeyCode::Side1 | KeyCode::Side2) {
+                if !matches!(
+                    code,
+                    KeyCode::Ptt | KeyCode::Side1 | KeyCode::Side2 | KeyCode::Side3
+                ) {
                     return FilterFlow::Stop(state_changed);
                 }
             }
@@ -761,6 +762,15 @@ impl Orchestrator {
                     4,
                     cur_ctx,
                 ));
+            }
+            Event::Key {
+                code: KeyCode::Band,
+                state: KeyState::Pressed,
+            } => {
+                if self.active_app_id != APP_ID_VFO {
+                    self.switch_app_internal(APP_ID_VFO, true);
+                }
+                return;
             }
             _ => {}
         }

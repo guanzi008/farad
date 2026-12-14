@@ -58,6 +58,10 @@ CONST_MAP = {
     "krx.sys.KEY_MENU": "KEY_MENU",
     "krx.sys.KEY_EXIT": "KEY_EXIT",
     "krx.sys.KEY_F": "KEY_F",
+    "krx.sys.KEY_SIDE3": "KEY_SIDE3",
+    "krx.sys.KEY_AB": "KEY_AB",
+    "krx.sys.KEY_VM": "KEY_VM",
+    "krx.sys.KEY_BAND": "KEY_BAND",
 }
 
 
@@ -194,7 +198,8 @@ typedef unsigned int   u32;
 
 enum {
     KEY_PTT = 0, KEY_SIDE1 = 1, KEY_SIDE2 = 2, KEY_UP = 3, KEY_DOWN = 4,
-    KEY_MENU = 5, KEY_EXIT = 6, KEY_F = 7
+    KEY_MENU = 5, KEY_EXIT = 6, KEY_F = 7,
+    KEY_SIDE3 = 20, KEY_AB = 21, KEY_VM = 22, KEY_BAND = 23
 };
 
 typedef u32 (*KernCallFn)(u32 op, u32 a0, u32 a1, u32 a2);

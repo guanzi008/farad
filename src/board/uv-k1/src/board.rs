@@ -710,6 +710,12 @@ impl BspKeyMatrix {
     #[cfg(not(feature = "target_k10pro"))]
     const PIN_MASK_COLS: u32 = (1 << 6) | (1 << 5) | (1 << 4) | (1 << 3);
     const PIN_MASK_ROWS: u32 = (1 << 15) | (1 << 14) | (1 << 13) | (1 << 12);
+    const ROW5_BIT: u32 = 1 << 8;
+    const IDLE_ROWS_MASK: u32 = if board_pins::HAS_EXTRA_KEY_ROW {
+        Self::PIN_MASK_ROWS | Self::ROW5_BIT
+    } else {
+        Self::PIN_MASK_ROWS
+    };
 
     #[inline(always)]
     fn set_cols_high() {
@@ -756,7 +762,12 @@ impl BspKeyMatrix {
     #[inline(always)]
     fn read_rows_raw() -> u32 {
         let idr = (Self::GPIOB_BASE + Self::IDR_OFFSET) as *const u32;
-        unsafe { idr.read_volatile() & Self::PIN_MASK_ROWS }
+        let base = unsafe { idr.read_volatile() & Self::PIN_MASK_ROWS };
+        if let Some(row5) = board_pins::KB_ROW5 {
+            base | if row5.is_high() { Self::ROW5_BIT } else { 0 }
+        } else {
+            base
+        }
     }
 
     #[inline(always)]
@@ -794,15 +805,15 @@ impl BspKeyMatrix {
         }
     }
 
-    /// Scan the 5-column matrix and dedicated PTT pin into a 19-bit active-key bitmask.
+    /// Scan the keypad matrix and dedicated PTT pin into an active-key bitmask.
     pub fn scan_raw_mask() -> u32 {
         let settle_2us = (hal::rcc::sysclk_hz() >> 19) + 5;
 
         // Fast idle check: pull all matrix columns low at once. If all row pull-ups remain high
-        // and PTT is inactive, zero keys (matrix, side1/2, or PTT) are pressed — skip 5-col settle loops.
+        // and PTT is inactive, zero keys (matrix, side keys, extra row, or PTT) are pressed.
         Self::set_all_cols_low();
         cortex_m::asm::delay(settle_2us);
-        let any_row_low = Self::read_rows_raw() != Self::PIN_MASK_ROWS;
+        let any_row_low = Self::read_rows_raw() != Self::IDLE_ROWS_MASK;
         let ptt_down = Self::read_ptt_raw();
         if !any_row_low {
             Self::set_cols_high();
@@ -843,11 +854,27 @@ impl BspKeyMatrix {
                     | ((row_bits & 4) >> 1)
                     | ((row_bits & 8) >> 3);
                 if j == 0 {
-                    side_keys = rev & 0x03;
-                    mask |= side_keys;
+                    if board_pins::HAS_EXTRA_KEY_ROW {
+                        side_keys = rev & 0x07;
+                        mask |= side_keys & 0x03;
+                        if (side_keys & 0x04) != 0 {
+                            mask |= 1 << 19; // Side3 (PB13)
+                        }
+                    } else {
+                        side_keys = rev & 0x03;
+                        mask |= side_keys;
+                    }
                 } else {
                     let col_rev = rev & !side_keys;
                     mask |= col_rev << (4 * j - 2);
+                    if board_pins::HAS_EXTRA_KEY_ROW && (reg & Self::ROW5_BIT) == 0 {
+                        match j {
+                            1 => mask |= 1 << 20, // A/B  (Col 0 / PF8  + PA8)
+                            2 => mask |= 1 << 21, // V/M  (Col 1 / PB4  + PA8)
+                            4 => mask |= 1 << 22, // Band (Col 3 / PA14 + PA8)
+                            _ => {}
+                        }
+                    }
                 }
             }
         }
@@ -868,6 +895,9 @@ impl BspKeyMatrix {
         }
         for row in &board_pins::KB_ROWS {
             row.configure_input(py32_pac::gpio::PULL_UP);
+        }
+        if let Some(row5) = board_pins::KB_ROW5 {
+            row5.configure_input(py32_pac::gpio::PULL_UP);
         }
         board_pins::PTT.configure_input(py32_pac::gpio::PULL_UP);
     }

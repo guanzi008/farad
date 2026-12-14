@@ -500,8 +500,30 @@ impl LauncherApp {
                             }
                             return EventResult::Ignored;
                         }
-                        if code == KeyCode::Star {
+                        if code == KeyCode::Star || code == KeyCode::Vm {
                             self.toggle_launcher_style();
+                            return EventResult::Consumed;
+                        }
+                        if code == KeyCode::Ab {
+                            let len = self.total_len();
+                            if len > 1 {
+                                let step = if self.is_list_mode { 4 } else { 6 };
+                                let next = if (self.selected_idx as usize) + step < len {
+                                    (self.selected_idx as usize) + step
+                                } else {
+                                    0
+                                };
+                                self.selected_idx = next as u8;
+                                self.is_pressed = false;
+                                self.adjust_scroll(false);
+                                self.ensure_icon_page();
+                            }
+                            return EventResult::Consumed;
+                        }
+                        if code == KeyCode::Band {
+                            if let Some(entry) = self.entry_at(0) {
+                                self.execute_target(entry.target);
+                            }
                             return EventResult::Consumed;
                         }
                         if code == KeyCode::Menu {
@@ -920,6 +942,37 @@ mod tests {
         app.adjust_scroll(false);
         assert_eq!(app.selected_idx, 2);
         assert_eq!(app.scroll_top, saved_scroll);
+
+        // V/M toggles back to Grid preserving selection, A/B cycles page/wrap, Band launches entry 0.
+        assert_eq!(
+            app.on_event(&Event::Key {
+                code: KeyCode::Vm,
+                state: KeyState::Pressed,
+            }),
+            EventResult::Consumed
+        );
+        assert!(!app.is_list_mode);
+        assert_eq!(app.selected_idx, 2);
+
+        assert_eq!(
+            app.on_event(&Event::Key {
+                code: KeyCode::Ab,
+                state: KeyState::Pressed,
+            }),
+            EventResult::Consumed
+        );
+        assert_eq!(app.selected_idx, 0);
+
+        while crate::system::dequeue_event().is_some() {}
+        assert_eq!(
+            app.on_event(&Event::Key {
+                code: KeyCode::Band,
+                state: KeyState::Pressed,
+            }),
+            EventResult::Consumed
+        );
+        assert!(crate::system::dequeue_event().is_some());
+
         let _ = crate::master_config().prop_set(::abi::prop::LAUNCHER_STYLE, 0);
     }
 

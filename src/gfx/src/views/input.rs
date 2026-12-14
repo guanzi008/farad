@@ -622,15 +622,22 @@ impl View<TextPromptState> for TextPromptView {
                                 model.exit_press_ticks = 0;
                                 model.exit_held = false;
                             }
-                            KeyCode::Side2 if !model.digits_only => {
+                            KeyCode::Side2 | KeyCode::Vm if !model.digits_only => {
                                 model.show_grid = !model.show_grid;
                             }
-                            KeyCode::Star | KeyCode::KeyF | KeyCode::Hash | KeyCode::Side1
+                            KeyCode::Star
+                            | KeyCode::Band
+                            | KeyCode::KeyF
+                            | KeyCode::Hash
+                            | KeyCode::Side1
+                            | KeyCode::Ab
                                 if !model.digits_only =>
                             {
                                 Self::confirm_current_char(model);
                                 let has_loc = model.locale_keymap.active;
-                                model.charset = match (*code == KeyCode::Star, model.charset) {
+                                let is_sym_cycle =
+                                    *code == KeyCode::Star || *code == KeyCode::Band;
+                                model.charset = match (is_sym_cycle, model.charset) {
                                     (true, Charset::Upper | Charset::Lower) if has_loc => {
                                         Charset::Locale
                                     }

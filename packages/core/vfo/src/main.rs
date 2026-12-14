@@ -17,6 +17,13 @@ const MIN_FREQ_HZ: u32 = 18_000_000;
 const MAX_FREQ_HZ: u32 = 1_300_000_000;
 
 const STEPS_HZ: [u32; 7] = [2_500, 5_000, 6_250, 10_000, 12_500, 25_000, 50_000];
+const BAND_PRESETS_HZ: [u32; 5] = [
+    50_100_000,
+    118_500_000,
+    145_500_000,
+    223_500_000,
+    433_500_000,
+];
 
 struct VfoState {
     active_slot: u8,
@@ -194,7 +201,7 @@ impl VfoState {
                         self.step_freq(api, false);
                         1
                     }
-                    key::HASH => {
+                    key::HASH | key::AB => {
                         self.entry_len = 0;
                         self.active_slot ^= 1;
                         rf::select_vfo(api, self.active_slot);
@@ -202,12 +209,26 @@ impl VfoState {
                         ui::sync_status_bar(api, &self.radio);
                         1
                     }
-                    key::STAR => {
+                    key::STAR | key::VM => {
                         let cur = unsafe { *self.step_idxs.get_unchecked(s) };
                         let next_idx = if cur + 1 < 7 { cur + 1 } else { 0 };
                         unsafe { *self.step_idxs.get_unchecked_mut(s) = next_idx };
                         let f = unsafe { *self.freqs.get_unchecked(s) };
                         rf::tune(api, f, 0, self.active_step_hz());
+                        1
+                    }
+                    key::BAND => {
+                        self.entry_len = 0;
+                        let cur = unsafe { *self.freqs.get_unchecked(s) };
+                        let mut next = BAND_PRESETS_HZ[0];
+                        for &preset in &BAND_PRESETS_HZ {
+                            if preset > cur {
+                                next = preset;
+                                break;
+                            }
+                        }
+                        unsafe { *self.freqs.get_unchecked_mut(s) = next };
+                        rf::tune(api, next, 0, self.active_step_hz());
                         1
                     }
                     key::MENU => {

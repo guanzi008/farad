@@ -24,6 +24,10 @@ pub enum KeyCode {
     Key9,
     Star,
     Hash,
+    Side3,
+    Ab,
+    Vm,
+    Band,
 }
 
 impl KeyCode {
@@ -39,7 +43,7 @@ impl KeyCode {
 
     #[inline(always)]
     pub const fn from_u8(val: u8) -> Option<Self> {
-        if val <= Self::Hash as u8 {
+        if val <= Self::Band as u8 {
             Some(unsafe { core::mem::transmute(val) })
         } else {
             None

@@ -147,11 +147,11 @@ impl TabState {
         } = *event
         {
             match code {
-                KeyCode::Key4 => {
+                KeyCode::Key4 | KeyCode::Band => {
                     self.prev_tab();
                     return true;
                 }
-                KeyCode::Key6 => {
+                KeyCode::Key6 | KeyCode::Ab => {
                     self.next_tab();
                     return true;
                 }

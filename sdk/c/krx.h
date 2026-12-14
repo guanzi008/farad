@@ -401,6 +401,10 @@ typedef enum {
     KEY_9     = 17,
     KEY_STAR  = 18,
     KEY_HASH  = 19,
+    KEY_SIDE3 = 20,
+    KEY_AB    = 21,
+    KEY_VM    = 22,
+    KEY_BAND  = 23,
 } KrxKeyCode;
 
 #define MODAL_RESULT_DISMISSED      0u
