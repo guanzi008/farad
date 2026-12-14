@@ -843,6 +843,25 @@ mod tests {
         assert_eq!(cfg.controls, [[0; 2]; prop::CONTROL_SLOTS]);
         assert_eq!(cfg.dirty, DIRTY_AUDIO);
 
+        // RGB preset + custom 0..=7 perceptual channels persist and reject >7
+        cfg.hw_dirty = 0;
+        assert!(cfg.prop_set(prop::BACKLIGHT_COLOR, 7));
+        assert!(cfg.prop_set(prop::BACKLIGHT_R, 5));
+        assert!(cfg.prop_set(prop::BACKLIGHT_G, 2));
+        assert!(cfg.prop_set(prop::BACKLIGHT_B, 7));
+        assert!(!cfg.prop_set(prop::BACKLIGHT_R, 8));
+        assert!(!cfg.prop_set(prop::BACKLIGHT_COLOR, 8));
+        assert_eq!(cfg.prop_get(prop::BACKLIGHT_COLOR), 7);
+        assert_eq!(
+            (
+                cfg.prop_get(prop::BACKLIGHT_R),
+                cfg.prop_get(prop::BACKLIGHT_G),
+                cfg.prop_get(prop::BACKLIGHT_B),
+            ),
+            (5, 2, 7)
+        );
+        assert_eq!(cfg.hw_dirty, HW_DIRTY_DISPLAY);
+
         // Saving the value being previewed is still a preference change.
         cfg.dirty = 0;
         assert!(cfg.control_set(prop::CONTRAST, 70));

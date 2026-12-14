@@ -245,9 +245,7 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
         ];
         let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(6)) };
         run_page(api, pg, st, cmd, 0);
-        if v != VIEW_RGB_CUSTOM {
-            finish_list_frame(api, st.cur_y, cur_count(st));
-        }
+        finish_list_frame(api, st.cur_y, cur_count(st));
     }
     if st.slide_x != 0 {
         let _ = api.call_op(Op::GfxDraw, sub::gfx_draw::SCROLL as usize, (st.slide_x as u8) as usize, 0);

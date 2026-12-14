@@ -408,4 +408,41 @@ mod tests {
         bl.wake();
         assert!(bl.is_active());
     }
+
+    #[cfg(feature = "rgb_backlight")]
+    #[test]
+    fn rgb_presets_and_custom_pwm_channels_drive_expected_ratios() {
+        struct CountOut([u32; 3]);
+        impl BacklightOutput for CountOut {
+            fn set_output(&mut self, on: bool, rgb_mask: u8) {
+                if on {
+                    for ch in 0..3 {
+                        if (rgb_mask & (1 << ch)) != 0 {
+                            self.0[ch] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        BACKLIGHT_DUTY.store(10, Ordering::Relaxed);
+        // Preset 1 = Night Red (7, 0, 0): R=16/16, G=0/16, B=0/16
+        set_rgb_color(1, [0, 0, 0]);
+        assert_eq!(current_rgb_bytes(), [255, 0, 0]);
+        assert!(!needs_software_pwm());
+        let mut out = CountOut([0; 3]);
+        for _ in 0..16 {
+            systick_pwm_tick(&mut out);
+        }
+        assert_eq!(out.0, [16, 0, 0]);
+
+        // Custom (theme=7) with (R=7, G=3, B=1) -> GAMMA_16 = [16, 4, 1] over 16 ticks
+        set_rgb_color(7, [7, 3, 1]);
+        assert_eq!(current_rgb_bytes(), [255, 109, 36]);
+        assert!(needs_software_pwm());
+        let mut out2 = CountOut([0; 3]);
+        for _ in 0..16 {
+            systick_pwm_tick(&mut out2);
+        }
+        assert_eq!(out2.0, [16, 4, 1]);
+    }
 }
