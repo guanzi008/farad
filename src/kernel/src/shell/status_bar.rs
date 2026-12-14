@@ -285,6 +285,15 @@ mod tests {
         assert!(settings.show_title);
         assert_eq!(settings.signal_level, Some(3));
         assert!(settings.icons().contains(&Icon::Flashlight));
+        assert!(!settings.icons().contains(&Icon::Shield));
+
+        // Shortcut-engaged TX Lock surfaces Shield without duplicating when auth is also elevated.
+        let tx_lock_ind = SystemIndicators {
+            rf_flags: SystemIndicators::RF_TX_LOCKED,
+            ..Default::default()
+        };
+        let locked = ResolvedStatusPlan::resolve(StatusBarContext::IconicRadio, &tx_lock_ind);
+        assert_eq!(locked.icons(), &[Icon::Shield]);
     }
 
     #[test]

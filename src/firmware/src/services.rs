@@ -224,6 +224,9 @@ pub fn handle_system_ptt(state: kernel::event::KeyState) {
     };
     match outcome {
         PttOutcome::Started(refusal) if !refusal.is_granted() => {
+            if refusal == TxRefusal::TxLocked && !crate::system::is_headless() {
+                crate::orchestrator::compositor::active_modal_mut().show_toast("TX Lock", 900);
+            }
             if matches!(
                 refusal,
                 TxRefusal::BusyChannel
