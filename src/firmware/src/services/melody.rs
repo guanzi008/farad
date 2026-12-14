@@ -206,21 +206,6 @@ impl ToneSequencer {
         }
     }
 
-    /// Load and enqueue the configured boot jingle directly into `self.notes` (zero stack copy).
-    pub fn enqueue_jingle<H: ToneHardware>(
-        &mut self,
-        hw: &mut H,
-        storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-        boot_jingle_mode: u8,
-        path: &str,
-    ) {
-        let prio = AudioPriority::UiTone as u8;
-        if crate::system::is_headless() || self.can_preempt(hw, prio) {
-            let n = load_jingle_notes(storage, boot_jingle_mode, path, &mut self.notes);
-            self.arm_loaded(hw, prio, n, py32_hal::delay::millis());
-        }
-    }
-
     /// Advance the sequencer when `now_ms` reaches `deadline_ms`. Safe across `u32` wraparound.
     pub fn tick<H: ToneHardware>(&mut self, hw: &mut H, now_ms: u32) {
         if self.phase == TonePhase::Idle {
@@ -362,26 +347,6 @@ pub fn load_roger_notes_slice(
         return n;
     }
     fill_notes(pool_slice(RANGE_ROGER_CLASSIC), out)
-}
-
-/// Load jingle melody notes into `out` from storage path, or fallback to selected preset.
-pub fn load_jingle_notes(
-    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    boot_jingle_mode: u8,
-    path: &str,
-    out: &mut [ToneNote],
-) -> usize {
-    if boot_jingle_mode == 0 {
-        return 0;
-    }
-    let n = read_kt_file(storage, path, false, out);
-    if n > 0 {
-        return n;
-    }
-    fill_notes(
-        MelodyEngine::boot_jingle_notes(BootJingleType::from_u8(boot_jingle_mode)),
-        out,
-    )
 }
 
 #[cfg(all(feature = "filesystem", feature = "boot_jingle"))]

@@ -676,6 +676,10 @@ static inline u32 krx_rf_get_freq(const KrxApiTable* api) {
     return krx_prop_get32(api, KRX_PROP_RF_FREQ);
 }
 
+static inline void krx_play_tone(const KrxApiTable* api, u16 freq_hz, u16 duration_ms) {
+    krx_call(api, OP_AUD, SUB_AUD_TONE | ((u32)freq_hz << 8), (u32)duration_ms, 0u);
+}
+
 // ── Inline Helpers: GFX ──────────────────────────────────────────────────────
 
 static inline void krx_clear(const KrxApiTable* api) {

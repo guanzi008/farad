@@ -45,23 +45,21 @@ fn init_system_services(
 #[inline(never)]
 pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let disp_cfg = &master_cfg.display;
-    let audio_cfg = &master_cfg.audio;
-    crate::services::enqueue_jingle_on(
-        &mut hw.radio,
-        hw.filesystem,
-        audio_cfg.boot_jingle,
-        audio_cfg.jingle_path_str(),
-    );
-
-    if disp_cfg.boot_splash_mode == 0 || disp_cfg.boot_splash_duration == 0 {
+    let show_visual = disp_cfg.boot_splash_mode != 0 && disp_cfg.boot_splash_duration != 0;
+    if !show_visual && master_cfg.audio.boot_jingle == 0 {
         return;
     }
 
-    // Delegate rich splash (custom RLE/raw images, ANIM video, transition effects) to `/apps/splash.mod` (0 B ROM).
+    // Delegate boot splash (raw/RLE/ANIM, transitions, callsign/model banner) AND boot jingle
+    // playback to `/apps/splash.mod` (0 B resident ROM).
     #[cfg(all(feature = "filesystem", feature = "krx_native"))]
     if crate::runtime::try_launch_boot_module(&mut hw.lcd, hw.filesystem, "/apps/splash.mod", 0)
         .is_ok()
     {
+        return;
+    }
+
+    if !show_visual {
         return;
     }
 
@@ -75,10 +73,8 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let start_ms = py32_hal::delay::millis();
     while py32_hal::delay::millis().wrapping_sub(start_ms) < 500 {
         bsp::Board::wdt_feed();
-        crate::services::tick_tones_on(&mut hw.radio, py32_hal::delay::millis());
         if let Some((code, kernel::event::KeyState::Pressed)) = hw.key_scanner.scan() {
             crate::orchestrator::sink_key(code);
-            crate::services::abort_tones_on(&mut hw.radio);
             break;
         }
         py32_hal::delay::delay_ms(4);

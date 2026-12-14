@@ -140,18 +140,6 @@ pub fn abort_tones_on(
     crate::radio_state().tone_seq.abort(radio);
 }
 
-/// Enqueue a boot jingle onto an owned `Radio` instance via its tone-generator facet.
-pub fn enqueue_jingle_on(
-    radio: &mut kernel::service::radio::Radio<drivers::bk4829::Bk4829<'_, bsp::RadioBus>>,
-    fs: &mut KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    mode: u8,
-    path: &str,
-) {
-    crate::radio_state()
-        .tone_seq
-        .enqueue_jingle(radio, fs, mode, path);
-}
-
 /// Enqueue notes and block until playback completes (used by sleep/boot lockout paths).
 #[inline(never)]
 pub fn play_tones_blocking(

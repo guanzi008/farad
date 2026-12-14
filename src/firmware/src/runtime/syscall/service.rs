@@ -553,8 +553,12 @@ pub unsafe fn op_sys_ctl(a0: usize, a1: usize, a2: usize) -> usize {
         sys_ctl::DELAY_MS => {
             let mut rem = a1 as u32;
             while rem > 0 {
-                let step = rem.min(50);
+                let step = rem.min(8);
                 bsp::Board::wdt_feed();
+                crate::services::tick_tones_on(
+                    crate::services::radio_mut(),
+                    py32_hal::delay::millis(),
+                );
                 py32_hal::delay::delay_ms(step);
                 rem -= step;
             }
