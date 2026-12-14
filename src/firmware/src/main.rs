@@ -245,6 +245,9 @@ fn early_init() -> Board {
     }
 
     let board = Board::init();
+    // Initialize 32.768 kHz LSE hardware RTC on UV-K10 Pro BEFORE `check_reset_cause()` can write
+    // `RTC_ALR` (which would otherwise lock write-once `RCC_BDCR.RTCSEL` to LSI on cold battery insert).
+    services::rtc::init_clock(hal::delay::millis());
     #[cfg(target_arch = "arm")]
     {
         // Arm hardware PVD at ~2.8V with digital glitch filter for instant TX brownout quench.
@@ -256,12 +259,12 @@ fn early_init() -> Board {
     }
     boot::reset::check_reset_cause();
     if warm_dfu_tools || warm_crash {
-        bsp::pins::BACKLIGHT.set_high();
+        bsp::BspBacklight::force_on();
         if warm_crash {
             bsp::set_status_led(bsp::StatusLed::Red);
         }
     } else {
-        bsp::pins::BACKLIGHT.set_low();
+        bsp::BspBacklight::force_off();
         let _ = hal::uart::write_bytes(b"Farad OS\r\n");
     }
     board

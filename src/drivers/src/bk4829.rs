@@ -529,9 +529,15 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     /// pending interrupt vector into `REG_02` for readback and clears `REG_0C[0]`.
     pub fn poll_interrupts(&mut self) -> u16 {
         let reg0c = self.read_reg(REG_STATUS);
+        if reg0c == 0xFFFF {
+            return 0;
+        }
         if (reg0c & 0x0001) != 0 {
             self.write_reg(REG_INT_STATUS, 0);
             let irq = self.read_reg(REG_INT_STATUS);
+            if irq == 0xFFFF {
+                return 0;
+            }
 
             if (irq & INT_SQUELCH_LOST) != 0 {
                 self.squelch_open = true;
@@ -565,6 +571,10 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             true
         } else {
             let reg0c = self.read_reg(REG_STATUS);
+            if reg0c == 0xFFFF {
+                self.squelch_open = false;
+                return false;
+            }
             let hw_open = ((reg0c >> 1) & 0x0001) != 0;
             self.squelch_open = hw_open;
             hw_open

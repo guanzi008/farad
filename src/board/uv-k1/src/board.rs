@@ -420,35 +420,51 @@ impl kern_platform_traits::flash::SpiFlashBus for FlashBus {
 #[derive(Clone, Copy, Default)]
 pub struct BspBacklight;
 
+impl BspBacklight {
+    /// Platform-agnostic helper to turn all backlight channels (monochrome or RGB) fully OFF.
+    #[inline(always)]
+    pub fn force_off() {
+        use kern_platform_traits::display::BacklightOutput as _;
+        Self.set_output(false, 0);
+    }
+
+    /// Platform-agnostic helper to force all backlight channels solidly ON.
+    #[inline(always)]
+    pub fn force_on() {
+        use kern_platform_traits::display::BacklightOutput as _;
+        Self.set_output(true, 0b111);
+    }
+}
+
 impl kern_platform_traits::display::BacklightOutput for BspBacklight {
     #[inline(always)]
     fn set_output(&mut self, on: bool, rgb_mask: u8) {
-        #[cfg(not(feature = "target_k10pro"))]
-        {
+        if !board_pins::HAS_RGB_BACKLIGHT {
             let _ = rgb_mask;
             if on {
                 board_pins::BACKLIGHT.set_high();
             } else {
                 board_pins::BACKLIGHT.set_low();
             }
-        }
-        #[cfg(feature = "target_k10pro")]
-        {
-            let mask = if on { rgb_mask } else { 0 };
-            if (mask & 0b001) != 0 {
-                board_pins::LCD_RLED.set_high();
-            } else {
-                board_pins::LCD_RLED.set_low();
-            }
-            if (mask & 0b010) != 0 {
-                board_pins::LCD_GLED.set_high();
-            } else {
-                board_pins::LCD_GLED.set_low();
-            }
-            if (mask & 0b100) != 0 {
-                board_pins::LCD_BLED.set_high();
-            } else {
-                board_pins::LCD_BLED.set_low();
+        } else {
+            #[cfg(feature = "target_k10pro")]
+            {
+                let mask = if on { rgb_mask } else { 0 };
+                if (mask & 0b001) != 0 {
+                    board_pins::LCD_RLED.set_high();
+                } else {
+                    board_pins::LCD_RLED.set_low();
+                }
+                if (mask & 0b010) != 0 {
+                    board_pins::LCD_GLED.set_high();
+                } else {
+                    board_pins::LCD_GLED.set_low();
+                }
+                if (mask & 0b100) != 0 {
+                    board_pins::LCD_BLED.set_high();
+                } else {
+                    board_pins::LCD_BLED.set_low();
+                }
             }
         }
     }
@@ -568,6 +584,21 @@ impl Board {
         // 3. System timing peripherals (SysTick 1ms + TIM2 1us counter)
         hal::delay::init();
         hal::time::init();
+
+        // UV-K10 Pro soft power switch (PB7): if powered on (battery inserted or reset) with
+        // the rotary knob OFF, enter zero-backfeed STOP immediately before IWDG or peripherals
+        // start so the 32.768 kHz LSE RTC runs at ~4 uA until PB7 rises.
+        #[cfg(all(feature = "target_k10pro", not(feature = "swd_debug"), not(test), target_arch = "arm"))]
+        {
+            let mut off = 0u8;
+            while off < 7 && !board_pins::POWER_SENSE.is_high() {
+                off += 1;
+                hal::delay::delay_ms(1);
+            }
+            if off == 7 {
+                board_pins::enter_k10pro_soft_off_stop();
+            }
+        }
 
         // 4. Peripherals (SPI1 for LCD, SPI2 for Flash, USART1 for serial console)
         hal::spi::init();

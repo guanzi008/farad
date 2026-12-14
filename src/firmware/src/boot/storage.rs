@@ -96,7 +96,7 @@ fn show_boot_screen(
     lcd.blit(canvas);
     if (flags & 2) != 0 {
         drivers::backlight::BACKLIGHT_DUTY.store(10, core::sync::atomic::Ordering::Relaxed);
-        bsp::pins::BACKLIGHT.set_high();
+        bsp::BspBacklight::force_on();
         lcd.turn_on();
         bsp::set_status_led(bsp::StatusLed::Orange);
     }

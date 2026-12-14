@@ -123,7 +123,7 @@ pub fn run(hw: &mut SystemHardware, warm_tools: bool) {
     if hw.filesystem.mount().is_ok() {
         hw.lcd.turn_on();
         drivers::backlight::BACKLIGHT_DUTY.store(10, core::sync::atomic::Ordering::Relaxed);
-        bsp::pins::BACKLIGHT.set_high();
+        bsp::BspBacklight::force_on();
 
         let mut step = Some(Step::root(if warm_tools {
             Module::Recovery
@@ -138,7 +138,7 @@ pub fn run(hw: &mut SystemHardware, warm_tools: bool) {
         }
 
         drivers::backlight::BACKLIGHT_DUTY.store(0, core::sync::atomic::Ordering::Relaxed);
-        bsp::pins::BACKLIGHT.set_low();
+        bsp::BspBacklight::force_off();
         hw.lcd.turn_off();
     }
     #[cfg(not(feature = "krx_native"))]
