@@ -781,6 +781,10 @@ static inline void krx_commit_frame(const KrxApiTable* api) {
     krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_COMMIT, 0u, 0u);
 }
 
+static inline void krx_commit_fb(const KrxApiTable* api) {
+    krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_COMMIT | (0xFFu << 8), 0u, 0u);
+}
+
 static inline u8* krx_get_framebuffer(const KrxApiTable* api) {
     return (u8*)krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FB, 0u, 0u);
 }
@@ -1180,6 +1184,48 @@ static inline u32 krx_uptime_secs(const KrxApiTable* api) {
 
 static inline void krx_delay_ms(const KrxApiTable* api, u32 ms) {
     krx_call(api, OP_SYS_CTL, SUB_SYS_CTL_DELAY_MS, ms, 0u);
+}
+
+// ── Farad Kernel Hook Bus (FARAD_HOOK_*) ─────────────────────────────────────
+
+typedef struct {
+    u8 channel;
+    u8 msg_type;
+    u16 req_len;
+    const u8* req_ptr;
+    u8* resp_ptr;
+    u16 resp_cap;
+    u16 resp_len;
+    u8 resp_type;
+    u8 _pad[3];
+} KrxWireHookArgs;
+
+typedef u32 (*KrxHookFn)(u32 op, const KrxApiTable* api, const void* param);
+
+static inline u8 krx_hook_register(
+    const KrxApiTable* api, u16 hook_id, u16 version, KrxHookFn handler
+) {
+    return (u8)(krx_call(
+        api, OP_PROC_CTL,
+        (u32)SUB_PROC_CTL_SVC_REG | ((u32)hook_id << 8),
+        (u32)version, (u32)handler
+    ) == 0u);
+}
+
+static inline u32 krx_hook_resolve(const KrxApiTable* api, u16 hook_id, u16 min_version) {
+    return krx_call(
+        api, OP_PROC_CTL,
+        (u32)SUB_PROC_CTL_SVC_RES | ((u32)hook_id << 8),
+        (u32)min_version, 0u
+    );
+}
+
+static inline u8 krx_hook_release(const KrxApiTable* api, u16 hook_id) {
+    return (u8)(krx_call(
+        api, OP_PROC_CTL,
+        (u32)SUB_PROC_CTL_SVC_REL | ((u32)hook_id << 8),
+        0u, 0u
+    ) == 0u);
 }
 
 #endif // KRX_H

@@ -104,7 +104,11 @@ pub unsafe fn op_gfx_draw(a0: usize, a1: usize, a2: usize) -> usize {
             }
         }
         gfx_draw::COMMIT => {
-            canvas.dirty |= col_u8;
+            if col_u8 == 0xFF {
+                canvas.mark_all_dirty();
+            } else {
+                canvas.dirty |= col_u8;
+            }
             #[cfg(not(test))]
             if !crate::system::is_headless() {
                 crate::kern_hw().lcd.blit(canvas);
@@ -133,6 +137,18 @@ mod tests {
             super::super::kern_call(Op::GfxDraw.u32_id(), abi::sub::gfx_draw::FB as usize, 0, 0)
         } as *mut u8;
         assert_eq!(fb, canvas.buffer.as_mut_ptr() as *mut u8);
+        assert_eq!(canvas.dirty, 0xFF);
+
+        // Full-frame COMMIT (col_u8 = 0xFF) must re-arm both dirty page mask and x0..x1 spans.
+        canvas.dirty = 0;
+        let _ = unsafe {
+            super::super::kern_call(
+                Op::GfxDraw.u32_id(),
+                (abi::sub::gfx_draw::COMMIT as usize) | (0xFFusize << 8),
+                0,
+                0,
+            )
+        };
         assert_eq!(canvas.dirty, 0xFF);
     }
 }

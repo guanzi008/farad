@@ -196,9 +196,9 @@ u32 krx_main(u32 op, const KrxApiTable* api, const void* arg) {
     static const u16 dur_ms_lut[5] = { 0u, 500u, 1000u, 2000u, 3000u };
 
     if (op != KRX_OP_START) return 0u;
-    (void)arg;
+    u8 allow_visual = (arg != (const void*)0) ? 1u : 0u;
 
-    u8 show_visual = (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_MODE);
+    u8 show_visual = allow_visual ? (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_MODE) : 0u;
     u8 anim_type = (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_ANIM);
     u8 dur_idx = (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_DURATION);
     u32 target_ms = (show_visual != 0u && dur_idx < 5u) ? (u32)dur_ms_lut[dur_idx] : 0u;
@@ -259,6 +259,7 @@ u32 krx_main(u32 op, const KrxApiTable* api, const void* arg) {
     u32 next_anim_ms = 0u;
     u32 note_idx = 0u;
     u32 next_note_ms = 0u;
+    u32 held_at_start = krx_key_matrix(api);
     u8 lit = 0u;
 
     for (;;) {
@@ -317,7 +318,7 @@ u32 krx_main(u32 op, const KrxApiTable* api, const void* arg) {
                 }
             }
             if (drew) {
-                krx_commit_frame(api);
+                krx_commit_fb(api);
                 if (!lit) {
                     lit = 1u;
                     krx_prop_set(api, KRX_PROP_BL_WAKE, 1u);
@@ -328,7 +329,9 @@ u32 krx_main(u32 op, const KrxApiTable* api, const void* arg) {
         u8 visual_done = (target_ms == 0u) || (elapsed >= target_ms);
         u8 audio_done = (note_idx >= note_cnt) && (elapsed >= next_note_ms);
         if (visual_done && audio_done) break;
-        if (krx_key_matrix(api) != 0u) {
+        u32 cur_keys = krx_key_matrix(api);
+        held_at_start &= cur_keys;
+        if ((cur_keys & ~held_at_start) != 0u) {
             if (note_cnt > 0u) krx_play_tone(api, 0u, 1u);
             break;
         }

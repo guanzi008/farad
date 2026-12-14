@@ -319,6 +319,30 @@ mod tests {
     }
 
     #[test]
+    fn splash_mod_header_and_icons_validate() {
+        const SPLASH_MOD: &[u8] = include_bytes!("../../../../../packages/sys/splash/splash.mod");
+        let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(SPLASH_MOD.len());
+        let summary = KrxPreamble::summarize(&SPLASH_MOD[..hdr_len])
+            .expect("splash.mod header must parse within KrxPreamble::MAX_HEADER_SIZE");
+
+        assert_eq!(summary.exec_type, KrxExecType::Module);
+        assert_eq!(summary.title(), "Splash");
+        assert_eq!(summary.abi, ::abi::VERSION);
+        assert!(summary.exec().is_some());
+        assert!(summary.aux.actions.is_none());
+        assert_eq!(
+            KrxPreamble::find_icon_asset(SPLASH_MOD, kernel::runtime::ASSET_ICON_8)
+                .map(|(w, h, b)| (w, h, b.len())),
+            Some((8, 8, 8))
+        );
+        assert_eq!(
+            KrxPreamble::find_icon_asset(SPLASH_MOD, kernel::runtime::ASSET_ICON_16)
+                .map(|(w, h, b)| (w, h, b.len())),
+            Some((16, 16, 32))
+        );
+    }
+
+    #[test]
     fn rust_krx_package_and_self_contained_icon_assets_validate() {
         const HELLO_RUST: &[u8] =
             include_bytes!("../../../../../packages/examples/hello_rust/hello_rust.krx");

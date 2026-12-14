@@ -45,7 +45,9 @@ fn init_system_services(
 #[inline(never)]
 pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     let disp_cfg = &master_cfg.display;
-    let show_visual = disp_cfg.boot_splash_mode != 0 && disp_cfg.boot_splash_duration != 0;
+    let show_visual = !crate::system::is_headless()
+        && disp_cfg.boot_splash_mode != 0
+        && disp_cfg.boot_splash_duration != 0;
     if !show_visual && master_cfg.audio.boot_jingle == 0 {
         return;
     }
@@ -53,10 +55,20 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     // Delegate boot splash (raw/RLE/ANIM, transitions, callsign/model banner) AND boot jingle
     // playback to `/apps/splash.mod` (0 B resident ROM).
     #[cfg(all(feature = "filesystem", feature = "krx_native"))]
-    if crate::runtime::try_launch_boot_module(&mut hw.lcd, hw.filesystem, "/apps/splash.mod", 0)
-        .is_ok()
     {
-        return;
+        if show_visual {
+            hw.lcd.turn_on();
+        }
+        if crate::runtime::try_launch_boot_module(
+            &mut hw.lcd,
+            hw.filesystem,
+            "/apps/splash.mod",
+            usize::from(show_visual),
+        )
+        .is_ok()
+        {
+            return;
+        }
     }
 
     if !show_visual {
