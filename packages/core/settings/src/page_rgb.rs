@@ -79,8 +79,15 @@ fn render_custom(api: &KrxApiTable, st: &mut SharedState) {
                 fl |= FLAG_ARROW_RIGHT;
             }
         }
-        let d = [b'0' + val];
-        draw_row(api, y, nth_packed_slice(CH_NAMES, i), &d, (fl as u16) << 8, anim);
+        set_byte(&mut st.fmt_buf, 0, b'0' + val);
+        draw_row(
+            api,
+            y,
+            nth_packed_slice(CH_NAMES, i),
+            subslice(&st.fmt_buf, 0, 1),
+            (fl as u16) << 8,
+            anim,
+        );
         i += 1;
     }
 }
@@ -134,17 +141,11 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 st.target_y = 0;
                 enter_view(api, st, VIEW_RGB_CUSTOM, b"Custom Color", 16);
             } else {
+                st.sel_prop = unsafe { *CH_PROPS.get_unchecked((st.sel as usize).min(2)) };
+                st.sel_lo = 0;
+                st.sel_hi = 7;
+                st.sel_step = 1;
                 st.editing ^= 1;
-            }
-        }
-        CMD_RGB_ADJUST => {
-            let pid = unsafe { *CH_PROPS.get_unchecked((st.sel as usize).min(2)) };
-            let cur = api.prop_get(pid) as i16;
-            let next = clamp_i16(cur + (st.arg0 as i8) as i16, 0, 7) as u8;
-            if next != cur as u8 {
-                let _ = api.pref_set(pid, next);
-                commit_color(api, st, PRESET_COUNT);
-                return 1;
             }
         }
         CMD_RGB_BACK => {

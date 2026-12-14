@@ -55,8 +55,8 @@ impl DisplayConfig {
             ui_animations: 2,        // Normal kinetic animations by default
             refresh_rate: 1,         // 18 ms animation tick by default
             backlight_color: 0,      // Amber by default (K10 Pro RGB PWM ready)
-            backlight_r: 7,          // Custom default (Amber: 7, 3, 0)
-            backlight_g: 3,
+            backlight_r: 7,          // Custom default (Amber: 7, 2, 0)
+            backlight_g: 2,
             backlight_b: 0,
             splash_path: *b"/user/splash/01_quansheng.rle\0\0\0",
             _reserved: [0; 12],

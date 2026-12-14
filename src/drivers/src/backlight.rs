@@ -11,7 +11,7 @@ pub static BACKLIGHT_DUTY: AtomicU8 = AtomicU8::new(0);
 static BACKLIGHT_ACC: AtomicU8 = AtomicU8::new(0);
 /// Packed 3x3-bit RGB perceptual levels (`r | (g << 3) | (b << 6)`, each `0..=7`) on RGB targets.
 #[cfg(feature = "rgb_backlight")]
-pub static RGB_LEVELS: AtomicU16 = AtomicU16::new(7 | (3 << 3));
+pub static RGB_LEVELS: AtomicU16 = AtomicU16::new(7 | (2 << 3));
 /// Packed 3x4-bit Delta-Sigma accumulators (`a0 | (a1 << 4) | (a2 << 8)`, each `0..=15`).
 #[cfg(feature = "rgb_backlight")]
 static RGB_ACC: AtomicU16 = AtomicU16::new(0);
@@ -20,16 +20,16 @@ static RGB_ACC: AtomicU16 = AtomicU16::new(0);
 #[cfg(feature = "rgb_backlight")]
 const GAMMA_16: [u8; 8] = [0, 1, 2, 4, 6, 9, 12, 16];
 
-/// 7 curated ham-radio 128x64 monochrome LCD presets packed as `r | (g << 3) | (b << 6)` (`0..=7`).
+/// 7 visually distinct, high-legibility ham-radio 128x64 LCD presets (`r | (g << 3) | (b << 6)`, `0..=7`).
 #[cfg(feature = "rgb_backlight")]
 const RGB_PRESETS: [u16; 7] = [
-    7 | (3 << 3),            // 0: Amber
-    7,                       // 1: Night Red
-    (6 << 3) | (7 << 6),     // 2: Ice Cyan
-    (7 << 3) | (1 << 6),     // 3: Emerald
-    7 | (5 << 3) | (2 << 6), // 4: Warm Paper
-    1 | (4 << 3) | (7 << 6), // 5: Cobalt
-    5 | (1 << 3) | (7 << 6), // 6: Violet
+    7 | (2 << 3),            // 0: Amber      (16,  2,  0) — deep warm avionics/ham orange
+    7,                       // 1: Night Red  (16,  0,  0) — pure 630nm dark-adapted night vision
+    7 << 3,                  // 2: Emerald    ( 0, 16,  0) — pure 525nm tactical green
+    (5 << 3) | (7 << 6),     // 3: Ice Cyan   ( 0,  9, 16) — crisp aqua FSTN peak
+    7 << 6,                  // 4: Cobalt     ( 0,  0, 16) — pure deep royal blue
+    6 | (7 << 6),            // 5: Violet     (12,  0, 16) — rich magenta-purple
+    7 | (6 << 3) | (1 << 6), // 6: Warm Gold  (16, 12,  1) — bright warm golden reading light
 ];
 
 /// Apply a display backlight color preset (`0..=6`) or custom perceptual RGB triplet (`theme == 7`)
