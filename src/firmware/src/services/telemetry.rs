@@ -11,8 +11,7 @@ pub fn sample_battery_and_system(adc: &Adc, audio_active: bool) {
     let slot = radio.active_vfo;
     let ch = radio.active();
     let periph = drivers::battery::PeripheralState {
-        backlight_level: drivers::backlight::BACKLIGHT_DUTY
-            .load(core::sync::atomic::Ordering::Relaxed),
+        backlight_level: drivers::backlight::current_level_10(),
         tx_active: radio.is_slot_tx(slot),
         tx_power_level: ch.power_level() as u8,
         rx_active: radio.is_slot_rx(slot),

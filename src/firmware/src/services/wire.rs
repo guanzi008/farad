@@ -10,7 +10,7 @@ use kernel::service::{PowerService, SerialPort};
 use kernel::wire::*;
 
 pub static mut CURRENT_TRANSFER: ActiveTransfer = ActiveTransfer::empty();
-static mut NEXT_TRANSFER_ID: u16 = 1;
+static mut NEXT_TRANSFER_ID: u16 = 0;
 pub static mut ACTIVE_SUBSCRIPTION: EventSubscription = EventSubscription::empty();
 
 /// Returns `true` while a RigWire `CH_DATA` write transfer owns `KERNEL_IO_SCRATCH` (`staging_buf()`).
@@ -186,20 +186,15 @@ fn handle_core_service(
             if epoch == 0 {
                 return Err(Status::InvalidArg);
             }
-            // Transport-aware MTU negotiation: USB CDC has hardware NAK flow control (full 264 B
-            // MTU / 256 B page-aligned chunks); UART caps at 208 B (192 B chunks / 212 B COBS
-            // frame) to stay safely within the 256 B circular DMA1_Ch6 RX ring.
-            let max_mtu = if hw.wire.port.active_interface == 1 {
-                MAX_PAYLOAD_LEN as u16
-            } else {
-                208
-            };
-            let mtu = req_mtu.clamp(32, max_mtu);
+            // Full 264 B MTU (256 B page-aligned chunks) across both USB CDC and DMA1_Ch6 UART
+            // (half-duplex request/reply + 64 B bulk RX drain keep both rings well below capacity).
+            let mtu = req_mtu.clamp(32, MAX_PAYLOAD_LEN as u16);
             let tp = hw.wire.transport_profile.to_le_bytes();
             let mb = mtu.to_le_bytes();
             hw.wire.session.begin_session(epoch, mtu);
+            let hw_prof: u8 = if cfg!(feature = "target_k10pro") { 0x10 } else { 0x01 };
             c.put(&[
-                0, mb[0], mb[1], 1, 0, 0, 0, tp[0], tp[1], 1, 0, 0, 0, 2, 0, 0, 0,
+                0, mb[0], mb[1], 1, 0, 0, 0, tp[0], tp[1], hw_prof, 0, 0, 0, 2, 0, 0, 0,
             ]);
         }
         OP_CORE_AUTH => {
@@ -331,7 +326,24 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
                     _ => None,
                 }
             }
-            _ => return false,
+            _ => {
+                // Extensible custom RigWire channels (e.g. real-time audio/telemetry modules).
+                if let Some(st) = dispatch_wire_hook(
+                    ::abi::hook::WIRE_CHANNEL,
+                    header.channel,
+                    header.op,
+                    ResourceHandle {
+                        domain: 0,
+                        instance: 0,
+                        facet: 0,
+                    },
+                    &mut c,
+                ) {
+                    Some(st)
+                } else {
+                    return false;
+                }
+            }
         };
         status_opt.map(|st| (st, c.pos))
     };
@@ -489,11 +501,12 @@ fn on_handle_get(
 ) -> Result<(), Status> {
     match (handle.domain, handle.facet) {
         (DOMAIN_SYSTEM, FACET_SYS_IDENTITY) => {
-            let mut mac = [0u8; 6];
-            let mut cf = [0u8; 15];
-            let serial = bsp::uid::fill_device_identity(&mut mac, &mut cf);
+            let mut mac = core::mem::MaybeUninit::<[u8; 6]>::uninit();
+            let mut cf = core::mem::MaybeUninit::<[u8; 15]>::uninit();
+            let (mac, cf) = unsafe { (&mut *mac.as_mut_ptr(), &mut *cf.as_mut_ptr()) };
+            let serial = bsp::uid::fill_device_identity(mac, cf);
             c.put(&serial.to_le_bytes());
-            c.put(&mac);
+            c.put(mac);
             c.put(&cf[..14]);
             let is_auth = hw.wire.session.is_authenticated;
             c.wr_u8(is_auth as u8);
@@ -526,7 +539,7 @@ fn on_handle_get(
                 bk[0],
                 bk[1],
                 crate::system::is_headless() as u8,
-                drivers::backlight::BACKLIGHT_DUTY.load(core::sync::atomic::Ordering::Relaxed),
+                drivers::backlight::current_level_10(),
                 disp.contrast,
                 disp.inverted,
                 rgb[0],
@@ -795,6 +808,39 @@ fn handle_resource_invoke(
 }
 
 #[inline(never)]
+fn dispatch_wire_hook(
+    hook_id: u16,
+    channel: u8,
+    op: u8,
+    handle: ResourceHandle,
+    c: &mut WireCursor<'_>,
+) -> Option<Status> {
+    let out_cap = c.max_out.saturating_sub(c.pos) as u16;
+    let mut args = ::abi::KrxWireHookArgs {
+        domain: handle.domain,
+        instance: handle.instance,
+        facet: handle.facet,
+        op,
+        channel,
+        out_cap,
+        inp_ptr: c.inp.as_ptr(),
+        inp_len: c.inp.len() as u16,
+        out_len: 0,
+        out_ptr: unsafe { c.out.as_mut_ptr().add(c.pos) },
+    };
+    let raw = crate::runtime::syscall::service::dispatch_kernel_hook(
+        hook_id,
+        op as u32,
+        &raw mut args as *const (),
+    )?;
+    let st = Status::from_raw(raw as usize).err().unwrap_or(Status::Ok);
+    if st.is_ok() {
+        c.pos += (args.out_len as usize).min(out_cap as usize);
+    }
+    Some(st)
+}
+
+#[inline(never)]
 fn handle_control_service(
     opcode: u8,
     c: &mut WireCursor<'_>,
@@ -821,13 +867,33 @@ fn handle_control_service(
             require_write_auth(hw).and_then(|()| handle_resource_invoke(handle, c, hw))
         }
         OP_HANDLE_STREAM => {
-            if handle.domain != DOMAIN_UI || handle.facet != FACET_UI_SURFACE {
-                Err(Status::Unsupported)
-            } else {
+            if handle.domain == DOMAIN_UI && handle.facet == FACET_UI_SURFACE {
                 stream_framebuffer(crate::system_canvas().buffer_flat(), c)
+            } else if let Some(st) = dispatch_wire_hook(
+                ::abi::hook::WIRE_STREAM,
+                CH_CONTROL,
+                opcode,
+                handle,
+                c,
+            ) {
+                if st.is_ok() { Ok(()) } else { Err(st) }
+            } else {
+                Err(Status::Unsupported)
             }
         }
         _ => return None,
     };
-    Some(res.err().unwrap_or(Status::Ok))
+    let final_st = match res {
+        Ok(()) => Status::Ok,
+        Err(Status::Unsupported) if opcode != OP_HANDLE_STREAM => dispatch_wire_hook(
+            ::abi::hook::WIRE_CONTROL,
+            CH_CONTROL,
+            opcode,
+            handle,
+            c,
+        )
+        .unwrap_or(Status::Unsupported),
+        Err(e) => e,
+    };
+    Some(final_st)
 }

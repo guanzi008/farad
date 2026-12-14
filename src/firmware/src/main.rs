@@ -241,7 +241,7 @@ fn early_init() -> Board {
     let warm_crash =
         (boot::backup::read().flags & kernel::boot::BackupCrashTag::FLAG_DIRTY_CRASH) != 0;
     if warm_dfu_tools || warm_crash {
-        drivers::backlight::BACKLIGHT_DUTY.store(10, core::sync::atomic::Ordering::Relaxed);
+        drivers::backlight::BACKLIGHT_DUTY.store(drivers::backlight::DUTY_MAX, core::sync::atomic::Ordering::Relaxed);
     }
 
     let board = Board::init();

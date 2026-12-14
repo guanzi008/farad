@@ -6,8 +6,20 @@ use core::sync::atomic::{AtomicU8, Ordering};
 use core::sync::atomic::AtomicU16;
 pub use kern_platform_traits::display::BacklightOutput;
 
+/// Full-on master brightness duty (`0..=64`, power-of-two for branchless `& 63` Delta-Sigma).
+pub const DUTY_MAX: u8 = 64;
+
+/// Perceptual gamma-2.2 mapping from user brightness `0..=10` to smooth 64-step PWM duty `0..=64`.
+const LEVEL_TO_64: [u8; 11] = [0, 2, 4, 8, 12, 18, 25, 34, 44, 54, 64];
+
 pub static BACKLIGHT_DUTY: AtomicU8 = AtomicU8::new(0);
 static BACKLIGHT_ACC: AtomicU8 = AtomicU8::new(0);
+
+/// Current effective backlight brightness scaled back to `0..=10` for telemetry & RigWire.
+#[inline(always)]
+pub fn current_level_10() -> u8 {
+    (((BACKLIGHT_DUTY.load(Ordering::Relaxed).min(DUTY_MAX) as u16) * 10 + 32) >> 6) as u8
+}
 /// Packed 3x3-bit raw RGB levels (`r | (g << 3) | (b << 6)`, `0..=7`) for RigWire telemetry.
 #[cfg(feature = "rgb_backlight")]
 pub static RGB_LEVELS: AtomicU16 = AtomicU16::new(7 | (4 << 3));
@@ -111,7 +123,7 @@ pub fn needs_software_pwm() -> bool {
     }
     #[cfg(feature = "rgb_backlight")]
     {
-        if duty < 10 {
+        if duty < DUTY_MAX {
             return true;
         }
         let d = RGB_DUTY.load(Ordering::Relaxed);
@@ -122,21 +134,21 @@ pub fn needs_software_pwm() -> bool {
     }
     #[cfg(not(feature = "rgb_backlight"))]
     {
-        duty < 10
+        duty < DUTY_MAX
     }
 }
 
 /// Current backlight duty cycle in permille (`0..=1000`) for direct hardware timer PWM (`TIM14`/`TIM16`).
 #[inline(always)]
 pub fn hardware_pwm_permille() -> u16 {
-    (BACKLIGHT_DUTY.load(Ordering::Relaxed).min(10) as u16) * 100
+    (((BACKLIGHT_DUTY.load(Ordering::Relaxed).min(DUTY_MAX) as u32) * 1000 + 32) >> 6) as u16
 }
 
 /// SysTick 1 kHz Two-Stage Decoupled Delta-Sigma Software PWM Tick.
 ///
-/// Stage 1 modulates master brightness (`duty` in `0..=10`). On RGB targets, Stage 2 advances
-/// the luminance-normalized color mix (`0..=16` per channel) **only on Stage-1 ON ticks**,
-/// guaranteeing zero color shift at every brightness level with zero ISR multiplication.
+/// Stage 1 modulates master brightness (`duty` in `0..=64`, branchless `& 63`). On RGB targets,
+/// Stage 2 advances the luminance-normalized color mix (`0..=16` per channel) **only on Stage-1 ON
+/// ticks**, guaranteeing zero color shift at every brightness level with zero ISR multiplication.
 #[inline(always)]
 pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
     let duty = BACKLIGHT_DUTY.load(Ordering::Relaxed);
@@ -145,14 +157,12 @@ pub fn systick_pwm_tick<O: BacklightOutput>(out: &mut O) {
         return;
     }
 
-    // Stage 1: Master brightness Delta-Sigma (10-step, 0..=10)
-    if duty < 10 {
+    // Stage 1: Master brightness Delta-Sigma (power-of-two 0..=64 -> branchless & 63)
+    if duty < DUTY_MAX {
         let acc = BACKLIGHT_ACC.load(Ordering::Relaxed);
         let next = acc + duty;
-        if next >= 10 {
-            BACKLIGHT_ACC.store(next - 10, Ordering::Relaxed);
-        } else {
-            BACKLIGHT_ACC.store(next, Ordering::Relaxed);
+        BACKLIGHT_ACC.store(next & 63, Ordering::Relaxed);
+        if next < DUTY_MAX {
             out.set_output(false, 0);
             return;
         }
@@ -287,7 +297,7 @@ impl<O: BacklightOutput> BacklightController<O> {
 
     pub fn set_levels(&mut self, max: u8, min: u8) {
         let max_clamped = max.clamp(1, 10);
-        let min_clamped = min.clamp(0, 10);
+        let min_clamped = min.min(max_clamped);
         if self.backlight_max == max_clamped && self.backlight_min == min_clamped {
             return;
         }
@@ -296,14 +306,12 @@ impl<O: BacklightOutput> BacklightController<O> {
         if self.mode == BacklightMode::Off {
             self.target_level = 0;
             self.current_level = 0;
+            self.apply_hardware();
         } else if self.is_active {
-            self.target_level = self.backlight_max;
-            self.current_level = self.backlight_max;
+            self.target_level = LEVEL_TO_64[self.backlight_max as usize];
         } else {
-            self.target_level = self.backlight_min;
-            self.current_level = self.backlight_min;
+            self.target_level = LEVEL_TO_64[self.backlight_min as usize];
         }
-        self.apply_hardware();
     }
 
     /// Latch the backlight dark (headless). Releasing does not wake; the caller decides.
@@ -321,10 +329,10 @@ impl<O: BacklightOutput> BacklightController<O> {
 
     #[inline(always)]
     pub fn is_active(&self) -> bool {
-        self.is_active
+        self.is_active || self.current_level != self.target_level
     }
 
-    /// Trigger backlight wake-up on key press or system event.
+    /// Trigger smooth backlight wake-up on key press or system event.
     pub fn wake(&mut self) {
         if self.held_dark || self.mode == BacklightMode::Off {
             self.turn_off();
@@ -334,13 +342,18 @@ impl<O: BacklightOutput> BacklightController<O> {
         self.is_active = true;
         self.keypad_elapsed_ms = 0;
         self.keypad_is_active = true;
-        self.target_level = self.backlight_max;
-        self.current_level = self.backlight_max;
+        let tgt = LEVEL_TO_64[self.backlight_max as usize];
+        self.target_level = tgt;
+        if self.current_level == 0 && tgt > 0 {
+            // Immediate gentle first glow so the panel is legible on ms 0 while easing smoothly up.
+            self.current_level = 2.min(tgt);
+            self.apply_hardware();
+        }
         self.fade_accumulator_ms = 0;
-        self.apply_hardware();
     }
 
-    /// System tick handler called periodically with elapsed time. Ramps brightness smoothly toward target_level.
+    /// System tick handler called periodically with elapsed time.
+    /// Applies smooth ~60 Hz asymmetric exponential easing (fast ~140 ms wake-up, gentle ~450 ms idle dim).
     pub fn tick(&mut self, delta_ms: u16) -> bool {
         if self.held_dark {
             return false;
@@ -355,28 +368,32 @@ impl<O: BacklightOutput> BacklightController<O> {
             }
             BacklightMode::On => {
                 self.is_active = true;
-                self.target_level = self.backlight_max;
+                self.target_level = LEVEL_TO_64[self.backlight_max as usize];
             }
             BacklightMode::Auto(timeout) => {
                 if self.is_active {
                     self.elapsed_ms = self.elapsed_ms.saturating_add(delta_ms);
                     if self.elapsed_ms >= timeout {
                         self.is_active = false;
-                        self.target_level = self.backlight_min;
+                        self.target_level = LEVEL_TO_64[self.backlight_min as usize];
                     }
                 }
             }
         }
 
-        // Smooth PWM Fading Logic (~50ms per step smooth ramp)
+        // Smooth 60 Hz (~16 ms) asymmetric exponential easing across 64 perceptual duty steps
         if self.current_level != self.target_level {
             self.fade_accumulator_ms = self.fade_accumulator_ms.saturating_add(delta_ms);
-            if self.fade_accumulator_ms >= 50 {
-                self.fade_accumulator_ms = 0;
+            while self.fade_accumulator_ms >= 16 && self.current_level != self.target_level {
+                self.fade_accumulator_ms -= 16;
                 if self.current_level < self.target_level {
-                    self.current_level += 1;
-                } else if self.current_level > self.target_level {
-                    self.current_level -= 1;
+                    let diff = self.target_level - self.current_level;
+                    let step = ((diff + 2) >> 2).max(1); // snappy ~140 ms ease-out wake
+                    self.current_level = (self.current_level + step).min(self.target_level);
+                } else {
+                    let diff = self.current_level - self.target_level;
+                    let step = ((diff + 7) >> 3).max(1); // silky ~450 ms ease-out dim
+                    self.current_level = self.current_level.saturating_sub(step).max(self.target_level);
                 }
                 self.apply_hardware();
             }
@@ -384,7 +401,7 @@ impl<O: BacklightOutput> BacklightController<O> {
             self.fade_accumulator_ms = 0;
         }
 
-        self.is_active
+        self.is_active()
     }
 
     fn apply_hardware(&mut self) {
@@ -392,7 +409,7 @@ impl<O: BacklightOutput> BacklightController<O> {
             BACKLIGHT_DUTY.store(0, Ordering::Relaxed);
             self.output.set_output(false, 0);
         } else {
-            BACKLIGHT_DUTY.store(self.current_level.min(10), Ordering::Relaxed);
+            BACKLIGHT_DUTY.store(self.current_level.min(DUTY_MAX), Ordering::Relaxed);
         }
     }
 }
@@ -414,7 +431,8 @@ mod tests {
     }
 
     #[test]
-    fn held_dark_backlight_ignores_every_wake_source() {
+    fn backlight_transitions_clamping_and_rgb_pwm_decoupling() {
+        // 1. Held-dark latch ignores every wake source until released
         let mut bl = BacklightController::new(NullOutput);
         bl.hold_dark(true);
         bl.wake();
@@ -424,76 +442,109 @@ mod tests {
         assert!(!bl.is_active());
         assert_eq!(BACKLIGHT_DUTY.load(Ordering::Relaxed), 0);
 
-        // Releasing the latch does not light the panel by itself; the next wake does.
         bl.hold_dark(false);
         assert!(!bl.is_active());
         bl.wake();
         assert!(bl.is_active());
-    }
 
-    #[cfg(feature = "rgb_backlight")]
-    #[test]
-    fn rgb_presets_and_custom_pwm_channels_drive_expected_ratios() {
-        struct CountOut([u32; 3]);
-        impl BacklightOutput for CountOut {
-            fn set_output(&mut self, on: bool, rgb_mask: u8) {
-                if on {
-                    for ch in 0..3 {
-                        if (rgb_mask & (1 << ch)) != 0 {
-                            self.0[ch] += 1;
+        // 2. Smooth 60 Hz wake-up, idle dim-down, and min <= max clamping
+        let mut bl = BacklightController::new(NullOutput);
+        bl.set_mode(BacklightMode::Auto(500));
+        bl.set_levels(10, 0);
+
+        bl.wake();
+        assert_eq!(bl.current_level, 2);
+        assert_eq!(bl.target_level, DUTY_MAX);
+        bl.tick(32);
+        assert!(bl.current_level > 2 && bl.current_level < DUTY_MAX);
+        for _ in 0..16 {
+            bl.tick(16);
+        }
+        assert_eq!(bl.current_level, DUTY_MAX);
+        assert_eq!(current_level_10(), 10);
+
+        // Advance past 500 ms idle timeout in real 16 ms frames
+        for _ in 0..14 {
+            bl.tick(16);
+        }
+        assert_eq!(bl.target_level, 0);
+        assert!(bl.is_active()); // stays active while smoothly fading
+        assert!(bl.current_level > 0 && bl.current_level < DUTY_MAX);
+        for _ in 0..40 {
+            bl.tick(16);
+        }
+        assert_eq!(bl.current_level, 0);
+        assert!(!bl.is_active());
+
+        // Min > Max is clamped to Max so idle never brightens
+        bl.set_levels(4, 9);
+        assert_eq!(bl.backlight_max, 4);
+        assert_eq!(bl.backlight_min, 4);
+
+        // 3. RGB luminance normalization & 2-stage zero-hue-drift dimming
+        #[cfg(feature = "rgb_backlight")]
+        {
+            struct CountOut([u32; 3]);
+            impl BacklightOutput for CountOut {
+                fn set_output(&mut self, on: bool, rgb_mask: u8) {
+                    if on {
+                        for ch in 0..3 {
+                            if (rgb_mask & (1 << ch)) != 0 {
+                                self.0[ch] += 1;
+                            }
                         }
                     }
                 }
             }
-        }
-        BACKLIGHT_DUTY.store(10, Ordering::Relaxed);
-        // Preset 4 = Night Red (7, 0, 0): R=16/16, G=0/16, B=0/16
-        set_rgb_color(4, [0, 0, 0]);
-        assert_eq!(current_rgb_bytes(), [255, 0, 0]);
-        assert!(!needs_software_pwm());
-        let mut out = CountOut([0; 3]);
-        for _ in 0..16 {
-            systick_pwm_tick(&mut out);
-        }
-        assert_eq!(out.0, [16, 0, 0]);
-
-        // Custom (theme=7) with (R=7, G=3, B=1) -> raw [16, 4, 1], sum=21 -> normalized [12, 3, 1] (sum=16)
-        set_rgb_color(7, [7, 3, 1]);
-        assert_eq!(current_rgb_bytes(), [255, 109, 36]);
-        assert!(needs_software_pwm());
-        let mut out2 = CountOut([0; 3]);
-        for _ in 0..16 {
-            systick_pwm_tick(&mut out2);
-        }
-        assert_eq!(out2.0, [12, 3, 1]);
-        assert_eq!(out2.0[0] + out2.0[1] + out2.0[2], 16);
-
-        // Dimming to duty=5 (50%) must preserve the EXACT 12:3:1 color ratio over 32 ticks (16 ON ticks)
-        BACKLIGHT_DUTY.store(5, Ordering::Relaxed);
-        BACKLIGHT_ACC.store(0, Ordering::Relaxed);
-        RGB_ACC.store(0, Ordering::Relaxed);
-        let mut out_dim = CountOut([0; 3]);
-        for _ in 0..32 {
-            systick_pwm_tick(&mut out_dim);
-        }
-        assert_eq!(out_dim.0, [12, 3, 1]);
-
-        // Every preset 0..=6 and Custom (7,7,7) must stay luminance-normalized (sum in 15..=17)
-        BACKLIGHT_DUTY.store(10, Ordering::Relaxed);
-        for theme in 0..=6 {
-            set_rgb_color(theme, [0, 0, 0]);
-            let mut o = CountOut([0; 3]);
+            BACKLIGHT_DUTY.store(DUTY_MAX, Ordering::Relaxed);
+            // Preset 4 = Night Red (7, 0, 0): R=16/16, G=0/16, B=0/16
+            set_rgb_color(4, [0, 0, 0]);
+            assert_eq!(current_rgb_bytes(), [255, 0, 0]);
+            assert!(!needs_software_pwm());
+            let mut out = CountOut([0; 3]);
             for _ in 0..16 {
-                systick_pwm_tick(&mut o);
+                systick_pwm_tick(&mut out);
             }
-            let total = o.0[0] + o.0[1] + o.0[2];
-            assert!((15..=17).contains(&total), "theme {theme} sum={total}");
+            assert_eq!(out.0, [16, 0, 0]);
+
+            // Custom (theme=7) with (R=7, G=3, B=1) -> normalized [12, 3, 1] (sum=16)
+            set_rgb_color(7, [7, 3, 1]);
+            assert_eq!(current_rgb_bytes(), [255, 109, 36]);
+            assert!(needs_software_pwm());
+            let mut out2 = CountOut([0; 3]);
+            for _ in 0..16 {
+                systick_pwm_tick(&mut out2);
+            }
+            assert_eq!(out2.0, [12, 3, 1]);
+            assert_eq!(out2.0[0] + out2.0[1] + out2.0[2], 16);
+
+            // Dimming to 50% (duty=32/64) preserves exact 12:3:1 ratio over 32 ticks (16 ON ticks)
+            BACKLIGHT_DUTY.store(32, Ordering::Relaxed);
+            BACKLIGHT_ACC.store(0, Ordering::Relaxed);
+            RGB_ACC.store(0, Ordering::Relaxed);
+            let mut out_dim = CountOut([0; 3]);
+            for _ in 0..32 {
+                systick_pwm_tick(&mut out_dim);
+            }
+            assert_eq!(out_dim.0, [12, 3, 1]);
+
+            // Every preset 0..=6 and Custom (7,7,7) stays luminance-normalized (sum in 15..=17)
+            BACKLIGHT_DUTY.store(DUTY_MAX, Ordering::Relaxed);
+            for theme in 0..=6 {
+                set_rgb_color(theme, [0, 0, 0]);
+                let mut o = CountOut([0; 3]);
+                for _ in 0..16 {
+                    systick_pwm_tick(&mut o);
+                }
+                let total = o.0[0] + o.0[1] + o.0[2];
+                assert!((15..=17).contains(&total), "theme {theme} sum={total}");
+            }
+            set_rgb_color(7, [7, 7, 7]);
+            let mut ow = CountOut([0; 3]);
+            for _ in 0..16 {
+                systick_pwm_tick(&mut ow);
+            }
+            assert_eq!(ow.0, [5, 5, 5]);
         }
-        set_rgb_color(7, [7, 7, 7]);
-        let mut ow = CountOut([0; 3]);
-        for _ in 0..16 {
-            systick_pwm_tick(&mut ow);
-        }
-        assert_eq!(ow.0, [5, 5, 5]);
     }
 }
