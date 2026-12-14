@@ -11,7 +11,7 @@ pub static BACKLIGHT_DUTY: AtomicU8 = AtomicU8::new(0);
 static BACKLIGHT_ACC: AtomicU8 = AtomicU8::new(0);
 /// Packed 3x3-bit RGB perceptual levels (`r | (g << 3) | (b << 6)`, each `0..=7`) on RGB targets.
 #[cfg(feature = "rgb_backlight")]
-pub static RGB_LEVELS: AtomicU16 = AtomicU16::new(7 | (2 << 3));
+pub static RGB_LEVELS: AtomicU16 = AtomicU16::new(7 | (4 << 3));
 /// Packed 3x4-bit Delta-Sigma accumulators (`a0 | (a1 << 4) | (a2 << 8)`, each `0..=15`).
 #[cfg(feature = "rgb_backlight")]
 static RGB_ACC: AtomicU16 = AtomicU16::new(0);
@@ -20,16 +20,16 @@ static RGB_ACC: AtomicU16 = AtomicU16::new(0);
 #[cfg(feature = "rgb_backlight")]
 const GAMMA_16: [u8; 8] = [0, 1, 2, 4, 6, 9, 12, 16];
 
-/// 7 visually distinct, high-legibility ham-radio 128x64 LCD presets (`r | (g << 3) | (b << 6)`, `0..=7`).
+/// 7 visually distinct ham-radio 128x64 LCD presets ordered most-to-least common (`r | (g << 3) | (b << 6)`).
 #[cfg(feature = "rgb_backlight")]
 const RGB_PRESETS: [u16; 7] = [
-    7 | (2 << 3),            // 0: Amber      (16,  2,  0) — deep warm avionics/ham orange
-    7,                       // 1: Night Red  (16,  0,  0) — pure 630nm dark-adapted night vision
-    7 << 3,                  // 2: Emerald    ( 0, 16,  0) — pure 525nm tactical green
-    (5 << 3) | (7 << 6),     // 3: Ice Cyan   ( 0,  9, 16) — crisp aqua FSTN peak
-    7 << 6,                  // 4: Cobalt     ( 0,  0, 16) — pure deep royal blue
-    6 | (7 << 6),            // 5: Violet     (12,  0, 16) — rich magenta-purple
-    7 | (6 << 3) | (1 << 6), // 6: Warm Gold  (16, 12,  1) — bright warm golden reading light
+    7 | (4 << 3),            // 0: Amber      (16,  6,  0) — classic Kenwood/avionics orange-amber
+    (5 << 3) | (7 << 6),     // 1: Ice Cyan   ( 0,  9, 16) — crisp modern aqua FSTN peak
+    7 << 3,                  // 2: Emerald    ( 0, 16,  0) — classic green LCD, brightest per mA
+    7 << 6,                  // 3: Cobalt     ( 0,  0, 16) — deep royal blue
+    7,                       // 4: Night Red  (16,  0,  0) — pure 630nm dark-adapted night vision
+    7 | (6 << 3) | (2 << 6), // 5: Warm Gold  (16, 12,  2) — soft warm incandescent reading light
+    6 | (7 << 6),            // 6: Violet     (12,  0, 16) — low-glare magenta-purple
 ];
 
 /// Apply a display backlight color preset (`0..=6`) or custom perceptual RGB triplet (`theme == 7`)
@@ -425,8 +425,8 @@ mod tests {
             }
         }
         BACKLIGHT_DUTY.store(10, Ordering::Relaxed);
-        // Preset 1 = Night Red (7, 0, 0): R=16/16, G=0/16, B=0/16
-        set_rgb_color(1, [0, 0, 0]);
+        // Preset 4 = Night Red (7, 0, 0): R=16/16, G=0/16, B=0/16
+        set_rgb_color(4, [0, 0, 0]);
         assert_eq!(current_rgb_bytes(), [255, 0, 0]);
         assert!(!needs_software_pwm());
         let mut out = CountOut([0; 3]);
