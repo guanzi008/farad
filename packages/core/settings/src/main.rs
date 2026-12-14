@@ -241,7 +241,7 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
             (PAGE_BANDPLANS, CMD_BP_RENDER),
             (PAGE_SC_OPS, CMD_SC_PICK_RENDER),
             (PAGE_RGB, CMD_RGB_RENDER),
-            (PAGE_RGB_MIX, 0),
+            (PAGE_RGB, CMD_RGB_RENDER_CUSTOM),
         ];
         let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(6)) };
         run_page(api, pg, st, cmd, 0);
