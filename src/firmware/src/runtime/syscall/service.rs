@@ -134,7 +134,8 @@ unsafe fn fill_sys_info(out_info: *mut KrxSysInfo) -> usize {
         | (if bsp::pins::HAS_RGB_BACKLIGHT { kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_RGB_BL } else { 0 })
         | (if bsp::pins::HAS_VBAT_RTC { kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_SOFT_PWR } else { 0 })
         | (if bsp::pins::HAS_GNSS { kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_GNSS } else { 0 })
-        | (if bsp::pins::HAS_COPROC { kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_SI4732 } else { 0 });
+        | (if bsp::pins::HAS_COPROC { kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_SI4732 } else { 0 })
+        | (if bsp::pins::HAS_BLUETOOTH { kernel::proc::abi::KRX_SYS_INFO_FLAG_HAS_BLUETOOTH } else { 0 });
     out.flags |= HW_CAP_FLAGS;
     let model = crate::services::config().system.model_str().as_bytes();
     bsp::uid::fill_device_identity(&mut out.mac, &mut out.serial);

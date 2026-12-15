@@ -10,6 +10,8 @@ pub const HAS_FLASHLIGHT: bool = false;
 pub const HAS_RGB_BACKLIGHT: bool = true;
 pub const HAS_COPROC: bool = true;
 pub const HAS_GNSS: bool = true;
+/// On-board RISC-V Bluetooth (BLE/GATT) coprocessor wired over UART.
+pub const HAS_BLUETOOTH: bool = true;
 pub const HAS_EXTRA_KEY_ROW: bool = true;
 /// External `32.768 kHz` LSE crystal (`X400`) + VBAT backup domain retained across power-off.
 pub const HAS_VBAT_RTC: bool = true;

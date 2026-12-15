@@ -81,6 +81,7 @@ fn start_script(api: &KrxApiTable, st: &mut ScriptState) {
         core::ptr::write_volatile(&mut st.str_len, 0);
         core::ptr::write_volatile(&mut st.cmp_pos, 0);
         core::ptr::write_volatile(&mut st.cmp_err, 0);
+        core::ptr::write_volatile(&mut st.err_line, 0);
         core::ptr::write_volatile(&mut st.cmp_phase, CMP_STMT);
         core::ptr::write_volatile(&mut st.cmp_resume, RES_NONE);
         core::ptr::write_volatile(&mut st.cf_sp, 0);
@@ -311,6 +312,12 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
         _ => 0,
     };
     if st.view == VIEW_RUN {
+        if st.vm_state == VM_ERR && st.err_line > 0 && k == key::MENU {
+            st.edit_line = st.err_line - 1;
+            st.view = VIEW_EDIT;
+            set_title(api, b"Edit");
+            return 1;
+        }
         if st.wait_key != 0 && k != key::EXIT {
             st.wait_key = 0;
             let sp = st.sp as usize;
@@ -364,13 +371,12 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { (*core::ptr::addr_of_mut!(STATE)).assume_init_mut() };
     match op {
         KRX_OP_START => {
-            let raw = unsafe {
-                core::slice::from_raw_parts_mut(
-                    st as *mut ScriptState as *mut u8,
-                    core::mem::size_of::<ScriptState>(),
-                )
-            };
-            fill_bytes(raw, 0);
+            let p = st as *mut ScriptState as *mut u8;
+            let mut zi = 0usize;
+            while zi < core::mem::size_of::<ScriptState>() {
+                unsafe { core::ptr::write_volatile(p.add(zi), 0) };
+                zi += 1;
+            }
             st.rng_state = 0x5A17_C0DE;
             set_title(api, b"Scripts");
             1
@@ -388,7 +394,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             } else {
                 api.clear();
                 let (pg, cmd) = if st.view == VIEW_RUN {
-                    (PAGE_BI, 1)
+                    (PAGE_DBG, 0)
                 } else if st.view == VIEW_EDIT {
                     (PAGE_CON_UI, 0)
                 } else {

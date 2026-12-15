@@ -53,17 +53,18 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0)
         }
         ACT_SYS_TIME => chain_page(PAGE_HOOKS, 2, CAT_TIME),
-        ACT_SYS_USB => {
+        ACT_SYS_USB | ACT_SYS_BT => {
+            let is_bt = act == ACT_SYS_BT;
             st.saved_cat_sel = st.sel;
             st.saved_cat_top = st.top_row;
-            st.cat_idx = CAT_USB;
+            st.cat_idx = if is_bt { CAT_BT } else { CAT_USB };
             st.slice_count = 0;
             st.sel = 0;
             st.top_row = 0;
             st.hook_count = 0;
             st.hook_win_cat = 0xFF;
             scroll_adjust(st, 0, 0, false);
-            enter_view(_api, st, VIEW_CATEGORY, b"USB", 8);
+            enter_view(_api, st, VIEW_CATEGORY, if is_bt { b"Bluetooth" } else { b"USB" }, 8);
             0
         }
         ACT_RESET_SETTINGS => chain_page(PAGE_SYSTEM, CMD_SYS_REQ_RESET, 0),
@@ -159,7 +160,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             1
         }
         VIEW_CATEGORY => {
-            if st.cat_idx == CAT_USB {
+            if st.cat_idx == CAT_USB || st.cat_idx == CAT_BT {
                 st.cat_idx = CAT_SYSTEM;
                 let (s, c) = unsafe { *CAT_SLICES.get_unchecked(CAT_SYSTEM as usize) };
                 st.slice_start = s;

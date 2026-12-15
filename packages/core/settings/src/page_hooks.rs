@@ -12,7 +12,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const CAT_HOOK_IDS: [u16; 14] = [
+const CAT_HOOK_IDS: [u16; 15] = [
     hook_id(b"settings.display"),
     hook_id(b"settings.audio"),
     hook_id(b"settings.buttons"),
@@ -27,11 +27,12 @@ const CAT_HOOK_IDS: [u16; 14] = [
     hook_id(b"settings.info"),
     hook_id(b"settings.usb"),
     hook_id(b"settings.time"),
+    hook_id(b"settings.bluetooth"),
 ];
 
 #[inline(always)]
 fn cat_hook_id(idx: u8) -> u16 {
-    unsafe { *CAT_HOOK_IDS.get_unchecked((idx as usize).min(13)) }
+    unsafe { *CAT_HOOK_IDS.get_unchecked((idx as usize).min(14)) }
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -53,7 +54,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if cmd == 2 || cmd == 3 {
         let mut ok = false;
         if cmd == 2 {
-            let cid = st.arg0.min(13);
+            let cid = st.arg0.min(14);
             st.hook_win_cat = 0xFF;
             if scan_hook_first(api, cat_hook_id(cid), &mut st.hook_win[0]) {
                 save_nav_frame(api, st);
@@ -64,12 +65,9 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         } else {
             let slot = st.sel_meta;
             save_nav_frame(api, st);
-            if st.hook_win_cat == st.cat_idx
-                && slot >= st.hook_win_base
-                && (slot - st.hook_win_base) < HOOK_WIN as u8
-            {
-                let i = (slot - st.hook_win_base) as usize;
-                ok = unsafe { st.hook_win.get_unchecked(i) }.invoke(api);
+            let rel = slot.wrapping_sub(st.hook_win_base);
+            if st.hook_win_cat == st.cat_idx && rel < HOOK_WIN as u8 {
+                ok = unsafe { st.hook_win.get_unchecked(rel as usize) }.invoke(api);
             } else {
                 st.hook_win_cat = 0xFF;
                 let (n, _) = scan_hooks_window(
@@ -95,11 +93,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         let mut title = b"Settings" as &[u8];
         if restored {
             if st.view == VIEW_CATEGORY {
-                title = if st.cat_idx == CAT_USB {
-                    b"USB"
-                } else {
-                    nth_packed_slice(CAT_NAMES, st.cat_idx)
-                };
+                title = nth_packed_slice(CAT_NAMES, st.cat_idx);
             } else if st.view == VIEW_SUBMENU {
                 let mut si = 0usize;
                 while si < SUB_SLICES.len() {
@@ -113,7 +107,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             }
         }
         set_status_title(api, st, title);
-        if !restored || st.view == VIEW_HOME {
+        if st.view == VIEW_HOME {
             return 0;
         }
         return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);

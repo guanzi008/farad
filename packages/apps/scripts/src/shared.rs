@@ -16,6 +16,7 @@ pub const PAGE_EXPR: u8 = 5;
 pub const PAGE_CON_UI: u8 = 6;
 pub const PAGE_BI: u8 = 7;
 pub const PAGE_T9: u8 = 8;
+pub const PAGE_DBG: u8 = 9;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -29,15 +30,15 @@ pub const MODAL_NEW_NAME: u8 = 73;
 
 /// Sliding viewport window of cached script metadata (unbounded total count up to 255).
 pub const WIN_SCRIPTS: usize = 8;
-pub const MAX_SRC: usize = 264;
+pub const MAX_SRC: usize = 256;
 pub const MAX_CODE: usize = 224;
 pub const MAX_STRS: usize = 80;
-pub const MAX_VARS: usize = 20;
+pub const MAX_VARS: usize = 16;
 pub const MAX_FUNCS: usize = 6;
 pub const MAX_CALL_DEPTH: usize = 6;
-pub const MAX_STACK: usize = 24;
+pub const MAX_STACK: usize = 20;
 pub const MAX_CON_LINES: usize = 6;
-pub const CON_COLS: usize = 26;
+pub const CON_COLS: usize = 24;
 
 // Sandbox permission bits
 pub const PERM_CONSOLE: u8 = 1 << 0;
@@ -60,6 +61,7 @@ pub const OP_PUSH_STR: u8 = 0x02; // u8 offset, u8 len into str_pool
 pub const OP_LOAD: u8 = 0x03;     // u8 var_slot (0..15)
 pub const OP_STORE: u8 = 0x04;    // u8 var_slot (0..15)
 pub const OP_POP: u8 = 0x05;
+pub const OP_PUSH_I32: u8 = 0x06; // i32 literal (full 32-bit for frequencies, bitmasks, etc.)
 pub const OP_ADD: u8 = 0x10;
 pub const OP_SUB: u8 = 0x11;
 pub const OP_MUL: u8 = 0x12;
@@ -130,10 +132,40 @@ pub const RES_WHILE: u8 = 5;
 pub const RES_UNTIL: u8 = 6;
 pub const RES_FOR_START: u8 = 7;
 pub const RES_FOR_LIM: u8 = 8;
+
+// Structured compiler & VM error codes (stored in `st.cmp_err`; 0 = none)
+pub const ERR_CODE_FULL: u8 = 1;
+pub const ERR_TOO_MANY_VARS: u8 = 2;
+pub const ERR_UNKNOWN_FN: u8 = 3;
+pub const ERR_SYNTAX: u8 = 4;
+pub const ERR_UNCLOSED: u8 = 5;
+pub const ERR_EXPECT_RPAREN: u8 = 6;
+pub const ERR_TOO_MANY_FN: u8 = 7;
+pub const ERR_NESTING: u8 = 8;
+pub const ERR_STACK: u8 = 9;
+pub const ERR_DIV0: u8 = 10;
+pub const ERR_PERM: u8 = 11;
+pub const ERR_DEPTH: u8 = 12;
+pub const ERR_UNCLOSED_STR: u8 = 13;
+
+/// Compute 1-based source line number for byte offset `pos` in `st.src`.
+#[inline(never)]
+pub fn line_at_pos(st: &ScriptState, pos: u16) -> u8 {
+    let end = (pos as usize).min(st.src_len as usize);
+    let mut line = 1u8;
+    let mut i = 0usize;
+    while i < end {
+        if byte_at(&st.src, i) == b'\n' {
+            line = line.saturating_add(1);
+        }
+        i += 1;
+    }
+    line
+}
 pub const RES_FOR_STEP: u8 = 9;
 
 pub const MAX_CF: usize = 6;
-pub const MAX_GFX_CMDS: usize = 12;
+pub const MAX_GFX_CMDS: usize = 10;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -298,7 +330,7 @@ pub struct ScriptState {
     pub ret_pcs: [u16; MAX_CALL_DEPTH],
     pub stack: [i32; MAX_STACK],
     pub path_buf: [u8; 32],
-    pub scratch: [u8; 64],
+    pub scratch: [u8; 48],
     pub str_pool: [u8; MAX_STRS],
     pub code: [u8; MAX_CODE],
     pub src: [u8; MAX_SRC],
@@ -307,4 +339,5 @@ pub struct ScriptState {
     pub sizes: [u16; WIN_SCRIPTS],
     pub icons: [u8; WIN_SCRIPTS],
     pub previews: [[u8; 8]; WIN_SCRIPTS],
+    pub err_line: u8,
 }

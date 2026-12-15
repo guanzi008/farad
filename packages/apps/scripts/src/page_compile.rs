@@ -42,7 +42,7 @@ fn peek2(st: &ScriptState) -> u8 {
 fn skip_ws(st: &mut ScriptState, nl: bool) {
     while (st.cmp_pos as usize) < st.src_len as usize {
         let c = peek(st);
-        if c == b' ' || c == b'\t' || c == b'\r' || (nl && (c == b'\n' || c == b';')) {
+        if (c <= b' ' && (nl || c != b'\n')) || (nl && c == b';') {
             st.cmp_pos += 1;
         } else if c == b'-' && peek2(st) == b'-' {
             while (st.cmp_pos as usize) < st.src_len as usize && peek(st) != b'\n' {
@@ -253,6 +253,10 @@ fn step_compile(st: &mut ScriptState) -> u32 {
     while st.cmp_err == 0 {
         skip_ws(st, true);
         if (st.cmp_pos as usize) >= st.src_len as usize {
+            if st.cf_sp != 0 {
+                fail(st, ERR_UNCLOSED);
+                return 0;
+            }
             emit(st, OP_HALT);
             st.cmp_phase = CMP_DONE;
             st.vm_state = VM_RUNNING;
@@ -261,7 +265,7 @@ fn step_compile(st: &mut ScriptState) -> u32 {
         let save = st.cmp_pos;
         let h = read_hash(st);
         if h == 0 {
-            fail(st, 6);
+            fail(st, ERR_SYNTAX);
             return 0;
         }
         match h {
@@ -323,13 +327,13 @@ fn step_compile(st: &mut ScriptState) -> u32 {
                 return need_expr(st, RES_UNTIL);
             }
             0xE6B0 => {
-                // local
+                // local x [= expr]
                 st.cmp_slot = read_var(st);
                 if eat_ch(st, b'=') {
                     return need_expr(st, RES_STORE);
                 }
-                fail(st, 5);
-                return 0;
+                emit_op16(st, OP_PUSH_I16, 0);
+                emit2(st, OP_STORE, st.cmp_slot);
             }
             0x6425 => {
                 // return

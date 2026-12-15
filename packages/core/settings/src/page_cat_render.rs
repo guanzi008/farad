@@ -71,15 +71,16 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::toggle("Key Badges", prop::SHOW_NUMBERS),
     ItemSpec::toggle("App Titles", prop::SHOW_LABELS),
     ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
-    // System (29..36) — Date & Time + USB first, then CPU Clock, UART Baud, TX Lock, Reset, Restart + `settings.system` hooks
+    // System (29..37) — Date & Time, USB, Bluetooth first, then CPU Clock, UART Baud, TX Lock, Reset, Restart
     ItemSpec::action("Date & Time", ACT_SYS_TIME),
     ItemSpec::action("USB", ACT_SYS_USB),
+    ItemSpec::action("Bluetooth", ACT_SYS_BT),
     ItemSpec::choice("CPU Clock", prop::CPU_CLOCK, CH_CPU_CLK),
     ItemSpec::choice("UART Baud", prop::UART_BAUD, CH_UART_BAUD),
     ItemSpec::toggle("TX Lock", prop::TX_LOCK),
     ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
     ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
-    // Security (36..41)
+    // Security (37..42)
     ItemSpec::action("Passcode", ACT_SEC_PASSCODE),
     ItemSpec::action("Show Length", ACT_SEC_EXPOSE),
     ItemSpec::action("Only Digits", ACT_SEC_DIGITS),
@@ -270,7 +271,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     | if (sec & (1u32 << (p_or_a - ACT_SEC_PASSCODE))) != 0 { FLAG_TOGGLE_ON } else { 0 };
                 b""
             } else {
-                if p_or_a <= ACT_SYS_USB {
+                if p_or_a <= ACT_SYS_USB || p_or_a == ACT_SYS_BT {
                     flags |= FLAG_CHEVRON;
                 }
                 if p_or_a >= ACT_ASSET_SPLASH && p_or_a <= ACT_DEV_RADIO_ID {
@@ -288,6 +289,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     icon::CLOCK
                 } else if p_or_a == ACT_SYS_USB {
                     icon::PLUG
+                } else if p_or_a == ACT_SYS_BT {
+                    icon::BLUETOOTH
                 } else {
                     0
                 }

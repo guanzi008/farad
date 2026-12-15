@@ -14,7 +14,7 @@ use shared::*;
 
 const STR_TAG: i32 = 0x4000_0000;
 
-#[inline(never)]
+#[inline(always)]
 fn read_u16(st: &mut ScriptState) -> u16 {
     let p = st.pc as usize;
     st.pc = (p + 2) as u16;
@@ -22,17 +22,25 @@ fn read_u16(st: &mut ScriptState) -> u16 {
 }
 
 #[inline(never)]
+fn vm_err(st: &mut ScriptState, code: u8) {
+    st.cmp_err = code;
+    st.err_line = 0;
+    st.gfx_mode = 0;
+    st.vm_state = VM_ERR;
+}
+
+#[inline(always)]
 fn push(st: &mut ScriptState, v: i32) {
     let sp = st.sp as usize;
     if sp < MAX_STACK {
         unsafe { *st.stack.get_unchecked_mut(sp) = v };
         st.sp = (sp + 1) as u8;
     } else {
-        st.vm_state = VM_ERR;
+        vm_err(st, ERR_STACK);
     }
 }
 
-#[inline(never)]
+#[inline(always)]
 fn pop(st: &mut ScriptState) -> i32 {
     if st.sp > 0 {
         st.sp -= 1;
@@ -55,7 +63,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
     if st.vm_state != VM_RUNNING || st.wait_ms > 0 {
         return 0;
     }
-    let mut budget = 160u16;
+    let mut budget = 640u16;
     let clen = st.code_len as usize;
     while budget > 0 && st.vm_state == VM_RUNNING && st.wait_ms == 0 {
         budget -= 1;
@@ -71,6 +79,11 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
             OP_PUSH_I16 => {
                 let v = read_u16(st);
                 push(st, v as i16 as i32);
+            }
+            OP_PUSH_I32 => {
+                let lo = read_u16(st) as u32;
+                let hi = read_u16(st) as u32;
+                push(st, (lo | (hi << 16)) as i32);
             }
             OP_PUSH_STR => {
                 let w = read_u16(st);
@@ -102,6 +115,10 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                     OP_SUB => a.wrapping_sub(b),
                     OP_MUL => a.wrapping_mul(b),
                     OP_DIV | OP_MOD => {
+                        if b == 0 {
+                            vm_err(st, ERR_DIV0);
+                            return 1;
+                        }
                         let (q, r) = udiv_mod(api, a.unsigned_abs(), b.unsigned_abs());
                         let v = if op == OP_DIV { q as i32 } else { r as i32 };
                         if (op == OP_DIV && ((a < 0) ^ (b < 0))) || (op == OP_MOD && a < 0) {
@@ -149,7 +166,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                 match bi {
                     BI_CLEAR => {
                         if (st.active_perms & PERM_GFX) == 0 {
-                            st.vm_state = VM_ERR;
+                            vm_err(st, ERR_PERM);
                             return 1;
                         }
                         st.gfx_mode = 1;
@@ -158,7 +175,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                     }
                     BI_PIXEL | BI_RECT | BI_FILL | BI_LINE | BI_TEXT => {
                         if (st.active_perms & PERM_GFX) == 0 {
-                            st.vm_state = VM_ERR;
+                            vm_err(st, ERR_PERM);
                             return 1;
                         }
                         st.gfx_mode = 1;
@@ -238,7 +255,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                     st.call_depth = (d + 1) as u8;
                     st.pc = unsafe { *st.func_pcs.get_unchecked(fi) };
                 } else {
-                    st.vm_state = VM_ERR;
+                    vm_err(st, ERR_DEPTH);
                 }
             }
             OP_RET => {
@@ -249,7 +266,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                     st.vm_state = VM_DONE;
                 }
             }
-            _ => st.vm_state = VM_ERR,
+            _ => vm_err(st, ERR_SYNTAX),
         }
     }
     1

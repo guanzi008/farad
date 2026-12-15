@@ -48,6 +48,8 @@ pub const CAT_INFO: u8 = 11;
 pub const CAT_USB: u8 = 12;
 /// Virtual hook index for `settings.time` (`System -> Date & Time`).
 pub const CAT_TIME: u8 = 13;
+/// Virtual sub-category for `settings.bluetooth` modules (entered from `System -> Bluetooth`).
+pub const CAT_BT: u8 = 14;
 /// Top-level categories that directly invoke a registered `scope::HOOK` module.
 pub const DIRECT_HOOK_CATS: u16 = (1 << CAT_BATTERY)
     | (1 << CAT_STORAGE)
@@ -56,7 +58,7 @@ pub const DIRECT_HOOK_CATS: u16 = (1 << CAT_BATTERY)
     | (1 << CAT_INFO);
 
 pub const CAT_NAMES: &[u8] =
-    b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0Calibration\0System\0Security\0Information\0";
+    b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0Calibration\0System\0Security\0Information\0USB\0\0Bluetooth\0";
 pub const CAT_SLICES: [(u8, u8); 12] = [
     (0, 6),  // Display
     (6, 6),  // Audio
@@ -67,8 +69,8 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
     (24, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
     (0, 0),  // Language    (direct sheet)
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
-    (29, 7), // System      (Date & Time, USB, CPU Clock, UART Baud, TX Lock, Reset, Restart + "settings.system" hooks)
-    (36, 5), // Security
+    (29, 8), // System      (Date & Time, USB, Bluetooth, CPU Clock, UART Baud, TX Lock, Reset, Restart + "settings.system" hooks)
+    (37, 5), // Security
     (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
 ];
 pub const SUB_SLICES: [(u8, u8); 5] = [
@@ -113,6 +115,7 @@ pub const ACT_SYS_CALIB: u8 = 28;
 pub const ACT_SYS_DFU: u8 = 29;
 pub const ACT_AUDIO_VOICE_PROMPT: u8 = 30;
 pub const ACT_RGB_COLOR: u8 = 31;
+pub const ACT_SYS_BT: u8 = 32;
 
 // ── Item Kinds & Choice Table IDs ────────────────────────────────────────────
 pub const KIND_TOGGLE: u8 = 0;

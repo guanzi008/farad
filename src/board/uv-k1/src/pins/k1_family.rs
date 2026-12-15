@@ -6,6 +6,7 @@ pub const HAS_FLASHLIGHT: bool = true;
 pub const HAS_RGB_BACKLIGHT: bool = false;
 pub const HAS_COPROC: bool = false;
 pub const HAS_GNSS: bool = false;
+pub const HAS_BLUETOOTH: bool = false;
 pub const HAS_EXTRA_KEY_ROW: bool = false;
 /// Rotary power switch cuts VDD/VBAT completely; no LSE crystal or VBAT backup cell.
 pub const HAS_VBAT_RTC: bool = false;

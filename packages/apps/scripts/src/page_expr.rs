@@ -44,9 +44,9 @@ fn peek2(st: &ScriptState) -> u8 {
 fn skip_hws(st: &mut ScriptState) {
     while (st.cmp_pos as usize) < st.src_len as usize {
         let c = peek(st);
-        if c == b' ' || c == b'\t' || c == b'\r' {
+        if c <= b' ' && c != b'\n' {
             st.cmp_pos += 1;
-        } else if c == b'#' || (c == b'-' && peek2(st) == b'-') {
+        } else if c == b'-' && peek2(st) == b'-' {
             while (st.cmp_pos as usize) < st.src_len as usize && peek(st) != b'\n' {
                 st.cmp_pos += 1;
             }
@@ -62,11 +62,6 @@ fn fail(st: &mut ScriptState, code: u8) {
         st.cmp_err = code;
         st.cmp_phase = CMP_DONE;
         st.vm_state = VM_ERR;
-        let dst = unsafe { st.con_lines.get_unchecked_mut(0) };
-        set_byte(dst, 0, b'E');
-        set_byte(dst, 1, b'0' + code);
-        set_byte(dst, 2, 0);
-        st.con_count = 1;
     }
 }
 
@@ -176,6 +171,9 @@ fn parse_primary(st: &mut ScriptState) {
         }
         if peek(st) == c {
             st.cmp_pos += 1;
+        } else {
+            fail(st, ERR_UNCLOSED_STR);
+            return;
         }
         st.str_len = (off + n) as u16;
         emit(st, OP_PUSH_STR);
@@ -188,6 +186,8 @@ fn parse_primary(st: &mut ScriptState) {
         skip_hws(st);
         if peek(st) == b')' {
             st.cmp_pos += 1;
+        } else {
+            fail(st, ERR_EXPECT_RPAREN);
         }
         return;
     }
@@ -208,8 +208,14 @@ fn parse_primary(st: &mut ScriptState) {
                 break;
             }
         }
-        emit(st, OP_PUSH_I16);
-        emit_u16(st, v as i16 as u16);
+        if v >= -32768 && v <= 32767 {
+            emit(st, OP_PUSH_I16);
+            emit_u16(st, v as i16 as u16);
+        } else {
+            emit(st, OP_PUSH_I32);
+            emit_u16(st, (v & 0xFFFF) as u16);
+            emit_u16(st, ((v as u32) >> 16) as u16);
+        }
         return;
     }
     if is_alpha(c) {
@@ -269,6 +275,9 @@ fn parse_primary(st: &mut ScriptState) {
             }
             if peek(st) == b')' {
                 st.cmp_pos += 1;
+            } else {
+                fail(st, ERR_EXPECT_RPAREN);
+                return;
             }
             emit(st, if bi != 0xFF { OP_CALL } else { OP_UCALL });
             emit2(st, if bi != 0xFF { bi } else { ufn }, argc);
