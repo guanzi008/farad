@@ -140,7 +140,7 @@ def resolve_volume_name(
 # =============================================================================
 
 MAX_KERNFS_PATH = 32
-PKG_EXTS = (".krx", ".app", ".svc", ".dmn", ".drv", ".mod")
+PKG_EXTS = (".pkg", ".app", ".svc", ".dmn", ".drv", ".mod")
 PROTECTED_RECOVERY_MODS = frozenset({"/apps/dfu.mod", "/apps/panic.mod"})
 
 RECORD_TABLES: dict[str, tuple[bytes, int]] = {
@@ -1333,7 +1333,7 @@ def run_selftest() -> int:
         assert req("PUT", "/sys/calib.dat", body=b"\x00" * 512)[0] == 403
         assert req("DELETE", "/sys/calib.dat")[0] == 403
         assert req("DELETE", "/apps/dfu.mod")[0] == 403
-        assert req("PUT", "/apps/broken.krx", body=b"NOT_A_KRX")[0] == 422
+        assert req("PUT", "/apps/broken.pkg", body=b"NOT_A_KRX")[0] == 422
         assert req("PUT", "/user/bad.ch", body=b"CHAN" + b"\x00" * 12 + b"\x22" * 17)[0] == 422
 
         # 5. Valid write + If-Match + zero-wear idempotency + OS junk blackhole

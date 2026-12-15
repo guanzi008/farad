@@ -1,4 +1,4 @@
-//! Shared State, Multi-Format Image Constants & Helpers for `gallery.krx` (`P1 v2`).
+//! Shared State, Multi-Format Image Constants & Helpers for `gallery.pkg` (`P1 v2`).
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{

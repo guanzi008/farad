@@ -61,7 +61,7 @@ mod tests {
             FileSecurityLevel::Public
         );
         assert_eq!(
-            FileSecurityLevel::classify_path("/apps/morse.krx"),
+            FileSecurityLevel::classify_path("/apps/morse.pkg"),
             FileSecurityLevel::Public
         );
         assert_eq!(

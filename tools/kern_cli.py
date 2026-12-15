@@ -53,7 +53,7 @@ COMMAND_GROUPS: list[tuple[str, list[tuple[str, str]]]] = [
         [
             ("dock", "Launch graphical hardware companion (live LCD, keypad, mount)"),
             ("wire", "RigWire serial host tool & console (alias: monitor)"),
-            ("provision", "Provision .krx/.mod package bundles over RigWire"),
+            ("provision", "Provision .pkg/.mod package bundles over RigWire"),
             ("mount", "Mount radio KernFS over RigWire via cross-platform WebDAV"),
             ("ports", "List connected USB & serial radio ports (alias: devices)"),
             ("emu", "In-house Rust hardware emulator (RigWire TCP, Dock, agent CLI & tests)"),

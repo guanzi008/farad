@@ -1,5 +1,5 @@
 name = "HexView"
-output = "hexview.krx"
+output = "hexview.pkg"
 author = "KERN-SYS"
 type = "app"
 runtime = "paged"

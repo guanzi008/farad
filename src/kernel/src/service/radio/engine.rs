@@ -401,7 +401,7 @@ impl<R> Radio<R> {
         }
     }
 
-    /// Populate the canonical 18-byte `KrxRadioState` struct for `.krx` syscalls.
+    /// Populate the canonical 18-byte `KrxRadioState` struct for `.pkg` syscalls.
     pub fn fill_krx_state(
         &self,
         actor: Actor,

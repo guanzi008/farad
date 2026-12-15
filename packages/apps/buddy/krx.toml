@@ -1,5 +1,5 @@
 name = "Buddy"
-output = "buddy.krx"
+output = "buddy.pkg"
 author = "KERN-SYS"
 type = "app"
 runtime = "paged"

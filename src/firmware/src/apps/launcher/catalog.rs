@@ -1,6 +1,6 @@
 //! Dynamic Application Package Catalog & Discovery.
 //!
-//! Scans KernFS (`/apps/`) for installable packages (`.app` and `.krx`),
+//! Scans KernFS (`/apps/`) for installable packages (`.app` and `.pkg`),
 //! extracts identity metadata, flags invalid/corrupted files at the top,
 //! and caches entries for the OS launcher and Settings manager.
 
@@ -58,7 +58,7 @@ impl PackageCatalogEntry {
     }
 }
 
-utils::static_bytes!(static PKG_EXTS = b"appsvcdmndrvmodkrx";);
+utils::static_bytes!(static PKG_EXTS = b"appsvcdmndrvmodpkg";);
 
 #[cfg(feature = "filesystem")]
 fn is_package_ext(bytes: &[u8]) -> bool {
@@ -116,13 +116,13 @@ pub struct PackageCatalog {
     pub actions: heapless::Vec<CatalogAction, MAX_CATALOG_ACTIONS>,
     /// Global user-app index corresponding to `entries[0]`.
     pub win_start: u16,
-    /// Total number of non-builtin `.krx` user apps in `/apps/` (unbounded).
+    /// Total number of non-builtin `.pkg` user apps in `/apps/` (unbounded).
     pub total_apps: u16,
     /// Next entry index in `entries` pending lazy KRX header hydration (`== entries.len()` when done).
     pub hydrated_len: u8,
-    /// Whether `/apps/vfo.krx` is installed (occupies Launcher slot 0).
+    /// Whether `/apps/vfo.pkg` is installed (occupies Launcher slot 0).
     pub has_vfo_krx: bool,
-    /// Whether `/apps/settings.krx` is installed (occupies Launcher slot 1).
+    /// Whether `/apps/settings.pkg` is installed (occupies Launcher slot 1).
     pub has_settings_krx: bool,
     pub scanned: bool,
 }
@@ -153,7 +153,7 @@ impl PackageCatalog {
         (self.hydrated_len as usize) < self.entries.len()
     }
 
-    /// Returns true if any valid user app or core `.krx` override (`vfo.krx`/`settings.krx`) exists.
+    /// Returns true if any valid user app or core `.pkg` override (`vfo.pkg`/`settings.pkg`) exists.
     #[inline(always)]
     pub fn has_any_apps(&self) -> bool {
         self.has_vfo_krx || self.has_settings_krx || self.entries.iter().any(|e| e.is_valid)
@@ -203,15 +203,15 @@ impl PackageCatalog {
                 || base.is_empty()
                 || !is_package_ext(b)
                 || b.ends_with(b".mod")
-                || utils::format::ascii_eq_ignore_case(base, "home.krx")
+                || utils::format::ascii_eq_ignore_case(base, "home.pkg")
             {
                 return;
             }
-            if utils::format::ascii_eq_ignore_case(base, "vfo.krx") {
+            if utils::format::ascii_eq_ignore_case(base, "vfo.pkg") {
                 self.has_vfo_krx = true;
                 return;
             }
-            if utils::format::ascii_eq_ignore_case(base, "settings.krx") {
+            if utils::format::ascii_eq_ignore_case(base, "settings.pkg") {
                 self.has_settings_krx = true;
                 return;
             }
@@ -338,10 +338,10 @@ mod tests {
 
     #[test]
     fn scripts_krx_header_and_app_type_validate() {
-        const SCRIPTS_KRX: &[u8] = include_bytes!("../../../../../packages/apps/scripts/scripts.krx");
+        const SCRIPTS_KRX: &[u8] = include_bytes!("../../../../../packages/apps/scripts/scripts.pkg");
         let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(SCRIPTS_KRX.len());
         let summary = KrxPreamble::summarize(&SCRIPTS_KRX[..hdr_len])
-            .expect("scripts.krx header must parse");
+            .expect("scripts.pkg header must parse");
         assert_eq!(summary.abi, ::abi::VERSION);
         assert_eq!(summary.title(), "Scripts");
         assert_eq!(summary.exec_type, KrxExecType::App);
@@ -349,7 +349,7 @@ mod tests {
             summary.preamble.execution_class(),
             Some(kernel::runtime::KrxClass::Paged)
         );
-        let assets = summary.aux.assets.expect("scripts.krx must include icon assets");
+        let assets = summary.aux.assets.expect("scripts.pkg must include icon assets");
         assert!(KrxPreamble::find_icon_in_assets(assets, kernel::runtime::ASSET_ICON_16).is_some());
     }
 
@@ -438,10 +438,10 @@ mod tests {
     #[test]
     fn rust_krx_package_and_self_contained_icon_assets_validate() {
         const HELLO_RUST: &[u8] =
-            include_bytes!("../../../../../packages/examples/hello_rust/hello_rust.krx");
+            include_bytes!("../../../../../packages/examples/hello_rust/hello_rust.pkg");
         let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(HELLO_RUST.len());
         let summary = KrxPreamble::summarize(&HELLO_RUST[..hdr_len])
-            .expect("hello_rust.krx header must parse");
+            .expect("hello_rust.pkg header must parse");
         assert_eq!(summary.title(), "Hello Rust");
         assert_eq!(summary.abi, ::abi::VERSION);
         assert_eq!(
@@ -450,12 +450,12 @@ mod tests {
         );
         let (w8, h8, bits8) =
             KrxPreamble::find_icon_asset(HELLO_RUST, kernel::runtime::ASSET_ICON_8)
-                .expect("hello_rust.krx must carry its 8x8 icon in SECTION_ASSETS");
+                .expect("hello_rust.pkg must carry its 8x8 icon in SECTION_ASSETS");
         assert_eq!((w8, h8, bits8.len()), (8, 8, 8));
         assert_eq!(bits8[0], 0b0011_1100);
         let (w16, h16, bits16) =
             KrxPreamble::find_icon_asset(HELLO_RUST, kernel::runtime::ASSET_ICON_16)
-                .expect("hello_rust.krx must carry its 16x16 icon in SECTION_ASSETS");
+                .expect("hello_rust.pkg must carry its 16x16 icon in SECTION_ASSETS");
         assert_eq!((w16, h16, bits16.len()), (16, 16, 32));
 
         let cat = PackageCatalog::new();
@@ -464,7 +464,7 @@ mod tests {
             exec_type: KrxExecType::App,
             is_valid: true,
             title: InlineStr::from_str("Hello Rust"),
-            path: InlineStr::from_str("/apps/hello_rust.krx"),
+            path: InlineStr::from_str("/apps/hello_rust.pkg"),
             icon_16_off: 128,
             icon_id: summary.icon_id,
             icon_8: [0; 8],
@@ -477,10 +477,10 @@ mod tests {
     #[test]
     fn core_settings_krx_package_validates_header_and_icons() {
         const SETTINGS_KRX: &[u8] =
-            include_bytes!("../../../../../packages/core/settings/settings.krx");
+            include_bytes!("../../../../../packages/core/settings/settings.pkg");
         let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(SETTINGS_KRX.len());
         let summary = KrxPreamble::summarize(&SETTINGS_KRX[..hdr_len])
-            .expect("settings.krx header must parse");
+            .expect("settings.pkg header must parse");
         assert_eq!(summary.title(), "Settings");
         assert_eq!(summary.abi, ::abi::VERSION);
         assert_eq!(
@@ -489,28 +489,28 @@ mod tests {
         );
         let (w8, h8, bits8) =
             KrxPreamble::find_icon_asset(SETTINGS_KRX, kernel::runtime::ASSET_ICON_8)
-                .expect("settings.krx must carry its 8x8 icon in SECTION_ASSETS");
+                .expect("settings.pkg must carry its 8x8 icon in SECTION_ASSETS");
         assert_eq!((w8, h8, bits8.len()), (8, 8, 8));
         assert_eq!(bits8, gfx::icons::ICON_APP_SETTINGS);
         let (w16, h16, bits16) =
             KrxPreamble::find_icon_asset(SETTINGS_KRX, kernel::runtime::ASSET_ICON_16)
-                .expect("settings.krx must carry its 16x16 icon in SECTION_ASSETS");
+                .expect("settings.pkg must carry its 16x16 icon in SECTION_ASSETS");
         assert_eq!((w16, h16, bits16.len()), (16, 16, 32));
         assert_eq!(bits16, gfx::icons::ICON_16_SETTINGS);
         #[cfg(feature = "krx_native")]
         {
             assert!(
                 summary.aux.block_map.is_some(),
-                "settings.krx must carry P1 block_map"
+                "settings.pkg must carry P1 block_map"
             );
         }
     }
 
     #[test]
     fn core_vfo_krx_package_validates_header_and_icons() {
-        const VFO_KRX: &[u8] = include_bytes!("../../../../../packages/core/vfo/vfo.krx");
+        const VFO_KRX: &[u8] = include_bytes!("../../../../../packages/core/vfo/vfo.pkg");
         let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(VFO_KRX.len());
-        let summary = KrxPreamble::summarize(&VFO_KRX[..hdr_len]).expect("vfo.krx header parses");
+        let summary = KrxPreamble::summarize(&VFO_KRX[..hdr_len]).expect("vfo.pkg header parses");
         assert_eq!(summary.title(), "Radio");
         assert_eq!(summary.abi, ::abi::VERSION);
         assert_eq!(
@@ -518,12 +518,12 @@ mod tests {
             Some(kernel::runtime::KrxClass::Native)
         );
         let (w8, h8, bits8) = KrxPreamble::find_icon_asset(VFO_KRX, kernel::runtime::ASSET_ICON_8)
-            .expect("vfo.krx must carry its 8x8 icon in SECTION_ASSETS");
+            .expect("vfo.pkg must carry its 8x8 icon in SECTION_ASSETS");
         assert_eq!((w8, h8, bits8.len()), (8, 8, 8));
         assert_eq!(bits8, gfx::icons::ICON_APP_RADIO);
         let (w16, h16, bits16) =
             KrxPreamble::find_icon_asset(VFO_KRX, kernel::runtime::ASSET_ICON_16)
-                .expect("vfo.krx must carry its 16x16 icon in SECTION_ASSETS");
+                .expect("vfo.pkg must carry its 16x16 icon in SECTION_ASSETS");
         assert_eq!((w16, h16, bits16.len()), (16, 16, 32));
         assert_eq!(bits16, gfx::icons::ICON_16_RADIO);
     }

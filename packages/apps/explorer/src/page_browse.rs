@@ -1,4 +1,4 @@
-//! P1 Block 1: Kinetic Directory Browser Renderer for `explorer.krx`.
+//! P1 Block 1: Kinetic Directory Browser Renderer for `explorer.pkg`.
 #![no_std]
 #![no_main]
 

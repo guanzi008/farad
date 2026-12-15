@@ -1,6 +1,6 @@
 # Kern Example Packages
 
-Minimal starter templates for building relocatable `.krx` applications with [`sdk/`](../../sdk/).
+Minimal starter templates for building relocatable `.pkg` applications with [`sdk/`](../../sdk/).
 
 | Example | Language | Execution Profile | Purpose |
 |---|---|---|---|

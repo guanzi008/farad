@@ -1,4 +1,4 @@
-//! `gallery.krx` — Zero-Lag Multi-Layout Animated Gallery, Hold-M Options & Media Hub (`P1 v2`).
+//! `gallery.pkg` — Zero-Lag Multi-Layout Animated Gallery, Hold-M Options & Media Hub (`P1 v2`).
 #![no_std]
 #![no_main]
 

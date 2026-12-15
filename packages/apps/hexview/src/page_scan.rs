@@ -1,4 +1,4 @@
-//! P1 Block 0 (`page_scan`): Directory Scanner & File Opener for `hexview.krx`.
+//! P1 Block 0 (`page_scan`): Directory Scanner & File Opener for `hexview.pkg`.
 #![no_std]
 #![no_main]
 

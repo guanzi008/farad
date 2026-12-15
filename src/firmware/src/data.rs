@@ -1,7 +1,7 @@
 //! Structured Data, Documents, and Filesystem Formats for KERN OS Firmware.
 //!
 //! All canonical ORTF v1.0 power-of-two record & table definitions live in `abi::tables`
-//! (shared zero-copy with `kernel`, `.krx` SDKs, `kern-emu`, and external firmwares).
+//! (shared zero-copy with `kernel`, `.pkg` SDKs, `kern-emu`, and external firmwares).
 //! This module re-exports them alongside `VfoSnapshotFile` and the SRAM `arena`.
 
 pub mod arena;

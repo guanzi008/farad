@@ -1,4 +1,4 @@
-//! Panic-free, zero-relocation, low-stack primitives shared across Rust `.krx` / `.mod` packages.
+//! Panic-free, zero-relocation, low-stack primitives shared across Rust `.pkg` / `.mod` packages.
 //!
 //! Eliminates duplicated byte-slice, fixed-point formatting, hardware `Op::SysDiv`,
 //! `KrxStatusBar`, and `P1 v2` page-trampoline boilerplate across userland packages.

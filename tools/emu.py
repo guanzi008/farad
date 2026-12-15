@@ -511,8 +511,8 @@ def stop_daemon(state_file: Path = DEFAULT_STATE_FILE) -> bool:
 def _provision_core_packages_if_present(emu: KernEmulator) -> list[str]:
     installed: list[str] = []
     for rel in (
-        Path("packages/core/vfo/vfo.krx"),
-        Path("packages/core/settings/settings.krx"),
+        Path("packages/core/vfo/vfo.pkg"),
+        Path("packages/core/settings/settings.pkg"),
         Path("packages/sys/recovery/recovery.mod"),
         Path("packages/sys/dfu/dfu.mod"),
     ):
@@ -598,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_start.add_argument("--boot-key", help="Hold a physical key from power-on (e.g. menu, exit, ptt)")
     p_start.add_argument("--turbo", action="store_true", help="Unthrottled virtual clock when idle (instant boot/delays)")
-    p_start.add_argument("--provision", action="store_true", help="Auto-sideload core vfo.krx & settings.krx on start if missing")
+    p_start.add_argument("--provision", action="store_true", help="Auto-sideload core vfo.pkg & settings.pkg on start if missing")
     p_start.add_argument("--rebuild", "-r", action="store_true", help="Rebuild firmware before starting")
     p_start.add_argument("--no-wait", action="store_true", help="Return immediately as soon as hardware control port opens")
     p_start.add_argument("--json", action="store_true", help="Print startup metadata as JSON")
@@ -624,8 +624,8 @@ def main(argv: list[str] | None = None) -> int:
     p_shot.add_argument("--scale", type=int, default=4)
     p_shot.add_argument("--ascii", action="store_true", help="Print compact Unicode LCD art to stdout")
 
-    p_sl = sub.add_parser("sideload", help="Sideload a .krx/.mod package into the running emulator")
-    p_sl.add_argument("package", help="Path to .krx or .mod file")
+    p_sl = sub.add_parser("sideload", help="Sideload a .pkg/.mod package into the running emulator")
+    p_sl.add_argument("package", help="Path to .pkg or .mod file")
 
     p_bat = sub.add_parser("battery", help="Override simulated battery voltage in mV (5800..8500)")
     p_bat.add_argument("mv", type=int)
@@ -770,7 +770,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 emu.wait_ready(timeout=5.0)
                 existing = {e["name"] for e in emu.ls("/apps")}
-                if "vfo.krx" not in existing or "settings.krx" not in existing:
+                if "vfo.pkg" not in existing or "settings.pkg" not in existing:
                     _provision_core_packages_if_present(emu)
             except Exception:
                 pass

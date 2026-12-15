@@ -1,5 +1,5 @@
 name = "Hello Rust"
-output = "hello_rust.krx"
+output = "hello_rust.pkg"
 runtime = "resident"
 icon = "APP_RADIO"
 caps = ["DISPLAY_DIRECT", "KEYPAD"]

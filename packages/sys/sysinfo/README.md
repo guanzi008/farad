@@ -1,4 +1,4 @@
-# KERN System Information Module (`/apps/sysinfo.krx`)
+# KERN System Information Module (`/apps/sysinfo.pkg`)
 
 A relocatable **P0 Structured Paged (`FLAG_SYSTEM_MENU`)** KRX system module that renders full firmware, hardware identity, live power/thermal telemetry, hardware `QS-1` AES-128-CBC validation, and K1 / K5 V3 regulatory documentation via shared `gfx` widgets (`TabbedSheet`, `ui_draw_menu_item`, `ui_draw_scrollbar`) without bloating the main firmware image.
 
@@ -56,7 +56,7 @@ packages/sysinfo/
 ├── leaf2.c                   # Leaf 2: Flash-paged AES-128-CBC QS-1 verifier (< 1 KB)
 ├── screenshots/              # Rendered ST7565 128x64 UI screenshots
 ├── sysinfo.c                 # Resident root app & tab views
-├── sysinfo.krx               # Packed P0 Structured Paged module (5,816 B, icon ID 30)
+├── sysinfo.pkg               # Packed P0 Structured Paged module (5,816 B, icon ID 30)
 └── sysinfo_shared.h          # Shared minimal C helpers (no libc)
 ```
 
@@ -66,5 +66,5 @@ packages/sysinfo/
 
 ```bash
 ./kern pkg sysinfo
-./kern wire sideload ./packages/sysinfo/sysinfo.krx --force
+./kern wire sideload ./packages/sysinfo/sysinfo.pkg --force
 ```

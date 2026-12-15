@@ -27,7 +27,7 @@ pub fn init_proc_table() {
 }
 
 /// Consolidated zero-initialized process bookkeeping anchor (status tray, resource leases,
-/// and active dynamic `.krx` app metadata share one base literal on Thumb-1).
+/// and active dynamic `.pkg` app metadata share one base literal on Thumb-1).
 #[repr(C)]
 pub(crate) struct ProcBookkeeping {
     pub(crate) tray: kernel::proc::StatusTray<4>,

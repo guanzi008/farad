@@ -625,7 +625,7 @@ class BackupsView:
                 title=GLib.markup_escape_text(rpath),
                 subtitle=GLib.markup_escape_text(f"{fmt_tag} · {fmt_size(len(data))}"),
             )
-            if rpath.startswith("/apps/") or rpath.endswith((".krx", ".mod")):
+            if rpath.startswith("/apps/") or rpath.endswith((".pkg", ".mod")):
                 meta = inspect_krx_metadata(data, Path(rpath).name)
                 row.add_prefix(
                     make_app_icon_widget(

@@ -1,6 +1,6 @@
-# Hello C (`hello_c.krx`)
+# Hello C (`hello_c.pkg`)
 
-Minimal C `N1` position-independent `.krx` starter app built with `sdk/c/krx.h`.
+Minimal C `N1` position-independent `.pkg` starter app built with `sdk/c/krx.h`.
 
 - Manifest: [`krx.toml`](krx.toml)
 - Source: [`src/hello_c.c`](src/hello_c.c)

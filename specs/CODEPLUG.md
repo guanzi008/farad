@@ -253,7 +253,7 @@ and every one of them is a `u16` here.
 
 ## 4. What a codeplug file is
 
-A `.cpg` is a `.krx`-shaped container ([ABI.md](ABI.md)) holding one CAIRN table per noun, plus a
+A `.cpg` is a `.pkg`-shaped container ([ABI.md](ABI.md)) holding one CAIRN table per noun, plus a
 manifest:
 
 | member | table | records | stride |

@@ -1,4 +1,4 @@
-//! Farad OS Freestanding Zig `.krx` SDK (`abi::VERSION = 5`).
+//! Farad OS Freestanding Zig `.pkg` SDK (`abi::VERSION = 5`).
 //!
 //! Zero-overhead, `#![no_std]`-equivalent Zig bindings over the single-entry
 //! `KrxApiTable` (`kern_call`). Compiles directly with:

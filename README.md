@@ -43,7 +43,7 @@
 Instead of compiling every radio screen, utility, font, and translation into a single monolithic ROM image, Farad splits the system cleanly:
 
 - A **resident microkernel** (`src/`) stays small inside the 128 KB MCU Flash, handling hardware drivers, RF arbitration, display compositing, power management, copy-on-write storage, Ascon cryptography, and USB-C / UART communications.
-- **External userland packages** (`packages/`) — including the VFO transceiver, Settings, DFU updater, Recovery shell, Multiboot, Crash Inspector, Calibration viewer, and System Info — live on the external SPI Flash as relocatable `.krx` / `.mod` binaries executed through a single-entry syscall ABI (`kern_call`).
+- **External userland packages** (`packages/`) — including the VFO transceiver, Settings, DFU updater, Recovery shell, Multiboot, Crash Inspector, Calibration viewer, and System Info — live on the external SPI Flash as relocatable `.pkg` / `.mod` binaries executed through a single-entry syscall ABI (`kern_call`).
 - **Media packs** (`assets/`) store compiled pixel fonts, 16×16 icons, and 13 interface localizations outside MCU ROM.
 - **Farad Dock** (`dock/`) and the **cross-platform CLI** (`./farad`, `farad.cmd`; `./kern` compatibility alias) provide live display mirroring, keyboard and rotary-encoder control, native OS filesystem mounting, flashing, backups, hex inspection, and package provisioning on Linux, macOS, and Windows.
 
@@ -110,7 +110,7 @@ Farad Dock streams the radio framebuffer over USB-C or UART, renders realistic h
   </tr>
 </table>
 
-### System Modules (`dfu.mod` &amp; `sysinfo.krx`)
+### System Modules (`dfu.mod` &amp; `sysinfo.pkg`)
 
 <table>
   <tr>
@@ -273,7 +273,7 @@ Farad Dock streams the radio framebuffer over USB-C or UART, renders realistic h
 ### Prerequisites
 
 - **Rust nightly** — automatically selected by [`rust-toolchain.toml`](rust-toolchain.toml) (`thumbv6m-none-eabi` + `rust-src`)
-- **ARM GCC** (`arm-none-eabi-gcc`, `arm-none-eabi-objcopy`) — required to compile and link `.krx` / `.mod` packages
+- **ARM GCC** (`arm-none-eabi-gcc`, `arm-none-eabi-objcopy`) — required to compile and link `.pkg` / `.mod` packages
 - **Python 3.11+** — core CLI uses only the Python standard library; `pyserial` enables hardware serial/USB operations; `PyGObject` (GTK4 + Libadwaita + VTE) enables Kern Dock
 
 Run the cross-platform environment check first (`./kern` on Linux/macOS, `kern.cmd` on Windows):
@@ -298,7 +298,7 @@ cd kern
 ./kern build
 ./kern size
 
-# Build all 14 external userland packages (.krx / .mod)
+# Build all 14 external userland packages (.pkg / .mod)
 ./kern pkg all
 
 # Check connected USB-C / serial radios and flash via serial bootloader (hold PTT on power-on)
@@ -309,7 +309,7 @@ cd kern
 ### Provision Packages and Launch Farad Dock
 
 ```bash
-# Provision core apps (vfo.krx + settings.krx) over RigWire
+# Provision core apps (vfo.pkg + settings.pkg) over RigWire
 ./kern provision --port /dev/ttyACM0 --bundle core
 
 # Provision core apps + system modules (calib, dfu, recovery, panic, sysinfo)
@@ -391,8 +391,8 @@ External packages live under [`packages/`](packages/README.md) and are built fro
 
 | Package | Output | Runtime | Description |
 |---|---|---|---|
-| [`core/vfo`](packages/core/vfo/krx.toml) | `vfo.krx` | `resident` (Rust) | Dual-VFO radio transceiver HUD, Dual Watch, Cross-Band, S-meter, rotary tuning |
-| [`core/settings`](packages/core/settings/krx.toml) | `settings.krx` | `paged` (Rust) | Full System Settings: Device identity (`Model`, `Owner`, `Tag`, `Radio ID`, `Language`, `Bandplans`, `Boot Splash`), Audio (`Roger Beep`, `Boot Jingle`), Buttons (`Shortcuts`), System Modules launcher, and 16×16 App Manager |
+| [`core/vfo`](packages/core/vfo/krx.toml) | `vfo.pkg` | `resident` (Rust) | Dual-VFO radio transceiver HUD, Dual Watch, Cross-Band, S-meter, rotary tuning |
+| [`core/settings`](packages/core/settings/krx.toml) | `settings.pkg` | `paged` (Rust) | Full System Settings: Device identity (`Model`, `Owner`, `Tag`, `Radio ID`, `Language`, `Bandplans`, `Boot Splash`), Audio (`Roger Beep`, `Boot Jingle`), Buttons (`Shortcuts`), System Modules launcher, and 16×16 App Manager |
 
 ### System &amp; Maintenance Modules (`packages/sys/`)
 
@@ -403,20 +403,20 @@ External packages live under [`packages/`](packages/README.md) and are built fro
 | [`sys/recovery`](packages/sys/recovery/README.md) | `recovery.mod` | `paged` | On-device recovery shell and SRAM flasher |
 | [`sys/multiboot`](packages/sys/multiboot/README.md) | `multiboot.mod` | `paged` | Multi-slot firmware bootloader manager |
 | [`sys/panic`](packages/sys/panic/krx.toml) | `panic.mod` | `paged` | Crash inspector, stack/register dump, Thumb-1 disassembler, and QR report generator |
-| [`sys/sysinfo`](packages/sys/sysinfo/README.md) | `sysinfo.krx` | `paged` | Hardware identity, OTP certificate, power/thermal/storage telemetry, and regulatory info |
+| [`sys/sysinfo`](packages/sys/sysinfo/README.md) | `sysinfo.pkg` | `paged` | Hardware identity, OTP certificate, power/thermal/storage telemetry, and regulatory info |
 
 ### Optional Apps &amp; Templates (`packages/apps/`, `packages/examples/`)
 
 | Package | Output | Runtime | Description |
 |---|---|---|---|
-| `apps/beacon` | `beacon.krx` | `resident` | Radio and display beacon utility |
-| `apps/bench` | `bench.krx` | `paged` | C-ABI and capability validation benchmark suite |
-| `examples/hello_rust` | `hello_rust.krx` | `resident` (Rust) | Minimal `#![no_std]` Rust `kern-sdk` starter app |
-| `examples/hello_c` | `hello_c.krx` | `resident` (C) | Minimal C `sdk/c/krx.h` starter app |
+| `apps/beacon` | `beacon.pkg` | `resident` | Radio and display beacon utility |
+| `apps/bench` | `bench.pkg` | `paged` | C-ABI and capability validation benchmark suite |
+| `examples/hello_rust` | `hello_rust.pkg` | `resident` (Rust) | Minimal `#![no_std]` Rust `kern-sdk` starter app |
+| `examples/hello_c` | `hello_c.pkg` | `resident` (C) | Minimal C `sdk/c/krx.h` starter app |
 
 ### KRX Binary Format &amp; Runtime Modes
 
-Every `.krx` / `.mod` binary starts with the 4-byte format identifier `C0 DE 01 FE`, a fixed 24-byte preamble, and 4-byte-aligned TLV sections:
+Every `.pkg` / `.mod` binary starts with the 4-byte format identifier `C0 DE 01 FE`, a fixed 24-byte preamble, and 4-byte-aligned TLV sections:
 
 - `0x0001` (`SECTION_IDENTITY`) — Display name, semantic version, author callsign, and default icon ID.
 - `0x0004` (`SECTION_ASSETS`) — Embedded 1-bit pixel bitmaps (16×16 launcher icon, 8×8 list icon, 5×5 tray badge) read directly by both the radio Launcher and Kern Dock.
@@ -467,7 +467,7 @@ The unified cross-platform CLI (`./kern` on Linux/macOS, `kern.cmd` on Windows) 
 | `./kern disasm` | | Disassemble compiled Cortex-M0+ release binary |
 | `./kern dock` | | Launch Kern Dock desktop companion |
 | `./kern wire` | `monitor` | RigWire serial host tool and file transfer CLI |
-| `./kern provision` | | Provision `.krx` / `.mod` package bundles over RigWire |
+| `./kern provision` | | Provision `.pkg` / `.mod` package bundles over RigWire |
 | `./kern mount` | | Mount radio KernFS natively on Linux, macOS, and Windows via WebDAV |
 | `./kern ports` | `devices` | List active USB and serial radio ports (`--all`, `--json`) |
 | `./kern emu` | | Launch QEMU hardware emulator and Web UI |
@@ -542,7 +542,7 @@ Flat, copy-on-write 256-byte page filesystem directly on SPI Flash with automati
 | `/user/vfo_a.vfo`, `vfo_b.vfo` | Composite | `160 B` | Two-tier VFO state (32 B header + 2× 64 B records; volatile SRAM updates, idle/power-down persistence) |
 | `/pref/*.cfg` | Domain CRC32 | Modular | `display.cfg`, `audio.cfg`, `keys.cfg`, `battery.cfg`, `system.cfg` |
 | `/sys/calib.dat`, `calib.sig` | Raw + MAC | `512 B` + `32 B` | Factory calibration authenticated via hardware-UID-bound Ascon-128 MAC |
-| `/apps/*.krx`, `*.mod` | `C0 DE 01 FE` | Relocatable | Installed userland applications and system modules |
+| `/apps/*.pkg`, `*.mod` | `C0 DE 01 FE` | Relocatable | Installed userland applications and system modules |
 
 ### `.kfw` v1.0 Container (`tools/kfw.py`)
 
@@ -567,10 +567,10 @@ Built for unattended remote sites, mast/junction-box nodes, digital packet/APRS 
 
 ```mermaid
 flowchart TB
-    subgraph Userland["Userland Packages (2 MB SPI Flash — .krx / .mod)"]
-        U1["core/vfo.krx, settings.krx"]
-        U2["sys/dfu.mod, calib.mod, recovery.mod, multiboot.mod, panic.mod, sysinfo.krx"]
-        U3["apps/beacon.krx, bench.krx &amp; 3rd-party Rust / C apps"]
+    subgraph Userland["Userland Packages (2 MB SPI Flash — .pkg / .mod)"]
+        U1["core/vfo.pkg, settings.pkg"]
+        U2["sys/dfu.mod, calib.mod, recovery.mod, multiboot.mod, panic.mod, sysinfo.pkg"]
+        U3["apps/beacon.pkg, bench.pkg &amp; 3rd-party Rust / C apps"]
     end
 
     subgraph ABI["Single-Entry Syscall Boundary (src/abi)"]
@@ -601,7 +601,7 @@ flowchart TB
 |---|---|---|
 | **MCU Internal Flash** | 128 KB (`118 KB` budget / ratcheted ceiling in `kern.toml`) | Resident microkernel, drivers, KernFS, 4-layer GFX, Ascon crypto, RigWire host, KRX loader |
 | **MCU Internal SRAM** | 16 KB | Static kernel state, 6 KB relocatable/paged KRX execution arena (Zone A + Zone B), disjoint 512 B `KERNEL_IO_SCRATCH`, call &amp; IRQ stacks |
-| **External SPI Flash (`PY25Q16`)** | 2 MB (512 × 4 KB sectors) | KernFS v2.1: `/apps/*.krx`, `/apps/*.mod`, `/user/*`, `/pref/*.cfg`, `/sys/*`, `FNT1` fonts, icons &amp; `LNG1` locales |
+| **External SPI Flash (`PY25Q16`)** | 2 MB (512 × 4 KB sectors) | KernFS v2.1: `/apps/*.pkg`, `/apps/*.mod`, `/user/*`, `/pref/*.cfg`, `/sys/*`, `FNT1` fonts, icons &amp; `LNG1` locales |
 
 ### Workspace Crate Breakdown (`Cargo.toml`)
 
@@ -631,7 +631,7 @@ kern/
 ├── Makefile               # Standard make targets forwarding to ./kern
 ├── src/                   # Layered #![no_std] Rust workspace (14 crates)
 ├── sdk/                   # Rust (sdk/rust) & C (sdk/c) package SDKs + krx.ld
-├── packages/              # 14 external installable .krx / .mod packages
+├── packages/              # 14 external installable .pkg / .mod packages
 ├── assets/                # Pixel fonts, 16×16 icons, 12 TOML locales & i18n captures
 ├── media/                 # Radio & Kern Dock screenshots
 ├── dock/                  # Standalone GTK4 + Libadwaita hardware companion
@@ -647,11 +647,11 @@ External applications can be authored in **Rust** (`sdk/rust` — `kern-sdk`) or
 ```bash
 # Build and sideload the Rust starter app
 ./kern pkg examples/hello_rust
-./kern wire sideload packages/examples/hello_rust/hello_rust.krx --force
+./kern wire sideload packages/examples/hello_rust/hello_rust.pkg --force
 
 # Build and sideload the C starter app
 ./kern pkg examples/hello_c
-./kern wire sideload packages/examples/hello_c/hello_c.krx --force
+./kern wire sideload packages/examples/hello_c/hello_c.pkg --force
 ```
 
 <details>
@@ -665,7 +665,7 @@ type = "app"              # app | service | daemon | driver | module
 runtime = "resident"      # resident (PIC) | paged (demand-paged) | fixed
 root = "main.rs"          # entry source file (C or Rust)
 root_max = 4096           # optional maximum size guard in bytes
-output = "hello_rust.krx"
+output = "hello_rust.pkg"
 caps = ["DISPLAY", "KEYPAD"]
 lifecycle = ["singleton"] # optional: startup | persistent | restart_on_fail | singleton
 icon_16 = [               # optional embedded 16x16 1-bit pixel icon (SECTION_ASSETS)

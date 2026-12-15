@@ -1011,8 +1011,8 @@ impl Orchestrator {
                 #[cfg(all(not(test), feature = "filesystem", feature = "krx_native"))]
                 {
                     let pkg_path = match id as usize {
-                        APP_ID_VFO => Some("/apps/vfo.krx"),
-                        APP_ID_SETTINGS => Some("/apps/settings.krx"),
+                        APP_ID_VFO => Some("/apps/vfo.pkg"),
+                        APP_ID_SETTINGS => Some("/apps/settings.pkg"),
                         _ => None,
                     };
                     if let Some(path) = pkg_path {
@@ -1204,7 +1204,7 @@ mod tests {
         let nav_settings: [u8; 10] = [1, 4, 2, 0, 4, 1, 2, 0, 21, 5];
         let nav_power: [u8; 10] = [2, 0, 3, 1, 0, 0, 0, 0, 0, 0];
 
-        push_krx_return("/apps/settings.krx", &nav_settings);
+        push_krx_return("/apps/settings.pkg", &nav_settings);
         push_krx_return("/apps/power.mod", &nav_power);
 
         let (p1, n1) = pop_krx_return().expect("pop power");
@@ -1212,7 +1212,7 @@ mod tests {
         assert_eq!(n1, &nav_power);
 
         let (p2, n2) = pop_krx_return().expect("pop settings");
-        assert_eq!(p2, "/apps/settings.krx");
+        assert_eq!(p2, "/apps/settings.pkg");
         assert_eq!(n2, &nav_settings);
 
         assert!(pop_krx_return().is_none());

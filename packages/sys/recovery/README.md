@@ -21,7 +21,7 @@ A standalone, borderless **P0 Structured Paged (`FLAG_SYSTEM_ACTION`)** KRX reco
   2. **Pre-Flight 4-Point Vector Validation:** Decodes and verifies Page 0 (`MSP`, `Reset`, `NMI`, `HardFault`) in SRAM *before* erasing a single page.
   3. **1.0 s Hold-`MENU` Confirmation:** Prevents accidental flashing.
   4. **100% Bare-Metal SRAM Execution:** Masks IRQs (`cpsid i`), disables SysTick, streams physical `PY25Q16` SPI2 KernFS extents directly from SRAM (`KRX_FS_EXTENTS`), enforces a hard `0x0800_2800..0x0801_FFFF` address fence, skips identical pages, skips erase on blank pages, verifies with 1 retry, feeds `IWDG`, draws a live ST7565 progress bar, programs **Page 0 (`0x0800_2800`) LAST**, and performs a clean `SYSRESETREQ` reboot.
-- **Applets & Live Console (`Applets`):** Launches `.krx` / `.ram` / `.mod` utilities from KernFS with an 8-row scrollable live-streaming console.
+- **Applets & Live Console (`Applets`):** Launches `.pkg` / `.ram` / `.mod` utilities from KernFS with an 8-row scrollable live-streaming console.
 - **Peer Flash (`Peer Flash`):** DFU-matched `TX ───▶ RX` 2-pin K1 (`38400` baud) radio-to-radio hub with blinking link arrow.
 - **Hardware Diagnostics (`Information`):** 12-row scrollable live diagnostics (`Bootloader`, `Firmware`, `App Flash`, `Vectors`, `Battery`, `Calib`, `USB ID`, `MCU`, `Memory`, `QS-1 Tag`, `UID Hi`, `UID Lo`).
 

@@ -1,4 +1,4 @@
-//! Shared zero-heap state & helpers for `buddy.krx` (Peer Cloner & RigWire Beam, `P1 v2`).
+//! Shared zero-heap state & helpers for `buddy.pkg` (Peer Cloner & RigWire Beam, `P1 v2`).
 #![allow(dead_code)]
 
 use kern_sdk::div_rem_10_u16;

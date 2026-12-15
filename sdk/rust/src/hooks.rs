@@ -1,6 +1,6 @@
 //! Generic, App-Agnostic Inter-App Extension Hook Discovery (`abi::scope::HOOK`).
 //!
-//! Any `.krx` / `.mod` application defines its own extension points by name (e.g.
+//! Any `.pkg` / `.mod` application defines its own extension points by name (e.g.
 //! `"settings.battery"`, `"vfo.menu"`, `"explorer.open"`) and calls `scan_hooks`
 //! to discover installed packages declaring `[[action]] hook = "<point>"` in `krx.toml`.
 //!
@@ -101,7 +101,7 @@ fn rd_u16_le(buf: &[u8], off: usize) -> u16 {
     (byte_at(buf, off) as u16) | ((byte_at(buf, off + 1) as u16) << 8)
 }
 
-/// Scan `/apps` for installed `.krx`/`.mod` packages declaring `scope::HOOK` matching
+/// Scan `/apps` for installed `.pkg`/`.mod` packages declaring `scope::HOOK` matching
 /// `target_hook_id` (or ALL hooks if `target_hook_id == 0`).
 #[inline]
 pub fn scan_hooks(api: &KrxApiTable, target_hook_id: u16, out: &mut [KrxHookEntry]) -> usize {
@@ -172,7 +172,7 @@ pub fn scan_hooks_buf(
             if nlen < 5 {
                 continue;
             }
-            // Fast suffix check: only `.krx` / `.mod` packages can declare KRX hooks.
+            // Fast suffix check: only `.pkg` / `.mod` packages can declare KRX hooks.
             let d0 = byte_at(&ent.name, nlen - 4);
             let d3 = byte_at(&ent.name, nlen - 1);
             if d0 != b'.' || (d3 != b'x' && d3 != b'd') {

@@ -1,5 +1,5 @@
 name = "Settings"
-output = "settings.krx"
+output = "settings.pkg"
 runtime = "paged"
 page_size = 2048
 cache_blocks = 0

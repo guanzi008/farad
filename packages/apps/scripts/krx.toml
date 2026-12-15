@@ -1,5 +1,5 @@
 name = "Scripts"
-output = "scripts.krx"
+output = "scripts.pkg"
 author = "KERN-SYS"
 type = "app"
 runtime = "paged"

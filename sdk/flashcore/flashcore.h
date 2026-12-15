@@ -1,7 +1,7 @@
 /*
  * KERN Shared Userland Flash Core (sdk/flashcore) — 0 B Resident Kernel ROM
  *
- * Linked independently into dfu.mod, multiboot.mod, recovery.mod, and buddy.krx.
+ * Linked independently into dfu.mod, multiboot.mod, recovery.mod, and buddy.pkg.
  * Strictly parameterized by runtime TargetGeometry (app_flash_base, kboot_base,
  * sram_base, sram_size) — zero hardcoded UV-K1 addresses.
  */

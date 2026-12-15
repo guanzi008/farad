@@ -2,7 +2,7 @@
 //!
 //! Provides zero-heap `#![no_std]` types, position-independent string table helpers,
 //! entry-point macros, and inline syscall wrappers over [`abi`] for authoring
-//! relocatable `.krx` applications, services, drivers, and system modules.
+//! relocatable `.pkg` applications, services, drivers, and system modules.
 #![no_std]
 
 pub mod hooks;
@@ -150,7 +150,7 @@ pub mod key {
 
 // ── Position-Independent Relative-Offset String Table ────────────────────────
 
-/// Zero-relocation static string table for PIC `.krx` packages.
+/// Zero-relocation static string table for PIC `.pkg` packages.
 /// Stores byte offsets and lengths instead of pointer slices so LLVM never emits
 /// absolute data relocations in `.rodata`.
 #[repr(C)]

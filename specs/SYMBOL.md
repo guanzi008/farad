@@ -100,7 +100,7 @@ without a registry:
 0x1000..0x1FFF   bands: the frequency ranges a radio knows
 0x2000..0x2FFF   modes: modulation families
 0x3000..0x3FFF   brands
-0x4000..0xEFFF   application, allocated by the app's `.krx` identity
+0x4000..0xEFFF   application, allocated by the app's `.pkg` identity
 0xF000..0xFFFE   user
 0xFFFF           "no symbol"
 ```

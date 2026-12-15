@@ -1,6 +1,6 @@
-# Hello Rust (`hello_rust.krx`)
+# Hello Rust (`hello_rust.pkg`)
 
-Minimal `#![no_std]` Rust `N1` position-independent `.krx` starter app built with `kern-sdk`.
+Minimal `#![no_std]` Rust `N1` position-independent `.pkg` starter app built with `kern-sdk`.
 
 - Manifest: [`krx.toml`](krx.toml)
 - Source: [`src/main.rs`](src/main.rs)

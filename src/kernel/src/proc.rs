@@ -1,6 +1,6 @@
 //! Microkernel Process Slot Table & Control Blocks (`32 B` Power-of-Two `Pcb`).
 //!
-//! Tracks real resident/foreground and Zone A background `.krx` actors using an exact
+//! Tracks real resident/foreground and Zone A background `.pkg` actors using an exact
 //! `32 B` (`2^5`) power-of-two slot layout (`lsls #5` indexing on Cortex-M0+, all fields
 //! within `imm5` single-instruction offsets) and a compact `4 B` [`SlotHealth`] record.
 
@@ -32,7 +32,7 @@ pub struct Pid(pub u8);
 pub enum ExecType {
     /// Built-in static firmware app executing in-place from XIP flash
     StaticFirmware = 0,
-    /// Native relocatable `.krx`/`.mod` executable loaded into SRAM arena
+    /// Native relocatable `.pkg`/`.mod` executable loaded into SRAM arena
     RelocatableNative = 1,
 }
 

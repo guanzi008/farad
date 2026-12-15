@@ -1,4 +1,4 @@
-//! Shared State & Helpers for `sysinfo.krx` (Pure Read-Only Continuous Radio & Regulatory Info).
+//! Shared State & Helpers for `sysinfo.pkg` (Pure Read-Only Continuous Radio & Regulatory Info).
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{

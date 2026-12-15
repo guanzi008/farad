@@ -519,7 +519,7 @@ mod tests {
     fn test_trim_trailing_slashes() {
         assert_eq!(trim_trailing_slashes("/apps///"), "/apps");
         assert_eq!(trim_trailing_slashes("/apps/"), "/apps");
-        assert_eq!(trim_trailing_slashes("test.krx"), "test.krx");
+        assert_eq!(trim_trailing_slashes("test.pkg"), "test.pkg");
         assert_eq!(trim_trailing_slashes("///"), "");
     }
 }

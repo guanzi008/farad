@@ -217,7 +217,7 @@ pub fn find(id: u8) -> Option<&'static Prop> {
     TABLE.iter().find(|p| p.id == id)
 }
 
-/// Position-independent property bounds `(min, max, step)` lookup for `.krx` packages.
+/// Position-independent property bounds `(min, max, step)` lookup for `.pkg` packages.
 #[inline(always)]
 pub const fn lookup_bounds(id: u8) -> Option<(u8, u8, u8)> {
     let mut i = 0;

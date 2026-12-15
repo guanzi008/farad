@@ -2,7 +2,7 @@
 """
 KERN Realtime eXecutable (KRX) Binary Container Packaging Tool.
 Normative implementation of KRX-ABI 2.5.0 / 3.2.0 (§1, §5, §6, §7, §8, §12).
-Generates strictly aligned, CRC32-verified .krx binary packages for ARM Cortex-M0+.
+Generates strictly aligned, CRC32-verified .pkg binary packages for ARM Cortex-M0+.
 """
 
 import argparse
@@ -748,7 +748,7 @@ def verify_package(package_bytes: bytes) -> dict:
 
 def main():
     parser = argparse.ArgumentParser(description="KRX Executable Packaging Tool")
-    parser.add_argument("output", help="Output .krx file path")
+    parser.add_argument("output", help="Output .pkg file path")
     parser.add_argument("--name", default="App", help="Application display name")
     parser.add_argument("--author", default="KERN-TEAM", help="Author name")
     parser.add_argument(

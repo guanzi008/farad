@@ -1,4 +1,4 @@
-//! P1 Block 4: File Action Sheet, Copy-to-/user/ & Protected Delete for `explorer.krx`.
+//! P1 Block 4: File Action Sheet, Copy-to-/user/ & Protected Delete for `explorer.pkg`.
 #![no_std]
 #![no_main]
 
@@ -27,7 +27,7 @@ fn toast(api: &KrxApiTable, s: &[u8]) {
 
 fn open_sheet(api: &KrxApiTable, st: &mut State) {
     let path = subslice(&st.cur_path, 0, st.cur_path_len as usize);
-    let is_app = ends_with_ci(path, b".krx") || ends_with_ci(path, b".mod");
+    let is_app = ends_with_ci(path, b".pkg") || ends_with_ci(path, b".mod");
     let tlen = copy_bytes(&mut st.sheet_buf, 0, b"File Actions");
     let head: &[u8] = if is_app {
         b"Launch App\0Inspect File\0"

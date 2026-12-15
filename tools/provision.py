@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Kern RigWire Provisioning Tool.
 
-Provisions compiled `.krx` applications and `.mod` system modules onto a
+Provisions compiled `.pkg` applications and `.mod` system modules onto a
 connected Kern radio (or QEMU emulator) over RigWire instead of embedding
 packages into MCU Flash.
 
@@ -75,9 +75,9 @@ def find_artifact(rel_pkg: str) -> str:
     if not os.path.isdir(pkg_dir):
         raise SystemExit(f"ERROR: package directory not found: {pkg_dir}")
     for entry in sorted(os.listdir(pkg_dir)):
-        if entry.endswith(".krx") or entry.endswith(".mod"):
+        if entry.endswith(".pkg") or entry.endswith(".mod"):
             return os.path.join(pkg_dir, entry)
-    raise SystemExit(f"ERROR: no built .krx/.mod artifact found in {pkg_dir} (pass --build)")
+    raise SystemExit(f"ERROR: no built .pkg/.mod artifact found in {pkg_dir} (pass --build)")
 
 
 def build_packages(pkg_names: list[str]) -> None:
@@ -115,7 +115,7 @@ def sideload_artifact(port: str, baud: int, artifact: str, dry_run: bool) -> Non
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Provision Kern .krx/.mod packages over RigWire")
+    ap = argparse.ArgumentParser(description="Provision Kern .pkg/.mod packages over RigWire")
     ap.add_argument("-p", "--port", default="/dev/ttyACM0", help="Serial port or socket://host:port")
     ap.add_argument("-b", "--baud", type=int, default=115200, help="Serial baud rate")
     ap.add_argument(

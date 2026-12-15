@@ -8,7 +8,7 @@ Why AOT instead of embedding C++ `luau-vm` in firmware?
   - Lowering `--!strict` typed Luau (`number` -> `i32`/`u32`, `boolean` -> `u8`, `string`
     literals -> PIC stack/rodata slices, `bit32.*`, `krx.gfx.*`, `krx.rf.*`, `krx.ui.*`,
     `krx.audio.*`, `krx.sys.*`) to zero-malloc ANSI C89 against `sdk/c/krx.h` produces
-    `< 500 B` native Thumb-1 `.krx` binaries with **0 B resident firmware cost** and
+    `< 500 B` native Thumb-1 `.pkg` binaries with **0 B resident firmware cost** and
     **0 GC pauses** while preserving VS Code `luau-lsp` typechecking (`sdk/luau/krx.d.luau`).
 
 Usage:
@@ -368,7 +368,7 @@ def compile_c_to_thumb_bin(c_source: str, out_bin: str) -> int:
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Transpile --!strict Luau to PIC C89 / Cortex-M0+ .krx binary.")
+    ap = argparse.ArgumentParser(description="Transpile --!strict Luau to PIC C89 / Cortex-M0+ .pkg binary.")
     ap.add_argument("input", help="Input .luau source file")
     ap.add_argument("-o", "--output", help="Output .c file path")
     ap.add_argument("--compile-bin", help="Compile directly to raw Cortex-M0+ Thumb-1 binary")

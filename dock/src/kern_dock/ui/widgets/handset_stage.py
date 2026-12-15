@@ -163,7 +163,7 @@ class HandsetStage(Gtk.Box):
         g_m.connect("leave", lambda _c: (self._set_hovered(None), self._set_hovered_probe(None)))
         self.area.add_controller(g_m)
 
-        # Drag-and-drop (.kfw, .bin, .krx, or KernFS files right onto the radio)
+        # Drag-and-drop (.kfw, .bin, .pkg, or KernFS files right onto the radio)
         drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
         drop.connect("enter", lambda *_a: (self.add_css_class("drop-active"), Gdk.DragAction.COPY)[1])
         drop.connect("leave", lambda *_a: self.remove_css_class("drop-active"))

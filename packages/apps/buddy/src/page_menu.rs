@@ -1,4 +1,4 @@
-//! P1 Block 0: Home Menu Renderer for `buddy.krx`.
+//! P1 Block 0: Home Menu Renderer for `buddy.pkg`.
 #![no_std]
 #![no_main]
 

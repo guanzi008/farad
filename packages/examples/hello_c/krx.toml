@@ -1,5 +1,5 @@
 name = "Hello C"
-output = "hello_c.krx"
+output = "hello_c.pkg"
 runtime = "resident"
 caps = ["DISPLAY_DIRECT", "KEYPAD"]
 root = "hello_c.c"

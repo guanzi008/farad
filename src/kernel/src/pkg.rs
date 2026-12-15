@@ -308,7 +308,7 @@ impl IntentBinding {
 ///
 /// Resolves system intents (`os.home`, `os.radio`, `os.settings`, `os.view.<fourcc>`)
 /// and extension hooks (`hook.*`) directly to `(pkg_ino, action_id)` with zero
-/// hardcoded `/apps/*.krx` paths.
+/// hardcoded `/apps/*.pkg` paths.
 pub struct IntentRouter<const N: usize = 24> {
     bindings: [IntentBinding; N],
     len: u8,
@@ -420,7 +420,7 @@ mod tests {
         let g0 = cat.generation();
 
         let mut e = CatalogEntry::empty();
-        e.filename.set("hexview.krx");
+        e.filename.set("hexview.pkg");
         e.title.set("HexView");
         e.pkg_crc32 = 0x1122_3344;
         e.file_size = 4096;
@@ -436,9 +436,9 @@ mod tests {
         assert_eq!(cat.get(0).unwrap().file_size, 8192);
         assert_ne!(cat.generation(), g1);
 
-        assert!(cat.remove_by_filename("hexview.krx"));
+        assert!(cat.remove_by_filename("hexview.pkg"));
         assert!(cat.is_empty());
-        assert!(!cat.remove_by_filename("hexview.krx"));
+        assert!(!cat.remove_by_filename("hexview.pkg"));
     }
 
     #[test]

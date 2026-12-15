@@ -519,7 +519,7 @@ mod tests {
         let mut cat = PackageCatalog::new();
         let _ = cat.entries.push(PackageCatalogEntry {
             title: InlineStr::from_str("Tasks"),
-            path: InlineStr::from_str("/apps/tasks.krx"),
+            path: InlineStr::from_str("/apps/tasks.pkg"),
             exec_type: KrxExecType::App,
             icon_16_off: 0,
             icon_id: 29,
@@ -535,20 +535,20 @@ mod tests {
             label,
         });
 
-        let id_app = hash_app("/apps/tasks.krx");
-        let id_act = hash_app_action("/apps/tasks.krx", 1);
+        let id_app = hash_app("/apps/tasks.pkg");
+        let id_act = hash_app_action("/apps/tasks.pkg", 1);
         assert_ne!(id_app, id_act);
         assert_eq!(
             resolve(id_app, &cat),
             ResolvedShortcut::App {
-                path: "/apps/tasks.krx",
+                path: "/apps/tasks.pkg",
                 action_id: 0
             }
         );
         assert_eq!(
             resolve(id_act, &cat),
             ResolvedShortcut::App {
-                path: "/apps/tasks.krx",
+                path: "/apps/tasks.pkg",
                 action_id: 1
             }
         );

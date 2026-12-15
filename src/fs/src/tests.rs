@@ -163,10 +163,10 @@ fn test_stat_info_distinguishes_files_and_dirs() {
     let mut fs = KernFS::new(&mut flash);
     fs.format(None).unwrap();
     fs.create_dir("/apps").unwrap();
-    fs.write_file("/apps/demo.krx", &[0xA5; 42]).unwrap();
+    fs.write_file("/apps/demo.pkg", &[0xA5; 42]).unwrap();
 
     assert_eq!(fs.stat_info("/apps").unwrap(), (0, true));
-    assert_eq!(fs.stat_info("/apps/demo.krx").unwrap(), (42, false));
+    assert_eq!(fs.stat_info("/apps/demo.pkg").unwrap(), (42, false));
     assert_eq!(fs.stat_info("/missing"), Err(FsError::NotFound));
 }
 
@@ -379,11 +379,11 @@ fn test_large_volume_1000_files_and_double_indirect_file() {
     for (i, b) in large.iter_mut().enumerate() {
         *b = (i ^ (i >> 8)) as u8;
     }
-    fs.write_file("/apps/waterfall.krx", &large).unwrap();
+    fs.write_file("/apps/waterfall.pkg", &large).unwrap();
 
     let mut verify = [0u8; 96 * 1024];
     assert_eq!(
-        fs.read_file("/apps/waterfall.krx", &mut verify).unwrap(),
+        fs.read_file("/apps/waterfall.pkg", &mut verify).unwrap(),
         large.len()
     );
     assert_eq!(CrcEngine::crc32(&verify), CrcEngine::crc32(&large));
@@ -411,7 +411,7 @@ fn test_large_volume_1000_files_and_double_indirect_file() {
     assert_eq!(fs2.read_file("/dir/f_999", &mut tiny).unwrap(), 8);
     assert_eq!(tiny, [(999usize & 0xFF) as u8; 8]);
     assert_eq!(
-        fs2.read_file("/apps/waterfall.krx", &mut verify).unwrap(),
+        fs2.read_file("/apps/waterfall.pkg", &mut verify).unwrap(),
         large.len()
     );
     assert_eq!(CrcEngine::crc32(&verify), CrcEngine::crc32(&large));
@@ -486,20 +486,20 @@ fn test_write_at_streaming_large_files_and_gc_promotion() {
     let payload: Vec<u8> = (0..big_size)
         .map(|i| ((i * 31 + (i >> 8) * 17) & 0xFF) as u8)
         .collect();
-    fs.write_file("/apps/huge_app.krx", &[]).unwrap();
+    fs.write_file("/apps/huge_app.pkg", &[]).unwrap();
     let mut off = 0usize;
     while off < big_size {
         let end = (off + 96).min(big_size);
-        fs.write_at("/apps/huge_app.krx", off, &payload[off..end])
+        fs.write_at("/apps/huge_app.pkg", off, &payload[off..end])
             .unwrap();
         off = end;
     }
-    assert_eq!(fs.file_size("/apps/huge_app.krx").unwrap(), big_size);
+    assert_eq!(fs.file_size("/apps/huge_app.pkg").unwrap(), big_size);
     let mut readback = vec![0u8; big_size];
     let mut r_off = 0usize;
     while r_off < big_size {
         let got = fs
-            .read_file_at("/apps/huge_app.krx", r_off, &mut readback[r_off..])
+            .read_file_at("/apps/huge_app.pkg", r_off, &mut readback[r_off..])
             .unwrap();
         assert!(got > 0);
         r_off += got;
@@ -508,15 +508,15 @@ fn test_write_at_streaming_large_files_and_gc_promotion() {
 
     // 3. Reject single-indirect ceiling > 384 KiB (12 L1 roots) cleanly without orphan corruption.
     assert_eq!(
-        fs.write_at("/apps/huge_app.krx", 384 * 1024, b"X"),
+        fs.write_at("/apps/huge_app.pkg", 384 * 1024, b"X"),
         Err(FsError::CapacityFull)
     );
-    assert_eq!(fs.file_size("/apps/huge_app.krx").unwrap(), big_size);
+    assert_eq!(fs.file_size("/apps/huge_app.pkg").unwrap(), big_size);
 
     // 4. Verify list_dir reports exact non-zero sizes for huge & small files.
     let mut seen_huge = 0usize;
     fs.list_dir("/apps", |name, sz, _, is_dir| {
-        if name == "huge_app.krx" {
+        if name == "huge_app.pkg" {
             assert!(!is_dir);
             seen_huge = sz;
         }
@@ -624,8 +624,8 @@ fn test_coalesced_direct_dma_reads_and_cur_inode_extents() {
     for (i, b) in payload.iter_mut().enumerate() {
         *b = ((i * 29) ^ (i >> 3) ^ 0x5A) as u8;
     }
-    fs.write_file("/user/big.krx", &payload).unwrap();
-    fs.lookup_inode("/user/big.krx").unwrap();
+    fs.write_file("/user/big.pkg", &payload).unwrap();
+    fs.lookup_inode("/user/big.pkg").unwrap();
 
     let mut l1 = [0u16; crate::format::MAX_L1_ROOTS];
     let (ino, depth, size) = fs.cur_inode_extents(&mut l1).expect("extents");

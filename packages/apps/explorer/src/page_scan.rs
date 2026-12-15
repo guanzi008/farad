@@ -1,4 +1,4 @@
-//! P1 Block 0: Instant + Gradual Batched Directory Scanner for `explorer.krx`.
+//! P1 Block 0: Instant + Gradual Batched Directory Scanner for `explorer.pkg`.
 #![no_std]
 #![no_main]
 

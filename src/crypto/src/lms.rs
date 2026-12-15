@@ -5,7 +5,7 @@
 //! - **Install-Time Tier (Asymmetric Post-Quantum):** `verify_lms_ascon` verifies
 //!   `LMS-Ascon (N=16, W=4, P=35, H=1..12)` Winternitz OTS + Merkle signatures —
 //!   byte-for-byte compatible with `tools/kfw.py` (`TLV_AUTH_LMS_ASCON = 0x0102`)
-//!   and `.krx` install-time signing.
+//!   and `.pkg` install-time signing.
 //! - **Launch-Time Tier (`< 0.3 ms` Symmetric Hardware-Rooted):** `compute_inode_cap_seal`
 //!   and `verify_inode_cap_seal` bind granted capabilities and payload digest to
 //!   `(MCU_UID || device_key || inode_gen)` via 16-byte `Ascon-128-MAC`.

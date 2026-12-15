@@ -2,7 +2,7 @@
 //! and Weak-Signal Quiet-RX Peripheral Gate.
 //!
 //! Lives at the microkernel radio-service layer (`src/kernel`) so VFO, memory mode,
-//! background scanners, and `.krx` apps all receive automatic birdie protection without
+//! background scanners, and `.pkg` apps all receive automatic birdie protection without
 //! any chip-specific register knowledge.
 
 use super::squelch::SignalMetrics;

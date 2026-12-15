@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Zero-Trust Static KRX Package Security & Quality Auditor.
 
-Audits any `.krx` or `.mod` binary (or `--all` across `packages/`):
+Audits any `.pkg` or `.mod` binary (or `--all` across `packages/`):
   1. Verifies KRX2 preamble ident, header & payload CRC-32, and retired-P0 rejection.
   2. Extracts identity, runtime profile, signature seal status, block count, hooks, and icons.
   3. Classifies declared hardware capabilities (`SEC_CAP_IMPORTS`) into security risk tiers:
@@ -260,7 +260,7 @@ def format_table(reports: list[AuditReport]) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Static zero-trust security & quality auditor for Kern KRX packages.")
-    ap.add_argument("files", nargs="*", help="Path(s) to .krx/.mod package files")
+    ap.add_argument("files", nargs="*", help="Path(s) to .pkg/.mod package files")
     ap.add_argument("--all", action="store_true", help="Audit all built packages under packages/")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")
     ap.add_argument("--markdown", action="store_true", help="Emit GitHub-flavored Markdown report")

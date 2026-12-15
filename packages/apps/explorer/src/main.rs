@@ -1,8 +1,8 @@
-//! KERN File Explorer (`/apps/explorer.krx`, P1 v2 Paged).
+//! KERN File Explorer (`/apps/explorer.pkg`, P1 v2 Paged).
 //!
 //! Full hierarchical KernFS browser starting at `/`: enter folders with `M`, go up
 //! with `EXIT`, inspect any file with a built-in scrollable Hex & Text/ASCII viewer,
-//! launch `.krx`/`.mod` packages, copy small files to `/user/`, and safely delete files.
+//! launch `.pkg`/`.mod` packages, copy small files to `/user/`, and safely delete files.
 #![no_std]
 #![no_main]
 
@@ -171,7 +171,7 @@ fn toast(api: &KrxApiTable, s: &[u8]) {
 #[inline(never)]
 fn handle_action_pick(api: &KrxApiTable, st: &mut State, pick: u8) {
     let path = subslice(&st.cur_path, 0, st.cur_path_len as usize);
-    let is_app = ends_with_ci(path, b".krx") || ends_with_ci(path, b".mod");
+    let is_app = ends_with_ci(path, b".pkg") || ends_with_ci(path, b".mod");
     match pick {
         0 => {
             if is_app {

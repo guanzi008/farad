@@ -57,7 +57,7 @@ like for that contract to be usable by more than one codebase.
 The format in this section is the **container**. Files in the field are the
 **pre-container** shape (kern `KRX-ABI 2.5.0`), and §7 specifies exactly how a
 loader reads one. The name
-does not change: `krx`, `.krx`, `krx.toml`, `krx_native`, `krx_paged`,
+does not change: `krx`, `.pkg`, `krx.toml`, `krx_native`, `krx_paged`,
 `krx_ops.h`.
 
 ### 2.2 Header, 64 bytes
@@ -188,7 +188,7 @@ table, no offset list, no string pool and no region between the last entry and
 The invariant is stronger than a sum, and this is new: **the entries tile the
 payload.** Sorted by `aux`, the first starts at 0, each begins exactly where the
 previous one ended, and the last ends at the payload length. v1's directory is a
-length list in which a gap is legal — which is how a `.krx` can carry 8 B that no
+length list in which a gap is legal — which is how a `.pkg` can carry 8 B that no
 section claims and 428 B in the worst field file (§7.1). Here a gap is a defect
 (`BadPtr`), because every byte has an owner.
 
@@ -733,7 +733,7 @@ with no representation.
 
 Class answers *can this run here*. It does not answer *should it start now*, and
 that is the question a boot loader has to answer for everything that is not an
-app. kern carries six extensions — `.krx`, `.app`, `.svc`, `.dmn`, `.drv`, `.mod`
+app. kern carries six extensions — `.pkg`, `.app`, `.svc`, `.dmn`, `.drv`, `.mod`
 — and inside the format there are exactly two things (`app_type` 0 and 1). The
 role of a package therefore lives in its **filename**, which means a loader cannot
 know it is about to start a driver, a daemon or a one-shot tool, and each of those
@@ -920,7 +920,7 @@ old, but because the instructions do not exist.
 **What the relation is worth in artifacts.** Run the table over §6.2's matrix
 (`probe.probe_superset()`) and the count is the answer to "one build or nine":
 **6 of the 10 platforms** admit an `armv6-m` package — every ARM part in the matrix —
-so one Thumb-1 `.krx` covers all of them; 5 admit `armv7-m` and 4 admit `armv7e-m`;
+so one Thumb-1 `.pkg` covers all of them; 5 admit `armv7-m` and 4 admit `armv7e-m`;
 one each admits Xtensa, CK803 and aarch64, because those parts can only run code
 built for themselves; every RISC-V profile and `armv8-m` admit nothing, since the
 matrix has no board that claims them. A `thumbv7em` package on an M0+ is
@@ -1073,7 +1073,7 @@ The honest version of the goal, in one table:
 | an ISA binary (N0/N1) | every platform with that ISA | all of it |
 | paged native (P1) | every platform that can read a store at run time | all of it, fetched |
 | bytecode (B0) | every platform with an interpreter | all of it |
-| **a package with per-platform content** | any platform, from one `.krx` | one copy of the code per ISA, if it carries several |
+| **a package with per-platform content** | any platform, from one `.pkg` | one copy of the code per ISA, if it carries several |
 
 The last row is the only construction that makes *one artifact* universal, and it
 is a directory with two content entries of role `code` and different encodings or
@@ -1109,7 +1109,7 @@ What the exercise also shows is where "universal" stops being a format question:
   grounds; Connect Systems declined on budget). Those rows are not a specification
   problem; they are why §6.4 says *one artifact per platform, not one binary*.
 - **6 are Android.** A package there is an app in a package manager; the useful
-  artifact is the container, not the loader (`.krx` read by a userspace runtime).
+  artifact is the container, not the loader (`.pkg` read by a userspace runtime).
 - **1 is unknown** (Triaxon) and stays `unknown` rather than being guessed —
   a class is a claim, and a wrong class is worse than a missing one.
 
@@ -1152,7 +1152,7 @@ which is why they are specified together.
 ## 7. v1 in the field: what it does, and what it costs
 
 Measured by `impl/krx/probe.py` against bytes built the way kern's packer builds
-them, and against one real `.krx` produced by `tools/pack_krx.py` from kern's
+them, and against one real `.pkg` produced by `tools/pack_krx.py` from kern's
 tree.
 
 ### 7.0 A package is a thing at rest, and the format said nothing about it
@@ -1228,13 +1228,13 @@ Consequences, all measured:
   Two packages, both built by kern's own packer:
 
   ```
-  demo.krx       2208 B file,  160 B header (4 sections, 128 B of section,  8 B pool =  5.0%)
-  settings.krx   3052 B file, 1004 B header (5 sections, 551 B of section, 428 B pool = 42.6%)
+  demo.pkg       2208 B file,  160 B header (4 sections, 128 B of section,  8 B pool =  5.0%)
+  settings.pkg   3052 B file, 1004 B header (5 sections, 551 B of section, 428 B pool = 42.6%)
   ```
 
   21 declared settings turn a header from 5 % pool into 43 % pool. **The packer
   writes it; the kernel refuses it.** `KrxPreamble::MAX_HEADER_SIZE` is 768 and
-  `summarize_into` returns `InvalidPreamble` above it, so `settings.krx` is a file
+  `summarize_into` returns `InvalidPreamble` above it, so `settings.pkg` is a file
   the packager builds successfully and the radio will not launch. No test in the
   tree catches this, because the packer has no limit and the loader's limit is
   only exercised by headers the packer happens not to produce.
@@ -1480,7 +1480,7 @@ it is not where bytes are saved.**
 For a package with settings the difference is not small:
 
 ```
-  settings.krx   3052 B file, 1004 B header  ->  2211 B file, 112 B header
+  settings.pkg   3052 B file, 1004 B header  ->  2211 B file, 112 B header
 ```
 
 A loader may read both formats, and the first four bytes say which: v1 begins
@@ -1497,7 +1497,7 @@ The rename is one word: `KRX` → `ABI` where the document means the contract, a
 `KRX` where it means the file. `specs/KRX.md` becomes this file; `SPECS-STATUS.md`
 and `research/12-KERN-AUDIT.md` are updated with it in the same commit.
 
-`.krx` stays `.krx`. `krx.toml`, `krx_native`, `krx_paged`, `krx_ops.h`,
+`.pkg` stays `.pkg`. `krx.toml`, `krx_native`, `krx_paged`, `krx_ops.h`,
 `KrxHeader` in prose, `xbl` for the bootloader image: unchanged. Renaming a
 working artifact for consistency is a net loss, and the `x` is honest.
 

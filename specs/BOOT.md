@@ -381,7 +381,7 @@ slot table says the gap is intentional (`state = SLOT_DIRTY`), and otherwise ref
 kern's `fc_ihex_parse_line` checks the 8-bit checksum and nothing else, which is correct
 for a line parser and insufficient for a boot.
 
-`.krx` wraps a payload in **18 bytes**: `KRX1` + version 1 B + length 3 B + base 4 B +
+`.pkg` wraps a payload in **18 bytes**: `KRX1` + version 1 B + length 3 B + base 4 B +
 board 2 B + CRC-32 4 B. Eighteen and not twenty, because rounding the CRC onto a four-byte
 boundary would cost two pad bytes and this set does not have pad bytes.
 

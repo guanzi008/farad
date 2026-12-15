@@ -1,4 +1,4 @@
-//! P1 Block 3: File Path Builder & Preview Loader for `explorer.krx`.
+//! P1 Block 3: File Path Builder & Preview Loader for `explorer.pkg`.
 #![no_std]
 #![no_main]
 
@@ -44,7 +44,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             let hend = copy_bytes(&mut st.sheet_buf, 4, path);
             let _ = api.ipc_handoff_put(4, subslice(&st.sheet_buf, 0, hend));
             let target = if _cmd == CMD_OPEN_HEX {
-                b"/apps/hexview.krx" as &[u8]
+                b"/apps/hexview.pkg" as &[u8]
             } else {
                 subslice(&st.pick_caller, 0, st.pick_caller_len as usize)
             };
@@ -70,7 +70,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 || ends_with_ci(path, b".img"))
         {
             let _ = api.ipc_handoff_put(7, path);
-            if api.launch_pkg(b"/apps/gallery.krx") {
+            if api.launch_pkg(b"/apps/gallery.pkg") {
                 st.preview_mode = 255;
                 return 1;
             }
@@ -84,7 +84,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             set_byte(&mut st.sheet_buf, 3, ((sz >> 24) & 0xFF) as u8);
             let hend = copy_bytes(&mut st.sheet_buf, 4, path);
             let _ = api.ipc_handoff_put(4, subslice(&st.sheet_buf, 0, hend));
-            if api.launch_pkg(b"/apps/hexview.krx") {
+            if api.launch_pkg(b"/apps/hexview.pkg") {
                 st.preview_mode = 255;
                 return 1;
             }

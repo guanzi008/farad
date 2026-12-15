@@ -1,7 +1,7 @@
 //! Decoupled Frequency & Memory Channel Scan State Machine (`ScanPlan`).
 //!
 //! Zero-heap, deterministic scanner engine usable by the microkernel coordinator,
-//! background sweep services, and external `.krx` scanner applications.
+//! background sweep services, and external `.pkg` scanner applications.
 
 use super::birdie::{BirdieGuard, DEFAULT_RF_XTAL_HZ};
 use super::squelch::SignalMetrics;

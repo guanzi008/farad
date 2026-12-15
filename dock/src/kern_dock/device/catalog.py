@@ -2,10 +2,10 @@
 
 Supports:
   - Static JSON catalogs (`https://.../catalog.json`, `file://...`, or local `.json` files)
-  - GitHub Release repositories (`owner/repo` or `https://github.com/owner/repo`) auto-indexed into `.krx`/`.mod` entries
+  - GitHub Release repositories (`owner/repo` or `https://github.com/owner/repo`) auto-indexed into `.pkg`/`.mod` entries
   - Local workspace packages unified into the exact same entry schema
   - HTTP `ETag` / `If-None-Match` + `gzip` conditional caching under `~/.cache/kern-dock/catalogs/`
-  - Strict SHA-256 verification before sideloading downloaded `.krx`/`.mod` packages over RigWire
+  - Strict SHA-256 verification before sideloading downloaded `.pkg`/`.mod` packages over RigWire
   - 1-click `farad-catalog/1` JSON export so any community developer can publish their own catalog
 """
 
@@ -147,7 +147,7 @@ BUILTIN_BUNDLES: tuple[BundleSpec, ...] = (
         description="Daily-driver transceiver, settings, file explorer, clock & power management",
         category="core",
         icon_name="starred-symbolic",
-        packages=["vfo.krx", "settings.krx", "explorer.krx", "clock.krx", "power.mod", "rtc.mod"],
+        packages=["vfo.pkg", "settings.pkg", "explorer.pkg", "clock.pkg", "power.mod", "rtc.mod"],
     ),
     BundleSpec(
         id="system-recovery",
@@ -183,7 +183,7 @@ BUILTIN_BUNDLES: tuple[BundleSpec, ...] = (
         description="Portable ham toolkit: beacon, hex inspector, Luau scripts, gallery & companion",
         category="tools",
         icon_name="applications-utilities-symbolic",
-        packages=["beacon.krx", "explorer.krx", "hexview.krx", "scripts.krx", "clock.krx", "gallery.krx", "buddy.krx"],
+        packages=["beacon.pkg", "explorer.pkg", "hexview.pkg", "scripts.pkg", "clock.pkg", "gallery.pkg", "buddy.pkg"],
     ),
     BundleSpec(
         id="developer-sdk-kit",
@@ -191,7 +191,7 @@ BUILTIN_BUNDLES: tuple[BundleSpec, ...] = (
         description="C & Rust KRX examples, performance benchmark, hex viewer & scripting host",
         category="dev",
         icon_name="applications-engineering-symbolic",
-        packages=["hello_c.krx", "hello_rust.krx", "bench.krx", "hexview.krx", "scripts.krx", "sysinfo.mod"],
+        packages=["hello_c.pkg", "hello_rust.pkg", "bench.pkg", "hexview.pkg", "scripts.pkg", "sysinfo.mod"],
     ),
 )
 
@@ -305,7 +305,7 @@ def _normalize_catalog_entry(raw: dict[str, Any], source: CatalogSource) -> dict
     dl_url = str(raw.get("download_url") or raw.get("url") or "").strip()
     if not fname and dl_url:
         fname = Path(urllib.parse.urlparse(dl_url).path).name
-    if not fname or not fname.lower().endswith((".krx", ".mod")):
+    if not fname or not fname.lower().endswith((".pkg", ".mod")):
         return None
 
     pkg_id = str(raw.get("id") or Path(fname).stem)
@@ -451,7 +451,7 @@ def sync_catalog_source(
             rel_url = str(rel.get("html_url") or f"https://github.com/{source.url}")
             for a in rel.get("assets", []):
                 fname = str(a.get("name") or "")
-                if not fname.lower().endswith((".krx", ".mod")) or fname in seen:
+                if not fname.lower().endswith((".pkg", ".mod")) or fname in seen:
                     continue
                 seen.add(fname)
                 pkgs.append({
@@ -500,11 +500,11 @@ def download_catalog_package(
     progress_cb: Callable[[float], None] | None = None,
     timeout: float = 25.0,
 ) -> Path:
-    """Download a remote catalog `.krx`/`.mod` binary into cache and strictly verify SHA-256 if declared."""
+    """Download a remote catalog `.pkg`/`.mod` binary into cache and strictly verify SHA-256 if declared."""
     url = str(pkg.get("download_url") or "").strip()
     if not url:
         raise ValueError("Package has no download URL")
-    fname = Path(str(pkg.get("filename") or "package.krx")).name
+    fname = Path(str(pkg.get("filename") or "package.pkg")).name
     expected_sha = str(pkg.get("sha256") or "").strip().lower().removeprefix("sha256:")
 
     dl_dir = (cache_dir or default_catalog_cache_dir()) / "downloads"
@@ -607,7 +607,7 @@ def export_workspace_catalog(
     *,
     name: str = "Farad Community Catalog",
     base_url: str = "",
-    description: str = "Exported Farad .krx/.mod package catalog",
+    description: str = "Exported Farad .pkg/.mod package catalog",
     bundles: list[BundleSpec] | None = None,
 ) -> dict[str, Any]:
     """Generate a ready-to-host `farad-catalog/1` JSON index from built workspace packages."""

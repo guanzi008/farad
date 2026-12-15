@@ -48,7 +48,7 @@ u32 leaf4_entry(u32 op, const KrxApiTable* api, void* param) {
             const char* nm = (const char*)ent.name;
             u32 nl = krx_strlen(nm);
             u8 ok = applets
-                ? (has_ext(nm, nl, ".krx") || has_ext(nm, nl, ".ram") || has_ext(nm, nl, ".mod"))
+                ? (has_ext(nm, nl, ".pkg") || has_ext(nm, nl, ".ram") || has_ext(nm, nl, ".mod"))
                 : (has_ext(nm, nl, ".kfw") || has_ext(nm, nl, ".uf2") || has_ext(nm, nl, ".bin"));
             if (!ok) continue;
             RecFlatFile* f = &sc->files[sc->file_count++];

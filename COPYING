@@ -21,7 +21,7 @@ KERN RUNTIME EXECUTABLE (KRX) SYSCALL EXCEPTION
   being considered derivative works of the kernel under the GPL.
 
   This exception applies ONLY to standalone third-party KRX userland
-  applications (.krx executables) that:
+  applications (.pkg executables) that:
 
     1. Interact with the kernel solely through the published KRX-ABI
        system call table (KrxApiTable) and its documented primitives;

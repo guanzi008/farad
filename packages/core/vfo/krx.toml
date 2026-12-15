@@ -1,5 +1,5 @@
 name = "Radio"
-output = "vfo.krx"
+output = "vfo.pkg"
 runtime = "resident"
 icon = "APP_RADIO"
 caps = [

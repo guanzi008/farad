@@ -1,4 +1,4 @@
-//! Shared zero-heap state & byte helpers for `hexview.krx` (`P1 v2`).
+//! Shared zero-heap state & byte helpers for `hexview.pkg` (`P1 v2`).
 #![allow(dead_code)]
 
 pub use kern_sdk::util::{

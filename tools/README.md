@@ -47,7 +47,7 @@ Every developer workflow in Kern is unified behind the cross-platform `./kern` (
 | **Verification Runner** | [`verify/`](verify/) (`runner.py`, `suites.py`) | Modular `./kern verify` runner (`arch`, `unit`, `emu`, `budget`, `fuzz`, `sdk`) |
 | **Invariant Checker** | [`check_firmware_invariants.py`](check_firmware_invariants.py) | Enforces `R-NO-CHIP-IN-KERNEL`, zero-heap rules, P0 retirement, TX-gate invariants, and Flash ceilings |
 | **Board Validator** | [`check_boards.py`](check_boards.py) | Validates `src/board/*/board.toml` for GPIO collisions, DMA1 conflicts, and Flash fences |
-| **SDK Verifier** | [`test_rigwire_sdk.py`](test_rigwire_sdk.py) | Cross-language RigWire v2, Ascon-128, and `.krx` compiler tests (Python, C89/C99/C++98, JS, Zig, Luau) |
+| **SDK Verifier** | [`test_rigwire_sdk.py`](test_rigwire_sdk.py) | Cross-language RigWire v2, Ascon-128, and `.pkg` compiler tests (Python, C89/C99/C++98, JS, Zig, Luau) |
 | **Package Verifier** | [`test_packages.py`](test_packages.py) | End-to-end build and manifest verification for `packages/*` |
 
 ---
@@ -71,7 +71,7 @@ Every developer workflow in Kern is unified behind the cross-platform `./kern` (
 | Tool | Script | Purpose |
 |---|---|---|
 | **`.kfw` Container** | [`kfw.py`](kfw.py) | `.kfw` v1.0 packer, verifier, and signer (`Ascon-Hash256`, `Ascon-AEAD128`, post-quantum `LMS-Ascon`, Solid `ARMTHUMB+LZMA2`) |
-| **Package Builder** | [`pkg.py`](pkg.py) + [`pack_krx.py`](pack_krx.py) | Compiles and validates `.krx` / `.mod` binaries from `krx.toml` manifests against `sdk/krx.ld` and `sdk/c/krx_ops.h` |
+| **Package Builder** | [`pkg.py`](pkg.py) + [`pack_krx.py`](pack_krx.py) | Compiles and validates `.pkg` / `.mod` binaries from `krx.toml` manifests against `sdk/krx.ld` and `sdk/c/krx_ops.h` |
 | **Luau AOT Compiler** | [`luau_krx.py`](luau_krx.py) | Zero-VM `--!strict` Luau-to-Thumb-1 AOT compiler targeting ABI v5 |
 | **Media & Splash** | [`pack_media.py`](pack_media.py), [`png_to_splash.py`](png_to_splash.py) | Builds icon/font/locale packs and converts PNGs to 128×64 1-bit `.img` / PackBits `.rle` |
 | **Stock BL Packer** | [`pack.py`](pack.py) | Quansheng Stock Bootloader XOR obfuscator emitting `target/firmware_packed.bin` |

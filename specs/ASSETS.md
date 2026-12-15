@@ -41,7 +41,7 @@ Six consequences of "loose files, named by path", every one of them observable:
 6. **There is no place to say what an asset is *for*.** A `.pal` is a palette — of what, for which
    panel, in which language?
 
-`SECTION_ASSETS` in `.krx` is kern's attempt at this, and it is the shape of the right answer with
+`SECTION_ASSETS` in `.pkg` is kern's attempt at this, and it is the shape of the right answer with
 the wrong contents: a 4-byte record per asset (`kind u8`, `id u8`, `len u8`, then the payload) whose
 `len` is **one byte**, so no asset may exceed 255 bytes, and whose kinds are three hardcoded enums
 (`ASSET_ICON_8`, `ASSET_ICON_16`, `ASSET_ICON_TRAY`). A font cannot fit in that format. The bundle
@@ -108,12 +108,12 @@ parse error or a guess.
    directory and a concatenation, which is what makes it trivially extractable by a tool that does
    not understand any of the member formats.
 
-## 4. Why not `.krx`, and why not a filesystem directory
+## 4. Why not `.pkg`, and why not a filesystem directory
 
-**Not `.krx`:** a `.krx` is executable-or-service content with an identity, capability imports and a
+**Not `.pkg`:** a `.pkg` is executable-or-service content with an identity, capability imports and a
 seal; putting fonts in it means every asset change invalidates the payload CRC of an executable, and
 an app's assets cannot be installed without installing code. The bundle is a *data* artifact and the
-image is a *code* artifact, and a `.krx` may reference an `AST1` bundle by `set_id` in its
+image is a *code* artifact, and a `.pkg` may reference an `AST1` bundle by `set_id` in its
 `SECTION_ASSETS`-replacement section — one reference, not embedded bytes.
 
 **Not a filesystem directory:** a directory of loose files has no set version, no set checksum and no

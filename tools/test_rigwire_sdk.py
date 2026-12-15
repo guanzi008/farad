@@ -7,7 +7,7 @@ test_rigwire_sdk.py — Clean Zero-Clutter Verification Suite for `sdk/`:
      - ISO C++98 (`sdk/c/rigwire.h` via `g++ -std=c++98`)
      - ES5 / KaiOS / Web UMD JavaScript (`sdk/host/rigwire.js` via `node`)
      - Universal Python 2.7/3.x (`sdk/host/rigwire.py` with `sys.dont_write_bytecode=True`)
-  2. Device `.krx` Multi-Language SDK Compilation to ARM Cortex-M0+ (`thumbv6m`):
+  2. Device `.pkg` Multi-Language SDK Compilation to ARM Cortex-M0+ (`thumbv6m`):
      - Freestanding Zig (`sdk/zig/krx.zig` -> `thumb-freestanding-eabi` `cortex_m0plus` `.o`)
      - Strict Luau AOT (`sdk/luau/krx.d.luau` + `tools/luau_krx.py` -> PIC C89 -> `arm-none-eabi-gcc` Thumb-1 `.bin`)
 """
@@ -336,12 +336,12 @@ def main():
     zig_bin = shutil.which("zig") or (local_zig if os.path.exists(local_zig) else None)
     if zig_bin:
         obj_sz = run_zig_krx_check(zig_bin)
-        verified.append(f"Zig freestanding Cortex-M0+ .krx PIC object (sdk/zig/krx.zig -> {obj_sz} B .o)")
+        verified.append(f"Zig freestanding Cortex-M0+ .pkg PIC object (sdk/zig/krx.zig -> {obj_sz} B .o)")
 
     if shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-objcopy"):
         bin_sz = run_luau_aot_check()
         assert 0 < bin_sz <= 1024, f"Unexpected Luau AOT binary size: {bin_sz}"
-        verified.append(f"Luau --!strict AOT -> Cortex-M0+ .krx Thumb-1 binary (tools/luau_krx.py -> {bin_sz} B!)")
+        verified.append(f"Luau --!strict AOT -> Cortex-M0+ .pkg Thumb-1 binary (tools/luau_krx.py -> {bin_sz} B!)")
 
     if shutil.which("gcc"):
         open_src = """

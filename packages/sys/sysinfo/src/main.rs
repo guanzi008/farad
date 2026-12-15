@@ -1,4 +1,4 @@
-//! Kern Information (`sysinfo.krx`, P1 Paged, Pure Read-Only Continuous Kinetic Scroll).
+//! Kern Information (`sysinfo.pkg`, P1 Paged, Pure Read-Only Continuous Kinetic Scroll).
 #![no_std]
 #![no_main]
 

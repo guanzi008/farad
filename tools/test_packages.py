@@ -78,7 +78,7 @@ def check_source_invariants() -> list[str]:
             if heap_re.search(code):
                 errs.append(f"{rel}: forbidden heap allocation reference")
             if rel.startswith("packages/core/settings/src/") and re.search(r'"/apps/[^"]*\.mod', code):
-                errs.append(f"{rel}: hardcoded /apps/*.mod path in settings.krx (use scope::HOOK)")
+                errs.append(f"{rel}: hardcoded /apps/*.mod path in settings.pkg (use scope::HOOK)")
             if fn.startswith("page_") and re.search(r"\bcall_paged\s*\(", code):
                 errs.append(
                     f"{rel}: paged block calls call_paged() directly (overwrites active 2048 B page window when cache_blocks = 0; trampoline through main.rs)"

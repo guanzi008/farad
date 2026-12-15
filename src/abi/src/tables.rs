@@ -1,7 +1,7 @@
 //! CPX (`Codeplug Exchange v1.0`) — Truly Protocol-Agnostic Power-of-Two Radio Record Contracts.
 //!
 //! Zero-dependency, zero-heap, naturally aligned `#[repr(C)]` formats shared identically across
-//! the microkernel, firmware, `.krx` SDKs, `kern-emu`, `RigWire`, and external C89 firmwares
+//! the microkernel, firmware, `.pkg` SDKs, `kern-emu`, `RigWire`, and external C89 firmwares
 //! (`sdk/open/cpx.h`).
 //!
 //! Geometry Invariants:
@@ -133,7 +133,7 @@ impl FileType {
             FileType::BandPlan => "bnd",
             FileType::FmBroadcast => "fm",
             FileType::Settings => "cfg",
-            FileType::AppExecutable => "krx",
+            FileType::AppExecutable => "pkg",
             FileType::Bitmap => "bmp",
             FileType::RleBitmap => "rle",
             FileType::Log => "log",
@@ -209,7 +209,7 @@ impl FileType {
             FileType::FmBroadcast
         } else if name.ends_with(".cfg") || name.ends_with(".set") || name.ends_with(".sys") {
             FileType::Settings
-        } else if name.ends_with(".krx") || name.ends_with(".app") || name.ends_with(".mod") {
+        } else if name.ends_with(".pkg") || name.ends_with(".app") || name.ends_with(".mod") {
             FileType::AppExecutable
         } else if name.ends_with(".ton") {
             FileType::ToneSequence

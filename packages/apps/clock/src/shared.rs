@@ -1,4 +1,4 @@
-//! Shared state, 10x16 geometric sans-serif big-digit font & Gregorian helpers for `clock.krx`.
+//! Shared state, 10x16 geometric sans-serif big-digit font & Gregorian helpers for `clock.pkg`.
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{

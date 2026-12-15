@@ -4,7 +4,7 @@
 
 # Kern SDK
 
-**Multi-language, zero-heap SDKs for on-device `.krx` / `.mod` applications (`ABI v5`) and cross-platform `RigWire v2` host integrations.**
+**Multi-language, zero-heap SDKs for on-device `.pkg` / `.mod` applications (`ABI v5`) and cross-platform `RigWire v2` host integrations.**
 
 [![ABI](https://img.shields.io/badge/KRX%20ABI-v5%20%7C%2022%20Ops-0091bd)](#on-device-krx-sdks)
 [![Languages](https://img.shields.io/badge/On--Device-Rust%20%7C%20C89%2FC99%20%7C%20Zig%20%7C%20Luau-dea584)](#on-device-krx-sdks)
@@ -31,9 +31,9 @@ Every language SDK in `sdk/` targets the **exact same canonical ABI** and is con
 
 ---
 
-## On-Device `.krx` SDKs
+## On-Device `.pkg` SDKs
 
-Build position-independent Cortex-M0+ `.krx` apps and `.mod` system modules against [`krx.ld`](krx.ld) with zero dynamic heap allocation:
+Build position-independent Cortex-M0+ `.pkg` apps and `.mod` system modules against [`krx.ld`](krx.ld) with zero dynamic heap allocation:
 
 | Language | Path | Target / Compiler | Highlights |
 |---|---|---|---|
@@ -72,7 +72,7 @@ Communicate with any Kern / RigWire v2 radio over USB-C CDC, UART, WebSerial, We
 # Regenerate or verify sdk/c/krx_ops.h directly from src/abi
 ./kern abi --check
 
-# Run full cross-language RigWire v2 & .krx compiler verification
+# Run full cross-language RigWire v2 & .pkg compiler verification
 # (Python, C89/C99/C++98, ES5 JS, Zig, and Luau AOT)
 python3 tools/test_rigwire_sdk.py
 

@@ -1,7 +1,7 @@
 //! KRX Demand-Paged Native Subsystem (`P1 v2` Streamed Virtual Code Cache).
 //!
 //! Implements the unlimited-size `StreamedWindowCache` (`<= 384 KiB`), `SectionBlockMap`
-//! (`0x0005`) parser, Clock/LRU victim selection with `.krx.pinned` immunity, and the
+//! (`0x0005`) parser, Clock/LRU victim selection with `.pkg.pinned` immunity, and the
 //! `PageReturnFrame` shadow return stack (`ShadowReturnStack`) on Cortex-M0+ (no MMU).
 
 use super::image::BlockEntry;
@@ -136,7 +136,7 @@ pub struct StreamedPageDesc {
 /// Unlimited-Size `P1 v2` Streamed Virtual Code Cache Controller (up to `384 KiB` / `768` pages).
 ///
 /// Stores metadata ONLY for the `MAX_SLOTS` SRAM cache ways (`8 x 8 B = 64 B`), eliminating
-/// fixed `BlockEntry` arrays in RAM so any `.krx` fitting on `KernFS` executes with constant RAM.
+/// fixed `BlockEntry` arrays in RAM so any `.pkg` fitting on `KernFS` executes with constant RAM.
 #[derive(Debug, Clone)]
 #[repr(C)]
 pub struct StreamedWindowCache<const MAX_SLOTS: usize = 8> {

@@ -1,4 +1,4 @@
-//! P1 Block 1 (`page_picker`): Full-Height 4-Row File Picker Renderer for `hexview.krx`.
+//! P1 Block 1 (`page_picker`): Full-Height 4-Row File Picker Renderer for `hexview.pkg`.
 #![no_std]
 #![no_main]
 

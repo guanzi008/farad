@@ -39,8 +39,8 @@ RELEASE_TARGETS: list[tuple[str, str, str]] = [
 
 # Core & System KRX packages bundled in every universal release `.kfw`
 RELEASE_MODULES: list[tuple[str, str, str]] = [
-    ("packages/core/vfo/vfo.krx", "/apps/vfo.krx", "always"),
-    ("packages/core/settings/settings.krx", "/apps/settings.krx", "always"),
+    ("packages/core/vfo/vfo.pkg", "/apps/vfo.pkg", "always"),
+    ("packages/core/settings/settings.pkg", "/apps/settings.pkg", "always"),
     ("packages/sys/dfu/dfu.mod", "/apps/dfu.mod", "always"),
     ("packages/sys/panic/panic.mod", "/apps/panic.mod", "always"),
     ("packages/sys/recovery/recovery.mod", "/apps/recovery.mod", "always"),

@@ -158,7 +158,7 @@ impl PortMuxRoute {
 }
 
 /// Non-blocking `USART1` + `BL1551B` arbitrator: time-slices `ATGM336H` GNSS when idle
-/// and locks exclusively to Kenwood K-plug during RigWire, DFU, or `buddy.krx` sessions.
+/// and locks exclusively to Kenwood K-plug during RigWire, DFU, or `buddy.pkg` sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PortMux {
     kplug_leases: u8,

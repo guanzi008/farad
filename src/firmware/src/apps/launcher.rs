@@ -17,7 +17,7 @@ pub enum LauncherTarget {
 const MAX_CUSTOM_ICONS_16: usize = 6;
 
 /// Dedicated `.uninit` cache for installed packages' `16x16` `SECTION_ASSETS` icons (`192 B`),
-/// isolated from `TRANSIENT_ARENA` so dialogs, locales, and `.krx` execution never clobber Home artwork.
+/// isolated from `TRANSIENT_ARENA` so dialogs, locales, and `.pkg` execution never clobber Home artwork.
 #[unsafe(link_section = ".uninit")]
 static mut LAUNCHER_ICONS_16: [[u8; 32]; MAX_CUSTOM_ICONS_16] = [[0u8; 32]; MAX_CUSTOM_ICONS_16];
 
@@ -881,7 +881,7 @@ mod tests {
             icon_16_off: 0,
             icon_8: *gfx::icons::ICON_APPS,
             title: utils::format::InlineStr::from_str("App 25"),
-            path: utils::format::InlineStr::from_str("/apps/app25.krx"),
+            path: utils::format::InlineStr::from_str("/apps/app25.pkg"),
         });
 
         let mut slot = core::mem::MaybeUninit::<LauncherApp>::zeroed();

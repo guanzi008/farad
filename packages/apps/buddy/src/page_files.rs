@@ -1,4 +1,4 @@
-//! P1 Block 1: `/ext/fw` & `/ext/peer` Browser for `buddy.krx`.
+//! P1 Block 1: `/ext/fw` & `/ext/peer` Browser for `buddy.pkg`.
 #![no_std]
 #![no_main]
 

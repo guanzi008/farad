@@ -97,8 +97,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         c if c >= CMD_ACT_PICK_BASE => match c - CMD_ACT_PICK_BASE {
             0 => {
-                // Browse Files: launch explorer.krx if present, else hexview.krx
-                if !api.launch_pkg(b"/apps/explorer.krx") && !api.launch_pkg(b"/apps/hexview.krx") {
+                // Browse Files: launch explorer.pkg if present, else hexview.pkg
+                if !api.launch_pkg(b"/apps/explorer.pkg") && !api.launch_pkg(b"/apps/hexview.pkg") {
                     api.show_toast(b"No file browser installed", 1200);
                 }
                 0

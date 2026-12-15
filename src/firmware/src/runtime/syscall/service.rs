@@ -980,7 +980,7 @@ mod tests {
         assert_eq!(unsafe { op_proc_ctl(a0, too_long.as_ptr() as usize, 0) }, 1);
         assert!(take_pending_launch_path().is_none());
 
-        let bad_prefix = b"/user/settings.krx";
+        let bad_prefix = b"/user/settings.pkg";
         let a0 = (sub::proc_ctl::LAUNCH_PKG as usize) | (bad_prefix.len() << 8);
         assert_eq!(
             unsafe { op_proc_ctl(a0, bad_prefix.as_ptr() as usize, 0) },
@@ -988,7 +988,7 @@ mod tests {
         );
         assert!(take_pending_launch_path().is_none());
 
-        let max_valid = b"/apps/abcdefghijklmnopqrstu.krx";
+        let max_valid = b"/apps/abcdefghijklmnopqrstu.pkg";
         let a0 = (sub::proc_ctl::LAUNCH_PKG as usize) | (max_valid.len() << 8);
         assert_eq!(
             unsafe { op_proc_ctl(a0, max_valid.as_ptr() as usize, 0) },
@@ -996,7 +996,7 @@ mod tests {
         );
         assert_eq!(
             take_pending_launch_path(),
-            Some("/apps/abcdefghijklmnopqrstu.krx")
+            Some("/apps/abcdefghijklmnopqrstu.pkg")
         );
         assert!(take_pending_launch_path().is_none());
         crate::runtime::native_runner::init_native_slot();

@@ -339,8 +339,8 @@ mod tests {
     fn corrupted_native_slot_pkg_path_never_panics_and_preserves_loaded_snapshot() {
         super::super::native_runner::init_native_slot();
         let slot = super::super::native_runner::slot_mut();
-        slot.set_pkg_path("/apps/settings.krx");
-        note_loaded_pkg(kernel::proc::Pid(7), "/apps/settings.krx");
+        slot.set_pkg_path("/apps/settings.pkg");
+        note_loaded_pkg(kernel::proc::Pid(7), "/apps/settings.pkg");
 
         // Simulate a Cortex-M0+ stack overflow clobbering `NATIVE_SLOT` fields with stack garbage.
         slot.pkg_path.len = 0xFF;
@@ -350,7 +350,7 @@ mod tests {
         // `.bss` load-time snapshot stays intact far below `_stack_end`.
         let st = fault_state_mut();
         assert_eq!(st.loaded_pid, 7);
-        assert_eq!(st.loaded_pkg.as_str(), "/apps/settings.krx");
+        assert_eq!(st.loaded_pkg.as_str(), "/apps/settings.pkg");
         clear_loaded_pkg();
         super::super::native_runner::init_native_slot();
     }

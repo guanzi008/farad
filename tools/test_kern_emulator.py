@@ -70,7 +70,7 @@ def test_blank_first_boot_and_apps() -> None:
         if fb_home is None:
             sys.exit("FAIL: Welcome modal did not dismiss on MENU")
 
-        # Attempt to launch Radio before vfo.krx is installed -> "Radio App" modal
+        # Attempt to launch Radio before vfo.pkg is installed -> "Radio App" modal
         emu.press("1", hold_ms=90, hardware=True)
         fb_missing = emu.wait_frame_change(fb_home, timeout=2.0)
         if fb_missing is None:
@@ -81,8 +81,8 @@ def test_blank_first_boot_and_apps() -> None:
         emu.press("menu", hold_ms=90, hardware=True)
         fb_home2 = emu.wait_frame_change(fb_missing, timeout=2.0) or fb_home
 
-        # Sideload vfo.krx and launch it cleanly
-        vfo_krx = ROOT_DIR / "packages" / "core" / "vfo" / "vfo.krx"
+        # Sideload vfo.pkg and launch it cleanly
+        vfo_krx = ROOT_DIR / "packages" / "core" / "vfo" / "vfo.pkg"
         if vfo_krx.is_file():
             emu.sideload(vfo_krx, force=True)
             emu.release_wire()
@@ -90,8 +90,8 @@ def test_blank_first_boot_and_apps() -> None:
             emu.press("1", hold_ms=110, hardware=True)
             fb_vfo = emu.wait_frame_change(fb_home2, timeout=2.5)
             if fb_vfo is None:
-                sys.exit("FAIL: LCD did not update after launching sideloaded vfo.krx")
-            print("  PASS  Sideloaded & launched vfo.krx")
+                sys.exit("FAIL: LCD did not update after launching sideloaded vfo.pkg")
+            print("  PASS  Sideloaded & launched vfo.pkg")
             emu.press("exit", hold_ms=110, hardware=True)
             emu.wait_frame_change(fb_vfo, timeout=2.5)
             print("  PASS  Exited VFO back to Home Launcher cleanly")

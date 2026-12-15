@@ -11,7 +11,7 @@ static void render_list(const KrxApiTable* api, const RecState* st, u8 sel, u8 t
 
     krx_clear(api);
     if (count == 0u) {
-        st->ui.draw_ctr(api, 28, applets ? "No .krx in /apps or /boot" : "No .kfw/.uf2/.bin in /boot or /user");
+        st->ui.draw_ctr(api, 28, applets ? "No .pkg in /apps or /boot" : "No .kfw/.uf2/.bin in /boot or /user");
         st->ui.softbar(api, "", "", "EXIT", "Back");
     } else {
         for (u8 row = 0u; row < 5u; row++) {

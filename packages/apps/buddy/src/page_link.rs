@@ -1,4 +1,4 @@
-//! P1 Block 2: Dual-Radio Cable Link Animation & Quansheng `0x0518` Peer Prober for `buddy.krx`.
+//! P1 Block 2: Dual-Radio Cable Link Animation & Quansheng `0x0518` Peer Prober for `buddy.pkg`.
 #![no_std]
 #![no_main]
 

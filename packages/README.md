@@ -4,7 +4,7 @@
 
 # Kern Userland Packages
 
-**External, capability-checked `.krx` applications and `.mod` system modules executed from 2 MB SPI Flash through the single-entry `ABI v5` syscall gate.**
+**External, capability-checked `.pkg` applications and `.mod` system modules executed from 2 MB SPI Flash through the single-entry `ABI v5` syscall gate.**
 
 [![Format](https://img.shields.io/badge/Format-KRX%20v1%20PIC%20%7C%20Paged-0091bd)](#package-catalog)
 [![ABI](https://img.shields.io/badge/ABI-v5%20%28kern__call%29-dea584)](../sdk/README.md)
@@ -24,7 +24,7 @@
 
 ## Overview
 
-Instead of baking every radio UI, maintenance utility, and diagnostic screen into the 128 KB MCU Flash, Kern ships userland software as relocatable **`.krx`** applications and **`.mod`** system modules stored directly on KernFS v2.1. Every package is declared by a `krx.toml` manifest, verified by CRC-32 / capability bitmasks before launch, and compiled against [`sdk/`](../sdk/README.md).
+Instead of baking every radio UI, maintenance utility, and diagnostic screen into the 128 KB MCU Flash, Kern ships userland software as relocatable **`.pkg`** applications and **`.mod`** system modules stored directly on KernFS v2.1. Every package is declared by a `krx.toml` manifest, verified by CRC-32 / capability bitmasks before launch, and compiled against [`sdk/`](../sdk/README.md).
 
 ---
 
@@ -43,11 +43,11 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
     </td>
     <td align="center" width="25%">
       <img src="sys/sysinfo/screenshots/sysinfo_device.png" alt="System Info Device" width="190" /><br />
-      <sub><code>sysinfo.krx</code> — Identity</sub>
+      <sub><code>sysinfo.pkg</code> — Identity</sub>
     </td>
     <td align="center" width="25%">
       <img src="sys/sysinfo/screenshots/sysinfo_status.png" alt="System Info Status" width="190" /><br />
-      <sub><code>sysinfo.krx</code> — Telemetry</sub>
+      <sub><code>sysinfo.pkg</code> — Telemetry</sub>
     </td>
   </tr>
 </table>
@@ -61,8 +61,8 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
 
 | Package | Artifact | Description |
 |---|---|---|
-| [`core/vfo/`](core/vfo/krx.toml) | `vfo.krx` | External Dual-VFO transceiver HUD, channel/step tuning, squelch & S-meter |
-| [`core/settings/`](core/settings/krx.toml) | `settings.krx` | Full System Settings (`Device`, `Audio`, `Buttons` shortcuts, `System Modules`, and 16×16 `App Detail` manager) |
+| [`core/vfo/`](core/vfo/krx.toml) | `vfo.pkg` | External Dual-VFO transceiver HUD, channel/step tuning, squelch & S-meter |
+| [`core/settings/`](core/settings/krx.toml) | `settings.pkg` | Full System Settings (`Device`, `Audio`, `Buttons` shortcuts, `System Modules`, and 16×16 `App Detail` manager) |
 
 ### System & Maintenance Modules (`packages/sys/`)
 
@@ -72,7 +72,7 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
 | [`sys/dfu/`](sys/dfu/README.md) | `dfu.mod` | Visual USB-C / UART DFU updater with hardware quiescing and SRAM flash hook |
 | [`sys/recovery/`](sys/recovery/README.md) | `recovery.mod` | On-device recovery shell and failsafe SRAM flasher |
 | [`sys/multiboot/`](sys/multiboot/README.md) | `multiboot.mod` | Multi-slot firmware & bootloader manager |
-| [`sys/sysinfo/`](sys/sysinfo/README.md) | `sysinfo.krx` | Hardware revision, OTP identity, clocks, battery/thermal telemetry & regulatory marks |
+| [`sys/sysinfo/`](sys/sysinfo/README.md) | `sysinfo.pkg` | Hardware revision, OTP identity, clocks, battery/thermal telemetry & regulatory marks |
 | `sys/panic/` | `panic.mod` | Post-fault crash forensics, Safe Mode recovery menu, register/stack view & serial dump |
 | `sys/passcode/` | `passcode.mod` | Device lock screen & PIN verification module |
 | `sys/pkgman/` | `pkgman.mod` | On-device package installer, manager & permission inspector |
@@ -95,13 +95,13 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
 
 | Package | Artifact | Description |
 |---|---|---|
-| `apps/beacon/` | `beacon.krx` | RF / display beacon utility |
-| `apps/bench/` | `bench.krx` | C-ABI v5 and capability enforcement validation suite |
-| `apps/buddy/` | `buddy.krx` | Interactive radio companion |
-| `apps/explorer/` | `explorer.krx` | Full KernFS v2.1 file browser |
-| `apps/gallery/` | `gallery.krx` | Image viewer & multi-select gallery |
-| `apps/hexview/` | `hexview.krx` | Binary hex inspector |
-| [`apps/scripts/`](apps/scripts/krx.toml) | `scripts.krx` | Real Lua compiler & sandboxed bytecode VM (console + graphics + editor + permissions) |
+| `apps/beacon/` | `beacon.pkg` | RF / display beacon utility |
+| `apps/bench/` | `bench.pkg` | C-ABI v5 and capability enforcement validation suite |
+| `apps/buddy/` | `buddy.pkg` | Interactive radio companion |
+| `apps/explorer/` | `explorer.pkg` | Full KernFS v2.1 file browser |
+| `apps/gallery/` | `gallery.pkg` | Image viewer & multi-select gallery |
+| `apps/hexview/` | `hexview.pkg` | Binary hex inspector |
+| [`apps/scripts/`](apps/scripts/krx.toml) | `scripts.pkg` | Real Lua compiler & sandboxed bytecode VM (console + graphics + editor + permissions) |
 | [`examples/`](examples/README.md) | `hello_rust`, `hello_c` | Minimal contributor starter templates in Rust (`kern-sdk`) and C (`krx.h`) |
 
 ---
@@ -122,11 +122,11 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
 # Verify generated C SDK opcodes match src/abi
 ./kern abi --check
 
-# Provision core packages (vfo.krx + settings.krx) over RigWire
+# Provision core packages (vfo.pkg + settings.pkg) over RigWire
 python3 tools/provision.py --port /dev/ttyACM0 --bundle core
 
 # Or sideload a single package directly over USB-C / UART
-./kern wire sideload packages/core/settings/settings.krx --force
+./kern wire sideload packages/core/settings/settings.pkg --force
 ```
 
 ---
@@ -136,7 +136,7 @@ python3 tools/provision.py --port /dev/ttyACM0 --bundle core
 Start from [`examples/README.md`](examples/README.md) (`hello_rust` or `hello_c`) and the language SDKs in [`sdk/`](../sdk/README.md):
 
 1. Declare package metadata, requested hardware `Cap` tokens, and optional `ASSET_ICON_16` artwork in `krx.toml`.
-2. Build with `./kern pkg <name>` — `tools/pkg.py` compiles with the shared [`sdk/krx.ld`](../sdk/krx.ld), enforces position-independence and size guards, and packs the CRC-32-sealed `.krx` / `.mod` binary.
+2. Build with `./kern pkg <name>` — `tools/pkg.py` compiles with the shared [`sdk/krx.ld`](../sdk/krx.ld), enforces position-independence and size guards, and packs the CRC-32-sealed `.pkg` / `.mod` binary.
 3. Sideload over `./kern wire sideload` or drag-and-drop directly into **Kern Dock → Apps**.
 
 ---

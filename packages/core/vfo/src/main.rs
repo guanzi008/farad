@@ -1,4 +1,4 @@
-//! Kern OS Radio (Dual-VFO Transceiver) — External Native `.krx` Application.
+//! Kern OS Radio (Dual-VFO Transceiver) — External Native `.pkg` Application.
 //!
 //! Decoupled from resident ROM firmware: mediates all RF tuning, modulation,
 //! squelch, monitor, RSSI telemetry, and PTT through microkernel `Op::Rf*` syscalls.

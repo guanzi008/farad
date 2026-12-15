@@ -73,7 +73,7 @@ Every specification in `specs/` is dual-licensed under **`MIT OR Apache-2.0`** (
 
 | Spec | Format / Ext | Scope |
 |---|---|---|
-| [`ABI.md`](ABI.md) | `.krx` | Unified syscall contract & executable container: 37 dense opcodes, typed metadata atoms, multi-ISA (`Thumb-1` base + opt-in `Thumb-2`/`RV32`), and `32 B` DMA fetch plans |
+| [`ABI.md`](ABI.md) | `.pkg` | Unified syscall contract & executable container: 37 dense opcodes, typed metadata atoms, multi-ISA (`Thumb-1` base + opt-in `Thumb-2`/`RV32`), and `32 B` DMA fetch plans |
 | [`RUNTIME.md`](RUNTIME.md) | 10 roles | Package execution profiles (`driver`, `daemon`, `service`, `middleware`, `orchestrator`, `job`, `app`, `tool`, `extension`, `agent`) and pre-boot stack/dependency admission |
 
 ---

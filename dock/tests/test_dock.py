@@ -335,7 +335,7 @@ class TestRenderingAndCapture(unittest.TestCase):
 
         self.assertEqual(detect_binary_format(b"CHAN" + b"\x00" * 60, "channels.ch"), "Kern Table (CHAN) · 0 rec × 64 B")
         self.assertEqual(detect_binary_format(b"\x00" * 512, "calib.dat"), "Factory Calibration (512 B)")
-        self.assertEqual(detect_binary_format(b"KRX1" + b"\x00" * 16, "app.krx"), "KRX / ELF Executable")
+        self.assertEqual(detect_binary_format(b"KRX1" + b"\x00" * 16, "app.pkg"), "KRX / ELF Executable")
         dec = decode_inspector_values(b"\x41\x00\x01\x00", 0)
         self.assertEqual(dec["char"], "'A'")
         self.assertEqual(dec["bin"], "01000001")
@@ -356,8 +356,8 @@ class TestRenderingAndCapture(unittest.TestCase):
 
         payload = b"\xC0\xDE\x01\xFE" + _st.pack("<BBHHH", 0, 0, 1, 96, 0) + b"\x00" * 16 + b"\x55" * 4096
         mem = _kfm.MemoryFsBackend()
-        mem.files["/apps/big.krx"] = payload
-        self.assertEqual(len(mem.read_head("/apps/big.krx", 256)), 256)
+        mem.files["/apps/big.pkg"] = payload
+        self.assertEqual(len(mem.read_head("/apps/big.pkg", 256)), 256)
 
         calls: list[int] = []
 
@@ -381,12 +381,12 @@ class TestRenderingAndCapture(unittest.TestCase):
                 pass
 
         rw_be = _kfm.RigWireFsBackend(_StubClient())  # type: ignore[arg-type]
-        head = rw_be.read_head("/apps/big.krx", 512)
+        head = rw_be.read_head("/apps/big.pkg", 512)
         # Smart early-stop stops after first 120 B chunk because KRX hdr_len == 96 <= 120
         self.assertEqual(len(head), 120)
         self.assertEqual(calls.count(_rw.OP_TRANSFER_CHUNK), 1)
         # Second call hits _head_cache (0 chunk reads)
-        head2 = rw_be.read_head("/apps/big.krx", 96)
+        head2 = rw_be.read_head("/apps/big.pkg", 96)
         self.assertEqual(head2, payload[:96])
         self.assertEqual(calls.count(_rw.OP_TRANSFER_CHUNK), 1)
 
@@ -616,7 +616,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         b.set_payload(b"\x70\x47\x00\x00")
         raw_krx = b.build()
 
-        parsed = inspect_krx_binary(raw_krx, "cute_app.krx")
+        parsed = inspect_krx_binary(raw_krx, "cute_app.pkg")
         self.assertTrue(parsed["valid_krx"])
         self.assertTrue(parsed["crc_ok"])
         self.assertEqual(parsed["name"], "Cute App")
@@ -634,7 +634,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         if settings_toml.is_file():
             sm = inspect_krx_manifest(settings_toml, group="core", pkg_id="core/settings")
             self.assertEqual(sm["name"], "Settings")
-            self.assertEqual(sm["filename"], "settings.krx")
+            self.assertEqual(sm["filename"], "settings.pkg")
             self.assertIsNotNone(sm["bitmap"])
             self.assertGreaterEqual(len(sm["cap_list"]), 5)
             sm2 = inspect_package_path(settings_toml.parent)
@@ -648,7 +648,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         # 5. Unknown icon returns None (falls back to native GTK4 executable icon) & narrow bitmaps decode accurately
         from kern_dock.ui.widgets.app_icon import _pack_ascii_grid, _pixel_is_set, resolve_pixel_bitmap
 
-        self.assertIsNone(resolve_pixel_bitmap("totally_unknown_custom_app.krx"))
+        self.assertIsNone(resolve_pixel_bitmap("totally_unknown_custom_app.pkg"))
         bits5 = _pack_ascii_grid(["#...#", ".#.#.", "..#..", ".#.#.", "#...#"], 5, 5)
         self.assertTrue(_pixel_is_set(bits5, 5, 0, 0))
         self.assertFalse(_pixel_is_set(bits5, 5, 1, 0))
@@ -804,8 +804,8 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         seen: list[dict[str, object]] = []
         bus = EventBus()
         bus.subscribe("apps.changed", lambda e: seen.append(dict(e.payload)))
-        bus.emit("apps.changed", {"path": "/tmp/settings.krx"}, source="apps")
-        self.assertEqual(seen, [{"path": "/tmp/settings.krx"}])
+        bus.emit("apps.changed", {"path": "/tmp/settings.pkg"}, source="apps")
+        self.assertEqual(seen, [{"path": "/tmp/settings.pkg"}])
 
         # 2. Emulator state-file discovery: live PIDs kept, stale PIDs ignored, non-default ports labeled, deduped
         with tempfile.TemporaryDirectory() as td:
@@ -1088,8 +1088,8 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as td:
             tdp = Path(td)
-            # Create a dummy .krx payload and workspace package dict
-            krx_file = tdp / "aprs_beacon.krx"
+            # Create a dummy .pkg payload and workspace package dict
+            krx_file = tdp / "aprs_beacon.pkg"
             krx_bytes = b"\xC0\xDE\x01\xFE" + b"\x42" * 128
             krx_file.write_bytes(krx_bytes)
             expected_sha = hashlib.sha256(krx_bytes).hexdigest()
@@ -1101,7 +1101,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                     "version": "1.2.0",
                     "author": "K7DRW",
                     "group": "radio",
-                    "filename": "aprs_beacon.krx",
+                    "filename": "aprs_beacon.pkg",
                     "exec_type": "App",
                     "built_exists": True,
                     "built_path": str(krx_file),
@@ -1163,10 +1163,10 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             )
 
             self.assertGreaterEqual(len(CATEGORIES), 10)
-            self.assertEqual(normalize_category("apps", filename="beacon.krx"), "digital")
-            self.assertEqual(normalize_category("apps", filename="scripts.krx"), "scripting")
-            self.assertEqual(normalize_category("apps", filename="gallery.krx"), "media")
-            self.assertEqual(normalize_category("apps", filename="buddy.krx"), "games")
+            self.assertEqual(normalize_category("apps", filename="beacon.pkg"), "digital")
+            self.assertEqual(normalize_category("apps", filename="scripts.pkg"), "scripting")
+            self.assertEqual(normalize_category("apps", filename="gallery.pkg"), "media")
+            self.assertEqual(normalize_category("apps", filename="buddy.pkg"), "games")
             self.assertEqual(normalize_category("radio"), "rf")
             self.assertGreaterEqual(len(BUILTIN_BUNDLES), 5)
 
@@ -1176,7 +1176,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                 description="Essential APRS beacon & packet tools",
                 category="digital",
                 icon_name="mail-send-receive-symbolic",
-                packages=["aprs_beacon.krx"],
+                packages=["aprs_beacon.pkg"],
             )
             exp_with_b = export_workspace_catalog(ws_pkgs, name="Ham Community", bundles=[comm_bundle])
             self.assertIn("bundles", exp_with_b)

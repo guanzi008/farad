@@ -167,7 +167,7 @@ fn test_native_provisioned_package_full_test_bench() {
     use crate::proc::memory::MemoryMapLayout;
     use ::abi::Cap;
 
-    // ── 1. Synthesize Native Provisioned Package Binary (/apps/beacon.krx) ──
+    // ── 1. Synthesize Native Provisioned Package Binary (/apps/beacon.pkg) ──
     let mut pkg = [0u8; 148]; // 132B header + 16B code payload
 
     // 1a. Preamble (24B)

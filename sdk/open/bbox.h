@@ -73,7 +73,7 @@ typedef struct {
     uint8_t  app_id;
     uint8_t  active_op;
     uint32_t fw_build_id;     /* KfwHeader.root_digest[0..4] */
-    uint32_t pkg_crc32;       /* Active .krx package CRC-32 (0 if kernel) */
+    uint32_t pkg_crc32;       /* Active .pkg package CRC-32 (0 if kernel) */
     uint32_t uptime_ms;
     uint32_t rcc_csr;         /* Silicon reset/fault status register */
     uint16_t stack_peak;

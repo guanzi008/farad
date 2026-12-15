@@ -3,7 +3,7 @@ name = "kern-sdk"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Public no_std Rust SDK for authoring Kern OS (.krx) packages"
+description = "Public no_std Rust SDK for authoring Kern OS (.pkg) packages"
 
 [dependencies]
 abi = { path = "../../src/abi" }

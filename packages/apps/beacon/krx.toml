@@ -1,5 +1,5 @@
 name = "Beacon"
-output = "beacon.krx"
+output = "beacon.pkg"
 runtime = "resident"
 icon = "BEACON_TOWER"
 caps = ["RADIO_RX", "RADIO_TX", "DISPLAY_DIRECT", "KEYPAD"]

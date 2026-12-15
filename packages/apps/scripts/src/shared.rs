@@ -1,4 +1,4 @@
-//! Shared State, Bytecode ISA, Permissions & Helpers for `scripts.krx` (`P1 v2`).
+//! Shared State, Bytecode ISA, Permissions & Helpers for `scripts.pkg` (`P1 v2`).
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{

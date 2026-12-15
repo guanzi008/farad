@@ -2,7 +2,7 @@
 //!
 //! Provides direct, hardware-level control over independent tone synthesizers
 //! (Tone1 and Tone2 on BK4819 / BK4829, registers 0x70, 0x71, 0x72) so that
-//! userland `.krx` applications and services can implement signaling protocols
+//! userland `.pkg` applications and services can implement signaling protocols
 //! without embedding protocol tables in the microkernel.
 
 /// Configuration profile for a single hardware tone synthesizer.

@@ -462,7 +462,7 @@ def parse_dir_list_page(resp: bytes):
 
 
 def validate_krx_package(data: bytes) -> dict:
-    """Validate a .krx container against KRX-ABI preamble, sections, bounds, and CRC-32."""
+    """Validate a .pkg container against KRX-ABI preamble, sections, bounds, and CRC-32."""
     if len(data) < 24:
         raise ValueError(f"KRX too small ({len(data)} < 24 bytes)")
     if len(data) > MAX_WIRE_FILE_SIZE:
@@ -1557,15 +1557,15 @@ class RigWireClient:
         print(f"  Verified CRC-32: {written_crc32:#010x} OK")
 
     def sideload(self, local_path: str, name: str = None, verify: bool = True, force: bool = False) -> dict:
-        """Validate a .krx package and install it into /apps/ on the radio."""
+        """Validate a .pkg package and install it into /apps/ on the radio."""
         with open(local_path, "rb") as f:
             data = f.read()
 
         info = validate_krx_package(data)
-        PKG_EXTS = (".krx", ".app", ".svc", ".dmn", ".drv", ".mod")
+        PKG_EXTS = (".pkg", ".app", ".svc", ".dmn", ".drv", ".mod")
         raw_name = name if name else os.path.basename(local_path)
         base = os.path.basename(raw_name.strip())
-        ext = ".krx"
+        ext = ".pkg"
         for candidate in PKG_EXTS:
             if base.lower().endswith(candidate):
                 ext = candidate
@@ -1855,7 +1855,7 @@ def run_protocol_tests():
     print(f"PASSED (verified character '{first_char}')")
 
     print("Test 8: KRX Validator & Paginated Dir-List Decoder...", end=" ")
-    sample_krx = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages", "apps", "beacon", "beacon.krx")
+    sample_krx = os.path.join(os.path.dirname(os.path.dirname(__file__)), "packages", "apps", "beacon", "beacon.pkg")
     if os.path.exists(sample_krx):
         kinfo = validate_krx_package(open(sample_krx, "rb").read())
         assert kinfo["name"] and kinfo["class_name"] == "Native"
@@ -1866,9 +1866,9 @@ def run_protocol_tests():
             raise AssertionError("Corrupt KRX CRC should fail")
         except ValueError:
             pass
-    page_blob = struct.pack("<HBBIB", 4, 1, 0, 1234, 5) + b"a.krx"
+    page_blob = struct.pack("<HBBIB", 4, 1, 0, 1234, 5) + b"a.pkg"
     nc, ents = parse_dir_list_page(page_blob)
-    assert nc == 4 and len(ents) == 1 and ents[0]["name"] == "a.krx" and ents[0]["size"] == 1234
+    assert nc == 4 and len(ents) == 1 and ents[0]["name"] == "a.pkg" and ents[0]["size"] == 1234
     print("PASSED")
 
     print("Test 9: Sequence Filtering, Error Decoding & Path Limits...", end=" ")
@@ -2072,10 +2072,10 @@ def main():
 
     push_p = subparsers.add_parser("push", help="Upload local file to radio filesystem (max 6 KiB)")
     push_p.add_argument("local", help="Local file path")
-    push_p.add_argument("remote", help="Remote file path on radio (e.g. /apps/game.krx, /sys/calib.dat)")
+    push_p.add_argument("remote", help="Remote file path on radio (e.g. /apps/game.pkg, /sys/calib.dat)")
 
-    side_p = subparsers.add_parser("sideload", help="Validate and install a .krx package into /apps/")
-    side_p.add_argument("krx", help="Local .krx package path")
+    side_p = subparsers.add_parser("sideload", help="Validate and install a .pkg package into /apps/")
+    side_p.add_argument("krx", help="Local .pkg package path")
     side_p.add_argument("-n", "--name", help="Optional target app stem name in /apps/ (default: filename stem)")
     side_p.add_argument("-f", "--force", action="store_true", help="Overwrite existing app if present")
     side_p.add_argument("--no-verify", action="store_true", help="Skip post-upload stat/CRC verification")

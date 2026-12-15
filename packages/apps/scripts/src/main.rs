@@ -1,4 +1,4 @@
-//! `scripts.krx` — Sandboxed Bytecode Script Runner, Compiler, Console & Editor (`P1 v2`).
+//! `scripts.pkg` — Sandboxed Bytecode Script Runner, Compiler, Console & Editor (`P1 v2`).
 #![no_std]
 #![no_main]
 

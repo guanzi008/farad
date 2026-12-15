@@ -1,5 +1,5 @@
 name = "Gallery"
-output = "gallery.krx"
+output = "gallery.pkg"
 author = "KERN-SYS"
 type = "app"
 runtime = "paged"

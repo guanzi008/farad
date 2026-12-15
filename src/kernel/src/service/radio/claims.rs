@@ -13,7 +13,7 @@ use super::channel::VfoSlot;
 pub enum Actor {
     /// Kernel subsystem (`0=Watch`, `1=Input`, `2=Fsk`, `3=Tone`, `4=Power`).
     Kernel(u8),
-    /// Loaded `.krx` application process ID (`1..=254`).
+    /// Loaded `.pkg` application process ID (`1..=254`).
     Proc(u8),
     /// RigWire serial transport port ID (`0=UsbCdc`, `1=Uart0`, `3=Ble`).
     Wire(u8),

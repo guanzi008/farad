@@ -1,7 +1,7 @@
 //! Application Registry and OS Application Dispatch.
 //!
 //! `LauncherApp` (`APP_ID_LAUNCHER`) is the sole resident ROM application;
-//! `Radio` (`APP_ID_VFO`) and `Settings` (`APP_ID_SETTINGS`) are external `.krx` packages
+//! `Radio` (`APP_ID_VFO`) and `Settings` (`APP_ID_SETTINGS`) are external `.pkg` packages
 //! launched through the dynamic slot alongside third-party apps.
 
 use crate::apps::LauncherApp;
@@ -11,7 +11,7 @@ use ::abi::CapabilitySet;
 use kernel::app::{AppMetadata, EventResult, ModalResult, StatusBarConfig};
 use kernel::event::Event;
 
-/// Dynamic application slot record for installable `.krx` bundles.
+/// Dynamic application slot record for installable `.pkg` bundles.
 #[derive(Clone, Copy)]
 pub struct DynamicAppRecord {
     pub metadata: AppMetadata,

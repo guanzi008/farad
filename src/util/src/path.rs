@@ -57,7 +57,7 @@ mod tests {
         assert_eq!(root_bit(b"/sys/calib.dat"), ROOT_SYS);
         assert_eq!(root_bit(b"/user/ch.ch"), ROOT_USER);
         assert_eq!(root_bit(b"/pref/ui.cfg"), ROOT_PREF);
-        assert_eq!(root_bit(b"/apps/demo.krx"), ROOT_APPS);
+        assert_eq!(root_bit(b"/apps/demo.pkg"), ROOT_APPS);
         assert_eq!(root_bit(b"/tmp/foo"), 0);
     }
 }

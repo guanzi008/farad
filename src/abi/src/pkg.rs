@@ -245,7 +245,7 @@ pub mod scope {
 }
 
 /// Canonical 16-bit system intent identifiers (`hook_id("os.*")`) for declarative launch
-/// without hardcoded `/apps/*.krx` paths in the kernel or orchestrator.
+/// without hardcoded `/apps/*.pkg` paths in the kernel or orchestrator.
 pub mod intent {
     use super::hook_id;
 
@@ -346,9 +346,9 @@ mod tests {
 
     #[test]
     fn hash_app_action_sets_msb_and_distinguishes_actions() {
-        let base = hash_app_action(b"/apps/vfo.krx", 0);
-        let act1 = hash_app_action(b"/apps/vfo.krx", 1);
-        let other = hash_app_action(b"/apps/beacon.krx", 0);
+        let base = hash_app_action(b"/apps/vfo.pkg", 0);
+        let act1 = hash_app_action(b"/apps/vfo.pkg", 1);
+        let other = hash_app_action(b"/apps/beacon.pkg", 0);
         assert_ne!(base & 0x8000, 0);
         assert_ne!(act1 & 0x8000, 0);
         assert_ne!(base, act1);

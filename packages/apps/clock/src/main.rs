@@ -1,4 +1,4 @@
-//! KERN Clock, Stopwatch, Timer & Calendar (`/apps/clock.krx`, P1 v2 Paged).
+//! KERN Clock, Stopwatch, Timer & Calendar (`/apps/clock.pkg`, P1 v2 Paged).
 #![no_std]
 #![no_main]
 

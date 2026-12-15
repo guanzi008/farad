@@ -138,7 +138,7 @@ def _parse_ascii_icon(text: str, w: int, h: int) -> tuple[int, int, bytes] | Non
 
 
 def inspect_krx_binary(source: Path | bytes, filename: str = "") -> dict[str, Any]:
-    """Deep-inspect a compiled `.krx` or `.mod` binary, including CRC-32, sections, caps & actions."""
+    """Deep-inspect a compiled `.pkg` or `.mod` binary, including CRC-32, sections, caps & actions."""
     fpath: Path | None = None
     if isinstance(source, (str, Path)):
         fpath = Path(source)
@@ -150,14 +150,14 @@ def inspect_krx_binary(source: Path | bytes, filename: str = "") -> dict[str, An
 
     stem = Path(filename).stem.replace("_", " ").replace("-", " ").title() if filename else "App"
     ext = Path(filename).suffix.lstrip(".").upper() or "KRX"
-    remote_path = f"/apps/{filename}" if filename else "/apps/app.krx"
+    remote_path = f"/apps/{filename}" if filename else "/apps/app.pkg"
 
     out: dict[str, Any] = {
         "source_kind": "binary",
         "path": str(fpath) if fpath else "",
         "built_path": str(fpath) if fpath else "",
         "built_exists": True,
-        "filename": filename or "app.krx",
+        "filename": filename or "app.pkg",
         "remote_path": remote_path,
         "protected": remote_path in kernfs_mount.PROTECTED_RECOVERY_MODS,
         "valid_krx": False,
@@ -252,13 +252,13 @@ def inspect_krx_binary(source: Path | bytes, filename: str = "") -> dict[str, An
 
 
 def inspect_krx_manifest(toml_path: Path, *, group: str = "", pkg_id: str = "") -> dict[str, Any]:
-    """Parse a `krx.toml` package manifest and check whether its compiled `.krx`/`.mod` exists."""
+    """Parse a `krx.toml` package manifest and check whether its compiled `.pkg`/`.mod` exists."""
     p = Path(toml_path)
     with p.open("rb") as f:
         m = tomllib.load(f)
 
     pkg_dir = p.parent
-    output_name = str(m.get("output") or f"{pkg_dir.name}.krx")
+    output_name = str(m.get("output") or f"{pkg_dir.name}.pkg")
     built_path = pkg_dir / output_name
     built_exists = built_path.is_file()
 
@@ -340,7 +340,7 @@ def inspect_krx_manifest(toml_path: Path, *, group: str = "", pkg_id: str = "") 
 
 
 def inspect_package_path(path: str | Path) -> dict[str, Any]:
-    """Inspect either a `.krx`/`.mod` binary, a `krx.toml` manifest, or a directory containing `krx.toml`."""
+    """Inspect either a `.pkg`/`.mod` binary, a `krx.toml` manifest, or a directory containing `krx.toml`."""
     p = Path(path)
     if p.is_dir():
         toml = p / "krx.toml"

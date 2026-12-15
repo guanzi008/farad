@@ -190,7 +190,7 @@ class AppsView:
         )
         root.append(self.view_stack)
 
-        # Drag-and-drop .krx / .mod / krx.toml anywhere on the view opens the Inspector Dialog
+        # Drag-and-drop .pkg / .mod / krx.toml anywhere on the view opens the Inspector Dialog
         drop = Gtk.DropTarget.new(Gio.File, Gdk.DragAction.COPY)
         drop.connect("enter", lambda *_a: (root.add_css_class("drop-active"), Gdk.DragAction.COPY)[1])
         drop.connect("leave", lambda *_a: root.remove_css_class("drop-active"))
@@ -204,7 +204,7 @@ class AppsView:
         # ── 1. Live RigWire App Session Controls ──
         self.grp_session = Adw.PreferencesGroup(title="Radio Session")
         sess_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
-        b_pick = Gtk.Button(label="Sideload…", tooltip_text="Install or inspect a local .krx, .mod, or krx.toml")
+        b_pick = Gtk.Button(label="Sideload…", tooltip_text="Install or inspect a local .pkg, .mod, or krx.toml")
         b_pick.connect("clicked", lambda _b: self.open_sideload_picker())
         sess_hdr.append(b_pick)
         self.grp_session.set_header_suffix(sess_hdr)
@@ -269,7 +269,7 @@ class AppsView:
         b_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
         b_bulk = Gtk.Button(
             label="Upload Files…",
-            tooltip_text="Select multiple .krx or .mod files from disk to upload in one batch",
+            tooltip_text="Select multiple .pkg or .mod files from disk to upload in one batch",
         )
         b_bulk.connect("clicked", lambda _b: self.open_bulk_upload_picker())
         b_hdr.append(b_bulk)
@@ -294,7 +294,7 @@ class AppsView:
             tooltip_text="Subscribe to online catalogs, GitHub Releases, or import/export catalog.json",
         )
         b_sources.connect("clicked", lambda _b: self._open_sources_dialog())
-        b_side = Gtk.Button(label="Sideload…", tooltip_text="Open a .krx, .mod, or krx.toml file from disk")
+        b_side = Gtk.Button(label="Sideload…", tooltip_text="Open a .pkg, .mod, or krx.toml file from disk")
         b_side.connect("clicked", lambda _b: self.open_sideload_picker())
         ref_ws = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Rescan workspace and sync online catalogs")
         ref_ws.add_css_class("flat")
@@ -690,7 +690,7 @@ class AppsView:
         if not self._installed_apps:
             row = Adw.ActionRow(
                 title="No Installed Apps",
-                subtitle="Switch to Catalog or click Sideload… to install .krx / .mod packages",
+                subtitle="Switch to Catalog or click Sideload… to install .pkg / .mod packages",
             )
             row.set_sensitive(False)
             self.apps_list.append(row)
@@ -917,7 +917,7 @@ class AppsView:
             empty_sub = (
                 "Try clearing the search, source, or category filter"
                 if self._all_catalog_entries()
-                else "Click Catalogs… to add a community repository or Sideload… to open a .krx file"
+                else "Click Catalogs… to add a community repository or Sideload… to open a .pkg file"
             )
             if self._view_mode == "grid":
                 eb = Adw.StatusPage(
@@ -1319,11 +1319,11 @@ class AppsView:
         dlg.save(self.win, None, _done)
 
     def open_bulk_upload_picker(self) -> None:
-        """Select multiple local `.krx` / `.mod` binaries and bulk-upload them to `/apps`."""
-        dlg = Gtk.FileDialog(title="Select Packages to Upload (.krx, .mod)")
+        """Select multiple local `.pkg` / `.mod` binaries and bulk-upload them to `/apps`."""
+        dlg = Gtk.FileDialog(title="Select Packages to Upload (.pkg, .mod)")
         flt = Gtk.FileFilter()
-        flt.set_name("Farad Packages (*.krx, *.mod)")
-        flt.add_pattern("*.krx")
+        flt.set_name("Farad Packages (*.pkg, *.mod)")
+        flt.add_pattern("*.pkg")
         flt.add_pattern("*.mod")
         store = Gio.ListStore.new(Gtk.FileFilter)
         store.append(flt)
@@ -1708,7 +1708,7 @@ class AppsView:
             act_box.append(b_reb)
 
         if is_installed and online:
-            b_dl = Gtk.Button(icon_name="document-save-symbolic", tooltip_text="Download .krx from radio")
+            b_dl = Gtk.Button(icon_name="document-save-symbolic", tooltip_text="Download .pkg from radio")
             b_dl.add_css_class("flat")
             b_dl.connect("clicked", lambda _b: self._download_radio_app(remote_path, fname))
             act_box.append(b_dl)
@@ -1903,7 +1903,7 @@ class AppsView:
                 self._on_toast(f"Read failed: {exc}")
                 return
         if raw:
-            show_hex_viewer_dialog(self.win, raw, str(pkg.get("filename", "package.krx")))
+            show_hex_viewer_dialog(self.win, raw, str(pkg.get("filename", "package.pkg")))
 
     def _inspect_app_hex(self, remote_path: str, name: str) -> None:
         be = self.runtime.link.fs_backend
@@ -1928,7 +1928,7 @@ class AppsView:
         threading.Thread(target=_w, daemon=True).start()
 
     def open_sideload_picker(self) -> None:
-        dlg = Gtk.FileDialog(title="Select Package (.krx, .mod, or krx.toml)")
+        dlg = Gtk.FileDialog(title="Select Package (.pkg, .mod, or krx.toml)")
 
         def _done(d: Any, res: Any) -> None:
             try:

@@ -40,7 +40,7 @@ Every component, interface, driver, and application in Kern must strictly embody
 6. **Extensible**:
    - **Opaque App Extensions**: Core record formats must reserve 16-byte `user_tag` slots (`[u8; 4]` tag + `[u8; 12]` payload) for userland apps to store custom metadata without requiring schema migrations in core table formats.
    - **Declarative Driver Registry**: Peripheral expansion must use typed `PeripheralDescriptor` arrays rather than hardcoded bitfields.
-   - **Executable App Bundles**: Installable `.app` / `.krx` (KERN Relocatable Executable) bundles loaded from KernFS are capability-checked against hardware tokens before execution.
+   - **Executable App Bundles**: Installable `.app` / `.pkg` (KERN Relocatable Executable) bundles loaded from KernFS are capability-checked against hardware tokens before execution.
 
 7. **Elegant**:
    - **NO Type Aliases**: Strictly avoid using type aliases as backward-compatibility crutches, compatibility shims, or cosmetic rename layers. When refactoring types, refactor all definition and call sites cleanly across the codebase.
@@ -58,9 +58,9 @@ Every component, interface, driver, and application in Kern must strictly embody
 ## 2. Storage, ABI & Wire Architecture
 
 - **Direct KernFS v2.1 Storage**: Flat, uncompressed log-structured files directly on SPI Flash (`64 B` aligned 12-root `Inode` supporting up to `384 KiB` / `393,216 B` per file, `24 B` inline payload, atomic batched page commits, wear-leveled GC, optional Ascon-128 AEAD when `secure_fs` is enabled). No archive containers.
-- **Canonical ABI v5 (`abi::VERSION = 5`)**: Centralized `kern_call` gate enforcing 22 orthogonal operations (`OP_TABLE` across 9 domains), pre-flight Cortex-M0+ stack guard, `Cap` permission checks, packed `Sig` pointer-signature validation (`In`, `Out`, `Str`), unified scalar/live telemetry registry (`abi::prop`, `0x00..=0xBF` durable `/pref/*.cfg` + `0xC0..=0xFE` live scalars), and typed `abi::Status` returns across Rust, C89/C99, Zig, and Luau `.krx` SDKs (`sdk/`).
+- **Canonical ABI v5 (`abi::VERSION = 5`)**: Centralized `kern_call` gate enforcing 22 orthogonal operations (`OP_TABLE` across 9 domains), pre-flight Cortex-M0+ stack guard, `Cap` permission checks, packed `Sig` pointer-signature validation (`In`, `Out`, `Str`), unified scalar/live telemetry registry (`abi::prop`, `0x00..=0xBF` durable `/pref/*.cfg` + `0xC0..=0xFE` live scalars), and typed `abi::Status` returns across Rust, C89/C99, Zig, and Luau `.pkg` SDKs (`sdk/`).
 - **Universal RigWire v2**: Firmware-agnostic binary serial protocol (`8 B` naturally-aligned `WireHeader`, terminator-only in-place COBS, `abi::Status` error replies, `Ascon-128` session auth/AEAD, `CORE::CAPS` `SemanticCap` & `CORE::TABLES` FourCC table discovery, 256 B page CRC-32 delta sync, multi-port `SerialRouter` write-fencing).
-- **Dual-Mode Resident Home Launcher**: Resident `APP_ID_LAUNCHER` (`Home`, default startup app `startup_app = 0`) provides both a `3x2` `16x16` tile `Grid` (`launcher_style = 0`) and a kinetic `8x8` `List` (`launcher_style = 1`, instant `*` toggle, `0` Torch toggle, `.uninit`-cached package `ASSET_ICON_16` artwork) with optional `/apps/home.krx` override and automatic failsafe fallback.
+- **Dual-Mode Resident Home Launcher**: Resident `APP_ID_LAUNCHER` (`Home`, default startup app `startup_app = 0`) provides both a `3x2` `16x16` tile `Grid` (`launcher_style = 0`) and a kinetic `8x8` `List` (`launcher_style = 1`, instant `*` toggle, `0` Torch toggle, `.uninit`-cached package `ASSET_ICON_16` artwork) with optional `/apps/home.pkg` override and automatic failsafe fallback.
 - **Filesystem Hierarchy**:
   - `/user/`: User-modifiable operational data:
     - `/user/channels.ch` (64-byte records, 16-byte header `CHAN`)
@@ -111,13 +111,13 @@ Always use the `./kern` CLI for project tasks:
 - `./kern size`: Display detailed Flash and SRAM memory section breakdown (enforces `flash_ceiling` ratchet in `kern.toml`).
 - `./kern test`: Run native host unit tests across all workspace crates (`cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu` runs the `kern-emu` ARMv6-M + PY32F071 silicon twin tests).
 - `./kern abi --check`: Verify generated SDK headers (`sdk/c/krx_ops.h`) match `src/abi`.
-- `./kern pkg`: Build `.krx` / `.mod` userland packages (`packages/*`).
+- `./kern pkg`: Build `.pkg` / `.mod` userland packages (`packages/*`).
 - `./kern fmt`: Format all Rust code across the workspace using `rustfmt`.
 - `./kern disasm`: Disassemble compiled Cortex-M0+ release binary.
 - `./kern flash`: Flash firmware image to connected radio via serial bootloader.
 - `./kern clean`: Clean build artifacts.
 - `python3 tools/check_firmware_invariants.py`: Verify chip-isolation (`R-NO-CHIP-IN-KERNEL`), zero-heap, and architectural invariants.
-- `python3 tools/test_rigwire_sdk.py`: Verify cross-language RigWire v2 & `.krx` SDK toolchains (Python, C89/C99/C++98, ES5 JS, Zig, Luau AOT).
+- `python3 tools/test_rigwire_sdk.py`: Verify cross-language RigWire v2 & `.pkg` SDK toolchains (Python, C89/C99/C++98, ES5 JS, Zig, Luau AOT).
 
 ---
 

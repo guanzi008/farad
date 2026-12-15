@@ -1,4 +1,4 @@
-//! KERN Streaming Binary & Hex Inspector (`/apps/hexview.krx`, P1 v2 Paged).
+//! KERN Streaming Binary & Hex Inspector (`/apps/hexview.pkg`, P1 v2 Paged).
 #![no_std]
 #![no_main]
 
@@ -62,8 +62,8 @@ fn sync_hex_scroll(api: &KrxApiTable, st: &mut State, anim: bool) {
 
 #[inline(never)]
 fn launch_explorer_picker(api: &KrxApiTable) -> bool {
-    let _ = api.ipc_handoff_put(5, b"/apps/hexview.krx");
-    api.launch_pkg(b"/apps/explorer.krx")
+    let _ = api.ipc_handoff_put(5, b"/apps/hexview.pkg");
+    api.launch_pkg(b"/apps/explorer.pkg")
 }
 
 fn sync_inspector(api: &KrxApiTable, st: &mut State, anim: bool) {

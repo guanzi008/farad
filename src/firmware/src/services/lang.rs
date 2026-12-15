@@ -293,7 +293,7 @@ pub fn is_active() -> bool {
     st.os_hdr.is_some() || st.app_hdr.is_some()
 }
 
-/// Extract bare stem from `/apps/settings.krx` -> `"settings"`.
+/// Extract bare stem from `/apps/settings.pkg` -> `"settings"`.
 fn extract_stem(path: &str) -> &str {
     let fname = crate::apps::launcher::catalog::extract_filename(path);
     let end = gfx::text::rfind_byte(fname, b'.').unwrap_or(fname.len());
@@ -581,7 +581,7 @@ mod tests {
         let n2 = build_app_lang_path("beacon", b"zhCN", &mut buf);
         assert_eq!(&buf[..n2], b"/user/lang/beacon_zhCN.lng");
 
-        assert_eq!(extract_stem("/apps/settings.krx"), "settings");
+        assert_eq!(extract_stem("/apps/settings.pkg"), "settings");
         assert_eq!(extract_stem("/apps/calib.mod"), "calib");
     }
 

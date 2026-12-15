@@ -1,4 +1,4 @@
-//! KERN Buddy (`/apps/buddy.krx`, P1 v2 Paged).
+//! KERN Buddy (`/apps/buddy.pkg`, P1 v2 Paged).
 //!
 //! Radio-to-radio K-plug peer cloner (`38400` Quansheng bootloader `0x0518` handshake),
 //! `/ext/fw/*` flasher, `/ext/peer/*` calibration backup vault, and `115200` RigWire Beam.

@@ -1,4 +1,4 @@
-//! Shared `#[repr(C, align(4))]` State, Constants & Zero-Relocation Helpers for `settings.krx`.
+//! Shared `#[repr(C, align(4))]` State, Constants & Zero-Relocation Helpers for `settings.pkg`.
 //!
 //! Permanently resident in Zone B `[0..<=2048)` alongside `main.rs`, leaving `4,096 B`
 //! (`2 × 2,048 B` ways) for `.data.ramfunc` 12-cycle `P1 v2` domain block caching.
@@ -71,7 +71,7 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
     (29, 8), // System      (Date & Time, USB, Bluetooth, CPU Clock, UART Baud, TX Lock, Reset, Restart + "settings.system" hooks)
     (37, 5), // Security
-    (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
+    (0, 0),  // Information (direct hook "settings.info" -> sysinfo.pkg, ALWAYS LAST)
 ];
 pub const SUB_SLICES: [(u8, u8); 5] = [
     (0, 3),  // Boot Splash

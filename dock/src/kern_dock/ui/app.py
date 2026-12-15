@@ -159,7 +159,7 @@ class KernDockApp(Adw.Application):
             PageSpec("hardware", "Hardware", "preferences-other-symbolic", "Workspace", lambda: self.hardware_view.widget, order=20, subtitle="SWD probe, USB power & raw UART"),
             PageSpec("files", "Files", "folder-symbolic", "Workspace", lambda: self.files_view.widget, order=30, subtitle="KernFS browser, hex viewer & WebDAV"),
             PageSpec("firmware", "Flasher", "application-x-firmware-symbolic", "Workspace", lambda: self.firmware_view.widget, order=40, subtitle="Firmware & bootloader flashing"),
-            PageSpec("apps", "Apps", "application-x-executable-symbolic", "Workspace", lambda: self.apps_view.widget, order=45, subtitle="Install & build .krx packages"),
+            PageSpec("apps", "Apps", "application-x-executable-symbolic", "Workspace", lambda: self.apps_view.widget, order=45, subtitle="Install & build .pkg packages"),
             PageSpec("backups", "Backups", "drive-harddisk-symbolic", "Workspace", lambda: self.backups_view.widget, order=48, subtitle="Snapshots & calibration backups"),
             PageSpec("terminal", "Terminal", "utilities-terminal-symbolic", "Tools", lambda: self.terminal_view.widget, order=50, subtitle="Shell & RigWire console"),
             PageSpec("capture", "Capture", "camera-photo-symbolic", "Tools", lambda: self.capture_view.widget, order=60, subtitle="Snapshots & GIF recorder"),
@@ -918,7 +918,7 @@ class KernDockApp(Adw.Application):
         elif ext == ".zip":
             self._open_tab("backups")
             self.backups_view.load_backup_file(path)
-        elif ext in (".krx", ".mod") or path.name.lower() == "krx.toml" or (path.is_dir() and (path / "krx.toml").is_file()):
+        elif ext in (".pkg", ".mod") or path.name.lower() == "krx.toml" or (path.is_dir() and (path / "krx.toml").is_file()):
             self._open_tab("apps")
             self.apps_view.load_package_path(path)
         else:

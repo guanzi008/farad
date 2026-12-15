@@ -40,12 +40,12 @@ impl KeyConfig {
             TARGET_NONE
         }; // S1 short
         actions[1] = TARGET_LOCK_KEYPAD; // S1 long
-        actions[2] = hash_app("/apps/explorer.krx"); // S2 short
+        actions[2] = hash_app("/apps/explorer.pkg"); // S2 short
         actions[3] = TARGET_SETTINGS; // S2 long
-        actions[4] = hash_app("/apps/tasks.krx"); // Menu long -> Processes!
+        actions[4] = hash_app("/apps/tasks.pkg"); // Menu long -> Processes!
         actions[13] = TARGET_LOCK_KEYPAD; // F+9
         actions[14] = TARGET_HOME; // F+0
-        actions[15] = hash_app("/apps/scanner.krx"); // F+*
+        actions[15] = hash_app("/apps/scanner.pkg"); // F+*
         actions[16] = TARGET_SETTINGS; // F+Menu
         let _ = TARGET_SLEEP;
 

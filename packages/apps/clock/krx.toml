@@ -1,5 +1,5 @@
 name = "Clock"
-output = "clock.krx"
+output = "clock.pkg"
 author = "KERN-SYS"
 type = "app"
 runtime = "paged"
