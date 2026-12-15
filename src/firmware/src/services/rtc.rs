@@ -30,6 +30,18 @@ pub fn init_clock(uptime_ms: u32) {
 #[inline(always)]
 pub fn init_clock(_uptime_ms: u32) {}
 
+/// Re-anchors [`KernelClock`] against the continuously running VBAT/LSE hardware RTC after
+/// waking from `PWR Stop` (where `SysTick` `uptime_ms` was halted).
+#[cfg(all(not(test), feature = "target_k10pro"))]
+pub fn resync_from_hw(uptime_ms: u32) {
+    let hw_secs = py32_hal::rtc::RealTimeClock::get_seconds();
+    clock_mut().seed_from_vbat_rtc(hw_secs, uptime_ms);
+}
+
+#[cfg(any(test, not(feature = "target_k10pro")))]
+#[inline(always)]
+pub fn resync_from_hw(_uptime_ms: u32) {}
+
 /// Synchronizes the OS clock from `source` (`Manual`, `RigWire`, `Gnss`, `HardwareRtc`).
 /// Writes through to the VBAT-backed hardware RTC counter on targets that support it.
 #[inline(never)]

@@ -305,7 +305,10 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
             builder.add_icon_ascii(asset_id, w, h, art)
 
     image = builder.build()
-    pack_krx.verify_package(image)
+    try:
+        pack_krx.verify_package(image)
+    except ValueError as exc:
+        fail(f"{rel_name}: {exc}")
     output = os.path.join(pkg_dir, m["output"])
     with open(output, "wb") as f:
         f.write(image)

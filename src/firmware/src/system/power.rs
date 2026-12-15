@@ -118,9 +118,10 @@ pub fn on_systick_k10pro_power_sense() {
 }
 
 /// UV-K10 Pro foreground power-off handler: services the `SysTick`-latched `PB7` power-off request
-/// by quenching RF TX/PA, muting audio PA, flushing dirty preferences (outside active NOR writes),
-/// blanking LCD/RGB, and resetting into the resident `8.0x` bootloader so PTT+Power-ON reliably
-/// enters DFU.
+/// by quenching RF TX/PA, suspending all external chips (`BK4829` + `BT_EN`/`GPS_EN`, `25Q32`
+/// deep power-down, `ST7565` off, audio PA off, RGB/key LEDs off, USB disconnect, dirty prefs
+/// flush), marking a clean reboot, and resetting so `IWDG` stops cleanly and the MCU drops into
+/// zero-backfeed STOP mode (`~4 uA`) with the `32.768 kHz` LSE RTC ticking continuously.
 #[cfg(feature = "target_k10pro")]
 pub(super) fn poll_k10pro_power_switch(hw: &mut SystemHardware) {
     if !K10PRO_POWER_OFF_PENDING.load(core::sync::atomic::Ordering::Acquire) {
@@ -130,16 +131,18 @@ pub(super) fn poll_k10pro_power_switch(hw: &mut SystemHardware) {
     if hw.radio.is_tx() {
         hw.radio.stop_tx_now();
     }
-    hw.audio.disable();
-    #[cfg(feature = "filesystem")]
-    flush_pending_config_safe(hw);
-    hw.backlight.turn_off();
-    hw.lcd.turn_off();
+    suspend_peripherals(hw, true);
     crate::boot::backup::update(kernel::boot::BackupCrashTag::FLAG_CLEAN_REBOOT, 0);
     kernel::power::PowerControl::reboot();
 }
 
 fn suspend_peripherals(hw: &mut SystemHardware, turn_off_lcd: bool) {
+    #[cfg(feature = "krx_native")]
+    let _ = crate::runtime::syscall::service::dispatch_kernel_hook(
+        ::abi::hook::POWER_POLICY,
+        if turn_off_lcd { 2 } else { 0 },
+        core::ptr::null(),
+    );
     #[cfg(feature = "filesystem")]
     flush_pending_config_safe(hw);
     hw.backlight.turn_off();
@@ -174,6 +177,12 @@ fn resume_peripherals(hw: &mut SystemHardware) {
     py32_hal::uart::clear_errors();
     #[cfg(feature = "usb")]
     hw.usb.init();
+    #[cfg(feature = "krx_native")]
+    let _ = crate::runtime::syscall::service::dispatch_kernel_hook(
+        ::abi::hook::POWER_POLICY,
+        1,
+        core::ptr::null(),
+    );
 }
 
 fn finish_wake_radio(hw: &mut SystemHardware) {
@@ -184,12 +193,7 @@ fn finish_wake_radio(hw: &mut SystemHardware) {
 pub(super) fn handle_deep_sleep_mode(hw: &mut SystemHardware) {
     // Hardened remote-control guard: never sever an active USB-C or RigWire remote link
     // by entering STOP mode (which disconnects USB and requires a physical button to wake).
-    if is_remote_control_active(hw, py32_hal::delay::millis()) {
-        hw.orchestrator.reset_hold_tracking();
-        if !is_headless() {
-            crate::orchestrator::compositor::active_modal_mut()
-                .show_toast("Remote active: sleep locked", 1800);
-        }
+    if super::remote::guard_deep_sleep(hw) {
         return;
     }
 
@@ -216,6 +220,7 @@ pub(super) fn handle_deep_sleep_mode(hw: &mut SystemHardware) {
     run_stop_sleep_cycle();
 
     resume_peripherals(hw);
+    crate::services::rtc::resync_from_hw(py32_hal::delay::millis());
     #[cfg(any(feature = "uart", feature = "usb_cdc"))]
     hw.wire.reset_collector();
 
@@ -320,6 +325,7 @@ fn run_stop_sleep_cycle() {
         {
             cortex_m::asm::delay(320_000); // ~20 ms @ 16 MHz HSI debounce
             if !bsp::pins::POWER_SENSE.is_high() {
+                crate::boot::backup::update(kernel::boot::BackupCrashTag::FLAG_CLEAN_REBOOT, 0);
                 kernel::power::PowerControl::reboot();
             }
         }
@@ -378,6 +384,7 @@ pub(super) fn handle_critical_battery_cutoff(hw: &mut SystemHardware, adc: &Adc)
     }
 
     resume_peripherals(hw);
+    crate::services::rtc::resync_from_hw(py32_hal::delay::millis());
     hw.lcd.init();
     if is_headless() {
         hw.lcd.enter_sleep();

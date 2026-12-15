@@ -76,31 +76,6 @@ pub fn is_active_usb_connected() -> bool {
     active_usb_driver().is_some_and(|d| d.is_connected())
 }
 
-#[cfg(feature = "usb")]
-pub fn is_active_usb_configured() -> bool {
-    active_usb_driver().is_some_and(|d| d.is_configured())
-}
-
-#[cfg(feature = "usb")]
-pub fn active_usb_read(buf: &mut [u8]) -> usize {
-    let ptr = unsafe { ACTIVE_USB_DRIVER };
-    if !ptr.is_null() {
-        unsafe { (*ptr).cdc_read(buf) }
-    } else {
-        0
-    }
-}
-
-#[cfg(feature = "usb")]
-pub fn active_usb_write(data: &[u8]) -> usize {
-    let ptr = unsafe { ACTIVE_USB_DRIVER };
-    if !ptr.is_null() {
-        unsafe { (*ptr).cdc_write(data) }
-    } else {
-        0
-    }
-}
-
 #[cfg(not(feature = "target_k10pro"))]
 #[inline(always)]
 pub fn serial_router_mut() -> &'static mut kernel::service::SerialRouter<2> {
@@ -116,11 +91,12 @@ pub fn serial_router_mut() -> &'static mut kernel::service::SerialRouter<3> {
 impl kernel::service::SerialPort for SystemSerialPort {
     fn write(&mut self, _data: &[u8]) {
         #[cfg(feature = "usb_cdc")]
-        if self.active_interface == 1 || (self.active_interface == 0 && is_active_usb_configured())
-        {
-            if is_active_usb_configured() {
-                let _ = active_usb_write(_data);
-                return;
+        if self.active_interface <= 1 {
+            if let Some(usb) = active_usb_driver_mut() {
+                if usb.is_configured() {
+                    let _ = usb.cdc_write(_data);
+                    return;
+                }
             }
         }
 
@@ -139,14 +115,15 @@ impl kernel::service::SerialPort for SystemSerialPort {
         if router.ports[kernel::service::PortId::UsbCdc as usize].mode
             == kernel::service::PortMode::RigWire
         {
-            if is_active_usb_configured() || is_active_usb_connected() {
-                let count = active_usb_read(_buf);
+            if let Some(usb) = active_usb_driver_mut() {
+                let count = usb.cdc_read(_buf);
                 if count > 0 {
                     self.active_interface = 1;
                     return count;
                 }
-            } else if self.active_interface == 1 {
-                self.active_interface = 0;
+                if self.active_interface == 1 && !usb.is_connected() {
+                    self.active_interface = 0;
+                }
             }
         }
 

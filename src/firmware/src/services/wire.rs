@@ -330,8 +330,7 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
                 // Extensible custom RigWire channels (e.g. real-time audio/telemetry modules).
                 if let Some(st) = dispatch_wire_hook(
                     ::abi::hook::WIRE_CHANNEL,
-                    header.channel,
-                    header.op,
+                    ((header.channel as u16) << 8) | (header.op as u16),
                     ResourceHandle {
                         domain: 0,
                         instance: 0,
@@ -810,11 +809,12 @@ fn handle_resource_invoke(
 #[inline(never)]
 fn dispatch_wire_hook(
     hook_id: u16,
-    channel: u8,
-    op: u8,
+    ch_op: u16,
     handle: ResourceHandle,
     c: &mut WireCursor<'_>,
 ) -> Option<Status> {
+    let channel = (ch_op >> 8) as u8;
+    let op = (ch_op & 0xFF) as u8;
     let out_cap = c.max_out.saturating_sub(c.pos) as u16;
     let mut args = ::abi::KrxWireHookArgs {
         domain: handle.domain,
@@ -869,14 +869,6 @@ fn handle_control_service(
         OP_HANDLE_STREAM => {
             if handle.domain == DOMAIN_UI && handle.facet == FACET_UI_SURFACE {
                 stream_framebuffer(crate::system_canvas().buffer_flat(), c)
-            } else if let Some(st) = dispatch_wire_hook(
-                ::abi::hook::WIRE_STREAM,
-                CH_CONTROL,
-                opcode,
-                handle,
-                c,
-            ) {
-                if st.is_ok() { Ok(()) } else { Err(st) }
             } else {
                 Err(Status::Unsupported)
             }
@@ -885,10 +877,13 @@ fn handle_control_service(
     };
     let final_st = match res {
         Ok(()) => Status::Ok,
-        Err(Status::Unsupported) if opcode != OP_HANDLE_STREAM => dispatch_wire_hook(
-            ::abi::hook::WIRE_CONTROL,
-            CH_CONTROL,
-            opcode,
+        Err(Status::Unsupported) => dispatch_wire_hook(
+            if opcode == OP_HANDLE_STREAM {
+                ::abi::hook::WIRE_STREAM
+            } else {
+                ::abi::hook::WIRE_CONTROL
+            },
+            ((CH_CONTROL as u16) << 8) | (opcode as u16),
             handle,
             c,
         )

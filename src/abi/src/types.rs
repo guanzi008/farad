@@ -1047,6 +1047,28 @@ impl KrxApiTable {
         self.call_op(Op::ProcCtl, a0, out as *mut KrxProcInfo as usize, 0) == 0
     }
 
+    /// Register a Thumb-1 handler for a canonical Farad kernel hook (`abi::hook::*`) or
+    /// inter-module service interface on the unified `ServiceRegistry`.
+    #[inline(always)]
+    pub fn register_hook(&self, hook_id: u16, version: u16, handler: KrxNativeEntryFn) -> bool {
+        let a0 = (crate::sub::proc_ctl::SVC_REG as usize) | ((hook_id as usize) << 8);
+        self.call_op(Op::ProcCtl, a0, version as usize, handler as usize) == 0
+    }
+
+    /// Resolve a registered kernel hook / service interface meeting `min_version` (returns `0` if absent).
+    #[inline(always)]
+    pub fn resolve_hook(&self, hook_id: u16, min_version: u16) -> usize {
+        let a0 = (crate::sub::proc_ctl::SVC_RES as usize) | ((hook_id as usize) << 8);
+        self.call_op(Op::ProcCtl, a0, min_version as usize, 0)
+    }
+
+    /// Release a previously resolved kernel hook / service reference.
+    #[inline(always)]
+    pub fn release_hook(&self, hook_id: u16) -> bool {
+        let a0 = (crate::sub::proc_ctl::SVC_REL as usize) | ((hook_id as usize) << 8);
+        self.call_op(Op::ProcCtl, a0, 0, 0) == 0
+    }
+
     #[inline(always)]
     pub fn ipc_send(&self, msg: &KrxIpcMessage) -> bool {
         self.call_op(
@@ -1438,6 +1460,23 @@ pub struct KrxProcInfo {
 }
 
 const _: () = assert!(core::mem::size_of::<KrxProcInfo>() == 32);
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct KrxWireHookArgs {
+    pub domain: u8,
+    pub instance: u8,
+    pub facet: u16,
+    pub op: u8,
+    pub channel: u8,
+    pub out_cap: u16,
+    pub inp_ptr: *const u8,
+    pub inp_len: u16,
+    pub out_len: u16,
+    pub out_ptr: *mut u8,
+}
+
+const _: () = assert!(core::mem::size_of::<KrxWireHookArgs>() <= 32);
 
 pub mod ipc_flags {
     pub const NONE: u8 = 0;

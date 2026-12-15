@@ -31,40 +31,47 @@ pub fn select_port(pin: u8, port: Port) {
     });
 }
 
-pub fn enable_line(line: u8, trigger: TriggerEdge) {
+#[inline(never)]
+fn enable_line_inner(line: u8, trigger: TriggerEdge, is_event: bool) {
     if line >= 32 {
         return;
     }
     let bit = 1u32 << line;
     cortex_m::interrupt::free(|_| unsafe {
-        // Enable interrupt mask for this line
-        let imr = exti::EXTI_IMR.read_volatile();
-        exti::EXTI_IMR.write_volatile(imr | bit);
-
+        if is_event {
+            exti::EXTI_IMR.write_volatile(exti::EXTI_IMR.read_volatile() & !bit);
+            exti::EXTI_EMR.write_volatile(exti::EXTI_EMR.read_volatile() | bit);
+        } else {
+            exti::EXTI_IMR.write_volatile(exti::EXTI_IMR.read_volatile() | bit);
+        }
+        let rtsr = exti::EXTI_RTSR.read_volatile();
+        let ftsr = exti::EXTI_FTSR.read_volatile();
         match trigger {
             TriggerEdge::Rising => {
-                let rtsr = exti::EXTI_RTSR.read_volatile();
                 exti::EXTI_RTSR.write_volatile(rtsr | bit);
-
-                let ftsr = exti::EXTI_FTSR.read_volatile();
                 exti::EXTI_FTSR.write_volatile(ftsr & !bit);
             }
             TriggerEdge::Falling => {
-                let ftsr = exti::EXTI_FTSR.read_volatile();
                 exti::EXTI_FTSR.write_volatile(ftsr | bit);
-
-                let rtsr = exti::EXTI_RTSR.read_volatile();
                 exti::EXTI_RTSR.write_volatile(rtsr & !bit);
             }
             TriggerEdge::Both => {
-                let rtsr = exti::EXTI_RTSR.read_volatile();
                 exti::EXTI_RTSR.write_volatile(rtsr | bit);
-
-                let ftsr = exti::EXTI_FTSR.read_volatile();
                 exti::EXTI_FTSR.write_volatile(ftsr | bit);
             }
         }
     });
+}
+
+#[inline(always)]
+pub fn enable_line(line: u8, trigger: TriggerEdge) {
+    enable_line_inner(line, trigger, false);
+}
+
+/// Arm an EXTI line as a wakeup **event** (`EXTI_EMR` set, `EXTI_IMR` cleared) for `WFE` STOP.
+#[inline(always)]
+pub fn enable_event_line(line: u8, trigger: TriggerEdge) {
+    enable_line_inner(line, trigger, true);
 }
 
 /// Internal EXTI line routed to PVD (Programmable Voltage Detector) on PY32F071 (`EXTI_IMR_IM16`).

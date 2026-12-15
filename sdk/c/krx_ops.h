@@ -497,4 +497,15 @@
 #define KRX_SCOPE_SYSTEM_ACTION    8u
 #define KRX_SCOPE_HOOK             16u
 
+/* Farad kernel hook points (abi::hook): Op::ProcCtl(SVC_REG / SVC_RES / SVC_REL) */
+#define FARAD_HOOK_WIRE_STREAM     0x8ACFu
+#define FARAD_HOOK_WIRE_CONTROL    0x02DCu
+#define FARAD_HOOK_WIRE_CHANNEL    0x3C2Fu
+#define FARAD_HOOK_AUDIO_CODEC     0x4A49u
+#define FARAD_HOOK_RF_EXT_TUNER    0x32DEu
+#define FARAD_HOOK_POWER_POLICY    0x72B9u
+#define FARAD_HOOK_INPUT_FILTER    0xC865u
+#define FARAD_HOOK_BOOT_SPLASH     0x587Bu
+#define FARAD_HOOK_USB_CLASS       0xB376u
+
 #endif /* KRX_OPS_H */

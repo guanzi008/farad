@@ -272,6 +272,74 @@ pub mod intent {
     }
 }
 
+/// Canonical 16-bit Farad kernel hook identifiers (`hook_id("farad.*")`) published through
+/// `Op::ProcCtl(SVC_REG)` on the unified `ServiceRegistry` (`0 B` resident Flash overhead).
+///
+/// Resident driver/service `.mod`s register a Thumb-1 handler for any hook point; the kernel
+/// invokes it directly on the caller's stack with the module's GOT (`r9`) and `CapabilitySet`
+/// bound, and automatically unbinds it on exit or fault.
+pub mod hook {
+    use super::hook_id;
+
+    /// RigWire `OP_HANDLE_STREAM` extension (e.g. IMA ADPCM/u-law/PCM16 serial audio on `FACET_SYS_AUDIO`).
+    pub const WIRE_STREAM: u16 = hook_id(b"farad.wire.stream");
+    /// RigWire `CH_CONTROL` fallback extension for custom domains/facets (`GET`/`SET`/`INVOKE`).
+    pub const WIRE_CONTROL: u16 = hook_id(b"farad.wire.control");
+    /// RigWire custom channel handler (`CH >= 0x04`, e.g. real-time audio/telemetry channels).
+    pub const WIRE_CHANNEL: u16 = hook_id(b"farad.wire.channel");
+    /// Pluggable baseband audio codec (`IMA ADPCM` / `u-law` / `Codec2`).
+    pub const AUDIO_CODEC: u16 = hook_id(b"farad.audio.codec");
+    /// Secondary/external RF receiver driver (`Si4732` HF/SSB, `BK1080` FM).
+    pub const RF_EXT_TUNER: u16 = hook_id(b"farad.rf.tuner");
+    /// Sleep/wake/soft-off power policy hook (`op = 0` pre-sleep, `1` post-wake, `2` pre-soft-off).
+    pub const POWER_POLICY: u16 = hook_id(b"farad.power.policy");
+    /// Global keypad / F-key drawer / shortcut filter hook.
+    pub const INPUT_FILTER: u16 = hook_id(b"farad.input.filter");
+    /// Custom boot splash / animation module hook.
+    pub const BOOT_SPLASH: u16 = hook_id(b"farad.boot.splash");
+    /// Composite USB class driver hook (`MSC` / `UAC1` / `HID`).
+    pub const USB_CLASS: u16 = hook_id(b"farad.usb.class");
+
+    /// `(name, id)` of every canonical Farad kernel hook point for host-side SDK generators.
+    #[cfg(feature = "describe")]
+    pub const NAMES: &[(&str, u16)] = &[
+        ("WIRE_STREAM", WIRE_STREAM),
+        ("WIRE_CONTROL", WIRE_CONTROL),
+        ("WIRE_CHANNEL", WIRE_CHANNEL),
+        ("AUDIO_CODEC", AUDIO_CODEC),
+        ("RF_EXT_TUNER", RF_EXT_TUNER),
+        ("POWER_POLICY", POWER_POLICY),
+        ("INPUT_FILTER", INPUT_FILTER),
+        ("BOOT_SPLASH", BOOT_SPLASH),
+        ("USB_CLASS", USB_CLASS),
+    ];
+
+    // Compile-time collision guard across all canonical Farad kernel hook IDs.
+    const _: () = {
+        let ids = [
+            WIRE_STREAM,
+            WIRE_CONTROL,
+            WIRE_CHANNEL,
+            AUDIO_CODEC,
+            RF_EXT_TUNER,
+            POWER_POLICY,
+            INPUT_FILTER,
+            BOOT_SPLASH,
+            USB_CLASS,
+        ];
+        let mut i = 0;
+        while i < ids.len() {
+            assert!(ids[i] != 0, "hook ID must be non-zero");
+            let mut j = i + 1;
+            while j < ids.len() {
+                assert!(ids[i] != ids[j], "duplicate Farad kernel hook ID");
+                j += 1;
+            }
+            i += 1;
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

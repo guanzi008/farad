@@ -31,8 +31,14 @@ pub const RCC_CFGR: *mut u32 = (RCC_BASE + 0x08) as *mut u32;
 /// PLL configuration register
 pub const RCC_PLLCFGR: *mut u32 = (RCC_BASE + 0x0C) as *mut u32;
 
+/// AHB peripheral reset register (DMA1, FLASH, CRC, DIV)
+pub const RCC_AHBRSTR: *mut u32 = (RCC_BASE + 0x28) as *mut u32;
+
 /// APB peripheral reset register 1
 pub const RCC_APBRSTR1: *mut u32 = (RCC_BASE + 0x2C) as *mut u32;
+
+/// APB peripheral reset register 2
+pub const RCC_APBRSTR2: *mut u32 = (RCC_BASE + 0x30) as *mut u32;
 
 /// AHB peripheral clock enable register (DMA1, FLASH, CRC)
 pub const RCC_AHBENR: *mut u32 = (RCC_BASE + 0x38) as *mut u32;

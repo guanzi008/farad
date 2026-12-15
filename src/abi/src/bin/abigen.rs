@@ -73,6 +73,11 @@ fn render() -> String {
             let _ = writeln!(h, "#define {name:<26} {value}u");
         }
     }
+    h.push_str("\n/* Farad kernel hook points (abi::hook): Op::ProcCtl(SVC_REG / SVC_RES / SVC_REL) */\n");
+    for (name, value) in abi::hook::NAMES {
+        let name = format!("FARAD_HOOK_{name}");
+        let _ = writeln!(h, "#define {name:<26} 0x{value:04X}u");
+    }
     h.push_str("\n#endif /* KRX_OPS_H */\n");
     h
 }

@@ -1,9 +1,10 @@
 //! Power Management Driver for PY32F071 (`PWR_CR1` / `PWR_CR2` / `PWR_SR`).
 
 use pac::pwr::{
-    PWR_CR1, PWR_CR1_DBP, PWR_CR1_FLS_SLPTIME_2US, PWR_CR1_FLS_SLPTIME_MASK, PWR_CR1_LPR, PWR_CR2,
-    PWR_CR2_FLT_TIME_MASK, PWR_CR2_FLT_TIME_SHIFT, PWR_CR2_FLTEN, PWR_CR2_PVDE, PWR_CR2_PVDT_MASK,
-    PWR_CR2_PVDT_SHIFT, PWR_CR2_SRCSEL, PWR_SR, PWR_SR_PVDO,
+    PWR_CR1, PWR_CR1_DBP, PWR_CR1_FLS_SLPTIME_2US, PWR_CR1_FLS_SLPTIME_MASK, PWR_CR1_LPR,
+    PWR_CR1_VOS_1V0, PWR_CR1_VOS_MASK, PWR_CR2, PWR_CR2_FLT_TIME_MASK, PWR_CR2_FLT_TIME_SHIFT,
+    PWR_CR2_FLTEN, PWR_CR2_PVDE, PWR_CR2_PVDT_MASK, PWR_CR2_PVDT_SHIFT, PWR_CR2_SRCSEL, PWR_SR,
+    PWR_SR_PVDO,
 };
 
 #[inline(always)]
@@ -29,40 +30,55 @@ pub fn enter_sleep() {
     cortex_m::asm::wfi();
 }
 
-/// Enter PY32F071 deep STOP mode with low-power regulator (`LPR = 1`), Flash sleep delay,
-/// ADC analog power-down, and `SysTick` suspended + pending bit cleared.
-/// Caller must have configured wake interrupts (`EXTI`, `LPTIM1`, `RTC`) beforehand
-/// and is responsible for restoring system clock/PLL afterward if desired.
-pub fn enter_stop() {
+#[inline(never)]
+fn enter_stop_core(use_wfe: bool) {
     enable_pwr();
-    // Shut down ADC analog bias (150-300 uA) before STOP; `Adc::read_channel()` wakes lazily.
-    crate::adc::Adc::power_down();
     unsafe {
-        // 1. Enable low-power regulator during Stop (LPR = 1) and 2us Flash wake delay.
+        let syst_csr = pac::SYST_CSR.read_volatile();
+        let syst_mask = if use_wfe { !1u32 } else { !(1u32 << 1) };
+        pac::SYST_CSR.write_volatile(syst_csr & syst_mask);
+        if !use_wfe {
+            (0xE000_ED04 as *mut u32).write_volatile(1 << 25); // SCB_ICSR.PENDSTCLR
+        }
+
         let cr1 = PWR_CR1.read_volatile();
         PWR_CR1.write_volatile(
-            (cr1 & !PWR_CR1_FLS_SLPTIME_MASK) | PWR_CR1_LPR | PWR_CR1_FLS_SLPTIME_2US,
+            (cr1 & !(PWR_CR1_FLS_SLPTIME_MASK | PWR_CR1_VOS_MASK))
+                | PWR_CR1_LPR
+                | PWR_CR1_VOS_1V0
+                | PWR_CR1_FLS_SLPTIME_2US,
         );
 
-        // 2. Suspend SysTick interrupt (TICKINT bit 1) and clear any already-pending SysTick
-        //    so a stale 1 ms tick cannot abort STOP immediately on `wfi()`.
-        let syst_csr = pac::SYST_CSR.read_volatile();
-        pac::SYST_CSR.write_volatile(syst_csr & !(1 << 1));
-        (0xE000_ED04 as *mut u32).write_volatile(1 << 25); // SCB_ICSR.PENDSTCLR
-
-        // 3. Arm Cortex-M0+ SLEEPDEEP before WFI.
         let scb = &*cortex_m::peripheral::SCB::PTR;
         scb.scr.modify(|r| r | (1 << 2));
 
         cortex_m::asm::dsb();
-        cortex_m::asm::wfi();
+        if use_wfe {
+            cortex_m::asm::wfe();
+        } else {
+            cortex_m::asm::wfi();
+        }
         cortex_m::asm::isb();
 
-        // 4. Disarm SLEEPDEEP and restore SysTick TICKINT + normal regulator.
         scb.scr.modify(|r| r & !(1 << 2));
+        PWR_CR1.write_volatile(cr1 & !(PWR_CR1_LPR | PWR_CR1_VOS_MASK));
         pac::SYST_CSR.write_volatile(syst_csr);
-        PWR_CR1.write_volatile(cr1 & !PWR_CR1_LPR);
     }
+}
+
+/// Enter PY32F071 deep STOP mode with low-power regulator (`LPR = 1`, `VOS = 1.0 V`), Flash sleep
+/// delay, ADC analog power-down, and `SysTick` suspended + pending bit cleared.
+pub fn enter_stop() {
+    // Shut down ADC analog bias (150-300 uA) before STOP; `Adc::read_channel()` wakes lazily.
+    crate::adc::Adc::power_down();
+    enter_stop_core(false);
+}
+
+/// Enter PY32F071 ultra-low-power STOP mode via `WFE` (for IRQ-masked soft-off waking on EXTI event).
+/// Halts `SysTick` completely across STOP and preserves the backup/RTC domain (`LSE` / `CNTH/CNTL`).
+#[inline(always)]
+pub fn enter_stop_wfe() {
+    enter_stop_core(true);
 }
 
 /// Arm hardware Programmable Voltage Detector (`PVD`) on `VDD` with optional digital glitch filter

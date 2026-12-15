@@ -226,12 +226,12 @@ pub fn init() {
     rcc::enable_usart1();
     rcc::enable_syscfg();
 
-    // Configure PA9 as AF1 (USART1_TX) and PA10 as AF1 (USART1_RX)
+    // Configure PA9 as AF1 (USART1_TX, high slew for up to 1.5 Mbps) and PA10 as AF1 (USART1_RX)
     let tx = Pin::new(gpio::GPIOA_BASE, 9);
-    tx.configure_af(pac::gpio::AF1, pac::gpio::SPEED_MEDIUM);
+    tx.configure_af(pac::gpio::AF1, pac::gpio::SPEED_HIGH);
     let rx = Pin::new(gpio::GPIOA_BASE, 10);
     rx.set_pull(pac::gpio::PULL_UP);
-    rx.configure_af(pac::gpio::AF1, pac::gpio::SPEED_MEDIUM);
+    rx.configure_af(pac::gpio::AF1, pac::gpio::SPEED_HIGH);
 
     unsafe {
         usart::USART_CR1.write_volatile(0);
@@ -284,7 +284,6 @@ pub fn resync_clock(pclk_hz: u32) {
     if unsafe { (pac::rcc::RCC_APB2ENR.read_volatile() & pac::rcc::APB2ENR_USART1) == 0 } {
         return;
     }
-    wait_tx_complete();
     UsartInstance::USART1.apply_baud(pclk_hz, CURRENT_BAUD.load(Ordering::Relaxed));
 }
 
@@ -354,32 +353,10 @@ pub fn clear_errors() {
     });
 }
 
-/// Check hardware `USART_SR` directly (discarding RF-corrupted bytes and clearing stale `ORE`).
-#[inline]
-fn hw_is_readable() -> bool {
-    unsafe {
-        let sr = usart::USART_SR.read_volatile();
-        if (sr & (usart::SR_NE | usart::SR_FE | usart::SR_PE)) != 0 {
-            let _ = usart::USART_DR.read_volatile();
-            return false;
-        }
-        if (sr & usart::SR_RXNE) != 0 && (usart::USART_CR3.read_volatile() & usart::CR3_DMAR) == 0 {
-            return true;
-        }
-        if (sr & usart::SR_ORE) != 0 {
-            let _ = usart::USART_DR.read_volatile();
-        }
-        false
-    }
-}
-
-/// Check if a valid byte is ready in the hardware circular DMA RX ring (or non-DMA DR).
+/// Check if a valid byte is ready in the hardware circular DMA RX ring.
 #[inline]
 pub fn is_readable() -> bool {
-    if dma_rx_head() != RX_DMA_TAIL.load(Ordering::Relaxed) {
-        return true;
-    }
-    hw_is_readable()
+    dma_rx_head() != RX_DMA_TAIL.load(Ordering::Relaxed)
 }
 
 /// Read a single byte (blocking).
@@ -429,12 +406,7 @@ pub fn read_bytes(dst: &mut [u8]) -> usize {
         }
         RX_DMA_TAIL.store(tail.wrapping_add(total as u8), Ordering::Release);
         mark_activity();
-        return total;
-    }
-    if hw_is_readable() {
-        dst[0] = unsafe { usart::USART_DR.read_volatile() as u8 };
-        mark_activity();
-        1
+        total
     } else {
         0
     }

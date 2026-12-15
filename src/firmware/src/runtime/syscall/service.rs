@@ -16,7 +16,7 @@ use kernel::proc::abi::{
 pub use kernel::proc::service_registry::ServiceRegistry;
 use kernel::service::PowerService;
 
-pub static mut SERVICE_REGISTRY: ServiceRegistry<2> = ServiceRegistry::new();
+pub static mut SERVICE_REGISTRY: ServiceRegistry<6> = ServiceRegistry::new();
 pub static mut KERNEL_IPC_CHANNEL: IpcChannel<2> = IpcChannel::new();
 
 static mut PENDING_LAUNCH: utils::format::InlineStr<31> = utils::format::InlineStr::new();
@@ -40,8 +40,24 @@ pub fn ipc_channel_mut() -> &'static mut IpcChannel<2> {
     unsafe { &mut *core::ptr::addr_of_mut!(KERNEL_IPC_CHANNEL) }
 }
 
-pub fn service_registry_mut() -> &'static mut ServiceRegistry<2> {
+pub fn service_registry_mut() -> &'static mut ServiceRegistry<6> {
     unsafe { &mut *core::ptr::addr_of_mut!(SERVICE_REGISTRY) }
+}
+
+/// Zero-overhead kernel hook dispatch over the unified `ServiceRegistry`.
+/// Returns `None` immediately if no resident driver/module registered `hook_id`.
+#[inline(never)]
+pub fn dispatch_kernel_hook(hook_id: u16, op: u32, param: *const ()) -> Option<u32> {
+    let (pid, fn_ptr) = service_registry_mut().peek_entry(hook_id)?;
+    #[cfg(feature = "krx_native")]
+    {
+        super::super::background::BgManager::invoke_hook_pid(pid, fn_ptr, op, param)
+    }
+    #[cfg(not(feature = "krx_native"))]
+    {
+        let _ = (pid, fn_ptr, op, param);
+        None
+    }
 }
 
 pub fn active_caller_pid() -> u8 {

@@ -1189,15 +1189,16 @@ static inline void krx_delay_ms(const KrxApiTable* api, u32 ms) {
 // ── Farad Kernel Hook Bus (FARAD_HOOK_*) ─────────────────────────────────────
 
 typedef struct {
+    u8 domain;
+    u8 instance;
+    u16 facet;
+    u8 op;
     u8 channel;
-    u8 msg_type;
-    u16 req_len;
-    const u8* req_ptr;
-    u8* resp_ptr;
-    u16 resp_cap;
-    u16 resp_len;
-    u8 resp_type;
-    u8 _pad[3];
+    u16 out_cap;
+    const u8* inp_ptr;
+    u16 inp_len;
+    u16 out_len;
+    u8* out_ptr;
 } KrxWireHookArgs;
 
 typedef u32 (*KrxHookFn)(u32 op, const KrxApiTable* api, const void* param);

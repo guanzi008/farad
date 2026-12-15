@@ -305,16 +305,13 @@ fn handoff(hw: &mut SystemHardware) {
     let launch_vfo = {
         let cat = crate::apps::launcher::catalog::get_catalog();
         cat.scan(hw.filesystem);
-        if cat.entries.iter().all(|e| !e.is_valid) {
+        if !cat.has_any_apps() {
             crate::orchestrator::compositor::queue_system_alert_if_empty(
                 "Welcome to KERN",
                 "Sync apps in Kern Dock.",
             );
         }
-        master_config_ref().apps.startup_app == 1
-            && cat.entries.iter().any(|e| {
-                e.is_valid && utils::format::ascii_eq_ignore_case(e.path.as_str(), "/apps/vfo.krx")
-            })
+        master_config_ref().apps.startup_app == 1 && cat.has_vfo_krx
     };
     #[cfg(not(feature = "filesystem"))]
     let launch_vfo = false;

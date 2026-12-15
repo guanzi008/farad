@@ -21,7 +21,7 @@ pub mod types;
 
 pub use cap::{Cap, CapIter, CapabilitySet};
 pub use ops::{ArgKind, OP_TABLE, Op, OpDesc, Sig, domain, idx, missing_caps, op_flags, sub};
-pub use pkg::{hash_app_action, hook_id, icon, intent, scope};
+pub use pkg::{hash_app_action, hook, hook_id, icon, intent, scope};
 pub use platform::{
     AbiStructHdr, AppGrantRecord, AuthScope, BoardCapabilities, CRASH_RECORD_IDENT, CrashRecord,
     ElevationToken, FaultCause, FaultSeverity, Handle, HandleKind, Intent, IntentAction, NavFrame,

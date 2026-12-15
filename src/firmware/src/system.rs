@@ -18,7 +18,7 @@ pub use headless::{
 pub use power::WAKE_EXTI_FLAGS;
 #[cfg(feature = "target_k10pro")]
 pub use power::on_systick_k10pro_power_sense;
-pub use remote::{note_wire_activity, set_wire_tx};
+pub use remote::{SleepBlock, note_wire_activity, set_wire_tx, sleep_block_now};
 
 use crate::hardware::SystemHardware;
 use crate::services::power::PowerService;
@@ -57,15 +57,13 @@ pub(crate) fn poll_usb_and_wire(hw: &mut SystemHardware, now: u32, dirty_render:
             };
             if let Some(clk_idx) = new_clk {
                 py32_hal::rcc::set_sysclk_index(clk_idx);
-                #[cfg(feature = "uart")]
-                bsp::Board::uart_set_baud(crate::master_config_ref().system.baud_rate());
             }
             enqueue_event(Event::Usb(usb_ev));
         }
     }
 
     #[cfg(all(feature = "wire", any(feature = "uart", feature = "usb_cdc")))]
-    for _ in 0..4 {
+    for _ in 0..16 {
         let Some(header) = hw.wire.poll() else {
             break;
         };

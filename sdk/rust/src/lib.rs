@@ -1,8 +1,8 @@
-//! Kern OS Public Rust Package SDK (`kern-sdk`).
+//! Farad OS Public Rust Package SDK (`kern-sdk`).
 //!
 //! Provides zero-heap `#![no_std]` types, position-independent string table helpers,
 //! entry-point macros, and inline syscall wrappers over [`abi`] for authoring
-//! relocatable `.krx` applications, services, and system modules.
+//! relocatable `.krx` applications, services, drivers, and system modules.
 #![no_std]
 
 pub mod hooks;
@@ -31,12 +31,12 @@ pub use abi::{
     KernCallFn, KrxApiTable, KrxBusReq, KrxDirEntry, KrxEvent, KrxFsReq, KrxIpcMessage,
     KrxIpcSendReq, KrxLeafContext, KrxLeafContinuation, KrxModalReq, KrxNativeEntryFn, KrxNumReq,
     KrxProcInfo, KrxRadioState, KrxStatusBar, KrxSweepReq, KrxSymbol, KrxSysInfo, KrxTextReq,
-    KrxWidget, MODAL_RESULT_CANCELED, MODAL_RESULT_CONFIRMED, MODAL_RESULT_DISMISSED,
-    MODAL_RESULT_NUMBER_DONE, MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE, Op,
-    SEC_FLAG_AVAILABLE, SEC_FLAG_DIGITS_ONLY, SEC_FLAG_EXPOSE_LEN, SEC_FLAG_IS_SET,
-    SEC_FLAG_STEALTH, Status, TEXT_FLAG_DIGITS_ONLY, TEXT_FLAG_EXPOSE_LEN, TEXT_FLAG_PASSCODE,
-    VERSION, domain, hash_app_action, hook_id, icon, idx, ipc_flags, ipc_msg_type, ipc_target,
-    pack_xy, prop, scope, sub, types,
+    KrxWidget, KrxWireHookArgs, MODAL_RESULT_CANCELED, MODAL_RESULT_CONFIRMED,
+    MODAL_RESULT_DISMISSED, MODAL_RESULT_NUMBER_DONE, MODAL_RESULT_SHEET_SELECTED,
+    MODAL_RESULT_TEXT_DONE, Op, SEC_FLAG_AVAILABLE, SEC_FLAG_DIGITS_ONLY, SEC_FLAG_EXPOSE_LEN,
+    SEC_FLAG_IS_SET, SEC_FLAG_STEALTH, Status, TEXT_FLAG_DIGITS_ONLY, TEXT_FLAG_EXPOSE_LEN,
+    TEXT_FLAG_PASSCODE, VERSION, domain, hash_app_action, hook, hook_id, icon, idx, ipc_flags,
+    ipc_msg_type, ipc_target, pack_xy, prop, scope, sub, types,
 };
 pub use hooks::{KrxHookEntry, scan_hooks};
 

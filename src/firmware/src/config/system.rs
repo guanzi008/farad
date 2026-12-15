@@ -60,8 +60,16 @@ impl SystemConfig {
         super::read_cstr(&self.lang_path)
     }
 
-    pub const fn baud_rate(&self) -> u32 {
-        if self.uart_baud == 1 { 38400 } else { 115200 }
+    #[inline(never)]
+    pub fn baud_rate(&self) -> u32 {
+        // Units of 100 bps: 0=115200, 1=38400, 2=230400, 3=460800, 4=921600, 5=1.5M (exact BRR=32 @ 48MHz).
+        const BAUD_100: [u16; 6] = [1152, 384, 2304, 4608, 9216, 15000];
+        let idx = if (self.uart_baud as usize) < BAUD_100.len() {
+            self.uart_baud as usize
+        } else {
+            0
+        };
+        (BAUD_100[idx] as u32) * 100
     }
 
     pub const fn nav_layout(&self) -> u8 {

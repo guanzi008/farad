@@ -153,24 +153,13 @@ fn validate_krx_layout<'a>(
 #[inline(never)]
 fn activate_bg_slot(
     bg_slot_idx: usize,
-    dst_off: usize,
     dst_cap: usize,
-    payload_read: usize,
-    summary: &kernel::runtime::KrxSummary<'_>,
-    exec: &kernel::runtime::SectionExecution,
+    entry_thumb: usize,
+    got_base: u32,
     pid: kernel::proc::Pid,
     start_arg: u32,
 ) -> Result<LoadedSlot, KrxLaunchError> {
     use super::background::BgManager;
-    let (entry_thumb, got_base) = super::native_runner::bind_krx_payload_at(
-        dst_off,
-        dst_cap,
-        payload_read,
-        summary,
-        exec,
-        pid,
-        false,
-    )?;
     BgManager::activate(bg_slot_idx, entry_thumb, got_base);
     if let Some(pcb) = crate::orchestrator::proc_table_mut().find_mut(pid) {
         pcb.mem_bytes = dst_cap as u16;
@@ -380,12 +369,17 @@ fn load_krx_into_slot(
     };
 
     let max_arena = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(zone_a_off);
+    let is_paged = profile == kernel::runtime::KrxProfile::P1TransparentPaged;
+    let exec_copy = *exec;
+    let payload_crc32 = summary.preamble.payload_crc32;
+    let link_base = summary.preamble.link_base;
+    let has_svc_exports = summary.aux.service_exports.is_some_and(|s| !s.is_empty());
     (|| -> Result<LoadedSlot, KrxLaunchError> {
         let mut bg_slot_idx = 0usize;
         let (dst_off, dst_cap) = if is_bg {
             let slot_bytes = pay_sz
-                .max((exec.got_offset as usize).saturating_add(16))
-                .saturating_add(exec.min_heap_bytes as usize);
+                .max((exec_copy.got_offset as usize).saturating_add(16))
+                .saturating_add(exec_copy.min_heap_bytes as usize);
             let Ok((idx, off)) =
                 BgManager::alloc_slot(pid, summary.exec_type, prio, required_caps, slot_bytes, 100)
             else {
@@ -393,11 +387,19 @@ fn load_krx_into_slot(
             };
             bg_slot_idx = idx;
             (off, (slot_bytes + 7) & !7)
+        } else if !is_paged && !has_svc_exports {
+            // Resident foreground apps without service exports no longer need hdr_buf/summary
+            // once exec_copy/crc/link_base are on the stack, unlocking the full Zone B arena.
+            (zone_a_off, max_arena)
         } else {
             let scratch_start =
                 crate::data::arena::TRANSIENT_ARENA_BYTES - HDR_RESERVE - SUMMARY_RESERVE;
             (zone_a_off, scratch_start.saturating_sub(zone_a_off))
         };
+
+        if !is_paged && pay_sz > dst_cap {
+            return Err(KrxLaunchError::PayloadTooLarge);
+        }
 
         let to_read = if pay_sz > 0 {
             pay_sz.min(dst_cap)
@@ -417,32 +419,40 @@ fn load_krx_into_slot(
             arena_buf[dst_off + payload_read..zero_end].fill(0);
         }
 
+        let hdr_base = hdr_buf.as_ptr() as usize;
+        let svc_exports: Option<&[u8]> = if has_svc_exports {
+            summary.aux.service_exports
+        } else {
+            None
+        };
+
+        if !is_bg {
+            super::native_runner::init_native_slot();
+        }
+        let (entry_thumb, got_base) = super::native_runner::bind_krx_payload_at(
+            &super::native_runner::KrxBindArgs {
+                base_off: dst_off,
+                max_bytes: if is_bg { dst_cap } else { max_arena },
+                payload_len: payload_read,
+                payload_crc32,
+                link_base,
+                service_exports: svc_exports,
+                pid,
+                is_paged: !is_bg && is_paged,
+            },
+            &exec_copy,
+        )?;
+
         if is_bg {
             return activate_bg_slot(
                 bg_slot_idx,
-                dst_off,
                 dst_cap,
-                payload_read,
-                summary,
-                exec,
+                entry_thumb,
+                got_base,
                 pid,
                 start_arg,
             );
         }
-
-        let hdr_base = hdr_buf.as_ptr() as usize;
-        let is_paged = profile == kernel::runtime::KrxProfile::P1TransparentPaged;
-
-        super::native_runner::init_native_slot();
-        let (entry_thumb, got_base) = super::native_runner::bind_krx_payload_at(
-            zone_a_off,
-            max_arena,
-            payload_read,
-            summary,
-            exec,
-            pid,
-            is_paged,
-        )?;
 
         let slot = super::native_runner::slot_mut();
         slot.pid = pid;
@@ -459,7 +469,7 @@ fn load_krx_into_slot(
         let pending_entry_fault = if is_paged {
             setup_paged_slot(
                 summary,
-                exec,
+                &exec_copy,
                 hdr_base,
                 header_len,
                 payload_read,
@@ -474,8 +484,8 @@ fn load_krx_into_slot(
             None
         };
 
-        let mut code_size = if exec.got_offset > 0 {
-            exec.got_offset as u32
+        let mut code_size = if exec_copy.got_offset > 0 {
+            exec_copy.got_offset as u32
         } else {
             payload_read as u32
         };
@@ -668,6 +678,7 @@ mod tests {
 
     #[test]
     fn zone_a_daemon_loads_with_own_pid_and_caps_and_coexists_with_zone_b() {
+        let _bg_guard = crate::runtime::background::tests::BgTestGuard::lock();
         BgManager::reset();
         crate::runtime::native_runner::init_native_slot();
 
@@ -700,17 +711,22 @@ mod tests {
         let arena = super::super::native_runner::transient_arena_bytes_mut();
         arena[dst_off..dst_off + payload.len()].copy_from_slice(payload);
 
-        let loaded = activate_bg_slot(
-            slot_idx,
-            dst_off,
-            dst_cap,
-            payload.len(),
-            &summary,
+        let (entry_thumb, got_base) = super::super::native_runner::bind_krx_payload_at(
+            &super::super::native_runner::KrxBindArgs {
+                base_off: dst_off,
+                max_bytes: dst_cap,
+                payload_len: payload.len(),
+                payload_crc32: summary.preamble.payload_crc32,
+                link_base: summary.preamble.link_base,
+                service_exports: summary.aux.service_exports,
+                pid,
+                is_paged: false,
+            },
             exec,
-            pid,
-            41,
         )
-        .expect("Zone A daemon must bind and run KRX_OP_START");
+        .expect("Zone A daemon must bind");
+        let loaded = activate_bg_slot(slot_idx, dst_cap, entry_thumb, got_base, pid, 41)
+            .expect("Zone A daemon must run KRX_OP_START");
 
         assert!(matches!(loaded, LoadedSlot::Background(idx) if idx == slot_idx));
         assert_eq!(BgManager::active_count(), 1);
@@ -744,13 +760,17 @@ mod tests {
         let arena = super::super::native_runner::transient_arena_bytes_mut();
         arena[..payload.len()].copy_from_slice(payload);
         let res = super::super::native_runner::bind_krx_payload_at(
-            0,
-            crate::data::arena::TRANSIENT_ARENA_BYTES,
-            payload.len(),
-            &summary,
+            &super::super::native_runner::KrxBindArgs {
+                base_off: 0,
+                max_bytes: crate::data::arena::TRANSIENT_ARENA_BYTES,
+                payload_len: payload.len(),
+                payload_crc32: summary.preamble.payload_crc32,
+                link_base: summary.preamble.link_base,
+                service_exports: summary.aux.service_exports,
+                pid: kernel::proc::Pid(1),
+                is_paged: true,
+            },
             exec,
-            kernel::proc::Pid(1),
-            true,
         );
         assert!(res.is_ok(), "pkgman bind failed: {:?}", res);
 
@@ -774,5 +794,84 @@ mod tests {
             Err(KrxLaunchError::CapabilityDenied(_))
         ));
         assert!(validate_krx_layout(&summary, 5, 0, Some(&test_key)).is_ok());
+    }
+
+    #[test]
+    fn resident_arena_bounds_match_loader_without_false_truncation() {
+        let make_resident = |payload_len: usize, buf: &mut [u8; 6400]| -> usize {
+            let base = build_bg_krx_package(KrxExecType::App, ::abi::CapabilitySet::NONE);
+            let hlen = u16::from_le_bytes([base[8], base[9]]) as usize;
+            let total = hlen + payload_len;
+            buf[..total].fill(0);
+            buf[..hlen].copy_from_slice(&base[..hlen]);
+            // Thumb `bx lr` at entry offset 0
+            buf[hlen] = 0x70;
+            buf[hlen + 1] = 0x47;
+            // Patch SEC_EXECUTION payload_size and got_offset
+            let mut off = 24usize;
+            while off + 4 <= hlen {
+                let sid = u16::from_le_bytes([buf[off], buf[off + 1]]);
+                let slen = u16::from_le_bytes([buf[off + 2], buf[off + 3]]) as usize;
+                if sid == 0x0002 && slen >= 32 {
+                    let body = off + 4;
+                    buf[body + 12..body + 16].copy_from_slice(&(payload_len as u32).to_le_bytes());
+                    let got_off = ((payload_len + 3) & !3).min(u16::MAX as usize) as u16;
+                    buf[body + 20..body + 22].copy_from_slice(&got_off.to_le_bytes());
+                    break;
+                }
+                off += (slen + 3) & !3;
+            }
+            let pcrc = crypto::crc::CrcEngine::crc32(&buf[hlen..total]);
+            let hcrc = crypto::crc::CrcEngine::crc32(&buf[24..hlen]);
+            buf[12..16].copy_from_slice(&pcrc.to_le_bytes());
+            buf[16..20].copy_from_slice(&hcrc.to_le_bytes());
+            total
+        };
+
+        let mut buf = [0u8; 6400];
+
+        // 5792 B and 6032 B resident apps previously failed with false TruncatedPackage
+        // due to the 656 B scratch tail; both must now validate and bind cleanly in 6144 B.
+        for sz in [5792usize, 6032usize] {
+            let total = make_resident(sz, &mut buf);
+            let pkg = &buf[..total];
+            let summary = kernel::runtime::KrxPreamble::summarize(pkg).expect("valid summary");
+            let (exec, _prof) =
+                validate_krx_layout(&summary, 0, 0, None).expect("must fit in 6144 B arena");
+            let hlen = summary.preamble.header_len as usize;
+            let payload = &pkg[hlen..];
+            let arena = super::super::native_runner::transient_arena_bytes_mut();
+            arena[..payload.len()].copy_from_slice(payload);
+            let res = super::super::native_runner::bind_krx_payload_at(
+                &super::super::native_runner::KrxBindArgs {
+                    base_off: 0,
+                    max_bytes: crate::data::arena::TRANSIENT_ARENA_BYTES,
+                    payload_len: payload.len(),
+                    payload_crc32: summary.preamble.payload_crc32,
+                    link_base: summary.preamble.link_base,
+                    service_exports: None,
+                    pid: kernel::proc::Pid(2),
+                    is_paged: false,
+                },
+                exec,
+            );
+            assert!(res.is_ok(), "resident {sz} B bind failed: {:?}", res);
+        }
+
+        // >6144 B must fail with PayloadTooLarge (never TruncatedPackage).
+        let big_len = make_resident(6152, &mut buf);
+        let big_sum = kernel::runtime::KrxPreamble::summarize(&buf[..big_len]).expect("valid summary");
+        assert!(matches!(
+            validate_krx_layout(&big_sum, 0, 0, None),
+            Err(KrxLaunchError::PayloadTooLarge)
+        ));
+
+        // With 512 B Zone A active (avail = 5632 B), 5792 B must fail with PayloadTooLarge.
+        let med_len = make_resident(5792, &mut buf);
+        let med_sum = kernel::runtime::KrxPreamble::summarize(&buf[..med_len]).expect("valid summary");
+        assert!(matches!(
+            validate_krx_layout(&med_sum, 0, 512, None),
+            Err(KrxLaunchError::PayloadTooLarge)
+        ));
     }
 }

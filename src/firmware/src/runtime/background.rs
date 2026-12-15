@@ -9,8 +9,8 @@ use kernel::proc::Pid;
 use kernel::runtime::KrxExecType;
 use kernel::sched::Priority;
 
-/// Maximum concurrent resident background packages in Zone A.
-pub const MAX_BG_SLOTS: usize = 2;
+/// Maximum concurrent resident background packages / driver modules in Zone A.
+pub const MAX_BG_SLOTS: usize = 4;
 
 /// Maximum SRAM reservation for Zone A background daemons, services, drivers, and modules.
 pub use crate::data::arena::ZONE_A_MAX_BYTES;
@@ -126,10 +126,12 @@ impl BgManager {
     }
 
     /// Number of currently active resident background tasks.
-    #[inline(always)]
     pub fn active_count() -> usize {
-        let s = slots_ref();
-        usize::from(s[0].active) + usize::from(s[1].active)
+        let mut n = 0usize;
+        for s in slots_ref() {
+            n += usize::from(s.active);
+        }
+        n
     }
 
     /// Byte watermark of Zone A currently reserved by active background tasks (`0` when idle,
@@ -144,7 +146,45 @@ impl BgManager {
         (max_end + 7) & !7
     }
 
-    /// Reserve a disjoint 8-byte-aligned Zone A sub-slice for a resident background task.
+    /// Find the lowest 8-byte-aligned disjoint Zone A offset of length `aligned_len` (first-fit,
+    /// reusing gaps left by unloaded driver modules without heap fragmentation).
+    fn find_zone_a_gap(aligned_len: usize) -> Option<usize> {
+        let slots = slots_ref();
+        #[cfg(feature = "filesystem")]
+        let lang_end = (crate::services::lang::zone_a_end_bytes() + 7) & !7;
+        #[cfg(not(feature = "filesystem"))]
+        let lang_end = 0usize;
+
+        let mut best: Option<usize> = None;
+        for k in 0..=MAX_BG_SLOTS {
+            let cand = if k == 0 {
+                lang_end
+            } else {
+                let s = &slots[k - 1];
+                if !s.active {
+                    continue;
+                }
+                ((s.end_off() + 7) & !7).max(lang_end)
+            };
+            let cand_end = cand + aligned_len;
+            if cand_end > ZONE_A_MAX_BYTES {
+                continue;
+            }
+            let mut overlaps = false;
+            for other in slots {
+                if other.active && cand < other.end_off() && cand_end > other.arena_off as usize {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if !overlaps && best.is_none_or(|b| cand < b) {
+                best = Some(cand);
+            }
+        }
+        best
+    }
+
+    /// Reserve a disjoint 8-byte-aligned Zone A sub-slice for a resident background task or driver module.
     /// Returns `(slot_idx, arena_offset)` on success.
     pub fn alloc_slot(
         pid: Pid,
@@ -158,63 +198,56 @@ impl BgManager {
             return Err(BgError::InvalidSize);
         }
         let aligned_len = (size_bytes + 7) & !7;
-        let base_off = crate::data::arena::zone_a_used_bytes();
-        if base_off + aligned_len > ZONE_A_MAX_BYTES {
-            return Err(BgError::OutOfArena);
-        }
+        let free_idx = slots_ref().iter().position(|s| !s.active).ok_or(BgError::SlotsFull)?;
+        let base_off = Self::find_zone_a_gap(aligned_len).ok_or(BgError::OutOfArena)?;
+        let slot = &mut slots_mut()[free_idx];
+        slot.pid = pid;
+        slot.exec_type = exec_type as u8;
+        slot.priority = priority;
+        slot.active = true;
+        slot.arena_off = base_off as u16;
+        slot.arena_len = aligned_len as u16;
+        slot.period_ms = period_ms;
+        slot.wake_mask = if period_ms > 0 {
+            ::abi::sub::wake::TICK | ::abi::sub::wake::IPC
+        } else {
+            ::abi::sub::wake::IPC
+        };
+        slot.wake_pending = 0;
+        slot.entry_point = 0;
+        slot.got_base = 0;
+        slot.caps = caps;
+        slot.last_tick_ms = 0;
+        Ok((free_idx, base_off))
+    }
 
-        for (idx, slot) in slots_mut().iter_mut().enumerate() {
-            if !slot.active {
-                slot.pid = pid;
-                slot.exec_type = exec_type as u8;
-                slot.priority = priority;
-                slot.active = true;
-                slot.arena_off = base_off as u16;
-                slot.arena_len = aligned_len as u16;
-                slot.period_ms = period_ms;
-                slot.wake_mask = if period_ms > 0 {
-                    ::abi::sub::wake::TICK | ::abi::sub::wake::IPC
-                } else {
-                    ::abi::sub::wake::IPC
-                };
-                slot.wake_pending = 0;
-                slot.entry_point = 0;
-                slot.got_base = 0;
-                slot.caps = caps;
-                slot.last_tick_ms = 0;
-                return Ok((idx, base_off));
-            }
+    fn slot_by_pid_mut(pid: u8) -> Option<&'static mut BgSlot> {
+        if pid == 0 {
+            return None;
         }
-        Err(BgError::SlotsFull)
+        slots_mut().iter_mut().find(|s| s.active && s.pid.0 == pid)
     }
 
     /// Update a resident Zone A slot's event wake bitmask and timer period (`period_ms = 0` = pure event-driven, 0% idle CPU).
     pub fn set_wait_mask(pid: Pid, wake_mask: u8, period_ms: u16) -> bool {
-        if pid.0 == 0 {
+        let Some(slot) = Self::slot_by_pid_mut(pid.0) else {
             return false;
-        }
-        for slot in slots_mut().iter_mut() {
-            if slot.active && slot.pid == pid {
-                slot.wake_mask = wake_mask;
-                slot.period_ms = period_ms;
-                return true;
-            }
-        }
-        false
+        };
+        slot.wake_mask = wake_mask;
+        slot.period_ms = period_ms;
+        true
     }
 
     /// Latch a wake event bit (`abi::sub::wake::*`) on the Zone A slot owned by `pid`.
     pub fn notify_pid(pid: u8, wake_bit: u8) -> bool {
-        if pid == 0 || wake_bit == 0 {
+        if wake_bit == 0 {
             return false;
         }
-        for slot in slots_mut().iter_mut() {
-            if slot.active && slot.pid.0 == pid {
-                slot.wake_pending |= wake_bit;
-                return true;
-            }
-        }
-        false
+        let Some(slot) = Self::slot_by_pid_mut(pid) else {
+            return false;
+        };
+        slot.wake_pending |= wake_bit;
+        true
     }
 
     /// Locate the Zone A slot index owned by `pid` (if active and ready).
@@ -242,29 +275,31 @@ impl BgManager {
 
     /// Stop and release the Zone A slot owned by `pid`.
     pub fn stop_pid(pid: Pid) -> bool {
-        if pid.0 == 0 {
+        let Some(slot) = Self::slot_by_pid_mut(pid.0) else {
             return false;
-        }
-        for slot in slots_mut().iter_mut() {
-            if slot.active && slot.pid == pid {
-                slot.active = false;
-                slot.pid = Pid(0);
-                slot.entry_point = 0;
-                return true;
-            }
-        }
-        false
+        };
+        slot.active = false;
+        slot.pid = Pid(0);
+        slot.entry_point = 0;
+        true
     }
 
-    /// Return `[first, second]` slot indices ordered from highest to lowest priority.
-    #[inline(always)]
-    fn prio_order() -> [usize; MAX_BG_SLOTS] {
+    /// Return slot indices ordered from highest to lowest priority.
+    fn prio_order() -> [u8; MAX_BG_SLOTS] {
         let s = slots_ref();
-        if (s[1].priority as u8) > (s[0].priority as u8) {
-            [1, 0]
-        } else {
-            [0, 1]
+        let mut ord = [0u8, 1, 2, 3];
+        let mut i = 1usize;
+        while i < MAX_BG_SLOTS {
+            let mut j = i;
+            while j > 0
+                && (s[ord[j] as usize].priority as u8) > (s[ord[j - 1] as usize].priority as u8)
+            {
+                ord.swap(j, j - 1);
+                j -= 1;
+            }
+            i += 1;
         }
+        ord
     }
 
     /// Cooperatively dispatch all due background tasks in strict priority order
@@ -273,7 +308,7 @@ impl BgManager {
     pub fn tick_due<F: FnMut(&BgSlot)>(now_ms: u32, mut run: F) -> usize {
         let mut ran = 0usize;
         for idx in Self::prio_order() {
-            let slot = &mut slots_mut()[idx];
+            let slot = &mut slots_mut()[idx as usize];
             if slot.is_due(now_ms) {
                 slot.last_tick_ms = now_ms;
                 run(slot);
@@ -283,34 +318,54 @@ impl BgManager {
         ran
     }
 
+    #[inline(never)]
+    fn invoke_slot_fn(slot_idx: usize, fn_ptr: usize, op: u32, param: *const ()) -> u32 {
+        let Some(s) = slots_ref().get(slot_idx) else {
+            return 0xFFFF_FFFF;
+        };
+        if !s.active || fn_ptr == 0 {
+            return 0xFFFF_FFFF;
+        }
+        let api =
+            kernel::proc::abi::KrxApiTable::with_call(s.caps.raw(), super::syscall::kern_call);
+        unsafe {
+            let prev = *core::ptr::addr_of!(ACTIVE_BG_IDX);
+            *core::ptr::addr_of_mut!(ACTIVE_BG_IDX) = slot_idx as u8;
+            let res = super::native_runner::invoke_krx_native(
+                fn_ptr,
+                s.got_base,
+                op,
+                &raw const api,
+                param,
+            );
+            *core::ptr::addr_of_mut!(ACTIVE_BG_IDX) = prev;
+            res
+        }
+    }
+
     /// Invoke an op (`KRX_OP_START` or `KRX_OP_EVENT`) on a resident Zone A slot with its
     /// own `Pid` and `CapabilitySet` bound for `kern_call`.
     pub fn invoke_slot_op(slot_idx: usize, op: u32, param: *const ()) -> u32 {
         let Some(s) = slots_ref().get(slot_idx) else {
             return 0xFFFF_FFFF;
         };
-        if !s.active || s.entry_point == 0 {
-            return 0xFFFF_FFFF;
+        Self::invoke_slot_fn(slot_idx, s.entry_point, op, param)
+    }
+
+    /// Invoke an arbitrary Thumb-1 hook function owned by resident Zone A driver `pid` directly
+    /// on the caller's stack with the driver's `got_base` (`r9`) and `CapabilitySet` bound.
+    pub fn invoke_hook_pid(pid: Pid, fn_ptr: usize, op: u32, param: *const ()) -> Option<u32> {
+        let idx = Self::find_slot_by_pid(pid.0)?;
+        if fn_ptr == 0 {
+            return None;
         }
-        let api =
-            kernel::proc::abi::KrxApiTable::with_call(s.caps.raw(), super::syscall::kern_call);
-        unsafe {
-            *core::ptr::addr_of_mut!(ACTIVE_BG_IDX) = slot_idx as u8;
-            let res = super::native_runner::invoke_krx_native(
-                s.entry_point,
-                s.got_base,
-                op,
-                &raw const api,
-                param,
-            );
-            *core::ptr::addr_of_mut!(ACTIVE_BG_IDX) = 0xFF;
-            res
-        }
+        Some(Self::invoke_slot_fn(idx, fn_ptr, op, param))
     }
 
     /// Cooperative OS tick hook called from the orchestrator when background tasks are loaded.
     pub fn tick_system(now_ms: u32) {
         for idx in Self::prio_order() {
+            let idx = idx as usize;
             let (pid, reason) = {
                 let s = &mut slots_mut()[idx];
                 let r = s.due_reason(now_ms);
@@ -351,11 +406,35 @@ impl BgManager {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use core::sync::atomic::{AtomicBool, Ordering};
+
+    static BG_TEST_LOCK: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) struct BgTestGuard;
+
+    impl BgTestGuard {
+        pub(crate) fn lock() -> Self {
+            while BG_TEST_LOCK
+                .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_err()
+            {
+                core::hint::spin_loop();
+            }
+            Self
+        }
+    }
+
+    impl Drop for BgTestGuard {
+        fn drop(&mut self) {
+            BG_TEST_LOCK.store(false, Ordering::Release);
+        }
+    }
 
     #[test]
     fn zone_a_coexists_with_zone_b_and_reclaims_on_stop() {
+        let _guard = BgTestGuard::lock();
         BgManager::reset();
         assert_eq!(BgManager::active_count(), 0);
         assert_eq!(BgManager::zone_a_used_bytes(), 0);
@@ -395,20 +474,44 @@ mod tests {
         );
         assert_eq!(crate::data::arena::zone_b_cache_bytes(), 4096);
 
+        // Slots 2 and 3 allow up to 4 concurrent compact driver/hook modules in Zone A.
+        let (s2, off2) = BgManager::alloc_slot(
+            Pid(12),
+            KrxExecType::Driver,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            128,
+            100,
+        )
+        .unwrap();
+        assert_eq!((s2, off2), (2, 512));
+        let (s3, off3) = BgManager::alloc_slot(
+            Pid(13),
+            KrxExecType::Module,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            128,
+            100,
+        )
+        .unwrap();
+        assert_eq!((s3, off3), (3, 640));
+
         assert_eq!(
             BgManager::alloc_slot(
-                Pid(12),
+                Pid(14),
                 KrxExecType::Module,
                 Priority::Idle,
                 CapabilitySet::NONE,
-                256,
+                64,
                 100
             ),
             Err(BgError::SlotsFull)
         );
+        // Freeing slot 2 reuses its exact [512..640) gap via first-fit (zero fragmentation).
+        assert!(BgManager::stop_pid(Pid(12)));
         assert_eq!(
             BgManager::alloc_slot(
-                Pid(12),
+                Pid(14),
                 KrxExecType::Module,
                 Priority::Idle,
                 CapabilitySet::NONE,
@@ -417,6 +520,18 @@ mod tests {
             ),
             Err(BgError::OutOfArena)
         );
+        let (s2_reused, off2_reused) = BgManager::alloc_slot(
+            Pid(14),
+            KrxExecType::Driver,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            128,
+            100,
+        )
+        .unwrap();
+        assert_eq!((s2_reused, off2_reused), (2, 512));
+        assert!(BgManager::stop_pid(Pid(14)));
+        assert!(BgManager::stop_pid(Pid(13)));
 
         assert!(BgManager::activate(s0, 0x2000_0001, 0x2000_0100));
         assert!(BgManager::activate(s1, 0x2000_0201, 0x2000_0300));
@@ -443,6 +558,7 @@ mod tests {
 
     #[test]
     fn event_driven_wait_mask_sleeps_at_zero_cpu_until_notified() {
+        let _guard = BgTestGuard::lock();
         use ::abi::sub::wake;
         BgManager::reset();
         let (idx, _) = BgManager::alloc_slot(
@@ -477,6 +593,168 @@ mod tests {
             1
         );
         assert_ne!(woke & wake::IPC, 0);
+        BgManager::reset();
+    }
+
+    #[test]
+    fn fuzz_zone_a_first_fit_fragmentation_and_lifecycle() {
+        let _guard = BgTestGuard::lock();
+        use ::abi::sub::wake;
+        BgManager::reset();
+
+        // 1. Worst-case middle-hole coalescing: 4x256 B -> free middle [1, 2] -> alloc 512 B in gap.
+        let mut pids = [Pid(1), Pid(2), Pid(3), Pid(4)];
+        for (i, &pid) in pids.iter().enumerate() {
+            let (slot, off) = BgManager::alloc_slot(
+                pid,
+                KrxExecType::Driver,
+                Priority::Radio,
+                CapabilitySet::NONE,
+                256,
+                50,
+            )
+            .unwrap();
+            assert_eq!((slot, off), (i, i * 256));
+        }
+        assert!(BgManager::stop_pid(pids[1]));
+        assert!(BgManager::stop_pid(pids[2]));
+        let (reused_slot, reused_off) = BgManager::alloc_slot(
+            Pid(9),
+            KrxExecType::Service,
+            Priority::Safety,
+            CapabilitySet::NONE,
+            512,
+            25,
+        )
+        .unwrap();
+        assert_eq!(reused_off, 256);
+        assert!(reused_slot == 1 || reused_slot == 2);
+        assert_eq!(BgManager::zone_a_used_bytes(), 1024);
+        BgManager::reset();
+
+        // 2. 4,000 randomized adversarial alloc/activate/stop/wake/tick iterations.
+        let mut rng: u32 = 0xFA4A_D001;
+        let mut next_u32 = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        let mut live: [(bool, u8, u16, u16, Priority); MAX_BG_SLOTS] =
+            [(false, 0, 0, 0, Priority::Idle); MAX_BG_SLOTS];
+        let mut next_pid: u8 = 10;
+        let mut now_ms: u32 = 1000;
+        let mut alloc_ok: u32 = 0;
+
+        for _ in 0..4_000 {
+            let action = next_u32() % 10;
+            now_ms = now_ms.wrapping_add((next_u32() % 40) + 1);
+            match action {
+                0..=4 => {
+                    let pid = Pid(next_pid);
+                    next_pid = if next_pid == 250 { 10 } else { next_pid + 1 };
+                    let req_bytes = ((next_u32() % 520) + 1) as usize;
+                    let prio = match next_u32() % 4 {
+                        0 => Priority::Safety,
+                        1 => Priority::Radio,
+                        2 => Priority::Ui,
+                        _ => Priority::Idle,
+                    };
+                    let kind = match next_u32() % 4 {
+                        0 => KrxExecType::Driver,
+                        1 => KrxExecType::Service,
+                        2 => KrxExecType::Daemon,
+                        _ => KrxExecType::Module,
+                    };
+                    let period = (next_u32() % 5) as u16 * 25;
+                    if let Ok((idx, off)) =
+                        BgManager::alloc_slot(pid, kind, prio, CapabilitySet::NONE, req_bytes, period)
+                    {
+                        let aligned = ((req_bytes + 7) & !7) as u16;
+                        assert_eq!(off & 7, 0, "Zone A offset must be 8-byte aligned");
+                        assert!(
+                            off + (aligned as usize) <= ZONE_A_MAX_BYTES,
+                            "Zone A allocation overflowed ZONE_A_MAX_BYTES"
+                        );
+                        assert!(BgManager::activate(
+                            idx,
+                            0x2000_0001 + off,
+                            (0x2000_0040 + off) as u32
+                        ));
+                        live[idx] = (true, pid.0, off as u16, aligned, prio);
+                        alloc_ok += 1;
+                    }
+                }
+                5..=7 => {
+                    let idx = (next_u32() as usize) % MAX_BG_SLOTS;
+                    if live[idx].0 {
+                        assert!(BgManager::stop_pid(Pid(live[idx].1)));
+                        live[idx].0 = false;
+                    }
+                }
+                8 => {
+                    let idx = (next_u32() as usize) % MAX_BG_SLOTS;
+                    if live[idx].0 {
+                        let mask = ((next_u32() & 0x1F) as u8) | wake::IPC;
+                        let _ = BgManager::set_wait_mask(Pid(live[idx].1), mask, (next_u32() % 30) as u16);
+                        let _ = BgManager::notify_pid(live[idx].1, (next_u32() & 0x1F) as u8);
+                    }
+                }
+                _ => {
+                    let mut last_prio = u8::MAX;
+                    BgManager::tick_due(now_ms, |slot| {
+                        let p = slot.priority as u8;
+                        assert!(p <= last_prio, "tick_due violated descending priority order");
+                        last_prio = p;
+                    });
+                }
+            }
+
+            // Invariants on every iteration: pairwise disjointness + exact high-water mark.
+            let mut expected_hwm: usize = 0;
+            let mut expected_count: usize = 0;
+            for i in 0..MAX_BG_SLOTS {
+                if !live[i].0 {
+                    continue;
+                }
+                expected_count += 1;
+                let a0 = live[i].2 as usize;
+                let a1 = a0 + live[i].3 as usize;
+                if a1 > expected_hwm {
+                    expected_hwm = a1;
+                }
+                for j in (i + 1)..MAX_BG_SLOTS {
+                    if !live[j].0 {
+                        continue;
+                    }
+                    let b0 = live[j].2 as usize;
+                    let b1 = b0 + live[j].3 as usize;
+                    assert!(
+                        a1 <= b0 || b1 <= a0,
+                        "Zone A overlap between slots {i} [{a0}..{a1}) and {j} [{b0}..{b1})"
+                    );
+                }
+            }
+            assert_eq!(BgManager::active_count(), expected_count);
+            assert_eq!(BgManager::zone_a_used_bytes(), expected_hwm);
+            assert_eq!(
+                crate::data::arena::zone_b_base_ptr() as usize
+                    - crate::data::arena::arena_base_ptr() as usize,
+                expected_hwm
+            );
+        }
+
+        assert!(alloc_ok > 500, "fuzz loop must exercise substantial allocations");
+        for entry in live.iter() {
+            if entry.0 {
+                assert!(BgManager::stop_pid(Pid(entry.1)));
+            }
+        }
+        assert_eq!(BgManager::active_count(), 0);
+        assert_eq!(BgManager::zone_a_used_bytes(), 0);
+        pids[0] = Pid(0);
+        let _ = pids;
         BgManager::reset();
     }
 }

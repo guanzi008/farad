@@ -80,6 +80,12 @@ def compute_ascon128_mac(key: bytes, nonce: bytes, aad: bytes, msg: bytes) -> by
     s[4] ^= k1
     return s[3].to_bytes(8, "big") + s[4].to_bytes(8, "big")
 
+# Resident arena limits (must match `TRANSIENT_ARENA_BYTES` and `ZONE_A_MAX_BYTES` in firmware).
+RESIDENT_ARENA_BYTES = 6144
+ZONE_A_ARENA_BYTES = 1024
+# Scratch reserve at top of TRANSIENT_ARENA when a resident app also exports services.
+LOADER_SCRATCH_RESERVE_BYTES = 512 + 160
+
 # KRX Classes
 CLASS_NATIVE = 0
 CLASS_PAGED = 1
@@ -667,6 +673,11 @@ def verify_package(package_bytes: bytes) -> dict:
     offset = 24
     seen_sections = []
     profile_code = None
+    exec_type = EXEC_APP
+    exec_payload_size = len(payload)
+    exec_min_heap = 0
+    exec_got_offset = 0
+    has_service_exports = False
     while offset + 4 <= total_header_len:
         sec_id, sec_len = struct.unpack("<HH", package_bytes[offset : offset + 4])
         if sec_id not in SEC_NAMES:
@@ -676,11 +687,50 @@ def verify_package(package_bytes: bytes) -> dict:
         if sec_id == SEC_LEAF_MAP:
             raise ValueError("Retired P0 LeafMap section (0x000A) is unsupported; rebuild with runtime = 'paged'.")
         if sec_id == SEC_EXECUTION and sec_len >= 32:
-            profile_code = package_bytes[offset + 4 + 26]
+            body = package_bytes[offset + 4 : offset + 32]
+            _min_stack, exec_min_heap, _page_sz, _cache_blks, _dma, _entry, exec_payload_size, _ro, _rc, exec_got_offset = (
+                struct.unpack_from("<HHHBBIIHHH", body, 0)
+            )
+            profile_code = body[26]
             if profile_code == RETIRED_PROFILE_P0:
                 raise ValueError("Retired P0 profile (0x11) is unsupported; rebuild with runtime = 'paged'.")
+        elif sec_id == SEC_TYPE_LIFECYCLE and sec_len >= 8:
+            exec_type = package_bytes[offset + 4]
+        elif sec_id == SEC_SERVICE_EXPORTS and sec_len > 4:
+            has_service_exports = True
         seen_sections.append((sec_id, SEC_NAMES.get(sec_id, f"0x{sec_id:04X}"), sec_len))
         offset += (sec_len + 3) & ~3
+
+    # Enforce exact resident arena bounds matching `src/firmware/src/runtime/loader.rs`.
+    is_resident = profile_code in (PROFILE_N0_FIXED, PROFILE_N1_PIC) or (
+        profile_code is None and app_class == CLASS_NATIVE
+    )
+    if is_resident:
+        is_bg = exec_type in (EXEC_SERVICE, EXEC_DAEMON, EXEC_DRIVER)
+        if is_bg:
+            slot_bytes = max(exec_payload_size, exec_got_offset + 16) + exec_min_heap
+            aligned = (slot_bytes + 7) & ~7
+            if aligned > ZONE_A_ARENA_BYTES:
+                kind = EXEC_TYPE_NAMES.get(exec_type, "Background")
+                raise ValueError(
+                    f"background {kind} footprint {aligned} B "
+                    f"(payload {exec_payload_size} B + heap/BSS {exec_min_heap} B) "
+                    f"exceeds {ZONE_A_ARENA_BYTES} B Zone A arena"
+                )
+        else:
+            limit = RESIDENT_ARENA_BYTES - (LOADER_SCRATCH_RESERVE_BYTES if has_service_exports else 0)
+            footprint = exec_payload_size + exec_min_heap
+            if exec_payload_size > limit or exec_got_offset >= limit:
+                raise ValueError(
+                    f"resident payload {exec_payload_size} B (GOT @ {exec_got_offset} B) "
+                    f"exceeds {limit} B arena; switch to runtime = 'paged' with auto_page = true"
+                )
+            if footprint > limit:
+                raise ValueError(
+                    f"resident footprint {footprint} B (payload {exec_payload_size} B + "
+                    f"heap/BSS {exec_min_heap} B) exceeds {limit} B arena; "
+                    f"switch to runtime = 'paged' with auto_page = true"
+                )
 
     return {
         "class": app_class,

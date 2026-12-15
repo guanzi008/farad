@@ -17,12 +17,14 @@ pub const MAX_WIRE_BUF_LEN: usize = 296;
 pub struct WireEngine<S: SerialPort> {
     // Hot RX collector state in first 16 B for Cortex-M0+ Thumb-1 imm5 addressing.
     rx_overflow: bool,
-    _pad0: u8,
+    stage_pos: u8,
     pub transport_profile: u16,
     rx_len: u16,
-    _pad1: u16,
+    stage_len: u8,
+    _pad1: u8,
     pub session: WireSession,
     pub port: S,
+    rx_stage: [u8; 64],
     rx_buf: [u8; MAX_WIRE_BUF_LEN],
 }
 
@@ -51,12 +53,14 @@ impl<S: SerialPort> WireEngine<S> {
     pub const fn new_with_transport(port: S, transport_profile: u16) -> Self {
         Self {
             rx_overflow: false,
-            _pad0: 0,
+            stage_pos: 0,
             transport_profile,
             rx_len: 0,
+            stage_len: 0,
             _pad1: 0,
             session: WireSession::new(),
             port,
+            rx_stage: [0; 64],
             rx_buf: [0; MAX_WIRE_BUF_LEN],
         }
     }
@@ -65,20 +69,28 @@ impl<S: SerialPort> WireEngine<S> {
     pub fn reset_collector(&mut self) {
         self.rx_len = 0;
         self.rx_overflow = false;
+        self.stage_pos = 0;
+        self.stage_len = 0;
     }
 
     /// Poll the serial byte stream with terminator-only COBS framing.
     ///
-    /// Drains up to 512 bytes directly from the underlying DMA/CDC ring without an
-    /// intermediate staging buffer so a complete 290 B RigWire frame decodes in one tick.
+    /// Bulk-drains 64 B USB FS / DMA chunks into `rx_stage` (64× fewer `usb_critical()` /
+    /// `CNDTR` calls per frame than single-byte reads) while preserving back-to-back frames.
     #[inline(never)]
     pub fn poll(&mut self) -> Option<WireHeader> {
-        let mut byte = [0u8; 1];
         for _ in 0..512usize {
-            if self.port.read(&mut byte) == 0 {
-                return None;
+            let mut pos = self.stage_pos as usize;
+            if pos >= self.stage_len as usize {
+                let n = self.port.read(&mut self.rx_stage).min(64);
+                if n == 0 {
+                    return None;
+                }
+                pos = 0;
+                self.stage_len = n as u8;
             }
-            let b = byte[0];
+            let b = unsafe { *self.rx_stage.as_ptr().add(pos) };
+            self.stage_pos = (pos + 1) as u8;
             if b == crypto::cobs::COBS_DELIMITER {
                 let len = self.rx_len as usize;
                 let overflowed = self.rx_overflow;
@@ -101,7 +113,7 @@ impl<S: SerialPort> WireEngine<S> {
             } else if !self.rx_overflow {
                 let len = self.rx_len as usize;
                 if len < MAX_WIRE_BUF_LEN {
-                    self.rx_buf[len] = b;
+                    unsafe { *self.rx_buf.as_mut_ptr().add(len) = b };
                     self.rx_len = (len + 1) as u16;
                 } else {
                     self.rx_overflow = true;
@@ -299,5 +311,165 @@ mod tests {
                 .is_ok()
         );
         assert!(drv.port.tx_len > 128);
+    }
+
+    struct ChunkedMockPort {
+        stream: [u8; 4096],
+        len: usize,
+        pos: usize,
+        rng: u32,
+    }
+
+    impl ChunkedMockPort {
+        fn new(seed: u32) -> Self {
+            Self {
+                stream: [0; 4096],
+                len: 0,
+                pos: 0,
+                rng: seed,
+            }
+        }
+
+        fn push(&mut self, bytes: &[u8]) {
+            self.stream[self.len..self.len + bytes.len()].copy_from_slice(bytes);
+            self.len += bytes.len();
+        }
+
+        fn next_chunk_cap(&mut self) -> usize {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 17;
+            self.rng ^= self.rng << 5;
+            // Exercise 1-byte UART bursts, odd splits, and full 64-byte USB FS packets.
+            const CAPS: [usize; 8] = [1, 2, 3, 7, 13, 31, 63, 64];
+            CAPS[(self.rng as usize) % CAPS.len()]
+        }
+    }
+
+    impl SerialPort for ChunkedMockPort {
+        fn write(&mut self, _data: &[u8]) {}
+
+        fn read(&mut self, buf: &mut [u8]) -> usize {
+            let avail = self.len.saturating_sub(self.pos);
+            if avail == 0 {
+                return 0;
+            }
+            let cap = self.next_chunk_cap().min(buf.len()).min(avail);
+            buf[..cap].copy_from_slice(&self.stream[self.pos..self.pos + cap]);
+            self.pos += cap;
+            cap
+        }
+
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn fuzz_wire_engine_64b_bulk_drain_adversarial() {
+        let mut enc_session = WireSession::new();
+        enc_session.begin_session(0xCAFE_BABE, 256);
+
+        let mut raw = [0u8; MAX_RAW_BUF_LEN];
+        let mut wire = [0u8; MAX_WIRE_BUF_LEN];
+        let mut payload = [0u8; 256];
+
+        let mut drv = WireEngine::new(ChunkedMockPort::new(0xFA4A_D003));
+        drv.session.begin_session(0xCAFE_BABE, 256);
+
+        let mut rng: u32 = 0xFA4A_D004;
+        let mut next_u32 = || {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        // Run 60 batches: each batch mixes back-to-back valid frames, zero-burst noise,
+        // corrupted/truncated COBS frames, and >MAX_WIRE_BUF_LEN overflow frames.
+        let mut seq: u16 = 1;
+        let mut decoded_total: usize = 0;
+        for batch in 0..60u16 {
+            drv.port.len = 0;
+            drv.port.pos = 0;
+
+            let mut expected_seqs = [0u16; 6];
+            let mut expected_lens = [0usize; 6];
+            let mut expected_seeds = [0u8; 6];
+            let mut expected_count = 0usize;
+
+            // Optional leading zero-burst line noise.
+            if (batch & 1) == 0 {
+                drv.port.push(&[0u8; 11]);
+            }
+            // Optional >MAX_WIRE_BUF_LEN overflow garbage followed by 0x00 terminator.
+            if (batch % 3) == 0 {
+                let garbage = [0x5Au8; 340];
+                drv.port.push(&garbage);
+                drv.port.push(&[0x00]);
+            }
+            // Optional truncated / invalid-COBS noise frame.
+            if (batch % 4) == 0 {
+                drv.port.push(&[0xFF, 0x11, 0x22, 0x00, 0x02, 0x00]);
+            }
+
+            // Pack 3..6 back-to-back valid frames (including 0-byte and 256-byte MTU payloads).
+            let count = 3 + ((next_u32() as usize) % 4);
+            for k in 0..count {
+                let plen = match (batch as usize + k) % 5 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 256,
+                    _ => ((next_u32() as usize) % 90) + 2,
+                };
+                let seed = (next_u32() & 0xFF) as u8;
+                for (i, b) in payload[..plen].iter_mut().enumerate() {
+                    *b = seed.wrapping_add(i as u8);
+                }
+                let n = enc_session
+                    .frame_record_raw(
+                        CH_CONTROL,
+                        0x10 + (k as u8),
+                        FLAG_ACK_REQ,
+                        seq,
+                        &payload[..plen],
+                        &mut raw,
+                        &mut wire,
+                    )
+                    .unwrap();
+                drv.port.push(&wire[..n]);
+                expected_seqs[expected_count] = seq;
+                expected_lens[expected_count] = plen;
+                expected_seeds[expected_count] = seed;
+                expected_count += 1;
+                seq = seq.wrapping_add(1);
+
+                // Occasionally inject zero-burst between back-to-back frames.
+                if (next_u32() % 5) == 0 {
+                    drv.port.push(&[0, 0, 0]);
+                }
+            }
+
+            // Drain all frames from the engine and verify exact 1:1 recovery.
+            let mut got = 0usize;
+            for _ in 0..2048 {
+                if let Some(hdr) = drv.poll() {
+                    assert!(got < expected_count, "decoded unexpected spurious frame");
+                    assert_eq!(hdr.seq, expected_seqs[got]);
+                    let body = drv.current_payload(&hdr);
+                    assert_eq!(body.len(), expected_lens[got]);
+                    let seed = expected_seeds[got];
+                    for (i, &b) in body.iter().enumerate() {
+                        assert_eq!(b, seed.wrapping_add(i as u8));
+                    }
+                    got += 1;
+                    decoded_total += 1;
+                } else if drv.port.pos >= drv.port.len && drv.stage_pos >= drv.stage_len {
+                    break;
+                }
+            }
+            assert_eq!(
+                got, expected_count,
+                "batch {batch}: missed valid frames after adversarial stream"
+            );
+        }
+        assert!(decoded_total >= 180);
     }
 }

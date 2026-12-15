@@ -99,14 +99,18 @@ impl CdcEngine {
         if total == 0 {
             return 0;
         }
-        let tail = self.rx_tail as usize;
-        let first = total.min(CDC_RX_BUF_SIZE - tail);
-        buf[..first].copy_from_slice(&self.rx_buf[tail..tail + first]);
-        let rem = total - first;
-        if rem > 0 {
-            buf[first..total].copy_from_slice(&self.rx_buf[..rem]);
+        let mut tail = self.rx_tail as usize;
+        let src = self.rx_buf.as_ptr();
+        let dst = buf.as_mut_ptr();
+        let mut i = 0usize;
+        while i < total {
+            unsafe {
+                *dst.add(i) = *src.add(tail);
+            }
+            tail = (tail + 1) & (CDC_RX_BUF_SIZE - 1);
+            i += 1;
         }
-        self.rx_tail = ((tail + total) & (CDC_RX_BUF_SIZE - 1)) as u8;
+        self.rx_tail = tail as u8;
         self.rx_count -= total as u8;
         total
     }

@@ -190,8 +190,8 @@ fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
         fs.open(path, false).map_err(map_fs_err)?.ino
     };
 
-    let tid = *next_tid;
-    *next_tid = tid.wrapping_add(1).max(1);
+    let tid = next_tid.wrapping_add(1).max(1);
+    *next_tid = tid;
     let max_c = c.max_out.saturating_sub(8).min(256) as u16;
     let chunk_size = req_chunk.max(16).min(max_c);
     unsafe { core::ptr::write_bytes(t as *mut ActiveTransfer, 0, 1) };

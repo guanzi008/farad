@@ -542,7 +542,8 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             if (irq & INT_SQUELCH_LOST) != 0 {
                 self.squelch_open = true;
             }
-            if (irq & INT_SQUELCH_FOUND) != 0 {
+            // BK4829 can latch both edges between polls; never let a stale close cancel a live carrier.
+            if (irq & INT_SQUELCH_FOUND) != 0 && (reg0c & 0x0002) == 0 {
                 self.squelch_open = false;
                 self.subaudible_matched = false;
                 self.tone_hold_polls = 0;

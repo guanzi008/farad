@@ -1,4 +1,4 @@
-//! Kern OS Freestanding Zig `.krx` SDK (`abi::VERSION = 5`).
+//! Farad OS Freestanding Zig `.krx` SDK (`abi::VERSION = 5`).
 //!
 //! Zero-overhead, `#![no_std]`-equivalent Zig bindings over the single-entry
 //! `KrxApiTable` (`kern_call`). Compiles directly with:
@@ -63,6 +63,7 @@ pub const Op = struct {
     pub const SYS_REBOOT: u32 = 0x03;
     pub const PROP_GET: u32   = 0x06;
     pub const PROP_SET: u32   = 0x07;
+    pub const PROC_CTL: u32   = 0x10;
     pub const RF_TUNE: u32    = 0x40;
     pub const RF_GET: u32     = 0x41;
     pub const RF_SET: u32     = 0x42;
@@ -86,6 +87,51 @@ pub const SubGfxDraw = struct {
     pub const RECT: u32      = 1;
     pub const FILL_RECT: u32 = 2;
 };
+
+pub const SubProcCtl = struct {
+    pub const SVC_REG: u32 = 6;
+    pub const SVC_RES: u32 = 7;
+    pub const SVC_REL: u32 = 8;
+};
+
+/// Canonical 16-bit FNV-1a Farad kernel hook ID (matches `abi::hook_id`).
+pub fn hookId(point: []const u8) u16 {
+    var h: u32 = 2_166_136_261;
+    for (point) |b| {
+        h ^= b;
+        h *%= 16_777_619;
+    }
+    const folded: u16 = @truncate(h ^ (h >> 16));
+    return if (folded == 0) 1 else folded;
+}
+
+/// Canonical Farad kernel hook points (`abi::hook::*`).
+pub const Hook = struct {
+    pub const WIRE_STREAM: u16  = hookId("farad.wire.stream");
+    pub const WIRE_CONTROL: u16 = hookId("farad.wire.control");
+    pub const WIRE_CHANNEL: u16 = hookId("farad.wire.channel");
+    pub const AUDIO_CODEC: u16  = hookId("farad.audio.codec");
+    pub const RF_EXT_TUNER: u16 = hookId("farad.rf.tuner");
+    pub const POWER_POLICY: u16 = hookId("farad.power.policy");
+    pub const INPUT_FILTER: u16 = hookId("farad.input.filter");
+    pub const BOOT_SPLASH: u16  = hookId("farad.boot.splash");
+    pub const USB_CLASS: u16    = hookId("farad.usb.class");
+};
+
+pub const WireHookArgs = extern struct {
+    domain: u8,
+    instance: u8,
+    facet: u16,
+    op: u8,
+    channel: u8,
+    out_cap: u16,
+    inp_ptr: [*]const u8,
+    inp_len: u16,
+    out_len: u16,
+    out_ptr: [*]u8,
+};
+
+pub const HookFn = *const fn (op: u32, api: *const ApiTable, param: ?*const anyopaque) callconv(.c) u32;
 
 pub const KernCallFn = *const fn (op: u32, a0: u32, a1: u32, a2: u32) callconv(.c) u32;
 
@@ -155,6 +201,21 @@ pub const ApiTable = extern struct {
 
     pub inline fn tuneHz(self: *const ApiTable, freq_hz: u32) u32 {
         return self.call(Op.RF_TUNE, freq_hz, 0, 0);
+    }
+
+    pub inline fn registerHook(self: *const ApiTable, hook_id: u16, version: u16, handler: HookFn) bool {
+        const a0 = SubProcCtl.SVC_REG | (@as(u32, hook_id) << 8);
+        return self.call(Op.PROC_CTL, a0, version, @intFromPtr(handler)) == 0;
+    }
+
+    pub inline fn resolveHook(self: *const ApiTable, hook_id: u16, min_version: u16) usize {
+        const a0 = SubProcCtl.SVC_RES | (@as(u32, hook_id) << 8);
+        return @intCast(self.call(Op.PROC_CTL, a0, min_version, 0));
+    }
+
+    pub inline fn releaseHook(self: *const ApiTable, hook_id: u16) bool {
+        const a0 = SubProcCtl.SVC_REL | (@as(u32, hook_id) << 8);
+        return self.call(Op.PROC_CTL, a0, 0, 0) == 0;
     }
 };
 

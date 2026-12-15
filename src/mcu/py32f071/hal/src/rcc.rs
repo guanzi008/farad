@@ -183,11 +183,18 @@ pub fn enable_rtc_lse() -> bool {
         let apb1 = rcc::RCC_APB1ENR.read_volatile();
         rcc::RCC_APB1ENR.write_volatile(apb1 | rcc::APB1ENR_RTCAPB);
         let bdcr = rcc::RCC_BDCR.read_volatile();
-        if (bdcr & rcc::BDCR_RTCEN) != 0 && (bdcr & rcc::BDCR_RTCSEL_MASK) == rcc::BDCR_RTCSEL_LSE {
-            return (bdcr & rcc::BDCR_LSERDY) != 0;
+        let sel = bdcr & rcc::BDCR_RTCSEL_MASK;
+        if (bdcr & rcc::BDCR_RTCEN) != 0 && sel == rcc::BDCR_RTCSEL_LSE && (bdcr & rcc::BDCR_LSERDY) != 0 {
+            return true;
         }
-        rcc::RCC_BDCR.write_volatile(bdcr | rcc::BDCR_LSEON);
-        let mut timeout = 200_000u32;
+        // `RTCSEL` is write-once until backup domain reset (`BDCR_BDRST`).
+        if sel != 0 && sel != rcc::BDCR_RTCSEL_LSE {
+            rcc::RCC_BDCR.write_volatile(bdcr | rcc::BDCR_BDRST);
+            rcc::RCC_BDCR.write_volatile(0);
+        }
+        let cur0 = rcc::RCC_BDCR.read_volatile();
+        rcc::RCC_BDCR.write_volatile(cur0 | rcc::BDCR_LSEON);
+        let mut timeout = 2_000_000u32;
         while (rcc::RCC_BDCR.read_volatile() & rcc::BDCR_LSERDY) == 0 {
             timeout -= 1;
             if timeout == 0 {

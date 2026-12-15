@@ -102,59 +102,73 @@ pub fn init() {
         ioprstr.write_volatile(0);
     }
 
-    for &pin in &[KB_ROWS[0], KB_ROWS[1], KB_ROWS[2], KB_ROWS[3], PTT] {
-        pin.configure_input(pac::gpio::PULL_UP);
-    }
-    POWER_SENSE.configure_input(pac::gpio::PULL_DOWN);
-    if let Some(row5) = KB_ROW5 {
-        row5.configure_input(pac::gpio::PULL_UP);
-    }
+    const CFG_IN_PU: u8 = 1 << 2;
+    const CFG_IN_PD: u8 = 1 << 5;
+    const CFG_OUT_L: u8 = pac::gpio::SPEED_LOW as u8;
+    const CFG_OUT_L_HI: u8 = CFG_OUT_L | (1 << 4);
+    const CFG_OUT_M_HI: u8 = (pac::gpio::SPEED_MEDIUM as u8) | (1 << 4);
+    const CFG_OUT_H_HI: u8 = (pac::gpio::SPEED_HIGH as u8) | (1 << 4);
+    const CFG_OUT_H_PU_HI: u8 = CFG_OUT_H_HI | (1 << 6);
+    const CFG_OD_L_PU_HI: u8 = CFG_OUT_L | (1 << 3) | (1 << 4) | (1 << 6);
 
-    for (idx, &col) in KB_COLS.iter().enumerate() {
-        #[cfg(feature = "swd_debug")]
-        if idx == 3 {
-            continue;
+    static INIT_PINS: [(Pin, u8); 24] = [
+        (KB_ROWS[0], CFG_IN_PU),
+        (KB_ROWS[1], CFG_IN_PU),
+        (KB_ROWS[2], CFG_IN_PU),
+        (KB_ROWS[3], CFG_IN_PU),
+        (PTT, CFG_IN_PU),
+        (Pin::new(gpio::GPIOA_BASE, 8), CFG_IN_PU), // KB_ROW5
+        (POWER_SENSE, CFG_IN_PD),
+        (KB_COLS[0], CFG_OUT_H_HI),
+        (KB_COLS[1], CFG_OUT_H_HI),
+        (KB_COLS[2], CFG_OUT_H_HI),
+        (AUDIO_PA, CFG_OUT_L),
+        (LCD_RLED, CFG_OUT_L),
+        (LCD_GLED, CFG_OUT_L),
+        (LCD_BLED, CFG_OUT_L),
+        // BK1080 / Si4732 (0x11) shared SW I2C: MUST stay SPEED_LOW + PULL_UP.
+        (FM_SCL, CFG_OD_L_PU_HI),
+        (FM_SDA, CFG_OD_L_PU_HI),
+        // LCD_CS (PB2) and LCD_A0 (PF2): ODR=1 + PULL_UP + SPEED_HIGH.
+        (LCD_A0, CFG_OUT_H_PU_HI),
+        (LCD_CS, CFG_OUT_H_PU_HI),
+        (FLASH_CS, CFG_OUT_L_HI),
+        (BK_SDA, CFG_OUT_L_HI),
+        (BK_CSN, CFG_OUT_L_HI),
+        (BK_SCL, CFG_OUT_M_HI),
+        (KB_COLS[3], CFG_OUT_H_HI),
+        (KEY_LED, CFG_OUT_L),
+    ];
+
+    let count = if cfg!(feature = "swd_debug") {
+        INIT_PINS.len() - 2
+    } else {
+        INIT_PINS.len()
+    };
+    for &(pin, cfg) in &INIT_PINS[..count] {
+        if (cfg & (CFG_IN_PU | CFG_IN_PD)) != 0 {
+            pin.configure_input(if (cfg & CFG_IN_PD) != 0 {
+                pac::gpio::PULL_DOWN
+            } else {
+                pac::gpio::PULL_UP
+            });
+        } else {
+            if (cfg & (1 << 4)) != 0 {
+                pin.set_high();
+            } else {
+                pin.set_low();
+            }
+            if (cfg & (1 << 6)) != 0 {
+                pin.set_pull(pac::gpio::PULL_UP);
+            }
+            let speed = (cfg & 0x03) as u32;
+            if (cfg & (1 << 3)) != 0 {
+                pin.configure_output_od(speed);
+            } else {
+                pin.configure_output(speed);
+            }
         }
-        let _ = idx;
-        col.configure_output(pac::gpio::SPEED_HIGH);
-        col.set_high();
     }
-
-    AUDIO_PA.configure_output(pac::gpio::SPEED_LOW);
-    AUDIO_PA.set_low();
-
-    for &led in &[LCD_RLED, LCD_GLED, LCD_BLED] {
-        led.configure_output(pac::gpio::SPEED_LOW);
-        led.set_low();
-    }
-    #[cfg(not(feature = "swd_debug"))]
-    {
-        KEY_LED.configure_output(pac::gpio::SPEED_LOW);
-        KEY_LED.set_low();
-    }
-
-    // BK1080 / Si4732 (0x11) shared SW I2C: MUST stay SPEED_LOW with SDA pull-up enabled;
-    // high slew edges ring on SCL and cause Si4732 multi-byte reads to corrupt to 0xFF.
-    FM_SCL.set_pull(pac::gpio::PULL_UP);
-    FM_SDA.set_pull(pac::gpio::PULL_UP);
-    FM_SCL.configure_output_od(pac::gpio::SPEED_LOW);
-    FM_SDA.configure_output_od(pac::gpio::SPEED_LOW);
-    FM_SCL.set_high();
-    FM_SDA.set_high();
-
-    // LCD_CS (PB2) and LCD_A0 (PF2): stock K10 Pro latches ODR=1 first, then PULL_UP + SPEED_HIGH (0b11)
-    // so command/data transitions on PF2 (NRST_MODE=GPIO) meet ST7567/ST7565 setup/hold cleanly.
-    for &pin in &[LCD_A0, LCD_CS] {
-        pin.set_high();
-        pin.set_pull(pac::gpio::PULL_UP);
-        pin.configure_output(pac::gpio::SPEED_HIGH);
-    }
-    for &pin in &[FLASH_CS, BK_SDA, BK_CSN] {
-        pin.set_high();
-        pin.configure_output(pac::gpio::SPEED_LOW);
-    }
-    BK_SCL.configure_output(pac::gpio::SPEED_MEDIUM);
-    BK_SCL.set_high();
 
     py32_hal::gpio::set_pins_analog(
         pac::gpio::GPIOA_BASE,
@@ -334,14 +348,13 @@ pub fn enter_k10pro_soft_off_stop() -> ! {
 
     cortex_m::interrupt::disable();
 
-    AUDIO_PA.set_low();
-    LCD_RLED.set_low();
-    LCD_GLED.set_low();
-    LCD_BLED.set_low();
-    #[cfg(not(feature = "swd_debug"))]
-    KEY_LED.set_low();
-
     unsafe {
+        // Drive PA6 (audio PA), PA13 (key LED), PA15/PB5/PB6 (RGB backlight) LOW before parking.
+        ((g::GPIOA_BASE + g::BSRR_OFFSET) as *mut u32)
+            .write_volatile((g::PIN_6 | g::PIN_13 | g::PIN_15) << 16);
+        ((g::GPIOB_BASE + g::BSRR_OFFSET) as *mut u32)
+            .write_volatile((g::PIN_5 | g::PIN_6) << 16);
+
         // Hold non-essential peripherals in reset while keeping RTC, PWR, SYSCFG, and DBG alive.
         let keep_apb1 = rcc::APB1ENR_RTCAPB | rcc::APB1ENR_PWR;
         let keep_apb2 = rcc::APB2ENR_SYSCFG | (1 << 27); // SYSCFGEN | DBGEN
@@ -354,26 +367,20 @@ pub fn enter_k10pro_soft_off_stop() -> ! {
         const fn out_clear(pin: u32) -> u32 {
             2u32 << (pin * 2) // 0b11 (analog) & ~0b10 -> 0b01 (output)
         }
-        let gpioa_pupdr = (g::GPIOA_BASE + g::PUPDR_OFFSET) as *mut u32;
-        let gpioa_moder = (g::GPIOA_BASE + g::MODER_OFFSET) as *mut u32;
-        let gpiob_pupdr = (g::GPIOB_BASE + g::PUPDR_OFFSET) as *mut u32;
-        let gpiob_moder = (g::GPIOB_BASE + g::MODER_OFFSET) as *mut u32;
-        let gpiof_pupdr = (g::GPIOF_BASE + g::PUPDR_OFFSET) as *mut u32;
-        let gpiof_moder = (g::GPIOF_BASE + g::MODER_OFFSET) as *mut u32;
-
-        gpioa_pupdr.write_volatile(0);
-        gpioa_moder.write_volatile(
-            0xFFFF_FFFFu32 & !(out_clear(6) | out_clear(13) | out_clear(15)),
-        );
-        gpiob_pupdr.write_volatile((g::PULL_DOWN as u32) << (7 * 2));
-        gpiob_moder.write_volatile(
-            0xFFFF_FFFFu32 & !(out_clear(5) | out_clear(6) | (3u32 << (7 * 2))),
-        );
+        ((g::GPIOA_BASE + g::PUPDR_OFFSET) as *mut u32).write_volatile(0);
+        ((g::GPIOA_BASE + g::MODER_OFFSET) as *mut u32)
+            .write_volatile(0xFFFF_FFFFu32 & !(out_clear(6) | out_clear(13) | out_clear(15)));
+        ((g::GPIOB_BASE + g::PUPDR_OFFSET) as *mut u32)
+            .write_volatile((g::PULL_DOWN as u32) << (7 * 2));
+        ((g::GPIOB_BASE + g::MODER_OFFSET) as *mut u32)
+            .write_volatile(0xFFFF_FFFFu32 & !(out_clear(5) | out_clear(6) | (3u32 << (7 * 2))));
         // Park PC13 (PTT) analog no-pull; leave PC14/PC15 (32.768 kHz LSE) untouched.
-        PTT.set_pull(g::PULL_NONE);
-        py32_hal::gpio::set_pins_analog(g::GPIOC_BASE, g::PIN_13);
-        gpiof_pupdr.write_volatile(0);
-        gpiof_moder.write_volatile(0xFFFF_FFFFu32);
+        let gpioc_pupdr = (g::GPIOC_BASE + g::PUPDR_OFFSET) as *mut u32;
+        let gpioc_moder = (g::GPIOC_BASE + g::MODER_OFFSET) as *mut u32;
+        gpioc_pupdr.write_volatile(gpioc_pupdr.read_volatile() & !(3u32 << (13 * 2)));
+        gpioc_moder.write_volatile(gpioc_moder.read_volatile() | (3u32 << (13 * 2)));
+        ((g::GPIOF_BASE + g::PUPDR_OFFSET) as *mut u32).write_volatile(0);
+        ((g::GPIOF_BASE + g::MODER_OFFSET) as *mut u32).write_volatile(0xFFFF_FFFFu32);
     }
 
     py32_hal::rcc::enable_pwr();

@@ -18,7 +18,7 @@ use kernel::runtime::paged::{
     StreamedWindowCache,
 };
 use kernel::runtime::reloc::apply_relocs;
-use kernel::runtime::{KrxLaunchError, KrxProfile, KrxSummary, SectionExecution};
+use kernel::runtime::{KrxLaunchError, KrxProfile, SectionExecution};
 
 pub const NATIVE_EXEC_BUFFER_WORDS: usize = crate::data::arena::TRANSIENT_ARENA_WORDS;
 pub const PAGED_CACHE_MAX_BYTES: usize = 4096; // Up to 8 x 512B or 4 x 1024B streamed cache slots
@@ -611,33 +611,40 @@ pub(crate) fn register_service_exports_at(
 
 pub use kernel::runtime::KrxAuxSections;
 
+pub(crate) struct KrxBindArgs<'a> {
+    pub base_off: usize,
+    pub max_bytes: usize,
+    pub payload_len: usize,
+    pub payload_crc32: u32,
+    pub link_base: u32,
+    pub service_exports: Option<&'a [u8]>,
+    pub pid: kernel::proc::Pid,
+    pub is_paged: bool,
+}
+
 #[inline(never)]
 pub(crate) fn bind_krx_payload_at(
-    base_off: usize,
-    max_bytes: usize,
-    payload_len: usize,
-    summary: &KrxSummary<'_>,
+    args: &KrxBindArgs<'_>,
     exec: &SectionExecution,
-    pid: kernel::proc::Pid,
-    is_paged: bool,
 ) -> Result<(usize, u32), KrxLaunchError> {
-    if payload_len == 0 || (!is_paged && payload_len < (exec.payload_size as usize)) {
+    if args.payload_len == 0 || (!args.is_paged && args.payload_len < (exec.payload_size as usize))
+    {
         return Err(KrxLaunchError::TruncatedPackage);
     }
-    let base_ptr = unsafe { arena_base_ptr().add(base_off) };
+    let base_ptr = unsafe { arena_base_ptr().add(args.base_off) };
     let load_base = base_ptr as u32;
-    let buffer_bytes = unsafe { core::slice::from_raw_parts_mut(base_ptr, max_bytes) };
-    if !is_paged
-        && summary.preamble.payload_crc32 != 0
-        && crypto::crc::CrcEngine::crc32(&buffer_bytes[..payload_len.min(max_bytes)])
-            != summary.preamble.payload_crc32
+    let buffer_bytes = unsafe { core::slice::from_raw_parts_mut(base_ptr, args.max_bytes) };
+    if !args.is_paged
+        && args.payload_crc32 != 0
+        && crypto::crc::CrcEngine::crc32(&buffer_bytes[..args.payload_len.min(args.max_bytes)])
+            != args.payload_crc32
     {
         return Err(KrxLaunchError::CrcMismatch);
     }
-    let load_delta = load_base.wrapping_sub(summary.preamble.link_base);
-    apply_package_relocs_at(base_ptr, buffer_bytes, payload_len, exec, load_delta)?;
+    let load_delta = load_base.wrapping_sub(args.link_base);
+    apply_package_relocs_at(base_ptr, buffer_bytes, args.payload_len, exec, load_delta)?;
     flush_instruction_pipeline();
-    register_service_exports_at(load_base, pid, summary.aux.service_exports);
+    register_service_exports_at(load_base, args.pid, args.service_exports);
     let entry_thumb = (base_ptr as usize).wrapping_add(exec.entry_point as usize) | 1;
     let got_base = load_base.wrapping_add(exec.got_offset as u32);
     Ok((entry_thumb, got_base))
@@ -1044,6 +1051,7 @@ mod tests {
 
     #[test]
     fn query_region_matches_memory_map_layout_for_native_and_p0() {
+        let _bg_guard = super::super::background::tests::BgTestGuard::lock();
         let overlay_size = 1024u32;
 
         for (profile, is_paged, code_size, got_off) in [
