@@ -110,10 +110,18 @@ impl CatalogAction {
     }
 }
 
-/// In-memory catalog of discovered dynamic packages.
+/// In-memory sliding-window catalog of discovered dynamic packages.
 pub struct PackageCatalog {
     pub entries: heapless::Vec<PackageCatalogEntry, MAX_CATALOG_PACKAGES>,
     pub actions: heapless::Vec<CatalogAction, MAX_CATALOG_ACTIONS>,
+    /// Global user-app index corresponding to `entries[0]`.
+    pub win_start: u16,
+    /// Total number of non-builtin `.krx` user apps in `/apps/` (unbounded).
+    pub total_apps: u16,
+    /// Whether `/apps/vfo.krx` is installed (occupies Launcher slot 0).
+    pub has_vfo_krx: bool,
+    /// Whether `/apps/settings.krx` is installed (occupies Launcher slot 1).
+    pub has_settings_krx: bool,
     pub scanned: bool,
 }
 
@@ -122,6 +130,10 @@ impl PackageCatalog {
         Self {
             entries: heapless::Vec::new(),
             actions: heapless::Vec::new(),
+            win_start: 0,
+            total_apps: 0,
+            has_vfo_krx: false,
+            has_settings_krx: false,
             scanned: false,
         }
     }
@@ -132,16 +144,45 @@ impl PackageCatalog {
         self.scanned = false;
     }
 
+    /// Returns true if any valid user app or core `.krx` override (`vfo.krx`/`settings.krx`) exists.
+    #[inline(always)]
+    pub fn has_any_apps(&self) -> bool {
+        self.has_vfo_krx || self.has_settings_krx || self.entries.iter().any(|e| e.is_valid)
+    }
+
+    /// Resolve a user app by its global index (`0..total_apps`) if currently cached in the window.
+    #[inline(always)]
+    pub fn entry_at_global(&self, global_app_idx: u16) -> Option<&PackageCatalogEntry> {
+        let rel = global_app_idx.checked_sub(self.win_start)? as usize;
+        self.entries.get(rel)
+    }
+
     /// Perform a cached zero-allocation discovery pass across `/apps/` in storage.
     #[cfg(feature = "filesystem")]
-    #[inline(never)]
+    #[inline(always)]
     pub fn scan<D: kernfs::BlockDevice>(&mut self, filesystem: &mut kernfs::KernFS<'_, D>) {
-        if self.scanned {
-            return;
+        if !self.scanned {
+            self.scan_window(filesystem, 0);
         }
+    }
+
+    /// Populate the 12-entry sliding window starting at user-app index `start` while counting
+    /// all installed user apps in `/apps/` in a single zero-allocation directory walk.
+    #[cfg(feature = "filesystem")]
+    #[inline(never)]
+    pub fn scan_window<D: kernfs::BlockDevice>(
+        &mut self,
+        filesystem: &mut kernfs::KernFS<'_, D>,
+        start: u16,
+    ) {
         self.entries.clear();
         self.actions.clear();
+        self.win_start = start;
+        self.total_apps = 0;
+        self.has_vfo_krx = false;
+        self.has_settings_krx = false;
 
+        let mut seen = 0u16;
         let _ = filesystem.list_dir("/apps", |name, size, _perm, is_dir| {
             let base = extract_filename(name);
             let b = base.as_bytes();
@@ -151,8 +192,20 @@ impl PackageCatalog {
                 || !is_package_ext(b)
                 || b.ends_with(b".mod")
                 || utils::format::ascii_eq_ignore_case(base, "home.krx")
-                || self.entries.len() >= MAX_CATALOG_PACKAGES
             {
+                return;
+            }
+            if utils::format::ascii_eq_ignore_case(base, "vfo.krx") {
+                self.has_vfo_krx = true;
+                return;
+            }
+            if utils::format::ascii_eq_ignore_case(base, "settings.krx") {
+                self.has_settings_krx = true;
+                return;
+            }
+            let app_idx = seen;
+            seen = seen.saturating_add(1);
+            if app_idx < start || self.entries.len() >= MAX_CATALOG_PACKAGES {
                 return;
             }
             let dst_idx = self.entries.len();
@@ -167,6 +220,7 @@ impl PackageCatalog {
             }
             entry.path.len = utils::format::copy_trunc_utf8(&mut entry.path.buf, 6, base);
         });
+        self.total_apps = seen;
 
         for idx in 0..self.entries.len() {
             let path = self.entries[idx].path;
@@ -231,6 +285,14 @@ impl PackageCatalog {
 
     #[cfg(not(feature = "filesystem"))]
     pub fn scan<D: kernfs::BlockDevice>(&mut self, _filesystem: &mut kernfs::KernFS<'_, D>) {}
+
+    #[cfg(not(feature = "filesystem"))]
+    pub fn scan_window<D: kernfs::BlockDevice>(
+        &mut self,
+        _filesystem: &mut kernfs::KernFS<'_, D>,
+        _start: u16,
+    ) {
+    }
 }
 
 pub static mut PACKAGE_CATALOG: PackageCatalog = PackageCatalog::new();

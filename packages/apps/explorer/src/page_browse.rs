@@ -11,15 +11,16 @@ use kern_sdk::{
 use shared::*;
 
 fn render_list(api: &KrxApiTable, st: &State) {
-    if st.count == 0 {
+    if st.total_count == 0 {
         api.draw_text(64, 30, b"Folder is empty", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
         api.draw_text(64, 39, b"Press EXIT to go up", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
     } else {
-        let mut i = 0u8;
-        while i < st.count {
-            let y = 10 + (i as i16) * ROW_STEP_Y - st.cur_y;
+        let mut wi = 0u8;
+        while wi < st.win_len {
+            let global_idx = st.win_start + wi as u16;
+            let y = 10 + (global_idx as i32) * (ROW_STEP_Y as i32) - st.cur_y;
             if y >= 9 && y < 55 {
-                let ent = unsafe { st.items.get_unchecked(i as usize) };
+                let ent = unsafe { st.items.get_unchecked(wi as usize) };
                 let name = cstr(&ent.name);
                 let mut sbuf = [0u8; 10];
                 let val = if ent.is_dir != 0 {
@@ -27,7 +28,7 @@ fn render_list(api: &KrxApiTable, st: &State) {
                         if ent.size == COUNT_PENDING {
                             b"..." as &[u8]
                         } else {
-                            let p = push_u16_dec(&mut sbuf, 0, ent.size.min(999) as u16, 1);
+                            let p = push_u16_dec(&mut sbuf, 0, ent.size.min(9999) as u16, 1);
                             subslice(&sbuf, 0, p)
                         }
                     } else {
@@ -36,10 +37,10 @@ fn render_list(api: &KrxApiTable, st: &State) {
                 } else {
                     fmt_size(ent.size, &mut sbuf)
                 };
-                let flags = u8::from(i == st.sel) | if ent.is_dir != 0 { 1 << 1 } else { 0 };
+                let flags = u8::from(global_idx == st.sel) | if ent.is_dir != 0 { 1 << 1 } else { 0 };
                 let w = KrxWidget {
                     x: 2,
-                    y,
+                    y: y as i16,
                     w: 120,
                     h: 11,
                     a: flags,
@@ -58,22 +59,20 @@ fn render_list(api: &KrxApiTable, st: &State) {
                     0,
                 );
             }
-            i += 1;
+            wi += 1;
         }
     }
 
     // Clear top status strip & bottom action bar cleanly
     api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
     api.fill_rect(0, 55, 128, 9, COLOR_CLEAR);
-    if st.count as usize > WINDOW_ROWS {
-        api.draw_scrollbar(
-            125,
-            10,
-            44,
-            st.cur_y.max(0) as u16,
-            (st.count as u16) * (ROW_STEP_Y as u16),
-            44,
-        );
+    if st.total_count as usize > WINDOW_ROWS {
+        let total_px = (st.total_count as u32) * (ROW_STEP_Y as u32);
+        if total_px <= 65535 {
+            api.draw_scrollbar(125, 10, 44, st.cur_y.max(0) as u16, total_px as u16, 44);
+        } else {
+            api.draw_scrollbar(125, 10, 44, st.top, st.total_count, WINDOW_ROWS as u16);
+        }
     }
 
     if st.cur_dir_len == 0 {
@@ -81,9 +80,7 @@ fn render_list(api: &KrxApiTable, st: &State) {
         draw_key_badge_right(api, 126, 56, b"M", b"Open");
     } else {
         draw_key_badge(api, 2, 56, b"*", b"Actions");
-        let open_lbl = if st.count > 0
-            && unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)).is_dir } != 0
-        {
+        let open_lbl = if st.entry_at(st.sel).map_or(false, |e| e.is_dir != 0) {
             b"Open" as &[u8]
         } else if st.pick_caller_len > 0 {
             b"Pick" as &[u8]

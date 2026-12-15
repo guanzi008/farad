@@ -16,8 +16,10 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         st.pick_caller_len = api.ipc_handoff_take(5, &mut st.pick_caller) as u8;
         return 1;
     }
-    let idx = (st.sel as usize).min(MAX_ITEMS - 1);
-    let ent = unsafe { *st.items.get_unchecked(idx) };
+    let Some(ent_ref) = st.entry_at(st.sel) else {
+        return 0;
+    };
+    let ent = *ent_ref;
     fill_bytes(&mut st.cur_path, 0);
     let mut p = 0usize;
     if st.cur_dir_len > 0 {

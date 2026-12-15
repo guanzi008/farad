@@ -7,9 +7,7 @@ mod shared;
 use kern_sdk::{KrxApiTable, krx_entry};
 use shared::*;
 
-fn build_selected_path(st: &mut State) {
-    let idx = (st.sel as usize).min(MAX_ITEMS - 1);
-    let ent = unsafe { *st.items.get_unchecked(idx) };
+fn build_selected_path(st: &mut State, ent: &FileEntry) {
     fill_bytes(&mut st.cur_path, 0);
     let mut p = 0usize;
     if st.cur_dir_len > 0 {
@@ -47,13 +45,11 @@ fn open_sheet(api: &KrxApiTable, st: &mut State) {
     );
 }
 
-fn copy_to_user(api: &KrxApiTable, st: &mut State) {
+fn copy_to_user(api: &KrxApiTable, st: &mut State, ent: &FileEntry) {
     if st.detail_size > 128 {
         toast(api, b"Quick copy max 128 B");
         return;
     }
-    let idx = (st.sel as usize).min(MAX_ITEMS - 1);
-    let ent = unsafe { *st.items.get_unchecked(idx) };
     let mut dst_path = [0u8; 32];
     let p = copy_bytes(&mut dst_path, 0, b"/user/");
     let end = copy_bytes(&mut dst_path, p, cstr(&ent.name));
@@ -94,11 +90,15 @@ fn page_entry(cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(param as *mut State) };
-    build_selected_path(st);
+    let Some(ent_ref) = st.entry_at(st.sel) else {
+        return 0;
+    };
+    let ent = *ent_ref;
+    build_selected_path(st, &ent);
     if cmd == CMD_OPEN_SHEET {
         open_sheet(api, st);
     } else if cmd == CMD_COPY_USER {
-        copy_to_user(api, st);
+        copy_to_user(api, st, &ent);
     } else if cmd == CMD_PROMPT_DEL {
         prompt_delete(api, st);
     }

@@ -18,35 +18,26 @@ fn empty_entry() -> KrxDirEntry {
     }
 }
 
-/// Counts entries in a root folder using 4-entry batches (4x fewer SPI Flash walks).
-fn count_dir_batched(api: &KrxApiTable, dir_name: &[u8]) -> u32 {
+/// Counts entries in a root folder in a single unbounded kernel syscall.
+fn count_dir_fast(api: &KrxApiTable, dir_name: &[u8]) -> u32 {
     let mut path = [0u8; 16];
     set_byte(&mut path, 0, b'/');
     let end = copy_bytes(&mut path, 1, dir_name);
-    let p = subslice(&path, 0, end);
-    let mut batch = [empty_entry(); BATCH];
-    let mut off = 0u32;
-    while off < 64 {
-        let got = api.list_dir_page(p, off, &mut batch) as u32;
-        off += got;
-        if got < BATCH as u32 {
-            break;
-        }
-    }
-    off
+    api.count_dir(subslice(&path, 0, end)) as u32
 }
 
-/// Appends one 4-entry batch from `cur_dir` at `st.scan_pos` into `st.items`.
+/// Appends one 4-entry batch from `cur_dir` at `win_start + win_len` into `st.items`.
 fn scan_sub_batch(api: &KrxApiTable, st: &mut State) {
-    if st.scan_pos == SCAN_DONE || (st.count as usize) >= MAX_ITEMS {
+    if st.scan_pos == SCAN_DONE || (st.win_len as usize) >= WINDOW_CAP {
         st.scan_pos = SCAN_DONE;
         return;
     }
     let dir = subslice(&st.cur_dir, 0, st.cur_dir_len as usize);
+    let offset = (st.win_start as u32) + (st.win_len as u32);
     let mut batch = [empty_entry(); BATCH];
-    let got = api.list_dir_page(dir, st.scan_pos as u32, &mut batch);
+    let got = api.list_dir_page(dir, offset, &mut batch);
     let mut bi = 0usize;
-    while bi < got && (st.count as usize) < MAX_ITEMS {
+    while bi < got && (st.win_len as usize) < WINDOW_CAP {
         let ent = unsafe { batch.get_unchecked(bi) };
         let nm = cstr(&ent.name);
         let mut start = 0usize;
@@ -59,41 +50,34 @@ fn scan_sub_batch(api: &KrxApiTable, st: &mut State) {
         }
         let short = subslice(nm, start, nm.len());
         if !short.is_empty() {
-            let idx = st.count as usize;
+            let idx = st.win_len as usize;
             let dst = unsafe { st.items.get_unchecked_mut(idx) };
             fill_bytes(&mut dst.name, 0);
             let _ = copy_bytes(&mut dst.name, 0, short);
             dst.size = ent.size;
             dst.is_dir = ent.is_dir;
             dst.icon_id = icon_for_entry(short, ent.is_dir != 0);
-            st.total_bytes = st.total_bytes.saturating_add(ent.size);
-            st.count += 1;
-            // Bubble newly added folder ahead of files (preserving order)
-            if ent.is_dir != 0 {
-                let mut j = idx;
-                while j > 0 && unsafe { st.items.get_unchecked(j - 1).is_dir } == 0 {
-                    let cur = unsafe { *st.items.get_unchecked(j) };
-                    let prev = unsafe { *st.items.get_unchecked(j - 1) };
-                    unsafe {
-                        *st.items.get_unchecked_mut(j) = prev;
-                        *st.items.get_unchecked_mut(j - 1) = cur;
-                    }
-                    j -= 1;
-                }
-            }
+            st.win_len += 1;
         }
         bi += 1;
     }
-    if got < BATCH || (st.count as usize) >= MAX_ITEMS {
+    let end_idx = st.win_start.saturating_add(st.win_len as u16);
+    if got < BATCH {
+        if end_idx < st.total_count {
+            st.total_count = end_idx;
+        }
+        st.scan_pos = SCAN_DONE;
+    } else if (st.win_len as usize) >= WINDOW_CAP || end_idx >= st.total_count {
         st.scan_pos = SCAN_DONE;
     } else {
-        st.scan_pos = st.scan_pos.saturating_add(got as u8);
+        st.scan_pos = st.win_len;
     }
 }
 
 fn scan_start(api: &KrxApiTable, st: &mut State) {
-    st.count = 0;
-    st.total_bytes = 0;
+    st.total_count = 0;
+    st.win_start = 0;
+    st.win_len = 0;
     st.sel = 0;
     st.top = 0;
     st.cur_y = 0;
@@ -112,11 +96,31 @@ fn scan_start(api: &KrxApiTable, st: &mut State) {
             dst.icon_id = icon::FILE_FOLDER;
             i += 1;
         }
-        st.count = ROOT_DIR_COUNT;
+        st.total_count = ROOT_DIR_COUNT as u16;
+        st.win_len = ROOT_DIR_COUNT;
         st.scan_pos = 0;
     } else {
-        // Instant first screen (1 batched 4-entry SPI Flash pass); rest streams on ticks
-        st.scan_pos = 0;
+        // 1-syscall unbounded count + instant first 4 rows; rest of 16-row window streams on ticks
+        let dir = subslice(&st.cur_dir, 0, st.cur_dir_len as usize);
+        st.total_count = api.count_dir(dir).min(u16::MAX as usize) as u16;
+        st.scan_pos = if st.total_count == 0 { SCAN_DONE } else { 0 };
+        if st.total_count > 0 {
+            scan_sub_batch(api, st);
+        }
+    }
+}
+
+fn rewindow(api: &KrxApiTable, st: &mut State) {
+    if st.cur_dir_len == 0 || st.total_count == 0 {
+        return;
+    }
+    st.win_start = st.top.saturating_sub(4);
+    st.win_len = 0;
+    st.scan_pos = 0;
+    let vis_end = st.top.saturating_add(WINDOW_ROWS as u16).min(st.total_count);
+    while st.scan_pos != SCAN_DONE
+        && st.win_start.saturating_add(st.win_len as u16) < vis_end
+    {
         scan_sub_batch(api, st);
     }
 }
@@ -129,7 +133,7 @@ fn scan_step(api: &KrxApiTable, st: &mut State) {
         let i = st.scan_pos;
         if i < ROOT_DIR_COUNT {
             let nm = nth_packed_slice(ROOT_DIRS, i);
-            let cnt = count_dir_batched(api, nm);
+            let cnt = count_dir_fast(api, nm);
             unsafe {
                 st.items.get_unchecked_mut(i as usize).size = cnt;
             }
@@ -149,6 +153,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut State) };
     if cmd == CMD_SCAN_STEP {
         scan_step(api, st);
+    } else if cmd == CMD_REWINDOW {
+        rewindow(api, st);
     } else {
         scan_start(api, st);
     }

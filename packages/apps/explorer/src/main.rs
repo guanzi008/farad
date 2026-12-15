@@ -35,35 +35,48 @@ fn update_dir_title(api: &KrxApiTable, st: &State) {
     }
 }
 
+fn ensure_window(api: &KrxApiTable, st: &mut State) {
+    if st.cur_dir_len == 0 || st.total_count == 0 {
+        return;
+    }
+    let vis_end = st.top.saturating_add(WINDOW_ROWS as u16).min(st.total_count);
+    let win_end = st.win_start.saturating_add(st.win_len as u16);
+    if st.top < st.win_start || vis_end > win_end {
+        call_block(api, 0, CMD_REWINDOW, st as *const State);
+    }
+}
+
 fn sync_scroll(api: &KrxApiTable, st: &mut State, anim: bool) {
-    if st.count == 0 {
+    if st.total_count == 0 {
         st.sel = 0;
         st.top = 0;
         st.cur_y = 0;
         st.target_y = 0;
         return;
     }
-    if st.sel >= st.count {
-        st.sel = st.count - 1;
+    if st.sel >= st.total_count {
+        st.sel = st.total_count - 1;
     }
     if st.sel < st.top {
         st.top = st.sel;
-    } else if st.sel >= st.top + WINDOW_ROWS as u8 {
-        st.top = st.sel - (WINDOW_ROWS as u8 - 1);
+    } else if st.sel >= st.top + WINDOW_ROWS as u16 {
+        st.top = st.sel - (WINDOW_ROWS as u16 - 1);
     }
-    st.target_y = (st.top as i16) * ROW_STEP_Y;
-    if !anim || api.prop_get(prop::UI_ANIMATIONS) == 0 {
+    ensure_window(api, st);
+    st.target_y = (st.top as i32) * (ROW_STEP_Y as i32);
+    let jump = (st.target_y - st.cur_y).abs();
+    if !anim || jump > 64 || api.prop_get(prop::UI_ANIMATIONS) == 0 {
         st.cur_y = st.target_y;
     }
 }
 
 fn step_list(api: &KrxApiTable, st: &mut State, dir: i8) {
-    if st.count == 0 {
+    if st.total_count == 0 {
         return;
     }
     st.sel = if dir < 0 {
-        if st.sel == 0 { st.count - 1 } else { st.sel - 1 }
-    } else if st.sel + 1 >= st.count {
+        if st.sel == 0 { st.total_count - 1 } else { st.sel - 1 }
+    } else if st.sel + 1 >= st.total_count {
         0
     } else {
         st.sel + 1
@@ -128,10 +141,14 @@ fn go_up_dir(api: &KrxApiTable, st: &mut State) -> bool {
 
 #[inline(never)]
 fn open_selected(api: &KrxApiTable, st: &mut State) {
-    if st.count == 0 {
+    if st.total_count == 0 {
         return;
     }
-    let ent = unsafe { *st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
+    ensure_window(api, st);
+    let Some(ent_ref) = st.entry_at(st.sel) else {
+        return;
+    };
+    let ent = *ent_ref;
     if ent.is_dir != 0 {
         enter_dir(api, st, cstr(&ent.name));
         return;
@@ -277,10 +294,9 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 if st.cur_dir_len == 0 {
                     scan_current_dir(api, st);
                     toast(api, b"Folders rescanned");
-                } else if st.count > 0 {
-                    let is_dir = unsafe {
-                        st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)).is_dir
-                    };
+                } else if st.total_count > 0 {
+                    ensure_window(api, st);
+                    let is_dir = st.entry_at(st.sel).map_or(0, |e| e.is_dir);
                     if is_dir != 0 {
                         open_selected(api, st);
                     } else {

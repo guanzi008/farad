@@ -68,11 +68,11 @@ fn detect_format(prev: &[u8], icon_id: u8) -> &'static [u8] {
 }
 
 fn render_detail(api: &KrxApiTable, st: &State) {
-    let ent = unsafe { st.items.get_unchecked((st.sel as usize).min(MAX_ITEMS - 1)) };
+    let icon_id = st.entry_at(st.sel).map_or(kern_sdk::icon::FILE_DOC, |e| e.icon_id);
     let prev = subslice(&st.preview, 0, st.preview_len as usize);
 
     // Compact 1-line metadata strip (status bar already shows filename)
-    draw_small(api, 2, 15, detect_format(prev, ent.icon_id));
+    draw_small(api, 2, 15, detect_format(prev, icon_id));
     let mut sbuf = [0u8; 10];
     let sz = fmt_size(st.detail_size, &mut sbuf);
     api.draw_text(124, 15, sz, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);

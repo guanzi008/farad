@@ -7,7 +7,7 @@ pub use kern_sdk::util::{
 };
 use kern_sdk::{div_rem_10_u16, icon};
 
-pub const MAX_ITEMS: usize = 24;
+pub const WINDOW_CAP: usize = 16;
 pub const ROW_STEP_Y: i16 = 11;
 pub const WINDOW_ROWS: usize = 4;
 
@@ -17,6 +17,7 @@ pub const MODAL_DEL: u8 = 2;
 pub const CMD_SCAN_DIR: u32 = 1;
 pub const CMD_RENDER_LIST: u32 = 2;
 pub const CMD_SCAN_STEP: u32 = 3;
+pub const CMD_REWINDOW: u32 = 4;
 
 pub const SCAN_DONE: u8 = 0xFF;
 pub const COUNT_PENDING: u32 = u32::MAX;
@@ -45,7 +46,7 @@ pub struct FileEntry {
 
 #[repr(C, align(4))]
 pub struct State {
-    pub items: [FileEntry; MAX_ITEMS],
+    pub items: [FileEntry; WINDOW_CAP],
     pub preview: [u8; 160],
     pub preview_len: u8,
     pub preview_mode: u8, // 0 = hex, 1 = text/ascii
@@ -53,25 +54,38 @@ pub struct State {
     pub cur_dir_len: u8, // 0 means root "/"
     pub cur_path: [u8; 48],
     pub cur_path_len: u8,
-    pub count: u8,
-    pub sel: u8,
-    pub top: u8,
+    pub total_count: u16,
+    pub sel: u16,
+    pub top: u16,
+    pub win_start: u16,
+    pub win_len: u8,
     pub view: u8, // 0 = browser, 1 = file inspector
     pub held_key: u8,
     pub repeat_steps: u8,
     pub is_dir_sel: u8,
     pub scan_pos: u8,
-    pub cur_y: i16,
-    pub target_y: i16,
     pub repeat_ms: u16,
-    pub _pad2: u16,
-    pub total_bytes: u32,
+    pub cur_y: i32,
+    pub target_y: i32,
     pub detail_size: u32,
     pub preview_off: u32,
     pub sheet_buf: [u8; 128],
     pub pick_caller: [u8; 32],
     pub pick_caller_len: u8,
     pub _pad3: [u8; 3],
+}
+
+impl State {
+    #[inline]
+    pub fn entry_at(&self, global_idx: u16) -> Option<&FileEntry> {
+        if global_idx >= self.win_start {
+            let rel = (global_idx - self.win_start) as usize;
+            if rel < self.win_len as usize && rel < WINDOW_CAP {
+                return Some(unsafe { self.items.get_unchecked(rel) });
+            }
+        }
+        None
+    }
 }
 
 pub fn cstr(buf: &[u8]) -> &[u8] {
