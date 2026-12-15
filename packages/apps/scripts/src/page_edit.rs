@@ -26,7 +26,7 @@ fn save_selected(api: &KrxApiTable, st: &mut ScriptState) {
     if st.count == 0 {
         return;
     }
-    let idx = (st.sel as usize).min(MAX_SCRIPTS - 1);
+    let idx = win_slot(st, st.sel);
     let plen = build_script_path(st, idx);
     let _ = api.write_file(
         subslice(&st.path_buf, 0, plen),
@@ -111,7 +111,7 @@ fn update_perm_header(st: &mut ScriptState, new_perm: u8) {
     set_byte(&mut hdr, p + 1, b'\n');
     splice_src(st, 0, end, subslice(&hdr, 0, p + 2));
     st.active_perms = new_perm;
-    let idx = (st.sel as usize).min(MAX_SCRIPTS - 1);
+    let idx = win_slot(st, st.sel);
     unsafe { *st.perms.get_unchecked_mut(idx) = new_perm };
 }
 

@@ -91,7 +91,7 @@ fn start_script(api: &KrxApiTable, st: &mut ScriptState) {
         let pg = if st.cmp_phase == CMP_STMT { PAGE_COMPILE } else { PAGE_EXPR };
         let _ = run_pg(api, st, pg, 0);
     }
-    let idx = (st.sel as usize).min(MAX_SCRIPTS - 1);
+    let idx = win_slot(st, st.sel);
     let nm = unsafe { st.names.get_unchecked(idx) };
     set_title(api, subslice(nm, 0, cstr_len(nm).min(15)));
     if st.vm_state == VM_RUNNING {
@@ -121,6 +121,9 @@ fn step_nav(api: &KrxApiTable, st: &mut ScriptState, d: i8) {
                 return;
             }
             st.sel = wrap_step(st.sel, d, st.count);
+            if st.sel.wrapping_sub(st.win_base) >= WIN_SCRIPTS as u8 {
+                let _ = run_pg(api, st, PAGE_SCAN, 0);
+            }
             sync_scroll(api, st);
         }
         VIEW_EDIT => {
@@ -261,7 +264,7 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
                 if st.count == 0 {
                     let _ = run_pg(api, st, PAGE_SCAN, 8);
                 } else if st.sel_mask != 0 {
-                    st.sel_mask ^= 1u8 << (st.sel & 7);
+                    st.sel_mask ^= 1u8 << (win_slot(st, st.sel) as u8);
                 } else {
                     start_script(api, st);
                 }

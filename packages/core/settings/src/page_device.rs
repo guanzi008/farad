@@ -4,8 +4,8 @@
 
 mod shared;
 
-use kern_sdk::textinput::{FLAG_DIGITS_ONLY, FLAG_SINGLE_LINE, HOOK_POINT, launch_at_path};
-use kern_sdk::{KrxApiTable, hook_id, krx_entry, nth_packed_slice};
+use kern_sdk::textinput::{FLAG_DIGITS_ONLY, FLAG_SINGLE_LINE, launch_at_path};
+use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice};
 use shared::*;
 
 const TI_TITLES: &[u8] = b"Owner\0Tag\0Radio ID\0Model\0";
@@ -14,18 +14,8 @@ const TI_MAXLEN: [u8; 4] = [12, 8, 8, 12];
 
 #[inline(never)]
 fn dev_prompt(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
-    let want = hook_id(HOOK_POINT);
-    let mut found: usize = usize::MAX;
-    let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
-    let mut i = 0usize;
-    while i < all {
-        if unsafe { st.hooks.get_unchecked(i) }.hook_id == want {
-            found = i;
-            break;
-        }
-        i += 1;
-    }
-    let launched = if found != usize::MAX {
+    let found = call_page(api, PAGE_HOOKS, st, 4, 0) != 0;
+    let launched = if found {
         let idx = tag.saturating_sub(MODAL_TEXT_OWNER).min(3);
         let fld = unsafe { *TI_FIELDS.get_unchecked(idx as usize) } as usize;
         let max_len = unsafe { *TI_MAXLEN.get_unchecked(idx as usize) };
@@ -33,7 +23,7 @@ fn dev_prompt(api: &KrxApiTable, st: &mut SharedState, tag: u8) {
         save_nav_frame(api, st);
         launch_at_path(
             api,
-            unsafe { st.hooks.get_unchecked(found) }.path_bytes(),
+            st.hook_win[0].path_bytes(),
             &mut st.sheet_buf,
             tag,
             nth_packed_slice(TI_TITLES, idx),

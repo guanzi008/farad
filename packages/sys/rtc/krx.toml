@@ -6,7 +6,7 @@ runtime = "paged"
 page_size = 2048
 cache_blocks = 0
 root_max = 3840
-icon = "MONITOR"
+icon = "CLOCK"
 caps = [
     "DISPLAY_DIRECT",
     "KEYPAD",
@@ -18,22 +18,6 @@ blocks = [
     "page_ui.rs",
     "page_tz.rs",
 ]
-
-[[action]]
-scope = ["SYSTEM_PAGE"]
-hook = "settings.system"
-label = "Date & Time"
-
-icon_8 = """
-..####..
-.#....#.
-#..#...#
-#..#...#
-#..###.#
-#......#
-.#....#.
-..####..
-"""
 
 [[action]]
 scope = ["HOOK"]

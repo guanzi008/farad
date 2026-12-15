@@ -9,26 +9,11 @@ mod shared;
 
 use kern_sdk::{
     KrxApiTable, MODAL_RESULT_CONFIRMED, MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE,
-    Op, hook_id, krx_entry, nth_packed_slice, prop, sub,
+    Op, krx_entry, nth_packed_slice, prop, sub,
 };
 use shared::*;
 
 const CAT_HAS_CHOICES: u16 = 0x0247; // Display(0), Audio(1), Buttons(2), Apps(6), System(9)
-
-const CAT_HOOK_IDS: [u16; 12] = [
-    hook_id(b"settings.display"),
-    hook_id(b"settings.audio"),
-    hook_id(b"settings.buttons"),
-    hook_id(b"settings.battery"),
-    hook_id(b"settings.storage"),
-    hook_id(b"settings.device"),
-    hook_id(b"settings.apps"),
-    hook_id(b"settings.language"),
-    hook_id(b"settings.calibration"),
-    hook_id(b"settings.system"),
-    hook_id(b"settings.security"),
-    hook_id(b"settings.info"),
-];
 
 #[inline(never)]
 fn enter_cat(api: &KrxApiTable, st: &mut SharedState, slide: i8, ret_no_ch: u32) -> u32 {
@@ -67,6 +52,20 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             enter_view(_api, st, VIEW_SUBMENU, nth_packed_slice(SUB_TITLES, idx as u8), 8);
             chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0)
         }
+        ACT_SYS_TIME => chain_page(PAGE_HOOKS, 2, CAT_TIME),
+        ACT_SYS_USB => {
+            st.saved_cat_sel = st.sel;
+            st.saved_cat_top = st.top_row;
+            st.cat_idx = CAT_USB;
+            st.slice_count = 0;
+            st.sel = 0;
+            st.top_row = 0;
+            st.hook_count = 0;
+            st.hook_win_cat = 0xFF;
+            scroll_adjust(st, 0, 0, false);
+            enter_view(_api, st, VIEW_CATEGORY, b"USB", 8);
+            0
+        }
         ACT_RESET_SETTINGS => chain_page(PAGE_SYSTEM, CMD_SYS_REQ_RESET, 0),
         ACT_REBOOT_RADIO => chain_page(PAGE_SYSTEM, CMD_SYS_REQ_REBOOT, 0),
         ACT_ASSET_SPLASH..=ACT_ASSET_JINGLE => chain_page(PAGE_ASSETS, CMD_ASSET_OPEN, act - ACT_ASSET_SPLASH),
@@ -87,19 +86,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
     match st.view {
         VIEW_HOME => {
             let cid = st.home_cat_id(st.sel);
-            if cid == CAT_LANGUAGE {
-                let want = hook_id(b"settings.language");
-                let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
-                let mut i = 0usize;
-                while i < all {
-                    if unsafe { st.hooks.get_unchecked(i) }.hook_id == want {
-                        return chain_page(PAGE_HOOKS, 2, cid);
-                    }
-                    i += 1;
-                }
-                return chain_page(PAGE_ASSETS, CMD_ASSET_OPEN, ASSET_LANG);
-            }
-            if (DIRECT_HOOK_CATS & (1u16 << cid)) != 0 {
+            if cid == CAT_LANGUAGE || (DIRECT_HOOK_CATS & (1u16 << cid)) != 0 {
                 return chain_page(PAGE_HOOKS, 2, cid);
             }
             st.saved_home_sel = st.sel;
@@ -110,18 +97,8 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             st.slice_count = c;
             st.sel = 0;
             st.top_row = 0;
-            let target = unsafe { *CAT_HOOK_IDS.get_unchecked((cid as usize).min(11)) };
-            let all = (st.all_hook_count as usize).min(MAX_CAT_HOOKS);
-            let mut matched = 0usize;
-            let mut i = 0usize;
-            while i < all {
-                if unsafe { st.hooks.get_unchecked(i) }.hook_id == target {
-                    unsafe { *st.cat_hook_map.get_unchecked_mut(matched) = i as u8 };
-                    matched += 1;
-                }
-                i += 1;
-            }
-            st.hook_count = matched as u8;
+            st.hook_count = 0;
+            st.hook_win_cat = 0xFF;
             enter_cat(api, st, 8, 0)
         }
         VIEW_CATEGORY | VIEW_SUBMENU => {
@@ -182,6 +159,17 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             1
         }
         VIEW_CATEGORY => {
+            if st.cat_idx == CAT_USB {
+                st.cat_idx = CAT_SYSTEM;
+                let (s, c) = unsafe { *CAT_SLICES.get_unchecked(CAT_SYSTEM as usize) };
+                st.slice_start = s;
+                st.slice_count = c;
+                st.sel = st.saved_cat_sel;
+                st.top_row = st.saved_cat_top;
+                st.hook_count = 0;
+                st.hook_win_cat = 0xFF;
+                return enter_cat(api, st, -8, 1);
+            }
             st.sel = st.saved_home_sel;
             st.top_row = st.saved_home_top;
             scroll_adjust(st, st.sel, st.visible_cats(), false);

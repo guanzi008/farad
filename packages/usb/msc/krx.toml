@@ -53,7 +53,7 @@ icon_16 = """
 
 [[action]]
 scope = ["SYSTEM_PAGE"]
-hook = "settings.system"
+hook = "settings.usb"
 label = "USB Drive"
 
 [[action]]

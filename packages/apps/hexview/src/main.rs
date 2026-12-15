@@ -383,6 +383,13 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         }
         KRX_OP_RENDER => {
             if st.view == 0 {
+                if st.file_count > WIN_FILES as u8 {
+                    let want = st.top.min(st.file_count - WIN_FILES as u8);
+                    if want != st.win_base {
+                        st.win_base = want;
+                        call_block(api, 0, CMD_SLIDE_WIN, st as *const State);
+                    }
+                }
                 call_block(api, 1, 0, st as *const State);
             } else if st.mode == 2 {
                 call_block(api, 3, 1, st as *const State);

@@ -6,7 +6,7 @@ pub use kern_sdk::util::{
     set_status_title as set_title, subslice,
 };
 
-pub const MAX_FILES: usize = 16;
+pub const WIN_FILES: usize = 8;
 pub const PAGE_BYTES: usize = 256;
 
 pub const DIRS: &[u8] = b"/user\0/pref\0/sys\0/apps\0/ext\0";
@@ -14,16 +14,18 @@ pub const HEX: &[u8; 16] = b"0123456789ABCDEF";
 
 pub const CMD_SCAN_DIR: u32 = 1;
 pub const CMD_OPEN_SEL: u32 = 2;
+pub const CMD_SLIDE_WIN: u32 = 3;
 
 #[repr(C, align(4))]
 pub struct State {
     pub page: [u8; PAGE_BYTES],
-    pub files: [[u8; 20]; MAX_FILES],
-    pub sizes: [u32; MAX_FILES],
+    pub files: [[u8; 20]; WIN_FILES],
+    pub sizes: [u32; WIN_FILES],
     pub cur_path: [u8; 32],
     pub cur_path_len: u8,
     pub dir_idx: u8,
     pub file_count: u8,
+    pub win_base: u8,
     pub sel: u8,
     pub top: u8,
     pub view: u8, // 0=Picker, 1=HexView

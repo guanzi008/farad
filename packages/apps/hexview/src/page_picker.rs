@@ -26,9 +26,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     while i < st.file_count {
         let y = 10 + (i as i16) * 11 - st.cur_y;
         if y >= 9 && y < 55 {
-            let idx = (i as usize).min(MAX_FILES - 1);
-            let lbl = cstr(unsafe { st.files.get_unchecked(idx) });
-            let sz_b = unsafe { *st.sizes.get_unchecked(idx) };
+            let slot = i.saturating_sub(st.win_base) as usize;
+            let (lbl, sz_b): (&[u8], u32) = if i >= st.win_base && slot < WIN_FILES {
+                (cstr(unsafe { st.files.get_unchecked(slot) }), unsafe { *st.sizes.get_unchecked(slot) })
+            } else {
+                (b"...", 0)
+            };
             let mut sz = [0u8; 8];
             let p = if sz_b >= 1024 {
                 let p = push_u16_dec(&mut sz, 0, ((sz_b + 511) >> 10) as u16, 1);

@@ -41,8 +41,13 @@ pub const CAT_BATTERY: u8 = 3;
 pub const CAT_STORAGE: u8 = 4;
 pub const CAT_LANGUAGE: u8 = 7;
 pub const CAT_CALIB: u8 = 8;
+pub const CAT_SYSTEM: u8 = 9;
 pub const CAT_SECURITY: u8 = 10;
 pub const CAT_INFO: u8 = 11;
+/// Virtual sub-category for `settings.usb` modules (entered from `System -> USB`).
+pub const CAT_USB: u8 = 12;
+/// Virtual hook index for `settings.time` (`System -> Date & Time`).
+pub const CAT_TIME: u8 = 13;
 /// Top-level categories that directly invoke a registered `scope::HOOK` module.
 pub const DIRECT_HOOK_CATS: u16 = (1 << CAT_BATTERY)
     | (1 << CAT_STORAGE)
@@ -62,8 +67,8 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
     (24, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
     (0, 0),  // Language    (direct sheet)
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
-    (29, 5), // System      (CPU Clock, UART Baud, TX Lock, Reset, Restart + dynamic "settings.system" hooks)
-    (34, 5), // Security
+    (29, 7), // System      (Date & Time, USB, CPU Clock, UART Baud, TX Lock, Reset, Restart + "settings.system" hooks)
+    (36, 5), // Security
     (0, 0),  // Information (direct hook "settings.info" -> sysinfo.krx, ALWAYS LAST)
 ];
 pub const SUB_SLICES: [(u8, u8); 5] = [
@@ -86,7 +91,8 @@ pub const ACT_SUB_DISP_TWEAKS: u8 = 6;
 pub const ACT_SUB_AUDIO_TWEAKS: u8 = 7;
 pub const ACT_SUB_BTN_TWEAKS: u8 = 8;
 pub const ACT_SUB_RUNTIME: u8 = 9;
-pub const ACT_SUB_SYS_TWEAKS: u8 = 10;
+pub const ACT_SYS_TIME: u8 = 10;
+pub const ACT_SYS_USB: u8 = 11;
 
 pub const ACT_RESET_SETTINGS: u8 = 12;
 pub const ACT_REBOOT_RADIO: u8 = 13;
@@ -115,7 +121,8 @@ pub const KIND_CHOICE: u8 = 2;
 pub const KIND_ACTION: u8 = 3;
 pub const KIND_HOOK: u8 = 4;
 
-pub const MAX_CAT_HOOKS: usize = 16;
+/// Viewport-sized sliding hook window (NOT a maximum — categories stream unbounded hooks!).
+pub const HOOK_WIN: usize = 4;
 
 pub const CH_BL_TIME: u8 = 0;
 pub const CH_SHADING: u8 = 1;
@@ -338,16 +345,15 @@ pub struct SharedState {
     pub arg0: u8,
     pub pin_len: u8,
     pub hook_count: u8,
-    pub all_hook_count: u8,
-    pub hooks_scanned: u8,
+    pub hook_win_base: u8,
+    pub hook_win_cat: u8,
     /// `[0]=Splash, [1]=Roger, [2]=Jingle, [3]=Lang, [4]=Model, [5]=Owner, [6]=Tag, [7]=RadioID`
     pub str_fields: [[u8; 12]; 8],
     pub sheet_title: [u8; 16],
     pub sheet_buf: [u8; 120],
     pub fmt_buf: [u8; 20],
     pub cache: ViewCache,
-    pub cat_hook_map: [u8; MAX_CAT_HOOKS],
-    pub hooks: [kern_sdk::KrxHookEntry; MAX_CAT_HOOKS],
+    pub hook_win: [kern_sdk::KrxHookEntry; HOOK_WIN],
 }
 
 impl SharedState {
@@ -396,15 +402,14 @@ impl SharedState {
             arg0: 0,
             pin_len: 0,
             hook_count: 0,
-            all_hook_count: 0,
-            hooks_scanned: 0,
-            cat_hook_map: [0; MAX_CAT_HOOKS],
+            hook_win_base: 0,
+            hook_win_cat: 0xFF,
             str_fields: [[0; 12]; 8],
             sheet_title: [0; 16],
             sheet_buf: [0; 120],
             fmt_buf: [0; 20],
             cache: ViewCache { raw: [0; 292] },
-            hooks: [kern_sdk::KrxHookEntry::empty(); MAX_CAT_HOOKS],
+            hook_win: [kern_sdk::KrxHookEntry::empty(); HOOK_WIN],
         }
     }
 

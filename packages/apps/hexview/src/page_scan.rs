@@ -7,53 +7,67 @@ mod shared;
 use kern_sdk::{KrxApiTable, KrxDirEntry, krx_entry, nth_packed_slice};
 use shared::*;
 
-fn scan_dir(api: &KrxApiTable, st: &mut State) {
+fn scan_dir(api: &KrxApiTable, st: &mut State, reset: bool) {
     let dir = nth_packed_slice(DIRS, st.dir_idx);
-    let mut ent = KrxDirEntry {
-        name: [0; 24],
-        size: 0,
-        is_dir: 0,
-        reserved: [0; 3],
-    };
-    st.file_count = 0;
-    let mut off = 0u32;
-    while (st.file_count as usize) < MAX_FILES
-        && api.list_dir_page(dir, off, core::slice::from_mut(&mut ent)) > 0
-    {
-        off += 1;
-        if ent.is_dir != 0 {
-            continue;
-        }
-        let nm = cstr(&ent.name);
-        let mut start = 0usize;
-        let mut i = 0usize;
-        while i < nm.len() {
-            if byte_at(nm, i) == b'/' {
-                start = i + 1;
-            }
-            i += 1;
-        }
-        let short = subslice(nm, start, nm.len());
-        let dst = unsafe { st.files.get_unchecked_mut(st.file_count as usize) };
-        fill_bytes(dst, 0);
-        let _ = copy_bytes(dst, 0, short);
-        unsafe {
-            *st.sizes.get_unchecked_mut(st.file_count as usize) = ent.size;
-        }
-        st.file_count += 1;
+    let mut ents = core::mem::MaybeUninit::<[KrxDirEntry; 4]>::uninit();
+    let ents = unsafe { ents.assume_init_mut() };
+    if reset {
+        st.win_base = 0;
+        st.sel = 0;
+        st.top = 0;
+        st.cur_y = 0;
+        st.target_y = 0;
     }
-    st.sel = 0;
-    st.top = 0;
-    st.cur_y = 0;
-    st.target_y = 0;
-    set_title(api, dir);
+    let skip = st.win_base as usize;
+    let mut total = 0usize;
+    let mut filled = 0usize;
+    let mut off = 0u32;
+    loop {
+        let got = api.list_dir_page(dir, off, ents);
+        if got == 0 {
+            break;
+        }
+        off += got as u32;
+        let mut ei = 0usize;
+        while ei < got {
+            let ent = unsafe { ents.get_unchecked(ei) };
+            ei += 1;
+            if ent.is_dir != 0 {
+                continue;
+            }
+            if total >= skip && filled < WIN_FILES {
+                let nm = cstr(&ent.name);
+                let mut start = 0usize;
+                let mut i = 0usize;
+                while i < nm.len() {
+                    if byte_at(nm, i) == b'/' {
+                        start = i + 1;
+                    }
+                    i += 1;
+                }
+                let short = subslice(nm, start, nm.len());
+                let dst = unsafe { st.files.get_unchecked_mut(filled) };
+                fill_bytes(dst, 0);
+                let _ = copy_bytes(dst, 0, short);
+                unsafe {
+                    *st.sizes.get_unchecked_mut(filled) = ent.size;
+                }
+                filled += 1;
+            }
+            total += 1;
+        }
+    }
+    st.file_count = total.min(255) as u8;
+    if reset {
+        set_title(api, dir);
+    }
 }
 
 fn open_selected(api: &KrxApiTable, st: &mut State) {
     if st.file_count == 0 {
         return;
     }
-    let idx = (st.sel as usize).min(MAX_FILES - 1);
+    let idx = (st.sel.saturating_sub(st.win_base) as usize).min(WIN_FILES - 1);
     let dir = nth_packed_slice(DIRS, st.dir_idx);
     let mut fbuf = [0u8; 20];
     let flen = copy_bytes(&mut fbuf, 0, cstr(unsafe { st.files.get_unchecked(idx) }));
@@ -80,7 +94,9 @@ fn page_entry(cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(param as *mut State) };
     if cmd == CMD_SCAN_DIR {
-        scan_dir(api, st);
+        scan_dir(api, st, true);
+    } else if cmd == CMD_SLIDE_WIN {
+        scan_dir(api, st, false);
     } else if cmd == CMD_OPEN_SEL {
         open_selected(api, st);
     }

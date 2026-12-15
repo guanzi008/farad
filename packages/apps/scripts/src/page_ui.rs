@@ -57,9 +57,11 @@ fn render_grid(api: &KrxApiTable, st: &ScriptState) {
         let col = (i & 1) as i16;
         let x = 3 + col * 62;
         let y = 10 + row * 22 - st.cur_y;
-        if y + 20 > 8 && y < 54 {
+        let rel = i.wrapping_sub(st.win_base);
+        if y + 20 > 8 && y < 54 && rel < WIN_SCRIPTS as u8 {
+            let slot = rel as usize;
             let is_sel = i == st.sel;
-            let checked = (st.sel_mask & (1u8 << (i & 7))) != 0;
+            let checked = (st.sel_mask & (1u8 << slot)) != 0;
             if is_sel {
                 api.fill_rect(x, y, 60, 20, COLOR_FILL);
             } else {
@@ -68,27 +70,18 @@ fn render_grid(api: &KrxApiTable, st: &ScriptState) {
             api.clear_corners(x, y, 60, 20);
             let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
 
-            let pm = unsafe { *st.perms.get_unchecked(i as usize) };
-            let decl_ic = unsafe { *st.icons.get_unchecked(i as usize) };
-            let ic = if decl_ic != 0 {
-                decl_ic
-            } else if (pm & PERM_GFX) != 0 {
-                icon::MONITOR
-            } else {
-                icon::FILE_LOG
-            };
-            api.draw_icon(x + 3, y + 3, ic, fg);
+            api.draw_icon(x + 3, y + 3, script_icon(st, slot), fg);
 
-            let nm = stem(unsafe { st.names.get_unchecked(i as usize) });
+            let nm = stem(unsafe { st.names.get_unchecked(slot) });
             txt(api, x + 13, y + 9, subslice(nm, 0, nm.len().min(9)), fg, ALIGN_LEFT);
 
-            let prev = unsafe { st.previews.get_unchecked(i as usize) };
+            let prev = unsafe { st.previews.get_unchecked(slot) };
             let plen = cstr_len(prev);
             if plen > 0 {
                 txt(api, x + 4, y + 17, subslice(prev, 0, plen.min(11)), fg, ALIGN_LEFT);
             } else {
                 let mut sbuf = [0u8; 8];
-                let slen = fmt_sz(unsafe { *st.sizes.get_unchecked(i as usize) }, &mut sbuf);
+                let slen = fmt_sz(unsafe { *st.sizes.get_unchecked(slot) }, &mut sbuf);
                 txt(api, x + 4, y + 17, subslice(&sbuf, 0, slen), fg, ALIGN_LEFT);
             }
 
@@ -100,6 +93,18 @@ fn render_grid(api: &KrxApiTable, st: &ScriptState) {
     }
     api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
     draw_footer(api, b"*", b"List", b"M", if st.sel_mask != 0 { b"Sel" } else { b"Run" });
+}
+
+#[inline(never)]
+fn script_icon(st: &ScriptState, slot: usize) -> u8 {
+    let decl_ic = unsafe { *st.icons.get_unchecked(slot) };
+    if decl_ic != 0 {
+        decl_ic
+    } else if (unsafe { *st.perms.get_unchecked(slot) } & PERM_GFX) != 0 {
+        icon::MONITOR
+    } else {
+        icon::FILE_LOG
+    }
 }
 
 #[inline(never)]
@@ -116,23 +121,17 @@ fn render_list(api: &KrxApiTable, st: &ScriptState) {
     let mut i = 0u8;
     while i < st.count {
         let y = 10 + (i as i16) * 11 - st.cur_y;
-        if y >= 9 && y < 55 {
-            let nm = stem(unsafe { st.names.get_unchecked(i as usize) });
-            let pm = unsafe { *st.perms.get_unchecked(i as usize) };
-            let decl_ic = unsafe { *st.icons.get_unchecked(i as usize) };
-            let ic = if decl_ic != 0 {
-                decl_ic
-            } else if (pm & PERM_GFX) != 0 {
-                icon::MONITOR
-            } else {
-                icon::FILE_LOG
-            };
-            let checked = (st.sel_mask & (1u8 << (i & 7))) != 0;
+        let rel = i.wrapping_sub(st.win_base);
+        if y >= 9 && y < 55 && rel < WIN_SCRIPTS as u8 {
+            let slot = rel as usize;
+            let nm = stem(unsafe { st.names.get_unchecked(slot) });
+            let ic = script_icon(st, slot);
+            let checked = (st.sel_mask & (1u8 << slot)) != 0;
             let mut sbuf = [0u8; 8];
             let slen = if checked {
                 copy_bytes(&mut sbuf, 0, b"SEL")
             } else {
-                fmt_sz(unsafe { *st.sizes.get_unchecked(i as usize) }, &mut sbuf)
+                fmt_sz(unsafe { *st.sizes.get_unchecked(slot) }, &mut sbuf)
             };
             let w = KrxWidget {
                 p0: nm.as_ptr(),

@@ -126,8 +126,8 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
                     st.repeat_ms = ms;
                 }
             }
-            if st.hooks_scanned == 0 && (st.tick_ctr == 8 || st.view == VIEW_CATEGORY) {
-                // Deferred hook scan after boot beep + initial frame finish (0 open/return lag!)
+            if st.view == VIEW_CATEGORY && st.hook_win_cat != st.cat_idx {
+                // Lazy per-category unbounded hook window load (0 scan on Home!)
                 run_page(api, PAGE_HOOKS, st, 0, 0);
                 redraw = true;
             }
@@ -244,6 +244,21 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
             (PAGE_RGB, CMD_RGB_RENDER_CUSTOM),
         ];
         let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(6)) };
+        if v == VIEW_CATEGORY {
+            let h_slot = if st.cat_idx == 6 {
+                st.top_row
+            } else {
+                st.top_row.saturating_sub(st.slice_count)
+            };
+            if st.hook_win_cat != st.cat_idx {
+                run_page(api, PAGE_HOOKS, st, 0, h_slot);
+            } else if st.hook_count > HOOK_WIN as u8 {
+                let new_base = h_slot.min(st.hook_count - HOOK_WIN as u8);
+                if new_base != st.hook_win_base {
+                    run_page(api, PAGE_HOOKS, st, 0, new_base);
+                }
+            }
+        }
         run_page(api, pg, st, cmd, 0);
         finish_list_frame(api, st.cur_y, cur_count(st));
     }

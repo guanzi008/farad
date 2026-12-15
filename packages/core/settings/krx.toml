@@ -3,7 +3,7 @@ output = "settings.krx"
 runtime = "paged"
 page_size = 2048
 cache_blocks = 0
-root_max = 3840
+root_max = 3328
 icon = "APP_SETTINGS"
 caps = [
     "DISPLAY_DIRECT",

@@ -8,7 +8,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, SEC_FLAG_IS_SET, krx_entry, nth_packed_slice, prop};
+use kern_sdk::{KrxApiTable, SEC_FLAG_IS_SET, icon, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
 const UNIT_RAW: u8 = 0;
@@ -71,13 +71,15 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::toggle("Key Badges", prop::SHOW_NUMBERS),
     ItemSpec::toggle("App Titles", prop::SHOW_LABELS),
     ItemSpec::action("Runtime", ACT_SUB_RUNTIME),
-    // System (29..34) — CPU Clock, UART Baud, TX Lock + dynamic `hook = "settings.system"`
+    // System (29..36) — Date & Time + USB first, then CPU Clock, UART Baud, TX Lock, Reset, Restart + `settings.system` hooks
+    ItemSpec::action("Date & Time", ACT_SYS_TIME),
+    ItemSpec::action("USB", ACT_SYS_USB),
     ItemSpec::choice("CPU Clock", prop::CPU_CLOCK, CH_CPU_CLK),
     ItemSpec::choice("UART Baud", prop::UART_BAUD, CH_UART_BAUD),
     ItemSpec::toggle("TX Lock", prop::TX_LOCK),
     ItemSpec::action("Reset Settings", ACT_RESET_SETTINGS),
     ItemSpec::action("Restart Radio", ACT_REBOOT_RADIO),
-    // Security (31..36)
+    // Security (36..41)
     ItemSpec::action("Passcode", ACT_SEC_PASSCODE),
     ItemSpec::action("Show Length", ACT_SEC_EXPOSE),
     ItemSpec::action("Only Digits", ACT_SEC_DIGITS),
@@ -226,19 +228,17 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         let is_hook = if hooks_first { idx < hcount } else { idx >= count };
         if is_hook {
             if y > -ROW_STEP_Y && y < 64 {
-                let slot = (if hooks_first { idx } else { idx - count }) as usize;
-                let h = (unsafe { *st.cat_hook_map.get_unchecked(slot) } as usize).min(MAX_CAT_HOOKS - 1);
-                let hook = unsafe { st.hooks.get_unchecked(h) };
+                let slot = if hooks_first { idx } else { idx - count };
+                let base = st.hook_win_base;
+                let (lbl, ic): (&[u8], u8) = if slot >= base && (slot - base) < HOOK_WIN as u8 {
+                    let e = unsafe { st.hook_win.get_unchecked((slot - base) as usize) };
+                    (e.label_bytes(), e.icon_id)
+                } else {
+                    (b"...", 0)
+                };
                 let is_sel = idx == sel;
                 let flags = u8::from(is_sel) | FLAG_CHEVRON;
-                draw_row(
-                    api,
-                    y,
-                    hook.label_bytes(),
-                    b"",
-                    (flags as u16) << 8,
-                    anim,
-                );
+                draw_row(api, y, lbl, b"", (ic as u16) | ((flags as u16) << 8), anim);
             }
             idx += 1;
             continue;
@@ -270,7 +270,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     | if (sec & (1u32 << (p_or_a - ACT_SEC_PASSCODE))) != 0 { FLAG_TOGGLE_ON } else { 0 };
                 b""
             } else {
-                if p_or_a <= ACT_SUB_SYS_TWEAKS {
+                if p_or_a <= ACT_SYS_USB {
                     flags |= FLAG_CHEVRON;
                 }
                 if p_or_a >= ACT_ASSET_SPLASH && p_or_a <= ACT_DEV_RADIO_ID {
@@ -283,7 +283,18 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     b""
                 }
             };
-            draw_row(api, y, nth_packed_slice(&LABELS, gidx as u8), vstr, (flags as u16) << 8, anim);
+            let ic: u8 = if kind == KIND_ACTION {
+                if p_or_a == ACT_SYS_TIME {
+                    icon::CLOCK
+                } else if p_or_a == ACT_SYS_USB {
+                    icon::PLUG
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            draw_row(api, y, nth_packed_slice(&LABELS, gidx as u8), vstr, (ic as u16) | ((flags as u16) << 8), anim);
         }
         if kind == KIND_CHOICE {
             ch_ord += 1;

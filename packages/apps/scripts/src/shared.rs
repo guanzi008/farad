@@ -27,7 +27,8 @@ pub const MODAL_DEL: u8 = 71;
 pub const MODAL_EDIT_LINE: u8 = 72;
 pub const MODAL_NEW_NAME: u8 = 73;
 
-pub const MAX_SCRIPTS: usize = 8;
+/// Sliding viewport window of cached script metadata (unbounded total count up to 255).
+pub const WIN_SCRIPTS: usize = 8;
 pub const MAX_SRC: usize = 264;
 pub const MAX_CODE: usize = 224;
 pub const MAX_STRS: usize = 80;
@@ -168,10 +169,15 @@ pub fn dither_rect(api: &KrxApiTable, x: i16, y: i16, w: i16, h: i16, progress: 
     let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
 }
 
+#[inline(always)]
+pub fn win_slot(st: &ScriptState, idx: u8) -> usize {
+    (idx.wrapping_sub(st.win_base) as usize) & (WIN_SCRIPTS - 1)
+}
+
 #[inline(never)]
-pub fn build_script_path(st: &mut ScriptState, idx: usize) -> usize {
+pub fn build_script_path(st: &mut ScriptState, slot: usize) -> usize {
     let mut p = copy_bytes(&mut st.path_buf, 0, b"/user/scripts/");
-    let name = unsafe { st.names.get_unchecked(idx.min(MAX_SCRIPTS - 1)) };
+    let name = unsafe { st.names.get_unchecked(slot.min(WIN_SCRIPTS - 1)) };
     let mut k = 0usize;
     while k < 16 && p < st.path_buf.len() {
         let b = byte_at(name, k);
@@ -222,9 +228,10 @@ pub fn set_err(st: &mut ScriptState, msg: &[u8]) {
 
 #[repr(C, align(4))]
 pub struct ScriptState {
-    pub names: [[u8; 16]; MAX_SCRIPTS],
-    pub perms: [u8; MAX_SCRIPTS],
+    pub names: [[u8; 16]; WIN_SCRIPTS],
+    pub perms: [u8; WIN_SCRIPTS],
     pub count: u8,
+    pub win_base: u8,
     pub sel: u8,
     pub view: u8,
     pub scanned: u8,
@@ -297,7 +304,7 @@ pub struct ScriptState {
     pub src: [u8; MAX_SRC],
     pub con_lines: [[u8; CON_COLS]; MAX_CON_LINES],
     pub gfx_cmds: [GfxCmd; MAX_GFX_CMDS],
-    pub sizes: [u16; MAX_SCRIPTS],
-    pub icons: [u8; MAX_SCRIPTS],
-    pub previews: [[u8; 8]; MAX_SCRIPTS],
+    pub sizes: [u16; WIN_SCRIPTS],
+    pub icons: [u8; WIN_SCRIPTS],
+    pub previews: [[u8; 8]; WIN_SCRIPTS],
 }

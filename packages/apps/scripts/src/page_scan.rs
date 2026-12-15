@@ -74,47 +74,62 @@ fn parse_meta(buf: &[u8], len: usize, prev_out: &mut [u8]) -> u16 {
 
 #[inline(never)]
 fn scan_scripts(api: &KrxApiTable, st: &mut ScriptState) {
-    st.count = 0;
-    let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
-    let ent = unsafe { ent_u.assume_init_mut() };
+    if st.sel.wrapping_sub(st.win_base) >= WIN_SCRIPTS as u8 {
+        st.win_base = st.sel.saturating_sub(2);
+        st.sel_mask = 0;
+    }
+    let mut ents_u = MaybeUninit::<[KrxDirEntry; 4]>::uninit();
+    let ents = unsafe { ents_u.assume_init_mut() };
+    let skip = st.win_base as usize;
+    let mut total = 0usize;
+    let mut filled = 0usize;
     let mut off = 0u32;
-    while (st.count as usize) < MAX_SCRIPTS {
-        if api.list_dir_page(b"/user/scripts", off, core::slice::from_mut(ent)) == 0 {
+    loop {
+        let got = api.list_dir_page(b"/user/scripts", off, ents);
+        if got == 0 {
             break;
         }
-        off += 1;
-        if ent.is_dir != 0 {
-            continue;
-        }
-        let idx = st.count as usize;
-        let dst = unsafe { st.names.get_unchecked_mut(idx) };
-        fill_bytes(dst, 0);
-        let mut start = 0usize;
-        let mut len = 0usize;
-        while len < 20 && byte_at(&ent.name, len) != 0 {
-            if byte_at(&ent.name, len) == b'/' {
-                start = len + 1;
+        off += got as u32;
+        let mut ei = 0usize;
+        while ei < got {
+            let ent = unsafe { ents.get_unchecked(ei) };
+            ei += 1;
+            if ent.is_dir != 0 {
+                continue;
             }
-            len += 1;
+            if total >= skip && filled < WIN_SCRIPTS {
+                let dst = unsafe { st.names.get_unchecked_mut(filled) };
+                fill_bytes(dst, 0);
+                let mut start = 0usize;
+                let mut len = 0usize;
+                while len < 20 && byte_at(&ent.name, len) != 0 {
+                    if byte_at(&ent.name, len) == b'/' {
+                        start = len + 1;
+                    }
+                    len += 1;
+                }
+                let short = subslice(&ent.name, start, len);
+                let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(15)));
+                let plen = build_script_path(st, filled);
+                let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.scratch);
+                let prev_slot = unsafe { st.previews.get_unchecked_mut(filled) };
+                let pi = if n > 0 {
+                    parse_meta(&st.scratch, (n as usize).min(st.scratch.len()), prev_slot)
+                } else {
+                    fill_bytes(prev_slot, 0);
+                    PERM_DEFAULT as u16
+                };
+                unsafe {
+                    *st.perms.get_unchecked_mut(filled) = (pi & 0xFF) as u8;
+                    *st.icons.get_unchecked_mut(filled) = (pi >> 8) as u8;
+                    *st.sizes.get_unchecked_mut(filled) = ent.size.min(65535) as u16;
+                }
+                filled += 1;
+            }
+            total += 1;
         }
-        let short = subslice(&ent.name, start, len);
-        let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(15)));
-        let plen = build_script_path(st, idx);
-        let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.scratch);
-        let prev_slot = unsafe { st.previews.get_unchecked_mut(idx) };
-        let pi = if n > 0 {
-            parse_meta(&st.scratch, (n as usize).min(st.scratch.len()), prev_slot)
-        } else {
-            fill_bytes(prev_slot, 0);
-            PERM_DEFAULT as u16
-        };
-        unsafe {
-            *st.perms.get_unchecked_mut(idx) = (pi & 0xFF) as u8;
-            *st.icons.get_unchecked_mut(idx) = (pi >> 8) as u8;
-            *st.sizes.get_unchecked_mut(idx) = ent.size.min(65535) as u16;
-        }
-        st.count += 1;
     }
+    st.count = total.min(255) as u8;
     if st.sel >= st.count {
         st.sel = st.count.saturating_sub(1);
     }
@@ -125,7 +140,7 @@ fn load_selected(api: &KrxApiTable, st: &mut ScriptState) -> bool {
     if st.count == 0 {
         return false;
     }
-    let idx = (st.sel as usize).min(MAX_SCRIPTS - 1);
+    let idx = win_slot(st, st.sel);
     let plen = build_script_path(st, idx);
     fill_bytes(&mut st.src, 0);
     let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.src);
@@ -174,10 +189,11 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 let mask = if st.sel_mask != 0 {
                     st.sel_mask
                 } else {
-                    1u8 << (st.sel & 7)
+                    1u8 << (win_slot(st, st.sel) as u8)
                 };
                 let mut i = 0usize;
-                while i < (st.count as usize).min(MAX_SCRIPTS) {
+                let wlen = (st.count.saturating_sub(st.win_base) as usize).min(WIN_SCRIPTS);
+                while i < wlen {
                     if (mask & (1u8 << i)) != 0 {
                         let plen = build_script_path(st, i);
                         let _ = api.remove_file(subslice(&st.path_buf, 0, plen));
