@@ -419,6 +419,8 @@
 #define KRX_PROP_UART_BAUD         98u
 #define KRX_PROP_CPU_CLOCK         99u
 #define KRX_PROP_TX_LOCK           100u
+#define KRX_PROP_RTC_SYNC          102u
+#define KRX_PROP_TZ_QUARTER        103u
 #define KRX_PROP_BATTERY_TYPE      129u
 #define KRX_PROP_BATTERY_FORMAT    130u
 #define KRX_PROP_POWER_PROFILE     131u

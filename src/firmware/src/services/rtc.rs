@@ -46,6 +46,12 @@ pub fn resync_from_hw(_uptime_ms: u32) {}
 /// Writes through to the VBAT-backed hardware RTC counter on targets that support it.
 #[inline(never)]
 pub fn sync_clock(unix_secs: u32, uptime_ms: u32, source: TimeSource) -> bool {
+    let flags = crate::master_config_ref().system.rtc_sync_flags;
+    if (source == TimeSource::RigWire && (flags & 0x01) == 0)
+        || (source == TimeSource::Gnss && (flags & 0x02) == 0)
+    {
+        return false;
+    }
     let prev = clock().source();
     let persist_hw = clock_mut().sync(unix_secs, uptime_ms, source);
     let accepted = persist_hw
@@ -110,5 +116,15 @@ mod tests {
         let got = now_civil(15_000);
         assert_eq!((got.year, got.month, got.day, got.hour, got.min, got.sec), (2026, 12, 7, 14, 45, 35));
         assert_eq!(source(), TimeSource::Manual);
+
+        // Verify rtc_sync_flags gates RigWire (bit 0) and Gnss (bit 1) independently
+        crate::master_config().system.rtc_sync_flags = 0;
+        assert!(!sync_clock(1_796_654_730, 20_000, TimeSource::RigWire));
+        assert!(!sync_clock(1_796_654_730, 20_000, TimeSource::Gnss));
+        crate::master_config().system.rtc_sync_flags = 0b01;
+        assert!(sync_clock(1_796_654_730, 20_000, TimeSource::RigWire));
+        assert!(!sync_clock(1_796_654_740, 20_000, TimeSource::Gnss));
+        crate::master_config().system.rtc_sync_flags = 0b11;
+        assert!(sync_clock(1_796_654_740, 20_000, TimeSource::Gnss));
     }
 }

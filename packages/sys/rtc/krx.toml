@@ -1,0 +1,40 @@
+name = "Date & Time"
+output = "rtc.mod"
+author = "KERN-SYS"
+type = "module"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 3584
+icon = "MONITOR"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "REAL_TIME_CLOCK",
+]
+root = "main.rs"
+blocks = [
+    "page_ui.rs",
+]
+
+[[action]]
+scope = ["SYSTEM_PAGE"]
+hook = "settings.system"
+label = "Date & Time"
+
+icon_8 = """
+..####..
+.#....#.
+#..#...#
+#..#...#
+#..###.#
+#......#
+.#....#.
+..####..
+"""
+
+[[action]]
+scope = ["HOOK"]
+hook = "settings.time"
+label = "Date & Time"
