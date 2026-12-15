@@ -14,12 +14,16 @@ pub const VIEW_TIME: u8 = 1;
 pub const VIEW_DATE: u8 = 2;
 pub const VIEW_TZ: u8 = 3;
 
-pub const TZ_COUNT: usize = 34;
-/// All 34 standard real-world UTC offsets encoded as `(offset_min / 15) + 48`.
+pub const TZ_COUNT: usize = 42;
+/// 42 world capitals & standard UTC offsets encoded as `(offset_min / 15) + 48`.
+#[rustfmt::skip]
 pub const TZ_QUARTERS: [u8; TZ_COUNT] = [
-    0, 4, 8, 12, 16, 20, 24, 28, 32, 34, 36, 40, 44, 48, 52, 56, 60, 62, 64, 66, 68, 70, 71, 72,
-    74, 76, 80, 84, 86, 88, 92, 96, 100, 104,
+    0,  4,  8, 12, 16, 20, 24, 24, 28, 32, 34, 36, 36, 40, 44, // -12..-1
+    48, 48, 52, 52, 52, 52, 56, 56, 60, 60, 62, 64, 66, 68, 70, 71, 72, // 0..+6
+    74, 76, 80, 80, 84, 84, 86, 88, 92, 96, // +6:30..+12
 ];
+/// Index of `Europe/London` (`UTC+00:00`) for `0`-key quick-jump.
+pub const TZ_IDX_UTC0: u8 = 15;
 
 /// Map a `TZ_QUARTER` (`0..=104`) to its nearest index in `TZ_QUARTERS` (`0..34`).
 pub fn tz_index_of(q: u8) -> u8 {

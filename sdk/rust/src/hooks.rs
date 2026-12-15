@@ -138,11 +138,11 @@ fn scan_hooks_core(
     out: &mut [KrxHookEntry],
     stop_when_full: bool,
 ) -> (usize, usize) {
-    let mut ents = core::mem::MaybeUninit::<[KrxDirEntry; 2]>::uninit();
+    let mut ents = core::mem::MaybeUninit::<[KrxDirEntry; 3]>::uninit();
     let ents = unsafe { ents.assume_init_mut() };
     let mut pbuf = core::mem::MaybeUninit::<[u8; 28]>::uninit();
     let pbuf = unsafe { pbuf.assume_init_mut() };
-    let mut hbuf = core::mem::MaybeUninit::<[u8; 64]>::uninit();
+    let mut hbuf = core::mem::MaybeUninit::<[u8; 32]>::uninit();
     let hbuf = unsafe { hbuf.assume_init_mut() };
     let mut found = 0usize;
     let mut total = 0usize;
@@ -219,9 +219,7 @@ fn scan_hooks_core(
                 if slen < 4 || off + slen > hdr_len {
                     break;
                 }
-                if sid == 0x0001 && lo + 14 <= win_len {
-                    pkg_icon = byte_at(hbuf, lo + 12);
-                } else if sid == 0x000B && slen >= 20 {
+                if sid == 0x000B && slen >= 20 {
                     act_off = off + 4;
                     act_end = off + slen;
                 }

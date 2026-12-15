@@ -210,7 +210,9 @@ fn on_confirm(api: &KrxApiTable, st: &mut RtcState) {
             let q = unsafe { *TZ_QUARTERS.get_unchecked((st.tz_idx as usize).min(TZ_COUNT - 1)) };
             if api.pref_set(prop::TZ_QUARTER, q) {
                 st.dirty = 1;
+                let _ = api.flush();
             }
+            api.show_toast(b"Timezone saved", 900);
             st.sel = 2;
             st.top_row = 0;
             scroll_adjust(st, 2, 4 + st.has_gnss, false);
@@ -246,7 +248,11 @@ fn on_event(api: &KrxApiTable, st: &mut RtcState, ev: &KrxEvent) -> u32 {
                 if st.repeat_ms > dt {
                     st.repeat_ms -= dt;
                 } else {
-                    let d = key_dir(st.held_key - 1, api.prop_get(prop::NAV_LAYOUT), st.editing != 0);
+                    let d = key_dir(
+                        st.held_key - 1,
+                        api.prop_get(prop::NAV_LAYOUT),
+                        st.editing != 0 || st.view == VIEW_TZ,
+                    );
                     if d != 0 {
                         step_dir(api, st, d);
                         redraw = true;
@@ -310,12 +316,12 @@ fn on_event(api: &KrxApiTable, st: &mut RtcState, ev: &KrxEvent) -> u32 {
                     return 1;
                 }
                 if st.view == VIEW_TZ {
-                    st.tz_idx = 13; // UTC+00:00 (London / GMT)
+                    st.tz_idx = TZ_IDX_UTC0; // Europe/London (UTC+00:00)
                     st.tz_tgt_x = tz_stripe_x(48);
                     return 1;
                 }
             }
-            let dir = key_dir(k, api.prop_get(prop::NAV_LAYOUT), st.editing != 0);
+            let dir = key_dir(k, api.prop_get(prop::NAV_LAYOUT), st.editing != 0 || st.view == VIEW_TZ);
             if dir != 0 {
                 st.held_key = k.wrapping_add(1);
                 st.repeat_steps = 0;

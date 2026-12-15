@@ -231,15 +231,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             if y > -ROW_STEP_Y && y < 64 {
                 let slot = if hooks_first { idx } else { idx - count };
                 let base = st.hook_win_base;
-                let (lbl, ic): (&[u8], u8) = if slot >= base && (slot - base) < HOOK_WIN as u8 {
-                    let e = unsafe { st.hook_win.get_unchecked((slot - base) as usize) };
-                    (e.label_bytes(), e.icon_id)
+                let lbl: &[u8] = if slot >= base && (slot - base) < HOOK_WIN as u8 {
+                    unsafe { st.hook_win.get_unchecked((slot - base) as usize) }.label_bytes()
                 } else {
-                    (b"...", 0)
+                    b"..."
                 };
                 let is_sel = idx == sel;
                 let flags = u8::from(is_sel) | FLAG_CHEVRON;
-                draw_row(api, y, lbl, b"", (ic as u16) | ((flags as u16) << 8), anim);
+                draw_row(api, y, lbl, b"", (flags as u16) << 8, anim);
             }
             idx += 1;
             continue;
@@ -288,7 +287,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 if p_or_a == ACT_SYS_TIME {
                     icon::CLOCK
                 } else if p_or_a == ACT_SYS_USB {
-                    icon::PLUG
+                    icon::USB
                 } else if p_or_a == ACT_SYS_BT {
                     icon::BLUETOOTH
                 } else {
