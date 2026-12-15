@@ -76,7 +76,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                         (b"Date", subslice(&st.fmt_buf, 0, p))
                     }
                     2 => {
-                        fl = edit_arrows(is_sel, st.editing, tz as i16, 0, 104);
+                        fl |= FLAG_CHEVRON;
                         (b"Timezone", fmt_tz(api, tz, &mut st.fmt_buf))
                     }
                     3 => {

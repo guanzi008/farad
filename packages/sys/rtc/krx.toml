@@ -5,7 +5,7 @@ type = "module"
 runtime = "paged"
 page_size = 2048
 cache_blocks = 0
-root_max = 3584
+root_max = 3840
 icon = "MONITOR"
 caps = [
     "DISPLAY_DIRECT",
@@ -16,6 +16,7 @@ caps = [
 root = "main.rs"
 blocks = [
     "page_ui.rs",
+    "page_tz.rs",
 ]
 
 [[action]]

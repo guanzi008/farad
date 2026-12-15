@@ -89,6 +89,22 @@ fn adjust_active(api: &KrxApiTable, st: &mut RtcState, dir: i8) {
 
 #[inline(never)]
 fn step_dir(api: &KrxApiTable, st: &mut RtcState, dir: i8) {
+    if st.view == VIEW_TZ {
+        let next = if dir < 0 {
+            if st.tz_idx == 0 { (TZ_COUNT - 1) as u8 } else { st.tz_idx - 1 }
+        } else if (st.tz_idx as usize) + 1 >= TZ_COUNT {
+            0
+        } else {
+            st.tz_idx + 1
+        };
+        st.tz_idx = next;
+        let q = unsafe { *TZ_QUARTERS.get_unchecked(next as usize) };
+        st.tz_tgt_x = tz_stripe_x(q);
+        if api.prop_get(prop::UI_ANIMATIONS) == 0 {
+            st.tz_cur_x = st.tz_tgt_x;
+        }
+        return;
+    }
     if st.editing != 0 {
         adjust_active(api, st, dir);
         return;
@@ -132,7 +148,15 @@ fn on_confirm(api: &KrxApiTable, st: &mut RtcState) {
                 scroll_adjust(st, 0, 4, false);
                 enter_view(api, st, VIEW_DATE, b"Set Date", 16);
             }
-            2 => st.editing ^= 1,
+            2 => {
+                let q = api.prop_get(prop::TZ_QUARTER).min(104);
+                let idx = tz_index_of(q);
+                st.tz_idx = idx;
+                let tx = tz_stripe_x(unsafe { *TZ_QUARTERS.get_unchecked(idx as usize) });
+                st.tz_cur_x = tx;
+                st.tz_tgt_x = tx;
+                enter_view(api, st, VIEW_TZ, b"Timezone", 16);
+            }
             3 | 4 => {
                 let bit = if st.sel == 3 { 1u8 } else { 2u8 };
                 let cur = api.prop_get(prop::RTC_SYNC);
@@ -182,6 +206,16 @@ fn on_confirm(api: &KrxApiTable, st: &mut RtcState) {
                 enter_view(api, st, VIEW_MAIN, b"Date & Time", -16);
             }
         }
+        VIEW_TZ => {
+            let q = unsafe { *TZ_QUARTERS.get_unchecked((st.tz_idx as usize).min(TZ_COUNT - 1)) };
+            if api.pref_set(prop::TZ_QUARTER, q) {
+                st.dirty = 1;
+            }
+            st.sel = 2;
+            st.top_row = 0;
+            scroll_adjust(st, 2, 4 + st.has_gnss, false);
+            enter_view(api, st, VIEW_MAIN, b"Date & Time", -16);
+        }
         _ => {}
     }
 }
@@ -200,6 +234,11 @@ fn on_event(api: &KrxApiTable, st: &mut RtcState, ev: &KrxEvent) -> u32 {
             if st.slide_x != 0 {
                 let s = st.slide_x;
                 st.slide_x -= if s > 0 { (s + 3) >> 2 } else { (s - 3) >> 2 };
+                redraw = true;
+            }
+            if st.view == VIEW_TZ && st.tz_cur_x != st.tz_tgt_x {
+                let dx = st.tz_tgt_x - st.tz_cur_x;
+                st.tz_cur_x += if dx > 0 { (dx + 3) >> 2 } else { (dx - 3) >> 2 };
                 redraw = true;
             }
             if st.held_key != 0 {
@@ -236,7 +275,11 @@ fn on_event(api: &KrxApiTable, st: &mut RtcState, ev: &KrxEvent) -> u32 {
                         return 1;
                     }
                     if st.view != VIEW_MAIN {
-                        let back_sel = if st.view == VIEW_DATE { 1 } else { 0 };
+                        let back_sel = match st.view {
+                            VIEW_DATE => 1,
+                            VIEW_TZ => 2,
+                            _ => 0,
+                        };
                         st.sel = back_sel;
                         st.top_row = 0;
                         scroll_adjust(st, back_sel, 4 + st.has_gnss, false);
@@ -259,11 +302,18 @@ fn on_event(api: &KrxApiTable, st: &mut RtcState, ev: &KrxEvent) -> u32 {
                 on_confirm(api, st);
                 return 1;
             }
-            // Quick-zero seconds on `0` inside Set Time for exact WWV/top-of-minute sync
-            if k == key::KEY0 && st.view == VIEW_TIME && st.sel == 2 {
-                st.ed_sec = 0;
-                st.sec_touched = 1;
-                return 1;
+            // Quick-zero seconds on `0` inside Set Time, or quick-jump to UTC+00 (GMT) in World Map
+            if k == key::KEY0 {
+                if st.view == VIEW_TIME && st.sel == 2 {
+                    st.ed_sec = 0;
+                    st.sec_touched = 1;
+                    return 1;
+                }
+                if st.view == VIEW_TZ {
+                    st.tz_idx = 13; // UTC+00:00 (London / GMT)
+                    st.tz_tgt_x = tz_stripe_x(48);
+                    return 1;
+                }
             }
             let dir = key_dir(k, api.prop_get(prop::NAV_LAYOUT), st.editing != 0);
             if dir != 0 {
@@ -312,8 +362,11 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             } else {
                 0
             };
-            let _ = call_paged(api, 0, st, 0);
-            finish_list_frame(api, st.cur_y, row_count(st));
+            let blk = u8::from(st.view == VIEW_TZ);
+            let _ = call_paged(api, blk, st, 0);
+            if st.view != VIEW_TZ {
+                finish_list_frame(api, st.cur_y, row_count(st));
+            }
             if st.slide_x != 0 {
                 let _ = api.call_op(
                     Op::GfxDraw,

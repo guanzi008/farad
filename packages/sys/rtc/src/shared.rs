@@ -12,6 +12,38 @@ use kern_sdk::{
 pub const VIEW_MAIN: u8 = 0;
 pub const VIEW_TIME: u8 = 1;
 pub const VIEW_DATE: u8 = 2;
+pub const VIEW_TZ: u8 = 3;
+
+pub const TZ_COUNT: usize = 34;
+/// All 34 standard real-world UTC offsets encoded as `(offset_min / 15) + 48`.
+pub const TZ_QUARTERS: [u8; TZ_COUNT] = [
+    0, 4, 8, 12, 16, 20, 24, 28, 32, 34, 36, 40, 44, 48, 52, 56, 60, 62, 64, 66, 68, 70, 71, 72,
+    74, 76, 80, 84, 86, 88, 92, 96, 100, 104,
+];
+
+/// Map a `TZ_QUARTER` (`0..=104`) to its nearest index in `TZ_QUARTERS` (`0..34`).
+pub fn tz_index_of(q: u8) -> u8 {
+    let mut best = 13u8; // UTC+00:00
+    let mut best_d = 255u8;
+    let mut i = 0usize;
+    while i < TZ_COUNT {
+        let v = unsafe { *TZ_QUARTERS.get_unchecked(i) };
+        let d = v.abs_diff(q);
+        if d < best_d {
+            best_d = d;
+            best = i as u8;
+        }
+        i += 1;
+    }
+    best
+}
+
+/// Map `TZ_QUARTER` (`0..=104`) to equirectangular world-map stripe center X (`4..=123`).
+/// `q = 0 (-12h) -> x = 4`, `q = 48 (0h) -> x = 64`, `q = 96 (+12h) -> x = 123` (`+13/+14` wraps west).
+pub fn tz_stripe_x(q: u8) -> i16 {
+    let q_wrap = if q > 96 { q - 96 } else { q }; // +13h/+14h wrap onto western Pacific
+    4 + (((q_wrap as i16) * 5) >> 2)
+}
 
 pub const VISIBLE_ROWS: u8 = 4;
 pub const ROW_START_Y: i16 = 10;
@@ -51,7 +83,9 @@ pub struct RtcState {
     pub repeat_steps: u8,
     pub tick_ctr: u8,
     pub slide_x: i8,
-    pub _pad: u8,
+    pub tz_idx: u8,
+    pub tz_cur_x: i16,
+    pub tz_tgt_x: i16,
     pub fmt_buf: [u8; 24],
 }
 
@@ -108,7 +142,7 @@ pub fn rtc_write(api: &KrxApiTable, yr: u16, mon: u8, day: u8, hr: u8, min: u8, 
     );
 }
 
-#[inline]
+#[inline(never)]
 pub fn push_2d(api: &KrxApiTable, dst: &mut [u8], off: usize, v: u8) -> usize {
     let tens = udiv32(api, v as u32, 10) as u8;
     let ones = v - tens * 10;
