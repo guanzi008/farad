@@ -39,11 +39,6 @@ scope = ["SYSTEM_PAGE"]
 hook = "settings.calibration"
 label = "Calibration"
 
-[[action]]
-id = 1
-scope = ["SHORTCUT"]
-label = "Calibration"
-
 icon_8 = """
 ...###..
 ..###..#

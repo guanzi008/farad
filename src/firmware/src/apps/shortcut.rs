@@ -109,6 +109,7 @@ pub enum Shortcut {
     LaunchApp(u8) = 5,
     LaunchPendingPkg = 6,
     TxLock = 7,
+    CycleColor = 8,
 }
 
 impl From<Shortcut> for SysEvent {
@@ -123,6 +124,7 @@ impl From<Shortcut> for SysEvent {
             Shortcut::LaunchApp(app_id) => (5, app_id as u16),
             Shortcut::LaunchPendingPkg => (6, 0),
             Shortcut::TxLock => (7, 0),
+            Shortcut::CycleColor => (8, 0),
         };
         SysEvent {
             target: 0,
@@ -143,6 +145,7 @@ impl From<SysEvent> for Shortcut {
             5 => Shortcut::LaunchApp(evt.arg as u8),
             6 => Shortcut::LaunchPendingPkg,
             7 => Shortcut::TxLock,
+            8 => Shortcut::CycleColor,
             _ => Shortcut::None,
         }
     }
@@ -155,6 +158,7 @@ pub const TARGET_LOCK_KEYPAD: u16 = 3;
 pub const TARGET_HOME: u16 = 4;
 pub const TARGET_SLEEP: u16 = 5;
 pub const TARGET_TX_LOCK: u16 = 6;
+pub const TARGET_CYCLE_RGB: u16 = 7;
 
 pub struct BuiltinTarget {
     pub cmd: Shortcut,
@@ -163,11 +167,11 @@ pub struct BuiltinTarget {
 }
 
 utils::static_bytes!(
-    static BUILTIN_LABELS = b"Flashlight\0Settings\0Lock Keys\0Home\0Sleep\0TX Lock\0None\0Missing\0";
+    static BUILTIN_LABELS = b"Flashlight\0Settings\0Lock Keys\0Home\0Sleep\0TX Lock\0Cycle Color\0None\0Missing\0";
 );
 
-/// Pure OS built-in system shortcuts ordered 1..=6 matching `TARGET_FLASHLIGHT..=TARGET_TX_LOCK`.
-pub static BUILTIN_TARGETS: [BuiltinTarget; 6] = [
+/// Pure OS built-in system shortcuts ordered 1..=7 matching `TARGET_FLASHLIGHT..=TARGET_CYCLE_RGB`.
+pub static BUILTIN_TARGETS: [BuiltinTarget; 7] = [
     BuiltinTarget {
         cmd: Shortcut::Flashlight,
         icon_id: ::abi::icon::APP_TORCH,
@@ -191,6 +195,10 @@ pub static BUILTIN_TARGETS: [BuiltinTarget; 6] = [
     BuiltinTarget {
         cmd: Shortcut::TxLock,
         icon_id: ::abi::icon::SECURITY,
+    },
+    BuiltinTarget {
+        cmd: Shortcut::CycleColor,
+        icon_id: ::abi::icon::DISPLAY,
     },
 ];
 
@@ -289,7 +297,7 @@ pub fn describe_into(
     out: &mut ShortString,
 ) -> &'static [u8; 8] {
     out.set_str(if starred { "*:" } else { "" });
-    let mut lbl_idx = 6u8;
+    let mut lbl_idx = 7u8;
     if id != TARGET_NONE {
         if (id & 0x8000) == 0 {
             let i = (id as usize).wrapping_sub(1);
@@ -305,11 +313,11 @@ pub fn describe_into(
             }
             return e.resolved_icon_8();
         } else {
-            lbl_idx = 7;
+            lbl_idx = 8;
         }
     }
     out.push_str(utils::format::nth_cstr(&BUILTIN_LABELS, lbl_idx));
-    if lbl_idx == 7 {
+    if lbl_idx == 8 {
         gfx::icons::ICON_FOLDER
     } else {
         gfx::icons::RADIO_OFF

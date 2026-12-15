@@ -50,9 +50,9 @@ fn render_presets(api: &KrxApiTable, st: &mut SharedState) {
 
             let col = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
             if row < PRESET_COUNT {
-                draw_radio(api, 114, y + 3, row == committed, col);
+                draw_radio(api, 113, y + 2, row == committed, col);
             } else if committed == PRESET_COUNT {
-                draw_radio(api, 108, y + 3, true, col);
+                draw_radio(api, 107, y + 2, true, col);
             }
         }
         row += 1;

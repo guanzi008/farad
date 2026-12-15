@@ -28,11 +28,6 @@ scope = ["SYSTEM_ACTION"]
 hook = "settings.system"
 label = "DFU Update"
 
-[[action]]
-id = 1
-scope = ["SHORTCUT"]
-label = "DFU Update"
-
 icon_8 = """
 ...##...
 ..####..

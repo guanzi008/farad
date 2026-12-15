@@ -874,14 +874,14 @@ pub fn save_nav_frame(api: &KrxApiTable, st: &SharedState) {
     let _ = api.ipc_handoff_put(HANDOFF_NAV, nav);
 }
 
-/// Draw a crisp 7x7 true circular radio button (with centered 3x3 round dot when `checked`).
+/// Draw a crisp 8x8 circular radio button (with solid 4x4 rounded filled disc when `checked`).
 #[inline(never)]
 pub fn draw_radio(api: &KrxApiTable, x: i16, y: i16, checked: bool, col: u8) {
-    // Packed `(dx<<4)|dy, (w<<4)|h`: 8 ring spans + 2 center dot spans
+    // Packed `(dx<<4)|dy, (w<<4)|h`: 8 ring spans + 2 filled rounded-disc spans (matches `icon::RADIO_ON`)
     const SPANS: [[u8; 2]; 10] = [
-        [0x20, 0x31], [0x26, 0x31], [0x02, 0x13], [0x62, 0x13],
-        [0x11, 0x11], [0x51, 0x11], [0x15, 0x11], [0x55, 0x11],
-        [0x32, 0x13], [0x23, 0x31],
+        [0x20, 0x41], [0x27, 0x41], [0x02, 0x14], [0x72, 0x14],
+        [0x11, 0x11], [0x61, 0x11], [0x16, 0x11], [0x66, 0x11],
+        [0x32, 0x24], [0x23, 0x42],
     ];
     let n = if checked { 10usize } else { 8usize };
     let mut i = 0usize;
