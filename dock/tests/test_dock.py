@@ -1151,6 +1151,49 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             with self.assertRaises(ValueError):
                 download_catalog_package(bad_pkg, cache_dir=cache_dir)
 
+            # 4. Rich categories & BundleSpec export/parse/resolve round-trip
+            from kern_dock.device.catalog import (
+                BUILTIN_BUNDLES,
+                CATEGORIES,
+                BundleSpec,
+                load_cached_catalog_bundles,
+                normalize_category,
+                parse_catalog_bundles,
+                resolve_bundle_packages,
+            )
+
+            self.assertGreaterEqual(len(CATEGORIES), 10)
+            self.assertEqual(normalize_category("apps", filename="beacon.krx"), "digital")
+            self.assertEqual(normalize_category("apps", filename="scripts.krx"), "scripting")
+            self.assertEqual(normalize_category("apps", filename="gallery.krx"), "media")
+            self.assertEqual(normalize_category("apps", filename="buddy.krx"), "games")
+            self.assertEqual(normalize_category("radio"), "rf")
+            self.assertGreaterEqual(len(BUILTIN_BUNDLES), 5)
+
+            comm_bundle = BundleSpec(
+                id="aprs-field-pack",
+                name="APRS & Field Pack",
+                description="Essential APRS beacon & packet tools",
+                category="digital",
+                icon_name="mail-send-receive-symbolic",
+                packages=["aprs_beacon.krx"],
+            )
+            exp_with_b = export_workspace_catalog(ws_pkgs, name="Ham Community", bundles=[comm_bundle])
+            self.assertIn("bundles", exp_with_b)
+            parsed_b = parse_catalog_bundles(exp_with_b, upd_src)
+            self.assertEqual(len(parsed_b), 1)
+            self.assertEqual(parsed_b[0].id, "aprs-field-pack")
+            self.assertEqual(parsed_b[0].category, "digital")
+            resolved = resolve_bundle_packages(parsed_b[0], {pkg["filename"]: pkg})
+            self.assertEqual(len(resolved), 1)
+            self.assertEqual(resolved[0]["name"], "APRS Beacon")
+
+            cat_json.write_text(json.dumps(exp_with_b), encoding="utf-8")
+            upd_src2, _e2 = sync_catalog_source(loaded_sources[0], cache_dir=cache_dir)
+            cached_b = load_cached_catalog_bundles(upd_src2, cache_dir=cache_dir)
+            self.assertEqual(len(cached_b), 1)
+            self.assertEqual(cached_b[0].name, "APRS & Field Pack")
+
 
 if __name__ == "__main__":
     unittest.main()

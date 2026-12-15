@@ -19,13 +19,20 @@ import kernfs_mount
 
 from ... import REPO_ROOT
 from ...device.catalog import (
+    BUILTIN_BUNDLES,
+    CATEGORIES,
+    CATEGORY_ICONS,
     CATEGORY_LABELS,
+    BundleSpec,
     CatalogSource,
     classify_catalog_url,
     download_catalog_package,
     export_workspace_catalog,
     load_cached_catalog,
+    load_cached_catalog_bundles,
     load_catalog_sources,
+    normalize_category,
+    resolve_bundle_packages,
     save_catalog_sources,
     sync_catalog_source,
 )
@@ -124,8 +131,10 @@ class AppsView:
         self._workspace_by_fname: dict[str, dict[str, Any]] = {}
         self._catalog_sources: list[CatalogSource] = load_catalog_sources()
         self._remote_by_source: dict[str, list[dict[str, Any]]] = {}
+        self._remote_bundles_by_source: dict[str, list[BundleSpec]] = {}
         for src in self._catalog_sources:
             self._remote_by_source[src.id] = load_cached_catalog(src)
+            self._remote_bundles_by_source[src.id] = load_cached_catalog_bundles(src)
         self._meta_cache: dict[tuple[str, str, int], dict[str, Any]] = {}
         self._lifecycle: dict[str, int] = {"active_app_id": 0, "app_count": 0}
         self._installed_query: str = ""
@@ -255,11 +264,26 @@ class AppsView:
     def _build_catalog_tab(self) -> Adw.PreferencesPage:
         page = Adw.PreferencesPage()
 
-        # ── 1. Curated Bundles ──
+        # ── 1. Curated & Community Bundles ──
         self.bundles_section = Adw.PreferencesGroup(title="Bundles", visible=False)
-        self.bundles_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        self.bundles_list.add_css_class("boxed-list")
-        self.bundles_section.add(self.bundles_list)
+        b_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
+        b_bulk = Gtk.Button(
+            label="Upload Files…",
+            tooltip_text="Select multiple .krx or .mod files from disk to upload in one batch",
+        )
+        b_bulk.connect("clicked", lambda _b: self.open_bulk_upload_picker())
+        b_hdr.append(b_bulk)
+        self.bundles_section.set_header_suffix(b_hdr)
+
+        self.bundles_grid = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            max_children_per_line=2,
+            min_children_per_line=1,
+            column_spacing=10,
+            row_spacing=10,
+        )
+        self.bundles_section.add(self.bundles_grid)
         page.add(self.bundles_section)
 
         # ── 2. Unified Package Catalog (Workspace + Community Online Catalogs) ──
@@ -401,6 +425,11 @@ class AppsView:
             p["source_kind"] = "workspace"
             p["source_id"] = "workspace"
             p["source_name"] = "Workspace"
+            p["group"] = normalize_category(
+                str(p.get("category") or p.get("group") or ""),
+                filename=str(p.get("filename") or ""),
+                group=str(p.get("group") or ""),
+            )
         self._workspace_pkgs = raw_ws
         self._workspace_by_fname = {str(p.get("filename", "")): p for p in self._workspace_pkgs if p.get("filename")}
         _preserve_scroll(self.page_catalog, lambda: (self._render_bundles(), self._render_catalog()))
@@ -474,7 +503,7 @@ class AppsView:
 
     def _set_group_filter(self, group: str) -> None:
         self._filter_group = group
-        _preserve_scroll(self.page_catalog, self._render_catalog)
+        _preserve_scroll(self.page_catalog, lambda: (self._render_bundles(), self._render_catalog()))
 
     def _outdated_packages(self) -> list[dict[str, Any]]:
         """Return built workspace or enabled remote packages whose version or size differs from radio."""
@@ -523,6 +552,7 @@ class AppsView:
                         upd, entries = updated_map[s.id]
                         self._catalog_sources[i] = upd
                         self._remote_by_source[upd.id] = entries
+                        self._remote_bundles_by_source[upd.id] = load_cached_catalog_bundles(upd)
                 save_catalog_sources(self._catalog_sources)
                 self._rebuild_source_dropdown()
                 self._set_busy(False)
@@ -956,40 +986,373 @@ class AppsView:
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER))
             self.ws_list.append(row)
 
+    def _all_bundles(self) -> list[BundleSpec]:
+        out: list[BundleSpec] = list(BUILTIN_BUNDLES)
+        for src in self._catalog_sources:
+            if not src.enabled:
+                continue
+            out.extend(self._remote_bundles_by_source.get(src.id, []))
+        return out
+
     def _render_bundles(self) -> None:
-        _clear_listbox(self.bundles_list)
-        by_group: dict[str, list[dict[str, Any]]] = {}
-        for p in self._workspace_pkgs:
-            by_group.setdefault(str(p.get("group", "")), []).append(p)
+        _clear_flowbox(self.bundles_grid)
+        cat_by_fn = self._catalog_by_fname()
+        cat_by_id = {str(p.get("pkg_id", "")): p for p in self._all_catalog_entries() if p.get("pkg_id")}
+        outdated_names = {str(p.get("filename", "")) for p in self._outdated_packages()}
 
-        bundles: list[tuple[str, str, list[dict[str, Any]]]] = []
-        if by_group.get("core"):
-            bundles.append(("Core Bundle", "Essential radio applications", by_group["core"]))
-        if by_group.get("sys"):
-            bundles.append(("System Modules", "DFU, recovery, calibration & diagnostics", by_group["sys"]))
+        resolved_bundles: list[tuple[BundleSpec, list[dict[str, Any]]]] = []
+        for b in self._all_bundles():
+            if self._filter_group != "all" and b.category != self._filter_group:
+                continue
+            if self._filter_source != "all" and b.source_id != self._filter_source:
+                continue
+            pkgs = resolve_bundle_packages(b, cat_by_fn, cat_by_id)
+            if pkgs:
+                resolved_bundles.append((b, pkgs))
 
-        self.bundles_section.set_visible(bool(bundles))
+        self.bundles_section.set_visible(bool(resolved_bundles))
         lk = self.runtime.link
         hard = self.runtime.security.hardened
         online = lk.connected and lk.link_mode == "rigwire"
         can_radio = online and not hard
 
-        for title, desc, pkgs in bundles:
-            built = [p for p in pkgs if p.get("built_exists")]
-            names = ", ".join(p["name"] for p in pkgs[:4]) + ("…" if len(pkgs) > 4 else "")
-            row = Adw.ActionRow(
-                title=GLib.markup_escape_text(title),
-                subtitle=GLib.markup_escape_text(f"{len(built)}/{len(pkgs)} built · {names or desc}"),
+        for bundle, pkgs in resolved_bundles:
+            card = self._build_bundle_card(
+                bundle,
+                pkgs,
+                outdated_names=outdated_names,
+                can_radio=can_radio,
+                online=online,
+                hard=hard,
             )
-            row.add_prefix(Gtk.Image(icon_name="package-x-generic-symbolic", pixel_size=24))
-            btn = Gtk.Button(label=f"Sync ({len(built)})", valign=Gtk.Align.CENTER)
-            btn.set_sensitive(bool(can_radio and built and not self._busy))
+            self.bundles_grid.insert(card, -1)
+
+    def _build_bundle_card(
+        self,
+        bundle: BundleSpec,
+        pkgs: list[dict[str, Any]],
+        *,
+        outdated_names: set[str],
+        can_radio: bool,
+        online: bool,
+        hard: bool,
+    ) -> Gtk.Box:
+        ready = [p for p in pkgs if p.get("built_exists")]
+        unbuilt = [p for p in pkgs if not p.get("built_exists") and p.get("pkg_id")]
+        installed = [p for p in pkgs if str(p.get("filename", "")) in self._installed_by_name]
+        missing_ready = [p for p in ready if str(p.get("filename", "")) not in self._installed_by_name]
+        outdated = [p for p in ready if str(p.get("filename", "")) in outdated_names]
+        total_sz = sum(int(p.get("size", 0)) for p in ready)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        card.add_css_class("card")
+
+        inner = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=8,
+            margin_top=12,
+            margin_bottom=12,
+            margin_start=12,
+            margin_end=12,
+        )
+
+        # Clickable header & description opens full Bundle Inspector dialog
+        info_area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        click = Gtk.GestureClick()
+        click.connect("released", lambda _g, _n, _x, _y, b=bundle, ps=pkgs: self._present_bundle_dialog(b, ps))
+        info_area.add_controller(click)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        icon_img = Gtk.Image(icon_name=bundle.icon_name or CATEGORY_ICONS.get(bundle.category, "package-x-generic-symbolic"), pixel_size=28)
+        icon_img.add_css_class("accent")
+        head.append(icon_img)
+
+        tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
+        lbl_t = Gtk.Label(label=bundle.name, xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+        lbl_t.add_css_class("heading")
+        cat_lbl = CATEGORY_LABELS.get(bundle.category, bundle.category.title())
+        sub_meta = f"{cat_lbl} · {len(pkgs)} apps" + (f" · {bundle.source_name}" if bundle.source_id != "workspace" else "")
+        lbl_sub = Gtk.Label(label=sub_meta, xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+        lbl_sub.add_css_class("dim-label")
+        lbl_sub.add_css_class("caption")
+        tbox.append(lbl_t)
+        tbox.append(lbl_sub)
+        head.append(tbox)
+        info_area.append(head)
+
+        lbl_d = Gtk.Label(label=bundle.description or ", ".join(p["name"] for p in pkgs[:4]), xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+        lbl_d.add_css_class("dim-label")
+        lbl_d.add_css_class("caption")
+        info_area.append(lbl_d)
+        inner.append(info_area)
+
+        # Footer: live radio status + smart 1-click bulk action
+        foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        if online:
+            stat_parts = [f"{len(installed)}/{len(pkgs)} on radio"]
+            if outdated:
+                stat_parts.append(f"{len(outdated)} update{'s' if len(outdated) != 1 else ''}")
+            elif total_sz > 0:
+                stat_parts.append(fmt_size(total_sz))
+        else:
+            stat_parts = [f"{len(ready)}/{len(pkgs)} ready"]
+            if total_sz > 0:
+                stat_parts.append(fmt_size(total_sz))
+        lbl_st = Gtk.Label(label=" · ".join(stat_parts), xalign=0.0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+        lbl_st.add_css_class("dim-label")
+        lbl_st.add_css_class("caption")
+        foot.append(lbl_st)
+
+        if outdated and online:
+            btn = Gtk.Button(label=f"Update ({len(outdated)})", valign=Gtk.Align.CENTER)
+            btn.add_css_class("suggested-action")
+            btn.set_sensitive(bool(can_radio and not self._busy))
+            btn.connect("clicked", lambda _b, t=f"{bundle.name} Updates", ps=outdated: self._confirm_install_bundle(t, ps))
+        elif missing_ready and online:
+            btn = Gtk.Button(label=f"Install ({len(missing_ready)})", valign=Gtk.Align.CENTER)
+            btn.add_css_class("suggested-action")
+            btn.set_sensitive(bool(can_radio and not self._busy))
+            btn.connect("clicked", lambda _b, t=bundle.name, ps=missing_ready: self._confirm_install_bundle(t, ps))
+        elif ready:
+            btn = Gtk.Button(label="Reinstall" if (online and len(installed) == len(pkgs)) else f"Upload ({len(ready)})", valign=Gtk.Align.CENTER)
+            btn.add_css_class("flat" if (online and len(installed) == len(pkgs)) else "suggested-action")
+            btn.set_sensitive(bool(can_radio and not self._busy))
             btn.set_tooltip_text(
                 "Disabled in Safe Mode" if hard else ("Connect a RigWire radio first" if not online else None)
             )
-            btn.connect("clicked", lambda _b, t=title, ps=built: self._confirm_install_bundle(t, ps))
-            row.add_suffix(btn)
-            self.bundles_list.append(row)
+            btn.connect("clicked", lambda _b, t=bundle.name, ps=ready: self._confirm_install_bundle(t, ps))
+        elif unbuilt:
+            btn = Gtk.Button(label=f"Build ({len(unbuilt)})", valign=Gtk.Align.CENTER)
+            btn.set_sensitive(not self._busy)
+            btn.connect("clicked", lambda _b, t=bundle.name, ps=unbuilt: self._build_bundle_missing(t, ps))
+        else:
+            btn = Gtk.Button(label="Inspect", valign=Gtk.Align.CENTER)
+            btn.add_css_class("flat")
+            btn.connect("clicked", lambda _b, b=bundle, ps=pkgs: self._present_bundle_dialog(b, ps))
+
+        foot.append(btn)
+        inner.append(foot)
+        card.append(inner)
+        return card
+
+    def _present_bundle_dialog(self, bundle: BundleSpec, pkgs: list[dict[str, Any]]) -> None:
+        if self._active_dialog is not None:
+            try:
+                self._active_dialog.close()
+            except Exception:
+                pass
+
+        lk = self.runtime.link
+        online = lk.connected and lk.link_mode == "rigwire"
+        hard = self.runtime.security.hardened
+        can_radio = online and not hard
+        outdated_names = {str(p.get("filename", "")) for p in self._outdated_packages()}
+
+        ready = [p for p in pkgs if p.get("built_exists")]
+        unbuilt = [p for p in pkgs if not p.get("built_exists") and p.get("pkg_id")]
+        outdated = [p for p in ready if str(p.get("filename", "")) in outdated_names]
+        installed_cnt = sum(1 for p in pkgs if str(p.get("filename", "")) in self._installed_by_name)
+        total_sz = sum(int(p.get("size", 0)) for p in ready)
+
+        dlg = Adw.Dialog(title=bundle.name, content_width=520, content_height=560)
+        self._active_dialog = dlg
+        dlg.connect("closed", lambda _d: setattr(self, "_active_dialog", None))
+
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+
+        # ── Header & Bulk Controls ──
+        grp_head = Adw.PreferencesGroup()
+        cat_lbl = CATEGORY_LABELS.get(bundle.category, bundle.category.title())
+        sub_s = f"{cat_lbl} · {bundle.author} · {installed_cnt}/{len(pkgs)} on radio · {fmt_size(total_sz)}"
+        hrow = Adw.ActionRow(
+            title=GLib.markup_escape_text(bundle.name),
+            subtitle=GLib.markup_escape_text(sub_s),
+        )
+        ic = Gtk.Image(icon_name=bundle.icon_name or CATEGORY_ICONS.get(bundle.category, "package-x-generic-symbolic"), pixel_size=36)
+        ic.add_css_class("accent")
+        hrow.add_prefix(ic)
+        grp_head.add(hrow)
+
+        if bundle.description:
+            drow = Adw.ActionRow(title="Overview", subtitle=GLib.markup_escape_text(bundle.description))
+            drow.add_css_class("property")
+            grp_head.add(drow)
+
+        # Checklist selection tracking
+        checks: list[tuple[Gtk.CheckButton, dict[str, Any]]] = []
+        btn_upload_sel = Gtk.Button(label=f"Upload Selected ({len(ready)})", valign=Gtk.Align.CENTER)
+        btn_upload_sel.add_css_class("suggested-action")
+
+        def _sync_sel_btn(*_a: Any) -> None:
+            sel = [p for cb, p in checks if cb.get_active() and p.get("built_exists")]
+            btn_upload_sel.set_label(f"Upload Selected ({len(sel)})")
+            btn_upload_sel.set_sensitive(bool(can_radio and sel and not self._busy))
+
+        def _do_upload_sel(_b: Gtk.Button) -> None:
+            sel = [p for cb, p in checks if cb.get_active() and p.get("built_exists")]
+            if sel:
+                dlg.close()
+                self._confirm_install_bundle(bundle.name, sel)
+
+        btn_upload_sel.connect("clicked", _do_upload_sel)
+
+        act_row = Adw.ActionRow(title="Bulk Actions")
+        act_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        act_box.append(btn_upload_sel)
+
+        if outdated and online:
+            b_upd = Gtk.Button(label=f"Update ({len(outdated)})", valign=Gtk.Align.CENTER)
+            b_upd.set_sensitive(bool(can_radio and not self._busy))
+            b_upd.connect("clicked", lambda _b: (dlg.close(), self._confirm_install_bundle(f"{bundle.name} Updates", outdated)))
+            act_box.append(b_upd)
+
+        if unbuilt:
+            b_bld = Gtk.Button(label=f"Build ({len(unbuilt)})", valign=Gtk.Align.CENTER)
+            b_bld.set_sensitive(not self._busy)
+            b_bld.connect("clicked", lambda _b: (dlg.close(), self._build_bundle_missing(bundle.name, unbuilt)))
+            act_box.append(b_bld)
+
+        b_exp = Gtk.Button(icon_name="document-save-symbolic", tooltip_text="Export bundle as farad-catalog/1 JSON")
+        b_exp.add_css_class("flat")
+        b_exp.connect("clicked", lambda _b: self._export_single_bundle_dialog(bundle, pkgs))
+        act_box.append(b_exp)
+
+        act_row.add_suffix(act_box)
+        grp_head.add(act_row)
+        page.add(grp_head)
+
+        # ── Included Packages Checklist ──
+        grp_pkgs = Adw.PreferencesGroup(title=f"Included Packages ({len(pkgs)})")
+        for p in pkgs:
+            fname = str(p.get("filename", ""))
+            is_inst = fname in self._installed_by_name
+            is_out = fname in outdated_names
+            is_ready = bool(p.get("built_exists"))
+            st_lbl = "Update available" if is_out else ("Installed" if is_inst else ("Ready" if is_ready else "Not built"))
+            sz_lbl = fmt_size(int(p.get("size", 0))) if is_ready and int(p.get("size", 0)) > 0 else "Source"
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(f"{p['name']} {p.get('version', '')}".strip()),
+                subtitle=GLib.markup_escape_text(f"{st_lbl} · {fname} · {sz_lbl}"),
+                activatable=True,
+            )
+            cb = Gtk.CheckButton(active=is_ready, sensitive=is_ready, valign=Gtk.Align.CENTER)
+            cb.connect("toggled", _sync_sel_btn)
+            checks.append((cb, p))
+            row.add_prefix(cb)
+            row.add_prefix(
+                make_app_icon_widget(
+                    str(p["name"]),
+                    exec_type=str(p.get("exec_type", "App")),
+                    icon_asset=int(p.get("icon_asset", 0) or 0),
+                    bitmap=p.get("bitmap"),
+                    size=26,
+                )
+            )
+            row.add_suffix(Gtk.Image(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER))
+            row.connect("activated", lambda _r, pkg=p: self._open_catalog_inspector(pkg))
+            grp_pkgs.add(row)
+
+        _sync_sel_btn()
+        page.add(grp_pkgs)
+        tv.set_content(page)
+        dlg.set_child(tv)
+        dlg.present(self.win)
+
+    def _build_bundle_missing(self, title: str, pkgs: list[dict[str, Any]]) -> None:
+        if not pkgs or self._busy:
+            return
+        self._set_busy(True, f"Building {len(pkgs)} package(s) in {title}…", 0.05)
+
+        def _w() -> None:
+            built_ok = 0
+            failed: list[str] = []
+            total = max(1, len(pkgs))
+            for i, p in enumerate(pkgs):
+                pid = str(p.get("pkg_id", ""))
+                if not pid:
+                    continue
+                GLib.idle_add(self._update_busy_progress, f"Building {p['name']} ({i + 1}/{total})…", (i + 0.5) / float(total))
+                ok, _out = build_workspace_package(pid, REPO_ROOT)
+                if ok:
+                    built_ok += 1
+                else:
+                    failed.append(str(p.get("name", pid)))
+
+            def _done() -> bool:
+                self._set_busy(False)
+                self._scan_workspace()
+                if failed:
+                    self._on_toast(f"Built {built_ok}/{len(pkgs)} · Failed: {', '.join(failed[:3])}")
+                else:
+                    self._on_toast(f"Built {built_ok} package(s) for {title}")
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_w, daemon=True, name="kern-dock-bundle-build").start()
+
+    def _export_single_bundle_dialog(self, bundle: BundleSpec, pkgs: list[dict[str, Any]]) -> None:
+        dlg = Gtk.FileDialog(title=f"Export {bundle.name} Catalog")
+        dlg.set_initial_name(f"{bundle.id}.catalog.json")
+
+        def _done(d: Any, res: Any) -> None:
+            try:
+                dest = d.save_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not dest:
+                return
+            try:
+                doc = export_workspace_catalog(
+                    pkgs,
+                    name=bundle.name,
+                    description=bundle.description,
+                    bundles=[bundle],
+                )
+                Path(dest).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+                self._on_toast(f"Exported {bundle.name} ({len(doc['packages'])} pkgs) to {Path(dest).name}")
+            except Exception as exc:
+                self._on_toast(f"Export failed: {exc}")
+
+        dlg.save(self.win, None, _done)
+
+    def open_bulk_upload_picker(self) -> None:
+        """Select multiple local `.krx` / `.mod` binaries and bulk-upload them to `/apps`."""
+        dlg = Gtk.FileDialog(title="Select Packages to Upload (.krx, .mod)")
+        flt = Gtk.FileFilter()
+        flt.set_name("Farad Packages (*.krx, *.mod)")
+        flt.add_pattern("*.krx")
+        flt.add_pattern("*.mod")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        dlg.set_filters(store)
+
+        def _done(d: Any, res: Any) -> None:
+            try:
+                files = d.open_multiple_finish(res)
+            except GLib.Error:
+                return
+            pkgs: list[dict[str, Any]] = []
+            for i in range(files.get_n_items()):
+                gfile = files.get_item(i)
+                fpath = gfile.get_path() if gfile is not None else None
+                if not fpath:
+                    continue
+                try:
+                    pkgs.append(inspect_package_path(Path(fpath)))
+                except Exception as exc:
+                    self._on_toast(f"Skipped {Path(fpath).name}: {exc}")
+            if not pkgs:
+                return
+            if len(pkgs) == 1:
+                self.staged = pkgs[0]
+                self._present_inspector_dialog(pkgs[0])
+            else:
+                self._confirm_install_bundle(f"Bulk Upload ({len(pkgs)} files)", pkgs)
+
+        dlg.open_multiple(self.win, None, _done)
 
     # ------------------------------------------------------------------ Native Adw.Dialog Manage Catalogs
     def _open_sources_dialog(self) -> None:
@@ -1185,6 +1548,7 @@ class AppsView:
     def _remove_source(self, source_id: str) -> None:
         self._catalog_sources = [s for s in self._catalog_sources if s.id != source_id]
         self._remote_by_source.pop(source_id, None)
+        self._remote_bundles_by_source.pop(source_id, None)
         save_catalog_sources(self._catalog_sources)
         self._rebuild_source_dropdown()
         self._render_sources_list()
@@ -1707,14 +2071,14 @@ class AppsView:
                 for i, pkg in enumerate(pkgs):
                     is_remote = pkg.get("source_kind") == "remote" and bool(pkg.get("download_url"))
                     if is_remote:
-                        GLib.idle_add(self._set_busy, True, f"Downloading {pkg['name']} ({i + 1}/{total})…", (i + 0.25) / float(total))
+                        GLib.idle_add(self._update_busy_progress, f"Downloading {pkg['name']} ({i + 1}/{total})…", (i + 0.25) / float(total))
                         bpath = download_catalog_package(pkg)
                     else:
                         bpath = Path(str(pkg.get("built_path") or ""))
                         if not bpath.is_file():
                             continue
                     frac = (i + 0.6) / float(total)
-                    GLib.idle_add(self._set_busy, True, f"Installing {pkg['name']} ({i + 1}/{total})…", frac)
+                    GLib.idle_add(self._update_busy_progress, f"Installing {pkg['name']} ({i + 1}/{total})…", frac)
                     if not lk.client:
                         raise RuntimeError("No active RigWire client")
                     with lk.lock:

@@ -28,17 +28,172 @@ from .packages import GROUP_LABELS
 CATALOG_SCHEMA = "farad-catalog/1"
 _GH_SLUG_RE = re.compile(r"^(?:https?://github\.com/)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git|/releases.*|/)?$")
 
-CATEGORY_LABELS: dict[str, str] = {
-    "all": "All Categories",
-    "core": "Core",
-    "sys": "System",
-    "radio": "Radio & RF",
-    "tools": "Tools",
-    "usb": "USB",
-    "games": "Games",
-    "apps": "Apps",
-    "examples": "Examples",
+# Ordered rich category definitions: (id, label, icon_name, description)
+CATEGORIES: tuple[tuple[str, str, str, str], ...] = (
+    ("all", "All Categories", "view-grid-symbolic", "Browse every package"),
+    ("core", "Core Radio", "network-wireless-symbolic", "Essential transceiver & radio settings"),
+    ("rf", "RF & Spectrum", "network-cellular-signal-excellent-symbolic", "VFO, scanners, spectrum & propagation"),
+    ("digital", "Digital & APRS", "mail-send-receive-symbolic", "APRS, packet, CW, beacons & telemetry"),
+    ("usb", "USB & Bridges", "drive-removable-media-symbolic", "USB gadget modes, CAT, HID, MIDI & WebUSB"),
+    ("sys", "System & Recovery", "emblem-system-symbolic", "DFU, recovery, calibration, power & security"),
+    ("tools", "Utilities & Files", "applications-utilities-symbolic", "File managers, hex viewers, clocks & benchmarks"),
+    ("scripting", "Scripting & Macros", "utilities-terminal-symbolic", "Luau scripts, automation & workflows"),
+    ("media", "Media & Graphics", "applications-graphics-symbolic", "Galleries, boot splashes, audio & visuals"),
+    ("games", "Games & Fun", "applications-games-symbolic", "Pocket radio games, companions & toys"),
+    ("dev", "Developer & SDK", "applications-engineering-symbolic", "SDK examples, diagnostics & test benches"),
+)
+
+CATEGORY_LABELS: dict[str, str] = {cid: lbl for cid, lbl, _ic, _desc in CATEGORIES}
+CATEGORY_ICONS: dict[str, str] = {cid: ic for cid, _lbl, ic, _desc in CATEGORIES}
+
+_CATEGORY_ALIASES: dict[str, str] = {
+    "radio": "rf",
+    "spectrum": "rf",
+    "aprs": "digital",
+    "packet": "digital",
+    "cw": "digital",
+    "system": "sys",
+    "recovery": "sys",
+    "utilities": "tools",
+    "utils": "tools",
+    "apps": "tools",
+    "scripts": "scripting",
+    "graphics": "media",
+    "audio": "media",
+    "examples": "dev",
+    "sdk": "dev",
 }
+
+_STEM_CATEGORY_HINTS: dict[str, str] = {
+    "vfo": "core",
+    "settings": "core",
+    "beacon": "digital",
+    "aprs": "digital",
+    "cw": "digital",
+    "sstv": "digital",
+    "spectrum": "rf",
+    "scanner": "rf",
+    "scripts": "scripting",
+    "gallery": "media",
+    "splash": "media",
+    "buddy": "games",
+    "snake": "games",
+    "tetris": "games",
+    "explorer": "tools",
+    "hexview": "tools",
+    "clock": "tools",
+    "bench": "dev",
+    "hello_c": "dev",
+    "hello_rust": "dev",
+}
+
+
+def normalize_category(raw: str, *, filename: str = "", group: str = "") -> str:
+    """Resolve a category id (including aliases and workspace stem heuristics) into a canonical `CATEGORIES` id."""
+    stem = Path(filename).stem.lower() if filename else ""
+    key = raw.strip().lower()
+    if key in CATEGORY_LABELS and key != "all":
+        return key
+    if key in _CATEGORY_ALIASES:
+        if key == "apps" and stem in _STEM_CATEGORY_HINTS:
+            return _STEM_CATEGORY_HINTS[stem]
+        return _CATEGORY_ALIASES[key]
+    if stem in _STEM_CATEGORY_HINTS:
+        return _STEM_CATEGORY_HINTS[stem]
+    g = group.strip().lower()
+    if g in CATEGORY_LABELS and g != "all":
+        return g
+    if g in _CATEGORY_ALIASES:
+        return _CATEGORY_ALIASES[g]
+    return "tools"
+
+
+@dataclass
+class BundleSpec:
+    id: str
+    name: str
+    description: str
+    category: str = "core"
+    icon_name: str = "package-x-generic-symbolic"
+    packages: list[str] = field(default_factory=list)
+    source_id: str = "workspace"
+    source_name: str = "Built-in"
+    author: str = "Lattice Initiative"
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any], *, source_id: str = "remote", source_name: str = "Community") -> BundleSpec | None:
+        name = str(data.get("name") or "").strip()
+        pkgs = [str(x).strip() for x in (data.get("packages") or []) if str(x).strip()]
+        if not name or not pkgs:
+            return None
+        cat = normalize_category(str(data.get("category") or "core"))
+        return cls(
+            id=str(data.get("id") or _slugify(name)),
+            name=name,
+            description=str(data.get("description") or ""),
+            category=cat,
+            icon_name=str(data.get("icon_name") or CATEGORY_ICONS.get(cat, "package-x-generic-symbolic")),
+            packages=pkgs,
+            source_id=source_id,
+            source_name=source_name,
+            author=str(data.get("author") or source_name),
+        )
+
+
+BUILTIN_BUNDLES: tuple[BundleSpec, ...] = (
+    BundleSpec(
+        id="starter-essentials",
+        name="Starter Essentials",
+        description="Daily-driver transceiver, settings, file explorer, clock & power management",
+        category="core",
+        icon_name="starred-symbolic",
+        packages=["vfo.krx", "settings.krx", "explorer.krx", "clock.krx", "power.mod", "rtc.mod"],
+    ),
+    BundleSpec(
+        id="system-recovery",
+        name="System & Recovery Suite",
+        description="DFU flasher, recovery console, calibration, storage, passcode & system modules",
+        category="sys",
+        icon_name="security-high-symbolic",
+        packages=[
+            "dfu.mod",
+            "recovery.mod",
+            "calib.mod",
+            "storage.mod",
+            "passcode.mod",
+            "pkgman.mod",
+            "sysinfo.mod",
+            "panic.mod",
+            "multiboot.mod",
+            "lang.mod",
+            "textinput.mod",
+        ],
+    ),
+    BundleSpec(
+        id="usb-rig-pack",
+        name="USB & Rig Control Pack",
+        description="Turn your radio into a USB CAT interface, storage drive, WebUSB, HID or MIDI device",
+        category="usb",
+        icon_name="drive-removable-media-symbolic",
+        packages=["usb_cat.mod", "usb_link.mod", "usb_msc.mod", "usb_webusb.mod", "usb_hid.mod", "usb_midi.mod"],
+    ),
+    BundleSpec(
+        id="field-ops-pack",
+        name="Field Ops & Utilities",
+        description="Portable ham toolkit: beacon, hex inspector, Luau scripts, gallery & companion",
+        category="tools",
+        icon_name="applications-utilities-symbolic",
+        packages=["beacon.krx", "explorer.krx", "hexview.krx", "scripts.krx", "clock.krx", "gallery.krx", "buddy.krx"],
+    ),
+    BundleSpec(
+        id="developer-sdk-kit",
+        name="Developer & SDK Kit",
+        description="C & Rust KRX examples, performance benchmark, hex viewer & scripting host",
+        category="dev",
+        icon_name="applications-engineering-symbolic",
+        packages=["hello_c.krx", "hello_rust.krx", "bench.krx", "hexview.krx", "scripts.krx", "sysinfo.mod"],
+    ),
+)
 
 
 def default_catalogs_config_path() -> Path:
@@ -155,9 +310,7 @@ def _normalize_catalog_entry(raw: dict[str, Any], source: CatalogSource) -> dict
 
     pkg_id = str(raw.get("id") or Path(fname).stem)
     name = str(raw.get("name") or Path(fname).stem.replace("_", " ").replace("-", " ").title())
-    cat = str(raw.get("category") or raw.get("group") or "apps").lower()
-    if cat not in CATEGORY_LABELS:
-        cat = "apps"
+    cat = normalize_category(str(raw.get("category") or raw.get("group") or ""), filename=fname)
     exec_type = str(raw.get("exec_type") or ("Module" if fname.lower().endswith(".mod") else "App"))
     caps_raw = raw.get("capabilities") or raw.get("caps") or []
     cap_list = [
@@ -404,16 +557,63 @@ def download_catalog_package(
         raise
 
 
+def parse_catalog_bundles(doc: dict[str, Any], source: CatalogSource) -> list[BundleSpec]:
+    """Extract optional community `bundles` declarations from a `farad-catalog/1` document."""
+    raw_b = doc.get("bundles") if isinstance(doc, dict) else None
+    if not isinstance(raw_b, list):
+        return []
+    out: list[BundleSpec] = []
+    for item in raw_b:
+        if isinstance(item, dict):
+            b = BundleSpec.from_dict(item, source_id=source.id, source_name=source.name)
+            if b is not None:
+                out.append(b)
+    return out
+
+
+def load_cached_catalog_bundles(source: CatalogSource, *, cache_dir: Path | None = None) -> list[BundleSpec]:
+    cdir = cache_dir or default_catalog_cache_dir()
+    cfile = _cache_file_for(source, cdir)
+    if not cfile.is_file():
+        return []
+    try:
+        doc = json.loads(cfile.read_text(encoding="utf-8"))
+        return parse_catalog_bundles(doc, source)
+    except Exception:
+        return []
+
+
+def resolve_bundle_packages(
+    bundle: BundleSpec,
+    catalog_by_fname: dict[str, dict[str, Any]],
+    catalog_by_id: dict[str, dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Resolve a `BundleSpec`'s package list against available workspace + remote catalog entries."""
+    resolved: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    by_id = catalog_by_id or {}
+    for ref in bundle.packages:
+        pkg = catalog_by_fname.get(ref) or by_id.get(ref)
+        if pkg is not None:
+            fn = str(pkg.get("filename", ref))
+            if fn not in seen:
+                seen.add(fn)
+                resolved.append(pkg)
+    return resolved
+
+
 def export_workspace_catalog(
     workspace_pkgs: list[dict[str, Any]],
     *,
     name: str = "Farad Community Catalog",
     base_url: str = "",
     description: str = "Exported Farad .krx/.mod package catalog",
+    bundles: list[BundleSpec] | None = None,
 ) -> dict[str, Any]:
     """Generate a ready-to-host `farad-catalog/1` JSON index from built workspace packages."""
     base = base_url.rstrip("/")
     entries: list[dict[str, Any]] = []
+    included_fnames: set[str] = set()
     for p in workspace_pkgs:
         if not p.get("built_exists"):
             continue
@@ -423,14 +623,16 @@ def export_workspace_catalog(
         raw = bpath.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()
         fname = str(p.get("filename") or bpath.name)
+        included_fnames.add(fname)
         dl = f"{base}/{fname}" if base else bpath.resolve().as_uri()
+        cat = normalize_category(str(p.get("category") or p.get("group") or ""), filename=fname, group=str(p.get("group") or ""))
         entry: dict[str, Any] = {
             "id": str(p.get("pkg_id") or Path(fname).stem),
             "name": str(p.get("name") or Path(fname).stem),
             "version": str(p.get("version") or "0.1.0"),
             "author": str(p.get("author") or "Lattice Initiative"),
-            "category": str(p.get("group") or "apps"),
-            "summary": str(GROUP_LABELS.get(str(p.get("group", "")), "Farad Package")),
+            "category": cat,
+            "summary": str(p.get("summary") or CATEGORY_LABELS.get(cat, "Farad Package")),
             "filename": fname,
             "exec_type": str(p.get("exec_type") or "App"),
             "size": len(raw),
@@ -442,8 +644,25 @@ def export_workspace_catalog(
         bmp = p.get("bitmap")
         if isinstance(bmp, (bytes, bytearray)) and len(bmp) in (8, 32):
             entry["icon_16"] = bytes(bmp).hex()
+        elif isinstance(bmp, tuple) and len(bmp) == 3 and isinstance(bmp[2], (bytes, bytearray)):
+            entry["icon_16"] = bytes(bmp[2]).hex()
         entries.append(entry)
-    return {
+
+    bundle_dicts: list[dict[str, Any]] = []
+    for b in (bundles if bundles is not None else list(BUILTIN_BUNDLES)):
+        matching = [fn for fn in b.packages if fn in included_fnames]
+        if matching:
+            bundle_dicts.append({
+                "id": b.id,
+                "name": b.name,
+                "description": b.description,
+                "category": b.category,
+                "icon_name": b.icon_name,
+                "author": b.author,
+                "packages": matching,
+            })
+
+    doc: dict[str, Any] = {
         "schema": CATALOG_SCHEMA,
         "id": _slugify(name),
         "name": name,
@@ -451,3 +670,6 @@ def export_workspace_catalog(
         "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "packages": entries,
     }
+    if bundle_dicts:
+        doc["bundles"] = bundle_dicts
+    return doc
