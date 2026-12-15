@@ -16,6 +16,7 @@ import cli_ui  # noqa: E402
 from flash import (  # noqa: E402
     BAUDRATE_DEFAULT,
     OBFUS_TBL as _OBFUS_BYTES,
+    PROTOCOLS,
     QuanshengFraming,
     crc16_x25,
     crc16_xmodem,
@@ -65,12 +66,13 @@ OBFUS_TBL = list(_OBFUS_BYTES)
 class Protocol(QuanshengFraming):
     """Compatibility wrapper exposing `Protocol(port)` for Farad Dock & legacy scripts."""
 
-    def __init__(self, port: str) -> None:
+    def __init__(self, port: str, baudrate: int = BAUDRATE) -> None:
         super().__init__(ser=None, port=port, use_x25=False, verbose=False)
+        self.baudrate = baudrate
 
     def connect(self) -> None:
         try:
-            self.ser = open_port(self.port, baudrate=BAUDRATE, timeout=0.0001, write_timeout=1.0)
+            self.ser = open_port(self.port, baudrate=self.baudrate, timeout=0.0, write_timeout=1.0)
         except Exception as exc:
             cli_ui.err(f"Could not open port {self.port}: {exc}")
             sys.exit(cli_ui.EXIT_ERR)
@@ -176,12 +178,17 @@ def flash_process(
         return
 
     cli_ui.info(f"Flashing via {BOLD}{driver.id}{RESET} ({len(fw_data) / 1024:.1f} KB)...")
+    last_draw = [0.0]
 
     def _on_progress(done: int, total: int, elapsed: float, rate: float, retries_used: int) -> None:
+        # Throttle terminal redraws to 20 Hz so stdout flush never stalls fast USB-CDC/TCP links
+        if done != 1 and done != total and (elapsed - last_draw[0]) < 0.05:
+            return
+        last_draw[0] = elapsed
         rem_s = ((total - done) * (elapsed / done)) if done > 0 and elapsed > 0 else 0.0
         retry_note = f" · {retries_used}r" if retries_used else ""
         if done == total:
-            stats = f"{elapsed:.1f}s @ {rate:.1f} KB/s{retry_note}"
+            stats = f"{elapsed:.2f}s @ {rate:.1f} KB/s{retry_note}"
             line = draw_progress(done, total, status_override=f"Complete ({stats})", color_override=GREEN)
         else:
             stats = f"{rate:.1f} KB/s · ETA {rem_s:.1f}s{retry_note}"
@@ -216,8 +223,14 @@ def main() -> None:
     )
     parser.add_argument("file", nargs="?", help="Firmware image (.kfw, raw .bin, .qs.bin, or Quansheng XOR-128)")
     parser.add_argument("--port", "-p", help="Serial device or emulator tcp://host:port")
+    parser.add_argument("--baud", "-b", type=int, default=BAUDRATE, help=f"Serial baudrate (default: {BAUDRATE})")
     parser.add_argument("--target", "-t", help="Target slug for multi-target .kfw (e.g. uv-k1, uv-k10pro)")
-    parser.add_argument("--protocol", choices=["auto", "qs-v7", "qs-v8"], default="auto", help="Force bootloader protocol")
+    parser.add_argument(
+        "--protocol",
+        choices=["auto", *PROTOCOLS.keys()],
+        default="auto",
+        help="Force bootloader protocol",
+    )
     parser.add_argument("--probe", action="store_true", help="Probe connected bootloader and exit without flashing")
     parser.add_argument("--list-protocols", action="store_true", help="List supported bootloader protocols and exit")
     parser.add_argument("--dry-run", action="store_true", help="Validate image and bootloader handshake without erasing flash")
@@ -244,7 +257,7 @@ def main() -> None:
             cli_ui.err("No suitable port found.")
             sys.exit(cli_ui.EXIT_ERR)
         cli_ui.info(f"Port: {BOLD}{port}{RESET}")
-        proto = Protocol(port)
+        proto = Protocol(port, baudrate=args.baud)
         proto.verbose = args.verbose
         proto.connect()
         try:
@@ -291,7 +304,7 @@ def main() -> None:
         sys.exit(cli_ui.EXIT_ERR)
     cli_ui.info(f"Port: {BOLD}{port}{RESET}")
 
-    proto = Protocol(port)
+    proto = Protocol(port, baudrate=args.baud)
     proto.verbose = args.verbose
     proto.connect()
     try:

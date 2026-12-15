@@ -18,7 +18,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 from ...device.keys import KEY_BINDINGS, keyval_label
 from ...device.knobs import KnobEvent, PowerPotentiometer, RotaryEncoderKnob
 from ...render.capture import encode_png_rgba, render_lcd_to_rgba
-from ...render.handset.catalog import MODELS, compute_handset_geometry
+from ...render.handset.catalog import MODELS, compute_handset_geometry, radio_model
 from ...render.handset.parts import draw_pango_text
 from ...render.handset.renderer import HandsetRenderer
 from ...render.lcd import LCD_PALETTES
@@ -345,6 +345,7 @@ class HandsetStage(Gtk.Box):
 
     def _on_model_changed(self) -> None:
         self.sync_geometry()
+        self.refresh_state()
         self.queue_redraw()
 
     def queue_redraw(self) -> None:

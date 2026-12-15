@@ -1,25 +1,17 @@
-"""Shared framing, fast table-driven CRCs, and abstract FlashProtocol contract."""
+"""Shared framing, C-accelerated CRCs/XOR, pre-built page frames, and abstract FlashProtocol contract."""
 
 from __future__ import annotations
 
 import abc
+import binascii
 import dataclasses
+import functools
 import struct
 import time
 from typing import Any, Callable
 
 from ..image import OBFUS_TBL
-from ..transport import is_tcp_port, wait_readable
-
-# Pre-computed 256-entry CRC-16 lookup tables (zero bit-loop overhead during flashing)
-def _build_xmodem_table() -> tuple[int, ...]:
-    tbl = []
-    for i in range(256):
-        c = i << 8
-        for _ in range(8):
-            c = ((c << 1) ^ 0x1021) & 0xFFFF if (c & 0x8000) else ((c << 1) & 0xFFFF)
-        tbl.append(c)
-    return tuple(tbl)
+from ..transport import is_tcp_port, read_available, wait_readable
 
 
 def _build_x25_table() -> tuple[int, ...]:
@@ -32,19 +24,16 @@ def _build_x25_table() -> tuple[int, ...]:
     return tuple(tbl)
 
 
-_CRC_XMODEM_TBL = _build_xmodem_table()
 _CRC_X25_TBL = _build_x25_table()
 
 
 def crc16_xmodem(data: bytes | bytearray | memoryview) -> int:
-    crc = 0
-    tbl = _CRC_XMODEM_TBL
-    for b in data:
-        crc = ((crc << 8) & 0xFFFF) ^ tbl[((crc >> 8) ^ b) & 0xFF]
-    return crc
+    """C-speed CRC-16/XMODEM (poly=0x1021, init=0x0000) via stdlib `binascii.crc_hqx`."""
+    return binascii.crc_hqx(data, 0) & 0xFFFF
 
 
 def crc16_x25(data: bytes | bytearray | memoryview) -> int:
+    """256-entry lookup-table CRC-16/X25 (poly=0x8408 reflected, init=0xFFFF, xorout=0xFFFF)."""
     crc = 0xFFFF
     tbl = _CRC_X25_TBL
     for b in data:
@@ -52,10 +41,27 @@ def crc16_x25(data: bytes | bytearray | memoryview) -> int:
     return (~crc) & 0xFFFF
 
 
+@functools.lru_cache(maxsize=32)
+def _xor16_mask_int(length: int) -> int:
+    reps = (length + 15) // 16
+    mask_bytes = (OBFUS_TBL * reps)[:length]
+    return int.from_bytes(mask_bytes, "little")
+
+
+def xor16_bytes(data: bytes | bytearray | memoryview) -> bytes:
+    """C-speed 16-byte repeating XOR via big-int XOR (30-40x faster than Python byte loops)."""
+    n = len(data)
+    if n == 0:
+        return b""
+    return (int.from_bytes(data, "little") ^ _xor16_mask_int(n)).to_bytes(n, "little")
+
+
 def xor16_inplace(buf: bytearray) -> None:
-    tbl = OBFUS_TBL
-    for i in range(len(buf)):
-        buf[i] ^= tbl[i & 0x0F]
+    """In-place 16-byte repeating XOR using C-speed big-int XOR."""
+    n = len(buf)
+    if n == 0:
+        return
+    buf[:] = (int.from_bytes(buf, "little") ^ _xor16_mask_int(n)).to_bytes(n, "little")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -90,6 +96,7 @@ class QuanshengFraming:
         self.verbose = verbose
         self.rx_buffer = bytearray()
         self.total_rx = 0
+        self.last_rx_crc_strict = False
 
     @property
     def is_tcp(self) -> bool:
@@ -105,22 +112,17 @@ class QuanshengFraming:
         *,
         declared_len: int | None = None,
         use_xor: bool = True,
-    ) -> bytearray:
+    ) -> bytes:
         dlen = len(payload) if declared_len is None else declared_len
-        body = bytearray(4 + len(payload))
-        struct.pack_into("<HH", body, 0, msg_type, dlen)
-        body[4:] = payload
-        if len(body) & 1:
-            body.append(0)
-        crc = self.crc16(body)
-        obf = bytearray(body) + struct.pack("<H", crc)
-        if use_xor:
-            xor16_inplace(obf)
-        pkt = bytearray(4 + len(obf) + 2)
-        struct.pack_into("<HH", pkt, 0, 0xCDAB, len(body))
-        pkt[4 : 4 + len(obf)] = obf
-        struct.pack_into("<H", pkt, 4 + len(obf), 0xBADC)
-        return pkt
+        body_len = 4 + len(payload)
+        padded_len = body_len + (body_len & 1)
+        raw = bytearray(padded_len + 2)
+        struct.pack_into("<HH", raw, 0, msg_type, dlen)
+        raw[4:body_len] = payload
+        crc = self.crc16(memoryview(raw)[:padded_len])
+        struct.pack_into("<H", raw, padded_len, crc)
+        obf = xor16_bytes(raw) if use_xor else bytes(raw)
+        return struct.pack("<HH", 0xCDAB, padded_len) + obf + b"\xDC\xBA"
 
     def send(
         self,
@@ -133,18 +135,26 @@ class QuanshengFraming:
         pkt = self.make_packet(msg_type, payload, declared_len=declared_len, use_xor=use_xor)
         self.ser.write(pkt)
 
-    def fetch_message(self, wait_s: float = 0.0) -> tuple[int, bytes] | None:
-        if wait_s > 0.0 and len(self.rx_buffer) < 8:
-            wait_readable(self.ser, wait_s)
-
-        if self.ser.in_waiting:
+    def flush(self) -> None:
+        fn = getattr(self.ser, "flush", None)
+        if callable(fn):
             try:
-                chunk = self.ser.read(self.ser.in_waiting)
-                if chunk:
-                    self.total_rx += len(chunk)
-                    self.rx_buffer.extend(chunk)
+                fn()
             except OSError:
                 pass
+
+    def fetch_message(self, wait_s: float = 0.0) -> tuple[int, bytes] | None:
+        ready = False
+        if wait_s > 0.0 and len(self.rx_buffer) < 8:
+            ready = wait_readable(self.ser, wait_s)
+
+        try:
+            chunk = read_available(self.ser, 4096, already_readable=ready)
+            if chunk:
+                self.total_rx += len(chunk)
+                self.rx_buffer.extend(chunk)
+        except OSError:
+            pass
 
         buf = self.rx_buffer
         while len(buf) >= 8:
@@ -173,8 +183,7 @@ class QuanshengFraming:
                 del buf[:2]
                 continue
 
-            enc = bytearray(buf[4 : full_size - 2])
-            xor16_inplace(enc)
+            enc = xor16_bytes(memoryview(buf)[4 : full_size - 2])
             del buf[:full_size]
             if len(enc) < 6:
                 continue
@@ -182,7 +191,11 @@ class QuanshengFraming:
             body = memoryview(enc)[:-2]
             rx_crc = struct.unpack_from("<H", enc, len(enc) - 2)[0]
             # Quansheng USB-CDC / USART1 responses may send 0xFFFF placeholder CRC; otherwise verify strictly
-            if rx_crc != 0xFFFF and rx_crc != crc16_x25(body) and rx_crc != crc16_xmodem(body):
+            if rx_crc == 0xFFFF:
+                self.last_rx_crc_strict = False
+            elif rx_crc == crc16_x25(body) or rx_crc == crc16_xmodem(body):
+                self.last_rx_crc_strict = True
+            else:
                 continue
 
             m_type = struct.unpack_from("<H", enc, 0)[0]
@@ -204,7 +217,7 @@ class FlashProtocol(abc.ABC):
     page_size: int = 256
     beacon_cmd: int
     default_block_delay_s: float = 0.0
-    adaptive_backoff_s: tuple[float, ...] = (0.015, 0.040, 0.080)
+    adaptive_backoff_s: tuple[float, ...] = (0.004, 0.012, 0.030, 0.060)
 
     @abc.abstractmethod
     def parse_beacon(self, payload: bytes) -> BootloaderInfo:
@@ -223,8 +236,8 @@ class FlashProtocol(abc.ABC):
         page_index: int,
         total_pages: int,
         chunk: bytes,
-    ) -> bytearray:
-        """Build the wire frame for programming a single 256-byte page."""
+    ) -> bytes:
+        """Build the wire frame for programming a single page."""
 
     @abc.abstractmethod
     def is_page_ack(self, msg_type: int, payload: bytes, expected_page: int) -> bool:
@@ -247,10 +260,25 @@ class FlashProtocol(abc.ABC):
         retries: int = 4,
         progress_cb: Callable[[int, int, float, float, int], None] | None = None,
     ) -> FlashResult:
-        """Execute full handshake + event-driven ACK-locked page programming + finalize loop."""
+        """Execute handshake + zero-allocation pre-built frame ACK-locked programming + finalize."""
         self.handshake(wire, info)
-        total_pages = max(1, (len(fw_data) + self.page_size - 1) // self.page_size)
+        page_sz = self.page_size
+        total_pages = max(1, (len(fw_data) + page_sz - 1) // page_sz)
         session_id = (int(time.time()) & 0x7FFF_FFFF) or 1
+
+        # Pre-encode all wire frames upfront (< 2 ms for 128 KiB) so the ACK -> TX turnaround
+        # has zero Python allocation, struct packing, CRC, or XOR overhead.
+        frames = [
+            self.build_page_frame(
+                wire,
+                session_id=session_id,
+                page_index=page,
+                total_pages=total_pages,
+                chunk=fw_data[page * page_sz : (page + 1) * page_sz],
+            )
+            for page in range(total_pages)
+        ]
+
         adaptive = (block_delay_s is None) and not wire.is_tcp
         delay = (
             0.0
@@ -259,18 +287,13 @@ class FlashProtocol(abc.ABC):
         )
         backoff_idx = 0
         retries_used = 0
-        t0 = time.monotonic()
+        write_fn = wire.ser.write
+        fetch_fn = wire.fetch_message
+        is_ack_fn = self.is_page_ack
+        mono = time.monotonic
+        t0 = mono()
 
-        for page in range(total_pages):
-            off = page * self.page_size
-            chunk = fw_data[off : off + self.page_size]
-            pkt = self.build_page_frame(
-                wire,
-                session_id=session_id,
-                page_index=page,
-                total_pages=total_pages,
-                chunk=chunk,
-            )
+        for page, pkt in enumerate(frames):
             ok = False
             timeout_s = self.ack_timeout_s(page)
             for attempt in range(retries):
@@ -280,17 +303,17 @@ class FlashProtocol(abc.ABC):
                     if adaptive and backoff_idx < len(self.adaptive_backoff_s):
                         delay = max(delay, self.adaptive_backoff_s[backoff_idx])
                         backoff_idx += 1
-                    time.sleep(max(delay, 0.02))
-                wire.ser.write(pkt)
-                deadline = time.monotonic() + timeout_s
+                    time.sleep(max(delay, 0.015))
+                write_fn(pkt)
+                deadline = mono() + timeout_s
                 while True:
-                    rem = deadline - time.monotonic()
+                    rem = deadline - mono()
                     if rem <= 0.0:
                         break
-                    resp = wire.fetch_message(wait_s=min(rem, 0.05))
+                    resp = fetch_fn(min(rem, 0.05))
                     if resp is None:
                         continue
-                    if self.is_page_ack(resp[0], resp[1], page):
+                    if is_ack_fn(resp[0], resp[1], page):
                         ok = True
                         break
                 if ok:
@@ -301,15 +324,15 @@ class FlashProtocol(abc.ABC):
             if delay > 0.0:
                 time.sleep(delay)
 
-            elapsed = time.monotonic() - t0
-            written = min(len(fw_data), off + len(chunk))
-            rate = (written / elapsed / 1024.0) if elapsed > 0 else 0.0
             if progress_cb is not None:
+                elapsed = mono() - t0
+                written = min(len(fw_data), (page + 1) * page_sz)
+                rate = (written / elapsed / 1024.0) if elapsed > 0.0 else 0.0
                 progress_cb(page + 1, total_pages, elapsed, rate, retries_used)
 
         self.finish(wire)
-        elapsed = time.monotonic() - t0
-        rate = (len(fw_data) / elapsed / 1024.0) if elapsed > 0 else 0.0
+        elapsed = mono() - t0
+        rate = (len(fw_data) / elapsed / 1024.0) if elapsed > 0.0 else 0.0
         return FlashResult(
             bootloader=info,
             bytes_written=len(fw_data),

@@ -226,6 +226,80 @@ fn validate_with_seal<'a>(
     validate_krx_layout(summary, vflags, zone_a_off, device_seal_key.as_ref())
 }
 
+#[cfg(feature = "krx_paged")]
+#[inline(never)]
+fn setup_paged_slot(
+    summary: &kernel::runtime::KrxSummary<'_>,
+    exec: &kernel::runtime::SectionExecution,
+    hdr_base: usize,
+    header_len: usize,
+    payload_read: usize,
+    max_arena: usize,
+) -> Result<Option<(u16, u16)>, KrxLaunchError> {
+    let slot = super::native_runner::slot_mut();
+    let pay_size = if exec.payload_size > 0 {
+        exec.payload_size
+    } else {
+        payload_read as u32
+    };
+    let cache_base_off = if exec.got_offset > 0 {
+        (exec.got_offset + 7) & !7
+    } else {
+        0
+    };
+    if (cache_base_off as usize) >= max_arena {
+        return Err(KrxLaunchError::InsufficientRam);
+    }
+    let avail_cache = max_arena
+        .saturating_sub(cache_base_off as usize)
+        .min(super::native_runner::PAGED_CACHE_MAX_BYTES);
+    let (bmap_off, bmap_cnt) = summary.aux.block_map.map_or((0, 0), |map| {
+        let cnt = map.len() / kernel::runtime::BlockEntry::SIZE;
+        let cached = cnt.min(super::native_runner::INLINE_BMAP_CAP);
+        for i in 0..cached {
+            if let Some(e) =
+                kernel::runtime::BlockEntry::parse(&map[i * kernel::runtime::BlockEntry::SIZE..])
+            {
+                slot.inline_bmap[i] = e;
+            }
+        }
+        slot.inline_bmap_len = cached as u8;
+        (
+            (map.as_ptr() as usize).saturating_sub(hdr_base) as u32,
+            cnt as u16,
+        )
+    });
+    let win = &mut slot.window;
+    win.shadow_stack.clear();
+    win.cache.configure(
+        exec.page_size,
+        exec.cache_blocks,
+        avail_cache,
+        cache_base_off,
+        exec.rt_pin_mask,
+        header_len as u32 + cache_base_off as u32,
+        pay_size.saturating_sub(cache_base_off as u32),
+        bmap_off,
+        bmap_cnt,
+    );
+    if win.cache.active_slots == 0 {
+        return Err(KrxLaunchError::InsufficientRam);
+    }
+    super::native_runner::reset_way_tags(
+        crate::data::arena::zone_b_base_ptr() as usize + cache_base_off as usize,
+        win.cache.page_size(),
+    );
+    let pending = if win.cache.page_count > 0 && (exec.entry_point & !1) >= cache_base_off as u32 {
+        let rel_ep = (exec.entry_point & !1) - cache_base_off as u32;
+        let init_page = (rel_ep >> win.cache.page_shift) as u16;
+        let init_off = (rel_ep & ((1u32 << win.cache.page_shift) - 1)) as u16;
+        Some((init_page, init_off))
+    } else {
+        None
+    };
+    Ok(pending)
+}
+
 /// Shared header validation, capability/RAM check, and 3-Zone package loader.
 #[inline(never)]
 fn load_krx_into_slot(
@@ -381,70 +455,24 @@ fn load_krx_into_slot(
         slot.pkg_ino = cached_ino;
         slot.file_size = cached_fsz;
 
-        let mut pending_entry_fault: Option<(u16, u16)> = None;
-        if is_paged {
-            #[cfg(feature = "krx_paged")]
-            {
-                let pay_size = if exec.payload_size > 0 {
-                    exec.payload_size
-                } else {
-                    payload_read as u32
-                };
-                let cache_base_off = if exec.got_offset > 0 {
-                    (exec.got_offset + 7) & !7
-                } else {
-                    0
-                };
-                if (cache_base_off as usize) >= max_arena {
-                    return Err(KrxLaunchError::InsufficientRam);
-                }
-                let avail_cache = max_arena
-                    .saturating_sub(cache_base_off as usize)
-                    .min(super::native_runner::PAGED_CACHE_MAX_BYTES);
-                let (bmap_off, bmap_cnt) = summary.aux.block_map.map_or((0, 0), |map| {
-                    let cnt = map.len() / kernel::runtime::BlockEntry::SIZE;
-                    let cached = cnt.min(super::native_runner::INLINE_BMAP_CAP);
-                    for i in 0..cached {
-                        if let Some(e) = kernel::runtime::BlockEntry::parse(
-                            &map[i * kernel::runtime::BlockEntry::SIZE..],
-                        ) {
-                            slot.inline_bmap[i] = e;
-                        }
-                    }
-                    slot.inline_bmap_len = cached as u8;
-                    (
-                        (map.as_ptr() as usize).saturating_sub(hdr_base) as u32,
-                        cnt as u16,
-                    )
-                });
-                let win = &mut slot.window;
-                win.shadow_stack.clear();
-                win.cache.configure(
-                    exec.page_size,
-                    exec.cache_blocks,
-                    avail_cache,
-                    cache_base_off,
-                    exec.rt_pin_mask,
-                    header_len as u32 + cache_base_off as u32,
-                    pay_size.saturating_sub(cache_base_off as u32),
-                    bmap_off,
-                    bmap_cnt,
-                );
-                if win.cache.active_slots == 0 {
-                    return Err(KrxLaunchError::InsufficientRam);
-                }
-                super::native_runner::reset_way_tags(
-                    crate::data::arena::zone_b_base_ptr() as usize + cache_base_off as usize,
-                    win.cache.page_size(),
-                );
-                if win.cache.page_count > 0 && (exec.entry_point & !1) >= cache_base_off as u32 {
-                    let rel_ep = (exec.entry_point & !1) - cache_base_off as u32;
-                    let init_page = (rel_ep >> win.cache.page_shift) as u16;
-                    let init_off = (rel_ep & ((1u32 << win.cache.page_shift) - 1)) as u16;
-                    pending_entry_fault = Some((init_page, init_off));
-                }
-            }
-        }
+        #[cfg(feature = "krx_paged")]
+        let pending_entry_fault = if is_paged {
+            setup_paged_slot(
+                summary,
+                exec,
+                hdr_base,
+                header_len,
+                payload_read,
+                max_arena,
+            )?
+        } else {
+            None
+        };
+        #[cfg(not(feature = "krx_paged"))]
+        let pending_entry_fault: Option<(u16, u16)> = {
+            let _ = hdr_base;
+            None
+        };
 
         let mut code_size = if exec.got_offset > 0 {
             exec.got_offset as u32

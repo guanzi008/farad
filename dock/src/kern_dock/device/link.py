@@ -490,6 +490,11 @@ class DockLink:
             self.emu_halted = bool(st["halted"])
         if "volume_pct" in st:
             self.volume_pct = int(st["volume_pct"])
+        if "is_k10pro" in st or "target" in st:
+            emu_model = detect_hardware_model("", emu_status=st)
+            if emu_model != self.detected_model:
+                self.detected_model = emu_model
+                changed = True
         for k in ("stack_peak_used", "hardfault_count", "flash_erases", "flash_program_bytes", "tx_active", "mips"):
             if k in st:
                 self.last_telemetry[k] = st[k]
@@ -540,6 +545,7 @@ class DockLink:
         if self.emu_ctl_port:
             st = self.emu_ctl("status", timeout=0.35)
             if isinstance(st, dict) and st.get("ok"):
+                self.emu_status = st
                 if not st.get("powered", True):
                     self.emu_ctl("set_power_knob", powered=True, volume_pct=35, timeout=0.35)
                     time.sleep(0.12)
@@ -582,12 +588,13 @@ class DockLink:
                         if bl.get("protocol") == "k10-8.0x"
                         else f"Bootloader {bl['version']}"
                     )
-                    self.detected_model = model_override or (
+                    self.detected_model = (
                         "k10-pro"
                         if bl.get("model") == "k10-pro"
                         else detect_hardware_model(
                             f"{port_info.pretty_name if port_info else ''} {bl.get('version', '')}",
                             port_info=port_info,
+                            emu_status=self.emu_status if self.emu_ctl_port else None,
                         )
                     )
                     self.connected = True
@@ -634,8 +641,11 @@ class DockLink:
             self.status_led = led_map.get(int(telem.get("status_led_raw", 0)) & 0x03, "off")
             self.bk4829_gpio = int(telem.get("bk4829_gpio", 0))
             self.volume_name = kernfs_mount.resolve_volume_name(port, hello=hello, telemetry=telem)
-            self.detected_model = model_override or detect_hardware_model(
-                self.volume_name, hello=hello, port_info=port_info
+            self.detected_model = detect_hardware_model(
+                self.volume_name,
+                hello=hello,
+                port_info=port_info,
+                emu_status=self.emu_status if self.emu_ctl_port else None,
             )
             self.connected = True
             self.connected_at = time.monotonic()

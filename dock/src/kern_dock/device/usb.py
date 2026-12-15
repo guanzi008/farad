@@ -283,10 +283,11 @@ def probe_bootloader_beacon(port: str, duration_s: float = 0.85) -> dict[str, st
                         if pkt[-2:] == b"\xDC\xBA" and plen >= 4:
                             body = bytearray(pkt[4 : 4 + plen])
                             cmd = int.from_bytes(body[0:2], "little")
-                            if cmd != 0x0518 and _flasher is not None:
+                            if cmd not in (0x0518, 0x02C0) and _flasher is not None:
                                 _flasher.Protocol("").obfuscate(body)
                                 cmd = int.from_bytes(body[0:2], "little")
-                            if cmd == 0x0518:
+                            if cmd in (0x0518, 0x02C0):
+                                is_k10 = cmd == 0x02C0
                                 payload = bytes(body[4:])
                                 if len(payload) >= 20:
                                     uid = payload[:16].hex()
@@ -294,7 +295,12 @@ def probe_bootloader_beacon(port: str, duration_s: float = 0.85) -> dict[str, st
                                 else:
                                     uid = "4b45524e454d553030303031"
                                     ver = payload.split(b"\x00")[0].decode("utf-8", errors="ignore").strip()
-                                return {"version": ver or "7.02.02", "uid": uid}
+                                return {
+                                    "version": ver or ("8.02.05" if is_k10 else "7.02.02"),
+                                    "uid": uid,
+                                    "protocol": "k10-8.0x" if is_k10 else "k1-7.0x",
+                                    "model": "k10-pro" if is_k10 else "k1",
+                                }
                         del buf[: idx + total]
         finally:
             try:
@@ -341,10 +347,28 @@ def detect_hardware_model(
     volume_name: str,
     hello: dict[str, Any] | None = None,
     port_info: DetectedPort | None = None,
+    emu_status: dict[str, Any] | None = None,
 ) -> str:
+    if isinstance(emu_status, dict):
+        if emu_status.get("is_k10pro"):
+            return "k10-pro"
+        emu_target = str(emu_status.get("target") or "").lower()
+        if "k10" in emu_target:
+            return "k10-pro"
+        if "5r" in emu_target:
+            return "uv5r-plus"
+        if "k5" in emu_target or "k6" in emu_target:
+            return "k5v3"
+    hello_parts: list[str] = []
+    if isinstance(hello, dict):
+        for k in ("device", "model", "target", "board"):
+            v = hello.get(k)
+            if v:
+                hello_parts.append(str(v))
     blob = " ".join(
         [
             volume_name or "",
+            *hello_parts,
             (port_info.pretty_name if port_info else ""),
             (port_info.model if port_info else ""),
         ]
@@ -359,6 +383,10 @@ def detect_hardware_model(
         return "k5v3"
     if "k1" in blob:
         return "k1"
-    if hello and (int(hello.get("hardware_profile", 0) or 0) & 0xFF) == 0x05:
-        return "k5v3"
+    if hello:
+        hw_prof = int(hello.get("hardware_profile", 0) or 0) & 0xFF
+        if hw_prof == 0x10:
+            return "k10-pro"
+        if hw_prof == 0x05:
+            return "k5v3"
     return "k1"

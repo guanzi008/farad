@@ -7,30 +7,38 @@ from pathlib import Path
 from typing import Any
 
 from ...device.media import (
+    ANIM_MAX_FRAMES,
     AUDIO_CFG_PATH,
     BUILTIN_JINGLE_PRESETS,
     BUILTIN_ROGER_PRESETS,
     BUILTIN_SPLASH_PRESETS,
     DISPLAY_CFG_PATH,
+    DITHER_MODES,
+    FIT_MODES,
     JINGLE_DIR,
     NOTE_FREQS_HZ,
     ROGER_DIR,
     SPLASH_ANIM_NAMES,
     SPLASH_DIR,
     SPLASH_DUR_NAMES,
+    SPLASH_FORMATS,
     SPLASH_H,
     SPLASH_RAW_LEN,
     SPLASH_W,
+    apply_boot_transition,
     decode_kt_ton,
+    decode_splash_blob,
     draw_line,
     draw_rect,
     encode_kt_ton,
+    encode_splash_blob,
+    export_splash_png,
     flip_h_raw,
+    flip_v_raw,
     flood_fill,
     get_pixel,
-    image_to_st7565,
+    import_media_frames,
     invert_raw,
-    packbits_compress,
     packbits_decompress,
     parse_audio_cfg,
     parse_display_cfg,
@@ -38,7 +46,6 @@ from ...device.media import (
     patch_display_cfg,
     provision_media_pack,
     render_text_banner,
-    set_pixel,
 )
 from ..api import PluginContext, PluginManifest
 
@@ -126,8 +133,12 @@ class _BootMediaPage:
         self._ctx = ctx
         self._syncing = False
 
-        # Splash editor state
-        self._raw = packbits_decompress(BUILTIN_SPLASH_PRESETS[0][2])
+        # Splash & ANIM v1 editor state
+        self._frames: list[bytearray] = [packbits_decompress(BUILTIN_SPLASH_PRESETS[0][2])]
+        self._frame_idx: int = 0
+        self._frame_ms: int = 80
+        self._anim_loop: bool = True
+        self._splash_fmt: str = "auto"  # auto | rle | img | anm
         self._undo: list[bytearray] = []
         self._redo: list[bytearray] = []
         self._tool = "pencil"  # pencil | brush | line | rect | fill
@@ -138,6 +149,9 @@ class _BootMediaPage:
         self._last_pt: tuple[int, int] | None = None
         self._import_path: Path | None = None
         self._active_splash_path = f"{SPLASH_DIR}/01_quansheng.rle"
+        self._preview_timer: int = 0
+        self._preview_step: int = 0
+        self._preview_buf: bytearray | None = None
 
         # Audio composer state
         self._audio_kind = "jingle"  # jingle | roger
@@ -147,8 +161,17 @@ class _BootMediaPage:
 
         self.widget = self._build()
         self.widget.connect("map", lambda _w: self.refresh_from_radio())
+        self.widget.connect("unmap", lambda _w: self._stop_preview())
         self._update_splash_stats()
         self._rebuild_note_rows()
+
+    @property
+    def _raw(self) -> bytearray:
+        return self._frames[self._frame_idx]
+
+    @_raw.setter
+    def _raw(self, value: bytearray) -> None:
+        self._frames[self._frame_idx] = value
 
     # ------------------------------------------------------------------ UI Build
     def _build(self) -> Any:
@@ -176,31 +199,100 @@ class _BootMediaPage:
 
     # --------------------------------------------------------- Tab 1: Boot Splash
     def _build_tab_splash(self) -> Any:
-        Adw, Gtk = self._Adw, self._Gtk
-        from ...ui.widgets.util import wrap_actions
+        Adw, Gtk, Gio = self._Adw, self._Gtk, __import__("gi.repository.Gio", fromlist=["Gio"])
 
         page = Adw.PreferencesPage()
 
-        # 1. Interactive 128x64 ST7565 Pixel Canvas Card
+        # ── 1. Canvas Card (quiet GNOME HIG toolbar + authentic ST7565 bezel + timeline bar) ──
         grp_canvas = Adw.PreferencesGroup(
-            title="128×64 Boot Splash Studio",
-            description="Left-drag draw · Right-drag erase · Authentic ST7565 1.35× pixel geometry",
+            title="Boot Splash &amp; Animation",
+            description="128×64 ST7565 · Left-drag draws, right-drag erases",
         )
-        preset_bar = wrap_actions(align=1.0)
-        for fname, label, rle in BUILTIN_SPLASH_PRESETS:
-            b = Gtk.Button(label=label.split()[0])
-            b.add_css_class("quick-chip")
-            b.set_tooltip_text(f"Load {label} preset")
-            b.connect("clicked", lambda _b, fn=fname, d=rle: self._load_splash_preset(fn, d))
-            preset_bar.append(b)
-        grp_canvas.set_header_suffix(preset_bar)
 
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        # Clean top-right actions: Import… + Overflow Menu (Presets, Transform, Banner, Aspect)
+        hdr_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        btn_import = Gtk.Button(label="Import…", tooltip_text="Import PNG, JPG, WebP, GIF, APNG, .rle, .img, or .anm")
+        btn_import.connect("clicked", lambda _b: self._pick_import_image())
+        hdr_box.append(btn_import)
+
+        # Callsign Banner Popover (launched cleanly from menu or button)
+        pop_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(pop_banner, f"set_margin_{m}")(12)
+        pop_banner.set_size_request(240, -1)
+        lbl_b = Gtk.Label(label="Callsign Banner", xalign=0)
+        lbl_b.add_css_class("heading")
+        e_title = Gtk.Entry(placeholder_text="Callsign (e.g. K7DRW)", text="FARAD")
+        e_sub = Gtk.Entry(placeholder_text="Subtitle", text="MICROKERNEL OS")
+        chk_border = Gtk.CheckButton(label="Double frame border", active=True)
+        banner_pop = Gtk.Popover(child=pop_banner)
+        b_gen = Gtk.Button(label="Generate")
+        b_gen.add_css_class("suggested-action")
+        b_gen.connect(
+            "clicked",
+            lambda _b: (
+                self._stop_preview(),
+                self._push_undo(),
+                self._set_raw(render_text_banner(e_title.get_text(), e_sub.get_text(), border=chk_border.get_active())),
+                banner_pop.popdown(),
+            ),
+        )
+        for w in (lbl_b, e_title, e_sub, chk_border, b_gen):
+            pop_banner.append(w)
+        btn_banner = Gtk.MenuButton(label="Banner", popover=banner_pop, tooltip_text="Generate crisp 128×64 callsign banner")
+        hdr_box.append(btn_banner)
+
+        # Native Gio.Menu overflow for Presets, Transforms, and Display Aspect
+        ag = Gio.SimpleActionGroup()
+        for idx, (fname, _lbl, rle) in enumerate(BUILTIN_SPLASH_PRESETS):
+            act = Gio.SimpleAction.new(f"preset-{idx}", None)
+            act.connect("activate", lambda _a, _p, fn=fname, d=rle: self._load_splash_preset(fn, d))
+            ag.add_action(act)
+        for name, cb in (
+            ("flip-h", self._splash_flip_h),
+            ("flip-v", self._splash_flip_v),
+            ("invert", self._splash_invert),
+            ("clear", self._splash_clear),
+            ("aspect", self._toggle_pixel_aspect),
+        ):
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", lambda _a, _p, f=cb: f())
+            ag.add_action(act)
+
+        menu = Gio.Menu()
+        sec_pre = Gio.Menu()
+        for idx, (_fname, lbl, _rle) in enumerate(BUILTIN_SPLASH_PRESETS):
+            sec_pre.append(lbl, f"splash.preset-{idx}")
+        menu.append_submenu("Presets", sec_pre)
+
+        sec_tr = Gio.Menu()
+        sec_tr.append("Flip Horizontal", "splash.flip-h")
+        sec_tr.append("Flip Vertical", "splash.flip-v")
+        sec_tr.append("Invert Pixels", "splash.invert")
+        sec_tr.append("Clear Frame", "splash.clear")
+        menu.append_section(None, sec_tr)
+
+        sec_disp = Gio.Menu()
+        sec_disp.append("Toggle 1.35× LCD / 1:1 Aspect", "splash.aspect")
+        menu.append_section(None, sec_disp)
+
+        btn_more = Gtk.MenuButton(icon_name="view-more-symbolic", menu_model=menu, tooltip_text="Presets & frame actions")
+        btn_more.add_css_class("flat")
+        hdr_box.append(btn_more)
+        grp_canvas.set_header_suffix(hdr_box)
+
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         card.add_css_class("card")
-        card.add_css_class("device-hero")
+        card.insert_action_group("splash", ag)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(card, f"set_margin_{m}")(0)
 
-        # Responsive wrapping tool strip (never clips at narrow widths)
-        tools_row = wrap_actions(align=0.0)
+        # Quiet drawing toolbar (centered linked tools + undo/redo)
+        tb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        tb_row.set_margin_top(10)
+        tb_row.set_margin_start(12)
+        tb_row.set_margin_end(12)
+
         tool_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
         tool_seg.add_css_class("linked")
         self._tool_btns: dict[str, Any] = {}
@@ -209,61 +301,26 @@ class _BootMediaPage:
             tb.connect("toggled", self._on_tool_toggled, tid)
             tool_seg.append(tb)
             self._tool_btns[tid] = tb
-        tools_row.append(tool_seg)
+        tb_row.append(tool_seg)
 
-        ops_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
+        spacer = Gtk.Box(hexpand=True)
+        tb_row.append(spacer)
+
         for icon, tip, fn in (
             ("edit-undo-symbolic", "Undo", self._splash_undo),
             ("edit-redo-symbolic", "Redo", self._splash_redo),
-            ("object-flip-horizontal-symbolic", "Flip horizontal", self._splash_flip_h),
-            ("color-select-symbolic", "Invert pixels", self._splash_invert),
-            ("edit-clear-symbolic", "Clear canvas", self._splash_clear),
         ):
             ob = Gtk.Button(icon_name=icon, tooltip_text=tip)
             ob.add_css_class("flat")
             ob.connect("clicked", lambda _b, f=fn: f())
-            ops_seg.append(ob)
-        tools_row.append(ops_seg)
+            tb_row.append(ob)
+        card.append(tb_row)
 
-        # Callsign / Text Banner Popover
-        pop_banner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        pop_banner.set_margin_top(10)
-        pop_banner.set_margin_bottom(10)
-        pop_banner.set_margin_start(10)
-        pop_banner.set_margin_end(10)
-        pop_banner.set_size_request(220, -1)
-        e_title = Gtk.Entry(placeholder_text="Callsign / Title (e.g. K7DRW)", text="KERN")
-        e_sub = Gtk.Entry(placeholder_text="Subtitle (e.g. KERN OS)", text="MICROKERNEL OS")
-        chk_border = Gtk.CheckButton(label="Double frame border", active=True)
-        banner_pop = Gtk.Popover(child=pop_banner)
-        b_gen = Gtk.Button(label="Generate Banner")
-        b_gen.add_css_class("suggested-action")
-        b_gen.connect(
-            "clicked",
-            lambda _b: (
-                self._push_undo(),
-                self._set_raw(render_text_banner(e_title.get_text(), e_sub.get_text(), border=chk_border.get_active())),
-                banner_pop.popdown(),
-            ),
-        )
-        for w in (Gtk.Label(label="Callsign Banner Generator", xalign=0), e_title, e_sub, chk_border, b_gen):
-            pop_banner.append(w)
-        btn_banner = Gtk.MenuButton(label="Banner", popover=banner_pop, tooltip_text="Generate crisp bitmap callsign banner")
-        tools_row.append(btn_banner)
-
-        btn_import = Gtk.Button(label="Import…", tooltip_text="Import PNG/JPG/BMP with Floyd-Steinberg dithering")
-        btn_import.connect("clicked", lambda _b: self._pick_import_image())
-        tools_row.append(btn_import)
-
-        self.btn_aspect = Gtk.Button(label="1.35× LCD", tooltip_text="Toggle authentic ST7565 1.35× pixel ratio vs 1:1 square")
-        self.btn_aspect.add_css_class("quick-chip")
-        self.btn_aspect.connect("clicked", lambda _b: self._toggle_pixel_aspect())
-        tools_row.append(self.btn_aspect)
-        card.append(tools_row)
-
-        # Responsive 128x64 ST7565 Canvas with authentic pixel aspect ratio (never overflows!)
+        # Authentic 128x64 ST7565 LCD Canvas
         bezel = Gtk.Box(hexpand=True, halign=Gtk.Align.FILL)
         bezel.add_css_class("splash-bezel")
+        bezel.set_margin_start(12)
+        bezel.set_margin_end(12)
         self.canvas_frame = Gtk.AspectFrame(
             xalign=0.5,
             yalign=0.5,
@@ -272,10 +329,9 @@ class _BootMediaPage:
             hexpand=True,
             halign=Gtk.Align.FILL,
         )
-        self.canvas = Gtk.DrawingArea(content_width=220, content_height=148, hexpand=True, vexpand=True)
+        self.canvas = Gtk.DrawingArea(content_width=240, content_height=162, hexpand=True, vexpand=True)
         self.canvas.set_draw_func(self._draw_splash_canvas)
 
-        # Left-click drag = draw ink, Right-click drag = erase
         drag_l = Gtk.GestureDrag(button=1)
         drag_l.connect("drag-begin", lambda _g, x, y: self._canvas_down(x, y, True))
         drag_l.connect("drag-update", lambda _g, dx, dy: self._canvas_move(dx, dy))
@@ -292,42 +348,134 @@ class _BootMediaPage:
         bezel.append(self.canvas_frame)
         card.append(bezel)
 
-        # Import Tuning Bar (visible after importing an image)
-        self.import_bar = wrap_actions(align=0.0)
-        self.import_bar.set_visible(False)
-        self.chk_dither = Gtk.CheckButton(label="Dither", active=True)
-        self.chk_dither.connect("toggled", lambda _c: self._reapply_import())
-        self.chk_inv_imp = Gtk.CheckButton(label="Invert", active=False)
-        self.chk_inv_imp.connect("toggled", lambda _c: self._reapply_import())
-        self.scale_thresh = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 32, 224, 4)
-        self.scale_thresh.set_value(128)
-        self.scale_thresh.set_size_request(140, -1)
-        self.scale_thresh.connect("value-changed", lambda _s: self._reapply_import())
-        for w in (self.chk_dither, self.chk_inv_imp, Gtk.Label(label="Threshold"), self.scale_thresh):
-            self.import_bar.append(w)
-        card.append(self.import_bar)
+        # Bottom Playback & Frame Timeline Bar
+        tl_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        tl_row.set_margin_bottom(10)
+        tl_row.set_margin_start(12)
+        tl_row.set_margin_end(12)
 
-        # Save & Deploy Footer inside card (responsive wrap)
-        foot = wrap_actions(align=0.0)
-        self.splash_name_entry = Gtk.Entry(placeholder_text="custom.rle", text="custom.rle")
-        self.splash_name_entry.set_width_chars(14)
-        self.splash_size_chip = Gtk.Label(label="— B RLE", valign=Gtk.Align.CENTER)
-        self.splash_size_chip.add_css_class("cap-chip")
-        b_save_push = Gtk.Button(label="Push & Set Active")
-        b_save_push.add_css_class("suggested-action")
-        b_save_push.connect("clicked", lambda _b: self._push_current_splash(activate=True))
-        b_save_only = Gtk.Button(label="Save to Radio")
-        b_save_only.connect("clicked", lambda _b: self._push_current_splash(activate=False))
-        self.btn_test_boot = Gtk.Button(label="Test Boot", tooltip_text="Cold-boot kern-emu to watch your live boot splash & jingle")
-        self.btn_test_boot.connect("clicked", lambda _b: self._test_boot_on_emu())
-        for w in (self.splash_name_entry, self.splash_size_chip, b_save_only, b_save_push, self.btn_test_boot):
-            foot.append(w)
-        card.append(foot)
+        self.btn_preview = Gtk.ToggleButton(
+            icon_name="media-playback-start-symbolic",
+            tooltip_text="Preview animation or boot transition live on canvas",
+        )
+        self.btn_preview.connect("toggled", self._on_preview_toggled)
+        tl_row.append(self.btn_preview)
+
+        nav_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        nav_seg.add_css_class("linked")
+        self.btn_prev_frame = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text="Previous frame")
+        self.btn_prev_frame.connect("clicked", lambda _b: self._step_frame(-1))
+        self.lbl_frame_pos = Gtk.Label(label="1 / 1")
+        self.lbl_frame_pos.add_css_class("numeric")
+        self.lbl_frame_pos.add_css_class("dim-label")
+        self.lbl_frame_pos.set_margin_start(8)
+        self.lbl_frame_pos.set_margin_end(8)
+        self.btn_next_frame = Gtk.Button(icon_name="go-next-symbolic", tooltip_text="Next frame")
+        self.btn_next_frame.connect("clicked", lambda _b: self._step_frame(1))
+        nav_seg.append(self.btn_prev_frame)
+        nav_seg.append(self.btn_next_frame)
+        tl_row.append(nav_seg)
+        tl_row.append(self.lbl_frame_pos)
+
+        tl_row.append(Gtk.Box(hexpand=True))
+
+        self.splash_size_label = Gtk.Label(label="—")
+        self.splash_size_label.add_css_class("caption")
+        self.splash_size_label.add_css_class("numeric")
+        self.splash_size_label.add_css_class("dim-label")
+        tl_row.append(self.splash_size_label)
+
+        for icon, tip, cb in (
+            ("list-add-symbolic", "Add blank frame", lambda: self._add_frame(duplicate=False)),
+            ("edit-copy-symbolic", "Duplicate current frame", lambda: self._add_frame(duplicate=True)),
+            ("list-remove-symbolic", "Delete current frame", self._delete_frame),
+        ):
+            fb = Gtk.Button(icon_name=icon, tooltip_text=tip)
+            fb.add_css_class("flat")
+            fb.connect("clicked", lambda _b, f=cb: f())
+            tl_row.append(fb)
+        card.append(tl_row)
+
         grp_canvas.add(card)
         page.add(grp_canvas)
 
-        # 2. Boot Splash Behavior (/pref/display.cfg)
-        grp_cfg = Adw.PreferencesGroup(title="Boot Splash Behavior (/pref/display.cfg)")
+        # ── 2. Import & Quantization (shown automatically after importing an image or GIF) ──
+        self.grp_import = Adw.PreferencesGroup(title="Image &amp; GIF Quantization")
+        self.grp_import.set_visible(False)
+
+        self.combo_dither = Adw.ComboRow(
+            title="Dithering",
+            subtitle="Ordered Bayer 4×4 gives cleanest LCD gradients &amp; smallest RLE/ANIM files",
+            model=Gtk.StringList.new([lbl for _k, lbl in DITHER_MODES]),
+        )
+        self.combo_dither.set_selected(0)
+        self.combo_dither.connect("notify::selected", lambda *_a: self._reapply_import())
+        self.grp_import.add(self.combo_dither)
+
+        self.combo_fit = Adw.ComboRow(
+            title="Scaling",
+            model=Gtk.StringList.new([lbl for _k, lbl in FIT_MODES]),
+        )
+        self.combo_fit.set_selected(0)
+        self.combo_fit.connect("notify::selected", lambda *_a: self._reapply_import())
+        self.grp_import.add(self.combo_fit)
+
+        self.spin_thresh = Adw.SpinRow.new_with_range(16, 240, 8)
+        self.spin_thresh.set_title("Threshold")
+        self.spin_thresh.set_value(128)
+        self.spin_thresh.connect("notify::value", lambda *_a: self._reapply_import())
+        self.grp_import.add(self.spin_thresh)
+
+        self.sw_inv_imp = Adw.SwitchRow(title="Invert Source", active=False)
+        self.sw_inv_imp.connect("notify::active", lambda *_a: self._reapply_import())
+        self.grp_import.add(self.sw_inv_imp)
+        page.add(self.grp_import)
+
+        # ── 3. Format & Deploy (native Libadwaita rows) ──
+        grp_deploy = Adw.PreferencesGroup(title="Format &amp; Deploy")
+
+        self.splash_name_entry = Adw.EntryRow(title="Filename")
+        self.splash_name_entry.set_text("custom.rle")
+        grp_deploy.add(self.splash_name_entry)
+
+        self.combo_fmt = Adw.ComboRow(
+            title="Format",
+            subtitle="Auto selects smallest encoding (.rle / .img / ANIM v1 .anm)",
+            model=Gtk.StringList.new([lbl for _k, lbl in SPLASH_FORMATS]),
+        )
+        self.combo_fmt.set_selected(0)
+        self.combo_fmt.connect("notify::selected", self._on_format_changed)
+        grp_deploy.add(self.combo_fmt)
+
+        self.spin_frame_ms = Adw.SpinRow.new_with_range(30, 1000, 10)
+        self.spin_frame_ms.set_title("Frame Delay (ms)")
+        self.spin_frame_ms.set_value(self._frame_ms)
+        self.spin_frame_ms.set_visible(False)
+        self.spin_frame_ms.connect("notify::value", self._on_anim_timing_changed)
+        grp_deploy.add(self.spin_frame_ms)
+
+        self.sw_anim_loop = Adw.SwitchRow(title="Loop Animation", active=True)
+        self.sw_anim_loop.set_visible(False)
+        self.sw_anim_loop.connect("notify::active", self._on_anim_timing_changed)
+        grp_deploy.add(self.sw_anim_loop)
+
+        deploy_row = Adw.ActionRow(title="Target Actions", subtitle="Save locally or stream directly to /user/splash/ over RigWire")
+        deploy_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        b_export = Gtk.Button(label="Export…", tooltip_text="Save .rle, .anm, .img, or .png to disk")
+        b_export.connect("clicked", lambda _b: self._pick_export_splash())
+        b_save_only = Gtk.Button(label="Save")
+        b_save_only.connect("clicked", lambda _b: self._push_current_splash(activate=False))
+        b_save_push = Gtk.Button(label="Push & Activate")
+        b_save_push.add_css_class("suggested-action")
+        b_save_push.connect("clicked", lambda _b: self._push_current_splash(activate=True))
+        for w in (b_export, b_save_only, b_save_push):
+            deploy_btns.append(w)
+        deploy_row.add_suffix(deploy_btns)
+        grp_deploy.add(deploy_row)
+        page.add(grp_deploy)
+
+        # ── 4. Boot Splash Behavior (/pref/display.cfg) ──
+        grp_cfg = Adw.PreferencesGroup(title="Boot Behavior (/pref/display.cfg)")
         self.sw_splash_on = Adw.SwitchRow(title="Show Boot Splash", subtitle="Render active splash on power-on")
         self.sw_splash_on.connect("notify::active", self._on_display_cfg_changed)
         grp_cfg.add(self.sw_splash_on)
@@ -341,9 +489,15 @@ class _BootMediaPage:
         self.combo_dur.set_selected(2)
         self.combo_dur.connect("notify::selected", self._on_display_cfg_changed)
         grp_cfg.add(self.combo_dur)
+
+        boot_row = Adw.ActionRow(title="Emulator Cold Boot", subtitle="Reboot kern-emu to verify live splash &amp; jingle")
+        self.btn_test_boot = Gtk.Button(label="Test Boot", valign=Gtk.Align.CENTER)
+        self.btn_test_boot.connect("clicked", lambda _b: self._test_boot_on_emu())
+        boot_row.add_suffix(self.btn_test_boot)
+        grp_cfg.add(boot_row)
         page.add(grp_cfg)
 
-        # 3. On-Radio Splashes (/user/splash/)
+        # ── 5. On-Radio Splashes (/user/splash/) ──
         grp_list = Adw.PreferencesGroup(title="On-Radio Splashes (/user/splash/)")
         b_ref = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Refresh from radio")
         b_ref.add_css_class("flat")
@@ -509,9 +663,34 @@ class _BootMediaPage:
 
         return page
 
-    # ---------------------------------------------------- Splash Canvas Logic
+    # ---------------------------------------------------- Splash Canvas & Animation Logic
     def _set_raw(self, raw: bytearray) -> None:
-        self._raw = bytearray(raw[:SPLASH_RAW_LEN])
+        self._frames[self._frame_idx] = bytearray(raw[:SPLASH_RAW_LEN])
+        self._update_splash_stats()
+        self.canvas.queue_draw()
+
+    def _set_frames(
+        self,
+        frames: list[bytearray],
+        *,
+        frame_ms: int = 80,
+        loop: bool = True,
+        reset_undo: bool = True,
+    ) -> None:
+        self._stop_preview()
+        self._frames = [bytearray(f[:SPLASH_RAW_LEN]) for f in (frames or [bytearray(SPLASH_RAW_LEN)])][:ANIM_MAX_FRAMES]
+        self._frame_idx = 0
+        self._frame_ms = max(30, min(1000, int(frame_ms)))
+        self._anim_loop = bool(loop)
+        if reset_undo:
+            self._undo.clear()
+            self._redo.clear()
+        self._syncing = True
+        try:
+            self.spin_frame_ms.set_value(self._frame_ms)
+            self.sw_anim_loop.set_active(self._anim_loop)
+        finally:
+            self._syncing = False
         self._update_splash_stats()
         self.canvas.queue_draw()
 
@@ -541,15 +720,123 @@ class _BootMediaPage:
         self._push_undo()
         self._set_raw(flip_h_raw(self._raw))
 
+    def _splash_flip_v(self) -> None:
+        self._push_undo()
+        self._set_raw(flip_v_raw(self._raw))
+
     def _splash_clear(self) -> None:
         self._push_undo()
         self._set_raw(bytearray(SPLASH_RAW_LEN))
 
     def _load_splash_preset(self, fname: str, rle: bytes) -> None:
-        self._push_undo()
+        self._import_path = None
+        self.grp_import.set_visible(False)
         self.splash_name_entry.set_text(fname)
-        self.import_bar.set_visible(False)
-        self._set_raw(packbits_decompress(rle))
+        self._set_frames([packbits_decompress(rle)], frame_ms=80, loop=True)
+
+    def _step_frame(self, delta: int) -> None:
+        self._stop_preview()
+        if len(self._frames) <= 1:
+            return
+        self._frame_idx = (self._frame_idx + delta) % len(self._frames)
+        self._undo.clear()
+        self._redo.clear()
+        self._update_splash_stats()
+        self.canvas.queue_draw()
+
+    def _add_frame(self, *, duplicate: bool) -> None:
+        self._stop_preview()
+        if len(self._frames) >= ANIM_MAX_FRAMES:
+            self._ctx.toast(f"Maximum {ANIM_MAX_FRAMES} frames per ANIM v1 file")
+            return
+        new_buf = bytearray(self._raw) if duplicate else bytearray(SPLASH_RAW_LEN)
+        self._frames.insert(self._frame_idx + 1, new_buf)
+        self._frame_idx += 1
+        self._undo.clear()
+        self._redo.clear()
+        self._update_splash_stats()
+        self.canvas.queue_draw()
+
+    def _delete_frame(self) -> None:
+        self._stop_preview()
+        if len(self._frames) <= 1:
+            self._splash_clear()
+            return
+        self._frames.pop(self._frame_idx)
+        self._frame_idx = min(self._frame_idx, len(self._frames) - 1)
+        self._undo.clear()
+        self._redo.clear()
+        self._update_splash_stats()
+        self.canvas.queue_draw()
+
+    def _on_format_changed(self, *_a: Any) -> None:
+        idx = int(self.combo_fmt.get_selected())
+        self._splash_fmt = SPLASH_FORMATS[idx][0] if 0 <= idx < len(SPLASH_FORMATS) else "auto"
+        self._update_splash_stats()
+
+    def _on_anim_timing_changed(self, *_a: Any) -> None:
+        if self._syncing:
+            return
+        self._frame_ms = max(30, min(1000, int(self.spin_frame_ms.get_value())))
+        self._anim_loop = bool(self.sw_anim_loop.get_active())
+        self._update_splash_stats()
+
+    def _stop_preview(self) -> None:
+        if self._preview_timer:
+            try:
+                self._GLib.source_remove(self._preview_timer)
+            except Exception:
+                pass
+            self._preview_timer = 0
+        self._preview_buf = None
+        if hasattr(self, "btn_preview") and self.btn_preview.get_active():
+            self._syncing = True
+            try:
+                self.btn_preview.set_active(False)
+                self.btn_preview.set_icon_name("media-playback-start-symbolic")
+            finally:
+                self._syncing = False
+        if hasattr(self, "canvas"):
+            self.canvas.queue_draw()
+
+    def _on_preview_toggled(self, btn: Any) -> None:
+        if self._syncing:
+            return
+        if not btn.get_active():
+            self._stop_preview()
+            return
+        btn.set_icon_name("media-playback-pause-symbolic")
+        self._preview_step = 0
+        if len(self._frames) > 1:
+            interval = max(30, self._frame_ms)
+        else:
+            interval = 55
+
+        def _tick() -> bool:
+            if not self.btn_preview.get_active():
+                self._preview_timer = 0
+                self._preview_buf = None
+                return False
+            if len(self._frames) > 1:
+                self._frame_idx = self._preview_step % len(self._frames)
+                self._preview_buf = None
+                self._preview_step += 1
+                self.lbl_frame_pos.set_label(f"{self._frame_idx + 1} / {len(self._frames)}")
+                self.canvas.queue_draw()
+                if not self._anim_loop and self._preview_step >= len(self._frames):
+                    self._stop_preview()
+                    return False
+                return True
+            anim_id = int(self.combo_anim.get_selected())
+            self._preview_buf = apply_boot_transition(self._raw, anim_id, self._preview_step, 16)
+            self.canvas.queue_draw()
+            self._preview_step += 1
+            if self._preview_step > 22:
+                self._preview_step = 0
+            return True
+
+        _tick()
+        self._preview_timer = self._GLib.timeout_add(interval, _tick)
 
     def _on_tool_toggled(self, btn: Any, tid: str) -> None:
         if btn.get_active():
@@ -562,9 +849,9 @@ class _BootMediaPage:
 
     def _toggle_pixel_aspect(self) -> None:
         self._px_aspect = 1.0 if self._px_aspect > 1.1 else 1.35
-        self.btn_aspect.set_label("1.35× LCD" if self._px_aspect > 1.1 else "1:1 Square")
         self.canvas_frame.set_ratio(float(SPLASH_W) / (float(SPLASH_H) * self._px_aspect))
         self.canvas.queue_draw()
+        self._ctx.toast("ST7565 1.35× LCD aspect" if self._px_aspect > 1.1 else "1:1 square pixel aspect")
 
     def _canvas_metrics(self, w: float, h: float) -> tuple[float, float, float, float, float, float]:
         pad = max(6.0, min(w, h) * 0.045)
@@ -646,9 +933,9 @@ class _BootMediaPage:
         cr.rectangle(mx - 0.5, my - 0.5, mw + 1.0, mh + 1.0)
         cr.stroke()
 
-        # Preview buffer for line/rect rubber-band
-        buf = self._raw
-        if self._drag_origin is not None and self._drag_cur is not None and self._tool in ("line", "rect"):
+        # Preview buffer for live animation / boot transition / line-rect rubber-band
+        buf = self._preview_buf if self._preview_buf is not None else self._raw
+        if self._preview_buf is None and self._drag_origin is not None and self._drag_cur is not None and self._tool in ("line", "rect"):
             buf = bytearray(self._raw)
             x0, y0 = self._drag_origin
             x1, y1 = self._drag_cur
@@ -681,12 +968,24 @@ class _BootMediaPage:
         cr.stroke()
 
     def _update_splash_stats(self) -> None:
-        rle = packbits_compress(self._raw)
-        pct = int(round(len(rle) * 100.0 / SPLASH_RAW_LEN))
-        self.splash_size_chip.set_label(f"{len(rle)} B RLE ({pct}%)")
+        _blob, ext, summary = encode_splash_blob(
+            self._frames, fmt=self._splash_fmt, frame_ms=self._frame_ms, loop=self._anim_loop
+        )
+        is_anim = len(self._frames) > 1 or self._splash_fmt == "anm"
+        self.lbl_frame_pos.set_label(f"{self._frame_idx + 1} / {len(self._frames)}")
+        self.btn_prev_frame.set_sensitive(len(self._frames) > 1)
+        self.btn_next_frame.set_sensitive(len(self._frames) > 1)
+        self.spin_frame_ms.set_visible(is_anim)
+        self.sw_anim_loop.set_visible(is_anim)
+        self.splash_size_label.set_label(summary)
+        self.combo_fmt.set_subtitle(summary)
+        cur_name = self.splash_name_entry.get_text().strip()
+        if cur_name and not cur_name.lower().endswith(ext):
+            stem = cur_name.rsplit(".", 1)[0]
+            self.splash_name_entry.set_text(f"{stem}{ext}")
 
     def _pick_import_image(self) -> None:
-        dlg = self._Gtk.FileDialog(title="Import Boot Splash Image (PNG, JPG, BMP, WebP)")
+        dlg = self._Gtk.FileDialog(title="Import Splash or Animation (PNG, JPG, WebP, GIF, .rle, .img, .anm)")
         win = self.widget.get_root()
 
         def _done(d: Any, res: Any) -> None:
@@ -696,11 +995,12 @@ class _BootMediaPage:
                 return
             if not fpath:
                 return
-            self._import_path = Path(fpath)
-            stem = "".join(c for c in self._import_path.stem.lower() if c.isalnum() or c in "_-")[:12] or "custom"
-            self.splash_name_entry.set_text(f"{stem}.rle")
-            self.import_bar.set_visible(True)
-            self._push_undo()
+            p = Path(fpath)
+            self._import_path = p
+            stem = "".join(c for c in p.stem.lower() if c.isalnum() or c in "_-")[:12] or "custom"
+            is_native = p.suffix.lower() in (".rle", ".img", ".anm")
+            self.grp_import.set_visible(not is_native)
+            self.splash_name_entry.set_text(f"{stem}{p.suffix.lower() if is_native else '.rle'}")
             self._reapply_import()
 
         dlg.open(win, None, _done)
@@ -709,15 +1009,49 @@ class _BootMediaPage:
         if self._import_path is None:
             return
         try:
-            raw = image_to_st7565(
+            d_idx = int(self.combo_dither.get_selected())
+            f_idx = int(self.combo_fit.get_selected())
+            dither = DITHER_MODES[d_idx][0] if 0 <= d_idx < len(DITHER_MODES) else "bayer"
+            fit = FIT_MODES[f_idx][0] if 0 <= f_idx < len(FIT_MODES) else "contain"
+            info = import_media_frames(
                 self._import_path,
-                threshold=int(self.scale_thresh.get_value()),
-                dither=bool(self.chk_dither.get_active()),
-                invert=bool(self.chk_inv_imp.get_active()),
+                threshold=int(self.spin_thresh.get_value()),
+                dither=dither,
+                fit=fit,
+                invert=bool(self.sw_inv_imp.get_active()),
             )
-            self._set_raw(raw)
+            self._set_frames(info["frames"], frame_ms=info["frame_ms"], loop=info["loop"])
         except Exception as exc:
-            self._ctx.toast(f"Image import failed: {exc}")
+            self._ctx.toast(f"Import failed: {exc}")
+
+    def _pick_export_splash(self) -> None:
+        blob, ext, summary = encode_splash_blob(
+            self._frames, fmt=self._splash_fmt, frame_ms=self._frame_ms, loop=self._anim_loop
+        )
+        fname = self._sanitize_name(self.splash_name_entry.get_text(), ext)
+        dlg = self._Gtk.FileDialog(title="Export Boot Splash / Animation (.rle, .anm, .img, .png)")
+        dlg.set_initial_name(fname)
+        win = self.widget.get_root()
+
+        def _done(d: Any, res: Any) -> None:
+            try:
+                fpath = d.save_finish(res).get_path()
+            except self._GLib.Error:
+                return
+            if not fpath:
+                return
+            dest = Path(fpath)
+            try:
+                if dest.suffix.lower() == ".png":
+                    export_splash_png(self._raw, dest, scale=4)
+                    self._ctx.toast(f"Exported PNG → {dest.name}")
+                else:
+                    dest.write_bytes(blob)
+                    self._ctx.toast(f"Exported {dest.name} ({summary})")
+            except Exception as exc:
+                self._ctx.toast(f"Export failed: {exc}")
+
+        dlg.save(win, None, _done)
 
     # ---------------------------------------------------- Audio Composer Logic
     def _set_audio_kind(self, kind: str) -> None:
@@ -846,19 +1180,21 @@ class _BootMediaPage:
         if self._ctx.link.fs_backend is None:
             self._ctx.toast("Connect a radio or emulator first")
             return
-        fname = self._sanitize_name(self.splash_name_entry.get_text(), ".rle")
+        blob, ext, summary = encode_splash_blob(
+            self._frames, fmt=self._splash_fmt, frame_ms=self._frame_ms, loop=self._anim_loop
+        )
+        fname = self._sanitize_name(self.splash_name_entry.get_text(), ext)
         self.splash_name_entry.set_text(fname)
-        rle = packbits_compress(self._raw)
         path = f"{SPLASH_DIR}/{fname}"
         try:
             self._ctx.mkdir_kernfs("/user")
             self._ctx.mkdir_kernfs(SPLASH_DIR)
-            self._ctx.write_kernfs(path, rle)
+            self._ctx.write_kernfs(path, blob)
             if activate:
                 self._activate_splash_path(path, silent=True)
-                self._ctx.toast(f"Pushed & activated {path} ({len(rle)} B RLE)")
+                self._ctx.toast(f"Pushed & activated {path} ({summary})")
             else:
-                self._ctx.toast(f"Saved {path} ({len(rle)} B RLE)")
+                self._ctx.toast(f"Saved {path} ({summary})")
             self.refresh_from_radio()
         except Exception as exc:
             self._ctx.toast(f"Splash push failed: {exc}")
@@ -1015,7 +1351,7 @@ class _BootMediaPage:
         self.btn_test_boot.set_sensitive(bool(self._ctx.link.emu_ctl_port))
 
         if not online:
-            self.prov_status_row.set_subtitle("Offline — draw splashes & compose melodies locally, then connect to deploy")
+            self.prov_status_row.set_subtitle("Offline — draw splashes &amp; compose melodies locally, then connect to deploy")
             self._populate_empty_list(self.radio_splash_list, "Radio Offline", "Connect via USB or kern-emu to browse /user/splash/")
             self._populate_empty_list(self.radio_audio_list, "Radio Offline", "Connect via USB or kern-emu to browse audio files")
             return
@@ -1123,10 +1459,13 @@ class _BootMediaPage:
     def _load_radio_splash(self, path: str, fname: str) -> None:
         try:
             data = self._ctx.read_kernfs(path)
-            self._push_undo()
+            info = decode_splash_blob(data)
+            self._import_path = None
+            self.grp_import.set_visible(False)
             self.splash_name_entry.set_text(fname)
-            self._set_raw(packbits_decompress(data))
-            self._ctx.toast(f"Loaded {path} into canvas")
+            self._set_frames(info["frames"], frame_ms=info["frame_ms"], loop=info["loop"])
+            extra = f" ({len(info['frames'])} frames)" if len(info["frames"]) > 1 else ""
+            self._ctx.toast(f"Loaded {path}{extra}")
         except Exception as exc:
             self._ctx.toast(f"Read failed: {exc}")
 

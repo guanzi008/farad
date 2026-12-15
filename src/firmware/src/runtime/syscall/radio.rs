@@ -36,12 +36,8 @@ pub const RF_TX_DENIED: usize = 0xFF;
 
 #[inline(always)]
 fn decode_vfo_slot(slot: u8) -> Option<VfoSlot> {
-    match slot {
-        0 => Some(VfoSlot::VfoA),
-        1 => Some(VfoSlot::VfoB),
-        2 => Some(VfoSlot::VfoC),
-        _ => None,
-    }
+    const SLOTS: [VfoSlot; 3] = [VfoSlot::VfoA, VfoSlot::VfoB, VfoSlot::VfoC];
+    SLOTS.get(slot as usize).copied()
 }
 
 fn decode_subaudible(kind: u8, value: u16) -> SubaudibleTone {
@@ -59,6 +55,15 @@ fn decode_subaudible(kind: u8, value: u16) -> SubaudibleTone {
 #[inline(always)]
 fn sync_tx_irq(tx: bool) {
     crate::TX_ACTIVE_IRQ.store(tx, core::sync::atomic::Ordering::Release);
+}
+
+#[inline(never)]
+fn tx_guarded<F: FnOnce(Actor, &kernel::service::radio::RadioEnv) -> usize>(f: F) -> usize {
+    let env = crate::services::radio::radio_env();
+    sync_tx_irq(true);
+    let rc = f(caller_actor(), &env);
+    sync_tx_irq(crate::services::radio_mut().is_tx());
+    rc
 }
 
 /// Read any live radio scalar (`0xE0..=0xF8`) through `Radio`.
@@ -139,20 +144,16 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
             0
         }
         prop::RF_TX => {
-            let res = if val != 0 {
-                let env = crate::services::radio::radio_env();
-                let perm = r.request_tx_start(caller_actor(), tier::FG, TxPayload::Voice, &env);
-                if perm.is_granted() {
-                    0
-                } else {
-                    (perm as usize) + 1
-                }
+            if val != 0 {
+                tx_guarded(|actor, env| {
+                    let perm = r.request_tx_start(actor, tier::FG, TxPayload::Voice, env);
+                    if perm.is_granted() { 0 } else { (perm as usize) + 1 }
+                })
             } else {
                 r.request_tx_stop();
+                sync_tx_irq(r.is_tx());
                 0
-            };
-            sync_tx_irq(r.is_tx());
-            res
+            }
         }
         prop::RF_MONITOR => {
             let target = if val >= 2 { !r.monitor } else { val != 0 };
@@ -231,11 +232,7 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
                 sync_tx_irq(r.is_tx());
                 0
             } else {
-                let env = crate::services::radio::radio_env();
-                sync_tx_irq(true);
-                let ok = r.trigger_1750hz(caller_actor(), dur, &env);
-                sync_tx_irq(r.is_tx());
-                usize::from(!ok)
+                tx_guarded(|actor, env| usize::from(!r.trigger_1750hz(actor, dur, env)))
             }
         }
         rf_tune::TONES_RAW | rf_tune::TONES_HZ => {
@@ -364,14 +361,10 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(slice) = (unsafe { ptr_slice(a1 as *const u8, (a2 as u16) as usize) }) else {
                 return 1;
             };
-            let env = crate::services::radio::radio_env();
-            sync_tx_irq(true);
-            let res = match r.fsk_send(caller_actor(), slice, &env) {
+            tx_guarded(|actor, env| match r.fsk_send(actor, slice, env) {
                 Ok(()) => 0,
                 Err(perm) => (perm as usize) + 1,
-            };
-            sync_tx_irq(r.is_tx());
-            res
+            })
         }
         #[cfg(feature = "rf_fsk")]
         rf_bulk::FSK_RECV => {

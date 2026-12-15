@@ -37,7 +37,7 @@ class QuanshengV8Protocol(FlashProtocol):
     page_size = 256
     beacon_cmd = MSG_DEV_INFO
     default_block_delay_s = 0.0
-    adaptive_backoff_s = (0.015, 0.040, 0.080)
+    adaptive_backoff_s = (0.004, 0.012, 0.030, 0.060)
 
     def parse_beacon(self, payload: bytes) -> BootloaderInfo:
         uid = payload[:16]
@@ -53,10 +53,12 @@ class QuanshengV8Protocol(FlashProtocol):
 
     def handshake(self, wire: QuanshengFraming, info: BootloaderInfo) -> None:
         wire.use_x25 = True
-        ver_str = (info.version[:4] + ".99").encode("ascii", errors="ignore")[:15]
+        series = info.version[:4] if info.version.startswith("8.") and len(info.version) >= 4 else "8.01"
+        ver_str = (series + ".99").encode("ascii", errors="ignore")[:15]
         ver_payload = ver_str.ljust(16, b"\x00")
         wire.send(MSG_BL_VER, ver_payload, declared_len=24)
-        time.sleep(0.04 if wire.is_tcp else 0.22)
+        wire.flush()
+        time.sleep(0.02 if wire.is_tcp else 0.06)
         wire.drain()
 
     def build_page_frame(
@@ -67,7 +69,7 @@ class QuanshengV8Protocol(FlashProtocol):
         page_index: int,
         total_pages: int,
         chunk: bytes,
-    ) -> bytearray:
+    ) -> bytes:
         payload = bytearray(268)
         struct.pack_into("<IHHHH", payload, 0, session_id, page_index, total_pages, self.page_size, 0)
         payload[12 : 12 + len(chunk)] = chunk

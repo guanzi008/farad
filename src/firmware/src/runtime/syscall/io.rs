@@ -9,38 +9,47 @@ const HW_GPIO_PINS: [py32_hal::gpio::Pin; 6] = [
     bsp::pins::PTT,
     bsp::pins::AUDIO_PA,
     bsp::pins::BACKLIGHT,
-    py32_hal::gpio::Pin::new(0x5000_0000, 11), // PA11 (USB_DM)
-    py32_hal::gpio::Pin::new(0x5000_0000, 12), // PA12 (USB_DP)
+    py32_hal::gpio::Pin::new(py32_pac::gpio::GPIOA_BASE, 11), // PA11 (USB_DM)
+    py32_hal::gpio::Pin::new(py32_pac::gpio::GPIOA_BASE, 12), // PA12 (USB_DP)
 ];
 
 #[inline(never)]
 fn hw_spi_transfer(cs_pin: u8, tx: &[u8], rx: &mut [u8]) -> Result<(), ()> {
-    let is_flash = cs_pin == 0;
-    let cs = if is_flash { bsp::pins::FLASH_CS } else { bsp::pins::LCD_CS };
+    let (cs, xfer, wait_idle): (
+        py32_hal::gpio::Pin,
+        fn(u8) -> Result<u8, py32_hal::spi::SpiError>,
+        fn() -> Result<(), py32_hal::spi::SpiError>,
+    ) = if cs_pin == 0 {
+        (
+            bsp::pins::FLASH_CS,
+            py32_hal::spi::spi2_transfer,
+            py32_hal::spi::spi2_wait_idle,
+        )
+    } else {
+        (
+            bsp::pins::LCD_CS,
+            py32_hal::spi::transfer_byte,
+            py32_hal::spi::wait_idle,
+        )
+    };
     cs.set_low();
     let count = tx.len().max(rx.len());
     let mut ok = true;
     for i in 0..count {
         let out_b = tx.get(i).copied().unwrap_or(0);
-        let res = if is_flash {
-            py32_hal::spi::spi2_transfer(out_b)
-        } else {
-            py32_hal::spi::transfer_byte(out_b)
-        };
-        if let Ok(in_b) = res {
-            if let Some(slot) = rx.get_mut(i) {
-                *slot = in_b;
+        match xfer(out_b) {
+            Ok(in_b) => {
+                if let Some(slot) = rx.get_mut(i) {
+                    *slot = in_b;
+                }
             }
-        } else {
-            ok = false;
-            break;
+            Err(_) => {
+                ok = false;
+                break;
+            }
         }
     }
-    let _ = if is_flash {
-        py32_hal::spi::spi2_wait_idle()
-    } else {
-        py32_hal::spi::wait_idle()
-    };
+    let _ = wait_idle();
     cs.set_high();
     if ok { Ok(()) } else { Err(()) }
 }

@@ -73,9 +73,9 @@ static void root_draw_softbar(
 __attribute__((noinline))
 static void dfu_move_bytes(u8* dst, const u8* src, u32 len) {
     if ((u32)dst > (u32)src) {
-        while (len > 0u) { len--; dst[len] = src[len]; }
+        while (len--) dst[len] = src[len];
     } else {
-        dfu_copy_bytes(dst, src, len);
+        for (u32 i = 0u; i < len; i++) dst[i] = src[i];
     }
 }
 
@@ -84,21 +84,20 @@ static void dfu_packbits_rle(u8* dst, const u8* src, u32 len, u32 cap) {
     u32 si = 0u, di = 0u;
     while (si < len && di + 2u <= cap) {
         u32 run = 1u;
-        while (si + run < len && run < 128u && src[si + run] == src[si]) run++;
+        u8 v = src[si];
+        while (si + run < len && run < 128u && src[si + run] == v) run++;
         if (run >= 3u) {
             dst[di++] = (u8)(257u - run);
-            dst[di++] = src[si];
+            dst[di++] = v;
             si += run;
         } else {
-            u32 start = si;
-            while (si < len && (si - start) < 128u) {
+            u32 hdr = di++, n = 0u;
+            while (si < len && n < 128u && di < cap) {
                 if (si + 2u < len && src[si] == src[si + 1u] && src[si] == src[si + 2u]) break;
-                si++;
+                dst[di++] = src[si++];
+                n++;
             }
-            u32 n = si - start;
-            if (di + 1u + n > cap) break;
-            dst[di++] = (u8)(n - 1u);
-            while (start < si) dst[di++] = src[start++];
+            dst[hdr] = (u8)(n - 1u);
         }
     }
 }

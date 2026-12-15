@@ -7,8 +7,8 @@ icon = "UPLOAD"
 caps = ["STORAGE_READ", "DISPLAY_DIRECT", "POWER_MANAGE", "PREFERENCES", "KEYPAD", "TASK_CONTROL", "SERVICE_REGISTRY"]
 src = "src"
 root = "dfu.c"
-# Resident root must end before 512 B K10Pro splash RLE buffer at arena[4608..5120).
-root_max = 4608
+# Resident root must end before 384 B K10Pro splash RLE buffer at arena[4736..5120).
+root_max = 4736
 blocks = [
     "leaf1_splash.c",
     "leaf2_modal.c",

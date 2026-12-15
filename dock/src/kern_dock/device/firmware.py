@@ -324,143 +324,42 @@ def flash_via_stock_bootloader(
     progress_cb: Callable[[float, str], None] | None = None,
     page_cb: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
-    """Flashes raw firmware bytes via Quansheng stock bootloader / CPS / Kern dfu.mod protocol."""
+    """Flashes raw firmware bytes via the unified high-speed `tools/flash` engine (qs-v7 / qs-v8 / dfu.mod)."""
     if _flasher is None:
         raise RuntimeError("tools/flasher.py unavailable")
 
-    ser = _flasher.open_port(port, baudrate=_flasher.BAUDRATE, timeout=0.0001, write_timeout=2.0)
-    proto = _flasher.Protocol(port)
-    proto.ser = ser
+    ser = _flasher.open_port(port, baudrate=_flasher.BAUDRATE, timeout=0.0, write_timeout=2.0)
+    wire = _flasher.QuanshengFraming(ser=ser, port=port, use_x25=False, verbose=False)
     try:
         ser.reset_input_buffer()
         if progress_cb:
             progress_cb(0.02, "Waiting for bootloader beacon…")
 
-        t0 = time.monotonic()
-        last_ts = 0.0
-        acc = 0
-        dev_info = None
-        is_tcp = port.startswith(("tcp://", "socket://"))
-        needed_beacons = 1 if is_tcp else 4
-        while time.monotonic() - t0 < 12.0:
-            msg = proto.fetch_message()
-            if not msg:
-                time.sleep(0.008)
-                continue
-            if msg[0] in (_flasher.MSG_NOTIFY_DEV_INFO, _flasher.MSG_K10_DEV_INFO):
-                now = time.monotonic()
-                dt = (now - last_ts) * 1000.0
-                last_ts = now
-                if is_tcp or (5.0 <= dt <= 1000.0):
-                    acc += 1
-                    if acc >= needed_beacons:
-                        uid = msg[1][:16].hex()
-                        ver = msg[1][16:].split(b"\x00")[0].decode("utf-8", errors="ignore").strip()
-                        is_k10 = msg[0] == _flasher.MSG_K10_DEV_INFO
-                        dev_info = (uid, ver or ("8.02" if is_k10 else "7.00"), is_k10)
-                        break
-                else:
-                    acc = 0
-        if dev_info is None:
-            raise TimeoutError("Bootloader beacon timeout — ensure radio is in DFU / PTT+Power-On mode")
-
-        uid, ver, is_k10 = dev_info
-        proto.use_x25 = is_k10
-        beacon_cmd = _flasher.MSG_K10_DEV_INFO if is_k10 else _flasher.MSG_NOTIFY_DEV_INFO
-        ver_cmd = _flasher.MSG_K10_BL_VER if is_k10 else _flasher.MSG_NOTIFY_BL_VER
-        prog_cmd = _flasher.MSG_K10_PROG_FW if is_k10 else _flasher.MSG_PROG_FW
-        resp_cmd = _flasher.MSG_K10_PROG_FW_RESP if is_k10 else _flasher.MSG_PROG_FW_RESP
-        ver_payload = (
-            ((ver[:4] + ".99").encode("ascii", errors="ignore")[:15]).ljust(16, b"\x00")
-            if is_k10
-            else ver[:4].encode("utf-8")
-        )
-        ver_declared = 24 if is_k10 else None
+        driver, bl_info = _flasher.detect_bootloader(wire, timeout_s=12.0)
         if progress_cb:
-            progress_cb(0.08, f"Bootloader {ver} · Handshaking…")
+            progress_cb(0.08, f"Bootloader {bl_info.version} · Handshaking…")
 
-        if is_tcp:
-            proto.send(ver_cmd, ver_payload, declared_len=ver_declared)
-            time.sleep(0.04)
-        else:
-            sent = 0
-            for _ in range(25):
-                time.sleep(0.04)
-                msg = proto.fetch_message()
-                if msg and msg[0] == beacon_cmd:
-                    if sent == 0:
-                        proto.send(ver_cmd, ver_payload, declared_len=ver_declared)
-                    sent += 1
-                    if sent >= 3:
-                        break
-            time.sleep(0.18)
-        while proto.fetch_message():
-            pass
+        last_ui = [0.0]
 
-        page_sz = 256
-        total_pages = math.ceil(len(fw_bytes) / page_sz)
-        ts = int(time.time()) & 0xFFFFFFFF
-        t_start = time.monotonic()
-
-        for page in range(total_pages):
-            chunk = fw_bytes[page * page_sz : (page + 1) * page_sz]
-            if is_k10:
-                # 12 B sub-header + 256 B zero-padded page -> 272 B msg_body (data starts at body[16])
-                payload = bytearray(268)
-                struct.pack_into("<IHHHH", payload, 0, ts, page, total_pages, page_sz, 0)
-                payload[12 : 12 + len(chunk)] = chunk
-            else:
-                payload = bytearray(268)
-                struct.pack_into("<IHH", payload, 0, ts, page, total_pages)
-                payload[12 : 12 + len(chunk)] = chunk
-
-            ok = False
-            ack_timeout = 6.0 if (is_k10 and page == 0) else 3.0
-            for _attempt in range(3):
-                proto.send(prog_cmd, payload, declared_len=(272 if is_k10 else None))
-                wait_end = time.monotonic() + ack_timeout
-                while time.monotonic() < wait_end:
-                    resp = proto.fetch_message()
-                    if not resp:
-                        time.sleep(0.004)
-                        continue
-                    if resp[0] == resp_cmd:
-                        if is_k10 and len(resp[1]) >= 7:
-                            r_page, r_err = struct.unpack_from("<HB", resp[1], 4)
-                            if r_page == page and r_err == 0:
-                                ok = True
-                                break
-                        elif not is_k10 and len(resp[1]) >= 8:
-                            r_page, r_err = struct.unpack_from("<HH", resp[1], 4)
-                            if r_page == page and r_err == 0:
-                                ok = True
-                                break
-                if ok:
-                    break
-            if not ok:
-                raise RuntimeError(f"Flash page {page + 1}/{total_pages} failed")
-            if is_k10 and not is_tcp:
-                time.sleep(0.08)
+        def _on_progress(done: int, total: int, elapsed: float, rate: float, _retries: int) -> None:
             if page_cb:
-                page_cb(page + 1, total_pages)
-            if progress_cb:
-                frac = 0.10 + 0.88 * ((page + 1) / float(total_pages))
-                progress_cb(frac, f"Flashing page {page + 1}/{total_pages}")
+                page_cb(done, total)
+            if progress_cb and (done == 1 or done == total or (elapsed - last_ui[0]) >= 0.05):
+                last_ui[0] = elapsed
+                frac = 0.10 + 0.88 * (done / float(total))
+                progress_cb(frac, f"Flashing page {done}/{total} · {rate:.1f} KB/s")
 
-        if not is_k10:
-            try:
-                proto.send(_flasher.MSG_REBOOT)
-                time.sleep(0.06)
-            except Exception:
-                pass
+        res = driver.flash(wire, bl_info, fw_bytes, progress_cb=_on_progress)
         if progress_cb:
-            progress_cb(1.0, "Complete — rebooting radio")
+            progress_cb(1.0, f"Complete ({res.elapsed_s:.2f}s @ {res.rate_kbs:.1f} KB/s)")
         return {
-            "bootloader": ver,
-            "protocol": "k10-8.0x" if is_k10 else "k1-7.0x",
-            "uid": uid,
-            "pages": total_pages,
-            "elapsed_s": time.monotonic() - t_start,
+            "bootloader": bl_info.version,
+            "protocol": bl_info.protocol_id,
+            "uid": bl_info.uid.hex(),
+            "pages": res.pages,
+            "elapsed_s": res.elapsed_s,
+            "rate_kbs": res.rate_kbs,
+            "retries_used": res.retries_used,
         }
     finally:
         try:
@@ -499,7 +398,7 @@ def k8_cps_backup_flash(
     """
     if _flasher is None:
         raise RuntimeError("tools/flasher.py unavailable")
-    ser = _flasher.open_port(port, baudrate=_flasher.BAUDRATE, timeout=0.0001, write_timeout=2.0)
+    ser = _flasher.open_port(port, baudrate=_flasher.BAUDRATE, timeout=0.0, write_timeout=2.0)
     proto = _flasher.Protocol(port)
     proto.ser = ser
     proto.use_x25 = True
@@ -514,12 +413,14 @@ def k8_cps_backup_flash(
 
         ver = ""
         t_end = time.monotonic() + 2.5
-        while time.monotonic() < t_end:
-            msg = proto.fetch_message()
+        while True:
+            rem = t_end - time.monotonic()
+            if rem <= 0.0:
+                break
+            msg = proto.fetch_message(wait_s=min(rem, 0.05))
             if msg and msg[0] == _flasher.MSG_K10_HELLO_RESP:
                 ver = msg[1][:16].split(b"\x00")[0].decode("ascii", errors="ignore").strip()
                 break
-            time.sleep(0.005)
         if not ver:
             raise TimeoutError("No K8 CPS 0x02BD hello response (ensure radio is powered ON in normal stock mode)")
 
@@ -535,14 +436,16 @@ def k8_cps_backup_flash(
             for _attempt in range(3):
                 proto.send(_flasher.MSG_K10_FLASH_READ, req, declared_len=12, use_xor=True)
                 w_end = time.monotonic() + 1.5
-                while time.monotonic() < w_end:
-                    resp = proto.fetch_message()
+                while True:
+                    rem = w_end - time.monotonic()
+                    if rem <= 0.0:
+                        break
+                    resp = proto.fetch_message(wait_s=min(rem, 0.05))
                     if resp and resp[0] == _flasher.MSG_K10_FLASH_RRESP and len(resp[1]) >= 8 + cnt:
                         r_addr, r_cnt = struct.unpack_from("<IH", resp[1], 0)
                         if r_addr == addr and r_cnt == cnt:
                             chunk = bytes(resp[1][8 : 8 + cnt])
                             break
-                    time.sleep(0.002)
                 if chunk is not None:
                     break
             if chunk is None:

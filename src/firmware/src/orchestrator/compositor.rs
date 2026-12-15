@@ -431,9 +431,8 @@ impl OsCompositor {
     fn render_status_bar(
         active_app_id: usize,
         canvas: &mut Canvas,
-        sb_cfg_in: &kernel::app::StatusBarConfig<'_>,
+        sb_cfg: &mut kernel::app::StatusBarConfig<'_>,
     ) {
-        let mut sb_cfg = *sb_cfg_in;
         let mut native_center_uninit =
             core::mem::MaybeUninit::<[kernel::ui::StatusGlyph; 2]>::uninit();
         let mut merged_uninit = core::mem::MaybeUninit::<[kernel::ui::StatusGlyph; 4]>::uninit();
@@ -519,7 +518,7 @@ impl OsCompositor {
         let sb_visible = sb_cfg.visible;
 
         if sb_visible {
-            Self::render_status_bar(active_app_id, canvas, &sb_cfg);
+            Self::render_status_bar(active_app_id, canvas, &mut sb_cfg);
         }
 
         // Render OS modal overlay on top of screen if active

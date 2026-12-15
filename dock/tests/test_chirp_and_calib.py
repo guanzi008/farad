@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import json
 import struct
+import sys
 import unittest
 from pathlib import Path
+
+_DOCK_SRC = str(Path(__file__).resolve().parents[1] / "src")
+if _DOCK_SRC not in sys.path:
+    sys.path.insert(0, _DOCK_SRC)
 
 from kern_dock.device.chirp import (
     CHANNEL_RECORD_SIZE,

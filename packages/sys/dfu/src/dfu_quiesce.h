@@ -15,18 +15,11 @@
 #include "dfu_abi.h"
 
 __attribute__((noinline))
-static void dfu_gpio_apply_and_lock(
-    u32 base,
-    u32 clear_2b,
-    u32 pupdr_set,
-    u32 moder_set,
-    u32 lock_pins
-) {
-    volatile u32* port = (volatile u32*)base;
-    u32 pupdr = port[0x0C / 4];
-    port[0x0C / 4] = (pupdr & ~clear_2b) | pupdr_set;
-    u32 moder = port[0];
-    port[0] = (moder & ~clear_2b) | moder_set;
+static void dfu_gpio_lock(volatile u32* port, u32 clear_2b, u32 pupdr_set, u32 lock_pins) {
+    if (clear_2b) {
+        port[0x0C / 4] = (port[0x0C / 4] & ~clear_2b) | pupdr_set;
+        port[0] &= ~clear_2b;
+    }
     volatile u32* lckr = &port[0x1C / 4];
     u32 lckk = (1u << 16) | lock_pins;
     *lckr = lckk;
@@ -37,23 +30,36 @@ static void dfu_gpio_apply_and_lock(
 
 static void dfu_quiesce_hw(u32 apb2_keep, u8 k10pro) {
     volatile u32* rcc = (volatile u32*)0x40021000u;
-    rcc[0x34 / 4] |= 0x7u;
+    rcc[0x34 / 4] |= 0x27u; /* GPIOA, GPIOB, GPIOC, GPIOF */
 
-    volatile u32* gpioc = (volatile u32*)0x50000800u;
+    volatile u32* gpioa = (volatile u32*)0x50000000u;
+    volatile u32* gpiob = gpioa + 0x100u;
+    volatile u32* gpioc = gpioa + 0x200u;
     u32 pc13 = 1u << 13;
     gpioc[0x28 / 4] = pc13;
     if (k10pro) {
-        gpioc[0x04 / 4] |= pc13; /* UV-K10 Pro: PC13 PTT open-drain LOW */
+        /* UV-K10 Pro 8.0x BL gate: PB12..15=1, PA8=1, PC13=0 (never touch PB7 or PA13/14). */
+        gpiob[0x18 / 4] = 0x18u;             /* PB3/PB4 HIGH */
+        *(gpioa + 0x506u) = 1u << 8;         /* GPIOF->BSRR = PF8 HIGH */
+        dfu_gpio_lock(gpiob, 0xFFu << 24, 0x55u << 24, 0xFu << 12);
+        dfu_gpio_lock(gpioa, 3u << 16, 1u << 16, 1u << 8);
+        gpioc[0x04 / 4] |= pc13;
+        gpioc[0x0C / 4] &= ~(3u << 26);
+        gpioc[0] = (gpioc[0] & ~(3u << 26)) | (1u << 26);
+        dfu_gpio_lock(gpioc, 0u, 0u, pc13);
     } else {
-        volatile u32* gpiob = (volatile u32*)0x50000400u;
         u32 ptt = 1u << 10;
         gpiob[0x28 / 4] = ptt;
         gpiob[0x04 / 4] |= ptt;
-        dfu_gpio_apply_and_lock(0x50000400u, 0xF0303FC0u, 0x50001540u, 0b01u << 20, 0xC430u);
+        gpiob[0x0C / 4] &= ~(3u << 20);
+        gpiob[0] = (gpiob[0] & ~(3u << 20)) | (1u << 20);
+        dfu_gpio_lock(gpiob, 0xF0003FC0u, 0x50001540u, 0xC430u);
+        dfu_gpio_lock(gpioc, 3u << 26, 2u << 26, pc13);
     }
-    dfu_gpio_apply_and_lock(0x50000800u, 0b11u << 26, k10pro ? 0u : (0b10u << 26), k10pro ? (0b01u << 26) : 0u, pc13);
 
-    /* 3. Switch SYSCLK back to HSI and stop PLL before resetting peripherals */
+    /* 3. Ensure HSI is ON & ready before switching SYSCLK back to HSI and stopping PLL. */
+    rcc[0] |= (1u << 8);
+    while ((rcc[0] & (1u << 10)) == 0u) {}
     rcc[0x08 / 4] = 0u;
     while ((rcc[0x08 / 4] & 0x38u) != 0u) {}
     rcc[0] &= ~(1u << 24);
@@ -74,7 +80,6 @@ static void dfu_quiesce_hw(u32 apb2_keep, u8 k10pro) {
     rcc[0x40 / 4] = apb2_keep;
 
     /* 6. Pull PA12 (USB D+) LOW briefly (SE0 detach) without touching PA13/PA14 (SWD) */
-    volatile u32* gpioa = (volatile u32*)0x50000000u;
     gpioa[0x28 / 4] = 1u << 12;
     gpioa[0x0C / 4] &= ~(0b11u << 24);
     u32 pa_moder = gpioa[0];
@@ -93,11 +98,10 @@ static void dfu_quiesce_hw(u32 apb2_keep, u8 k10pro) {
      *    sub-100% brightness settings can never freeze the DFU screen dark.
      *    On UV-K10 Pro, PB5 is AF1 (TIM3_CH2) in OS mode -> switch MODER to Output (01) first! */
     if (k10pro) {
-        volatile u32* gpiob = (volatile u32*)0x50000400u;
         gpiob[0] = (gpiob[0] & ~(0b11u << 10)) | (0b01u << 10); /* PB5 = GP Output */
         gpiob[0x18 / 4] = 1u << 5;                              /* PB5 HIGH */
     } else {
-        *(volatile u32*)0x50001418u = 1u << 8;                  /* PF8 HIGH */
+        *(gpioa + 0x506u) = 1u << 8;                            /* PF8 HIGH */
     }
 }
 

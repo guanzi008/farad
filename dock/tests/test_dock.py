@@ -977,13 +977,23 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertEqual(name, "TestChime")
         self.assertEqual(dec, notes)
 
-        # 3. /pref/display.cfg (48 B) & /pref/audio.cfg (80 B) IEEE CRC-32 verification
+        # 3. /pref/display.cfg (64 B v5) & /pref/audio.cfg (80 B) IEEE CRC-32 verification
         d_raw = patch_display_cfg(None, boot_splash_anim=3, splash_path="/user/splash/custom.rle")
-        self.assertEqual(len(d_raw), 48)
+        self.assertEqual(len(d_raw), 64)
         self.assertEqual(int.from_bytes(d_raw[-4:], "little"), zlib.crc32(d_raw[:-4]) & 0xFFFFFFFF)
         d_parsed = parse_display_cfg(d_raw)
         self.assertEqual(d_parsed["boot_splash_anim"], 3)
         self.assertEqual(d_parsed["splash_path"], "/user/splash/custom.rle")
+
+        # 3b. ANIM v1 multi-frame codec & boot transition round-trip
+        from kern_dock.device.media import apply_boot_transition, decode_splash_blob, encode_splash_blob, shift_raw
+        f2 = shift_raw(banner, 2, 0)
+        anm_blob, anm_ext, _anm_sum = encode_splash_blob([banner, f2], fmt="auto", frame_ms=70, loop=True)
+        self.assertEqual(anm_ext, ".anm")
+        anm_dec = decode_splash_blob(anm_blob)
+        self.assertEqual(anm_dec["format"], "anm")
+        self.assertEqual(anm_dec["frames"], [banner, f2])
+        self.assertEqual(apply_boot_transition(banner, 1, 16, 16), banner)
 
         a_raw = patch_audio_cfg(None, roger_beep=1, roger_path="/user/rogers/03_quindar.ton", jingle_path="/user/jingles/02_nokia.ton")
         self.assertEqual(len(a_raw), 80)

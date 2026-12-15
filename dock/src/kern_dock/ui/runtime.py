@@ -151,15 +151,24 @@ class DockRuntime:
         self.link.disconnect()
 
     # --- Model & LCD Configuration ---
-    def set_model(self, model: str | None) -> None:
-        self.forced_model = model if (model and model in MODELS) else None
-        self.config.set("handset.model", self.forced_model or "auto")
-        self.active_model = self.forced_model or (self.link.detected_model if self.link.connected else "k1")
+    def _sync_active_model(self, *, force_emit: bool = False) -> None:
+        want = self.forced_model or (self.link.detected_model if self.link.connected else "k1")
+        if want not in MODELS:
+            want = "k1"
+        changed = want != self.active_model
+        if not changed and not force_emit:
+            return
+        self.active_model = want
         spec = radio_model(self.active_model)
         self.lcd_st.pixel_aspect = spec.pixel_aspect
         if not self.user_picked_palette:
             self.lcd_st.palette = spec.palette
         self.events.emit("handset.changed", {"model": self.active_model}, source="runtime")
+
+    def set_model(self, model: str | None) -> None:
+        self.forced_model = model if (model and model in MODELS) else None
+        self.config.set("handset.model", self.forced_model or "auto")
+        self._sync_active_model(force_emit=True)
 
     def set_palette(self, palette: str | None) -> None:
         if palette is None or palette == "auto":
@@ -210,6 +219,7 @@ class DockRuntime:
             self.events.emit("lcd.changed", {"device_sync": True}, source="runtime")
 
     def _on_link_telemetry(self, _ev: Event) -> None:
+        self._sync_active_model()
         self._sync_device_display()
         self.refresh_tray()
 
@@ -416,12 +426,7 @@ class DockRuntime:
         self.refresh_tray()
 
     def _on_link_connected(self, ev: Event) -> None:
-        want = self.forced_model or self.link.detected_model
-        if want != self.active_model:
-            self.active_model = want
-            if not self.user_picked_palette:
-                self.lcd_st.palette = radio_model(self.active_model).palette
-            self.events.emit("handset.changed", {"model": self.active_model}, source="runtime")
+        self._sync_active_model()
         if (
             self.start_headless
             and self.link.link_mode == "rigwire"

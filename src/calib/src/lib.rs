@@ -51,11 +51,15 @@ pub fn normalize_factory_calib(format: FactoryCalibFormat, buf: &mut [u8; 512]) 
             if !CalibrationBlock::is_k1_factory_layout(buf) {
                 return false;
             }
-            let mut blk = unsafe {
-                core::ptr::read_unaligned(buf.as_ptr() as *const CalibrationBlock)
-            };
-            let _ = blk.sanitize_in_place();
-            buf.copy_from_slice(blk.to_bytes());
+            if (buf.as_ptr() as usize & 3) == 0 {
+                let blk = unsafe { &mut *(buf.as_mut_ptr() as *mut CalibrationBlock) };
+                let _ = blk.sanitize_in_place();
+            } else {
+                let mut blk =
+                    unsafe { core::ptr::read_unaligned(buf.as_ptr() as *const CalibrationBlock) };
+                let _ = blk.sanitize_in_place();
+                buf.copy_from_slice(blk.to_bytes());
+            }
             true
         }
         FactoryCalibFormat::QuanshengK10Pro => {
@@ -723,47 +727,45 @@ impl CalibrationBlock {
     /// Translate a hardware-verified 512 B Quansheng UV-K10 Pro (`0x020000`) factory calibration
     /// sector into Kern's canonical 512 B `CalibrationBlock` and run `sanitize_in_place()`.
     pub fn from_k10pro_factory(raw: &[u8; 512]) -> Self {
-        let mut block: Self = unsafe { core::mem::zeroed() };
-
-        // 1. Expand K10 Pro linear (base, step) squelch pairs for Band 5 (UHF) & Band 2 (VHF)
-        let expand_sql = |band_idx: usize, dst: &mut SquelchBandTable| {
-            let base_off = band_idx * 24;
-            let pairs = &raw[base_off..base_off + 12];
+        #[inline(never)]
+        fn copy_le_u16s(src: &[u8], dst: &mut [u16]) {
+            for (i, slot) in dst.iter_mut().enumerate() {
+                *slot = u16::from_le_bytes([src[i * 2], src[i * 2 + 1]]);
+            }
+        }
+        #[inline(never)]
+        fn expand_sql(pairs: &[u8], dst: &mut SquelchBandTable) {
             if pairs.iter().all(|&b| b == 0xFF) {
                 return;
             }
-            dst.open_rssi[0] = 0;
-            dst.close_rssi[0] = 0;
-            dst.open_noise[0] = 127;
-            dst.close_noise[0] = 127;
-            dst.close_glitch[0] = 255;
-            dst.open_glitch[0] = 255;
-            for lvl in 1usize..=9 {
-                let d = (lvl - 1) as u8;
-                let calc = |i: usize, clamp7: bool| -> u8 {
-                    let v = pairs[2 * i].wrapping_add(d.wrapping_mul(pairs[2 * i + 1]));
-                    if clamp7 && v > 127 { 127 } else { v }
-                };
-                dst.open_rssi[lvl] = calc(0, false);
-                dst.close_rssi[lvl] = calc(1, false);
-                dst.open_noise[lvl] = calc(2, true);
-                dst.close_noise[lvl] = calc(3, true);
-                dst.close_glitch[lvl] = calc(4, false);
-                dst.open_glitch[lvl] = calc(5, false);
+            let tables: [&mut [u8; 16]; 6] = [
+                &mut dst.open_rssi,
+                &mut dst.close_rssi,
+                &mut dst.open_noise,
+                &mut dst.close_noise,
+                &mut dst.close_glitch,
+                &mut dst.open_glitch,
+            ];
+            const LVL0: [u8; 6] = [0, 0, 127, 127, 255, 255];
+            for (i, tbl) in tables.into_iter().enumerate() {
+                tbl[0] = LVL0[i];
+                let clamp7 = i == 2 || i == 3;
+                let base = pairs[2 * i];
+                let step = pairs[2 * i + 1];
+                for lvl in 1usize..=9 {
+                    let v = base.wrapping_add(((lvl - 1) as u8).wrapping_mul(step));
+                    tbl[lvl] = if clamp7 && v > 127 { 127 } else { v };
+                }
             }
-        };
-        expand_sql(5, &mut block.squelch_uhf);
-        expand_sql(2, &mut block.squelch_vhf);
-
-        // 2. RSSI S-meter thresholds (4 x u16 at band*24 + 0x10)
-        for i in 0..4 {
-            let uo = 5 * 24 + 16 + i * 2;
-            let vo = 2 * 24 + 16 + i * 2;
-            block.rssi_uhf[i] = u16::from_le_bytes([raw[uo], raw[uo + 1]]);
-            block.rssi_vhf[i] = u16::from_le_bytes([raw[vo], raw[vo + 1]]);
         }
 
-        // 3. Per-band TX PA bias (7 x 16 B at 0x0A8..0x118, preserving bank[9] gain nibble in _pad[0])
+        let mut block: Self = unsafe { core::mem::zeroed() };
+        expand_sql(&raw[5 * 24..5 * 24 + 12], &mut block.squelch_uhf);
+        expand_sql(&raw[2 * 24..2 * 24 + 12], &mut block.squelch_vhf);
+
+        copy_le_u16s(&raw[5 * 24 + 16..], &mut block.rssi_uhf);
+        copy_le_u16s(&raw[2 * 24 + 16..], &mut block.rssi_vhf);
+
         for b in 0..7 {
             let o = 0x0A8 + b * 16;
             block.tx_power[b].low.copy_from_slice(&raw[o..o + 3]);
@@ -772,28 +774,15 @@ impl CalibrationBlock {
             block.tx_power[b]._pad[0] = raw[o + 9];
         }
 
-        // 4. Battery ADC 6-point calibration curve (0x118..0x124)
-        for i in 0..6 {
-            block.battery_curve[i] =
-                u16::from_le_bytes([raw[0x118 + i * 2], raw[0x119 + i * 2]]);
-        }
+        copy_le_u16s(&raw[0x118..], &mut block.battery_curve);
+        copy_le_u16s(&raw[0x128..], &mut block.vox1_thresholds);
+        copy_le_u16s(&raw[0x140..], &mut block.vox0_thresholds);
 
-        // 5. VOX1 open (0x128..0x13C) & VOX0 close (0x140..0x154)
-        for i in 0..10 {
-            block.vox1_thresholds[i] =
-                u16::from_le_bytes([raw[0x128 + i * 2], raw[0x129 + i * 2]]);
-            block.vox0_thresholds[i] =
-                u16::from_le_bytes([raw[0x140 + i * 2], raw[0x141 + i * 2]]);
-        }
-
-        // 6. Mic sensitivity (0x158..0x15D) & BK4829 XTAL trim (0x160..0x162)
         block.mic_sensitivity.copy_from_slice(&raw[0x158..0x15D]);
         let xtal = i16::from_le_bytes([raw[0x160], raw[0x161]]);
         if xtal != -1 && xtal.unsigned_abs() <= 1000 {
             block.xtal_freq_low = xtal;
         }
-
-        // 7. Si4732 REFCLK Hz (0x162..0x164) preserved in _reserved_end[0..2]
         block._reserved_end[0] = raw[0x162];
         block._reserved_end[1] = raw[0x163];
 

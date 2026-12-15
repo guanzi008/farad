@@ -1,4 +1,4 @@
-"""Bit-exact Kern Boot Splash (.rle / .img), KT v1 Melody (.ton), and /pref/*.cfg codecs & provisioning."""
+"""Bit-exact Farad Boot Splash (.rle / .img / ANIM v1 .anm), KT v1 Melody (.ton), and /pref/*.cfg codecs."""
 
 from __future__ import annotations
 
@@ -12,6 +12,43 @@ from typing import Any, Sequence
 SPLASH_W = 128
 SPLASH_H = 64
 SPLASH_RAW_LEN = (SPLASH_W * SPLASH_H) // 8  # 1024 bytes (8 pages x 128 cols)
+
+ANIM_MAGIC = b"ANIM"
+ANIM_VERSION = 1
+ANIM_HEADER_STRUCT = struct.Struct("<4sBBHHBBI")  # 16 bytes
+ANIM_CODEC_RAW = 0
+ANIM_CODEC_PACKBITS = 1
+ANIM_CODEC_XOR_PACKBITS = 2
+ANIM_CODEC_LABELS = {
+    ANIM_CODEC_RAW: "Raw",
+    ANIM_CODEC_PACKBITS: "PackBits",
+    ANIM_CODEC_XOR_PACKBITS: "XOR-PackBits",
+}
+ANIM_MAX_FRAMES = 64
+
+DITHER_MODES: tuple[tuple[str, str], ...] = (
+    ("bayer", "Ordered Bayer 4×4"),
+    ("floyd", "Floyd-Steinberg"),
+    ("threshold", "Hard Threshold"),
+)
+FIT_MODES: tuple[tuple[str, str], ...] = (
+    ("contain", "Contain (Letterbox)"),
+    ("cover", "Cover (Crop Fill)"),
+    ("stretch", "Stretch to 128×64"),
+)
+SPLASH_FORMATS: tuple[tuple[str, str], ...] = (
+    ("auto", "Auto (Smallest)"),
+    ("rle", "PackBits RLE (.rle)"),
+    ("img", "Raw VRAM (.img)"),
+    ("anm", "ANIM v1 (.anm)"),
+)
+
+_BAYER_4X4: tuple[tuple[int, ...], ...] = (
+    (0, 8, 2, 10),
+    (12, 4, 14, 6),
+    (3, 11, 1, 9),
+    (15, 7, 13, 5),
+)
 
 DISPLAY_CFG_PATH = "/pref/display.cfg"
 AUDIO_CFG_PATH = "/pref/audio.cfg"
@@ -111,6 +148,190 @@ def flip_h_raw(raw: bytes | bytearray) -> bytearray:
         for x in range(SPLASH_W):
             out[base + (SPLASH_W - 1 - x)] = raw[base + x]
     return out
+
+
+def flip_v_raw(raw: bytes | bytearray) -> bytearray:
+    out = bytearray(SPLASH_RAW_LEN)
+    for y in range(SPLASH_H):
+        dst_y = SPLASH_H - 1 - y
+        for x in range(SPLASH_W):
+            if get_pixel(raw, x, y):
+                set_pixel(out, x, dst_y, True)
+    return out
+
+
+def shift_raw(raw: bytes | bytearray, dx: int, dy: int) -> bytearray:
+    out = bytearray(SPLASH_RAW_LEN)
+    for y in range(SPLASH_H):
+        ny = y + dy
+        if not (0 <= ny < SPLASH_H):
+            continue
+        for x in range(SPLASH_W):
+            nx = x + dx
+            if 0 <= nx < SPLASH_W and get_pixel(raw, x, y):
+                set_pixel(out, nx, ny, True)
+    return out
+
+
+def is_anim_blob(data: bytes | bytearray) -> bool:
+    return len(data) >= ANIM_HEADER_STRUCT.size and bytes(data[:4]) == ANIM_MAGIC and data[4] == ANIM_VERSION
+
+
+def encode_anim(
+    frames: Sequence[bytes | bytearray],
+    *,
+    frame_ms: int = 80,
+    codec: str = "auto",
+    loop: bool = True,
+) -> tuple[bytes, int]:
+    """Encode 1..N 1024-byte ST7565 frames into Farad `ANIM` v1 format. Returns `(blob, codec_id)`."""
+    if not frames:
+        raise ValueError("ANIM requires at least one frame")
+    norm = [bytes(f[:SPLASH_RAW_LEN]).ljust(SPLASH_RAW_LEN, b"\x00") for f in frames[:ANIM_MAX_FRAMES]]
+    ms = max(30, min(1000, int(frame_ms)))
+    flags = 1 if loop else 0
+
+    def _build(cid: int) -> bytes:
+        hdr = ANIM_HEADER_STRUCT.pack(ANIM_MAGIC, ANIM_VERSION, cid, len(norm), ms, SPLASH_W, SPLASH_H, flags)
+        if cid == ANIM_CODEC_RAW:
+            return hdr + b"".join(norm)
+        out = bytearray(hdr)
+        prev: bytes | None = None
+        for fr in norm:
+            src = bytes(a ^ b for a, b in zip(fr, prev)) if (cid == ANIM_CODEC_XOR_PACKBITS and prev is not None) else fr
+            comp = packbits_compress(src)
+            out.extend(struct.pack("<H", len(comp)))
+            out.extend(comp)
+            prev = fr
+        return bytes(out)
+
+    if codec == "raw":
+        return _build(ANIM_CODEC_RAW), ANIM_CODEC_RAW
+    if codec == "packbits":
+        return _build(ANIM_CODEC_PACKBITS), ANIM_CODEC_PACKBITS
+    if codec == "xor-packbits":
+        return _build(ANIM_CODEC_XOR_PACKBITS), ANIM_CODEC_XOR_PACKBITS
+
+    cands = [(_build(c), c) for c in (ANIM_CODEC_RAW, ANIM_CODEC_PACKBITS, ANIM_CODEC_XOR_PACKBITS)]
+    return min(cands, key=lambda item: len(item[0]))
+
+
+def decode_anim(data: bytes | bytearray) -> dict[str, Any]:
+    """Decode a Farad `ANIM` v1 binary into frames + timing metadata."""
+    if not is_anim_blob(data):
+        raise ValueError("Invalid ANIM v1 header")
+    _magic, _ver, cid, count, frame_ms, w, h, flags = ANIM_HEADER_STRUCT.unpack_from(data, 0)
+    if cid not in ANIM_CODEC_LABELS or count < 1:
+        raise ValueError(f"Unsupported ANIM codec/count ({cid}, {count})")
+    pos = ANIM_HEADER_STRUCT.size
+    frames: list[bytearray] = []
+    prev = bytearray(SPLASH_RAW_LEN)
+    for _ in range(min(count, ANIM_MAX_FRAMES)):
+        if cid == ANIM_CODEC_RAW:
+            if pos + SPLASH_RAW_LEN > len(data):
+                break
+            cur = bytearray(data[pos : pos + SPLASH_RAW_LEN])
+            pos += SPLASH_RAW_LEN
+        else:
+            if pos + 2 > len(data):
+                break
+            flen = struct.unpack_from("<H", data, pos)[0]
+            pos += 2
+            if pos + flen > len(data):
+                break
+            dec = packbits_decompress(data[pos : pos + flen])
+            pos += flen
+            if cid == ANIM_CODEC_XOR_PACKBITS and frames:
+                cur = bytearray(a ^ b for a, b in zip(prev, dec))
+            else:
+                cur = dec
+        frames.append(cur)
+        prev = cur
+    if not frames:
+        frames = [bytearray(SPLASH_RAW_LEN)]
+    return {
+        "format": "anm",
+        "codec": cid,
+        "frame_ms": max(30, min(1000, int(frame_ms))),
+        "loop": bool(flags & 1),
+        "width": w,
+        "height": h,
+        "frames": frames,
+    }
+
+
+def decode_splash_blob(data: bytes | bytearray) -> dict[str, Any]:
+    """Universally decode `.rle`, raw `.img`, or `ANIM` v1 `.anm` bytes into normalized frame state."""
+    if is_anim_blob(data):
+        return decode_anim(data)
+    fmt = "img" if len(data) == SPLASH_RAW_LEN else "rle"
+    return {
+        "format": fmt,
+        "codec": ANIM_CODEC_RAW if fmt == "img" else ANIM_CODEC_PACKBITS,
+        "frame_ms": 80,
+        "loop": True,
+        "width": SPLASH_W,
+        "height": SPLASH_H,
+        "frames": [packbits_decompress(data)],
+    }
+
+
+def encode_splash_blob(
+    frames: Sequence[bytes | bytearray],
+    *,
+    fmt: str = "auto",
+    frame_ms: int = 80,
+    loop: bool = True,
+) -> tuple[bytes, str, str]:
+    """Encode 1..N frames into `(blob, ext, summary_label)` using the selected format."""
+    if not frames:
+        frames = [bytearray(SPLASH_RAW_LEN)]
+    multi = len(frames) > 1
+    chosen = ("anm" if multi else "rle") if fmt == "auto" else fmt
+    if chosen == "anm":
+        blob, cid = encode_anim(frames, frame_ms=frame_ms, codec="auto", loop=loop)
+        cname = ANIM_CODEC_LABELS.get(cid, "ANIM")
+        return blob, ".anm", f"{len(blob):,} B · {len(frames)}f {cname}"
+    raw0 = bytes(frames[0][:SPLASH_RAW_LEN]).ljust(SPLASH_RAW_LEN, b"\x00")
+    if chosen == "img":
+        return raw0, ".img", f"{len(raw0):,} B · Raw VRAM"
+    rle = packbits_compress(raw0)
+    if fmt == "auto" and len(rle) >= SPLASH_RAW_LEN:
+        return raw0, ".img", f"{len(raw0):,} B · Raw VRAM"
+    pct = int(round(len(rle) * 100.0 / SPLASH_RAW_LEN))
+    return rle, ".rle", f"{len(rle):,} B · RLE ({pct}%)"
+
+
+def apply_boot_transition(raw: bytes | bytearray, anim_id: int, step: int, total_steps: int = 16) -> bytearray:
+    """Preview firmware boot splash transition (`0=None, 1=Dither Fill, 2=Invert Dissolve, 3=Curtain Wipe`)."""
+    src = bytes(raw[:SPLASH_RAW_LEN]).ljust(SPLASH_RAW_LEN, b"\x00")
+    if anim_id == 0 or step >= total_steps:
+        return bytearray(src)
+    out = bytearray(SPLASH_RAW_LEN)
+    thresh = max(0, min(16, step))
+    if anim_id == 1:  # Bayer 4x4 Dither Fill
+        for y in range(SPLASH_H):
+            row = _BAYER_4X4[y & 3]
+            for x in range(SPLASH_W):
+                if row[x & 3] < thresh and get_pixel(src, x, y):
+                    set_pixel(out, x, y, True)
+        return out
+    if anim_id == 2:  # Invert Dissolve
+        for y in range(SPLASH_H):
+            row = _BAYER_4X4[y & 3]
+            for x in range(SPLASH_W):
+                px = get_pixel(src, x, y)
+                set_pixel(out, x, y, px if row[x & 3] < thresh else (not px))
+        return out
+    if anim_id == 3:  # Center-out Curtain Wipe
+        half = (SPLASH_W * thresh) // (total_steps * 2)
+        x0 = max(0, 64 - half)
+        x1 = min(SPLASH_W, 64 + half)
+        for p in range(8):
+            base = p * SPLASH_W
+            out[base + x0 : base + x1] = src[base + x0 : base + x1]
+        return out
+    return bytearray(src)
 
 
 def packbits_compress(raw: bytes | bytearray) -> bytes:
@@ -297,48 +518,145 @@ def render_text_banner(title: str, subtitle: str = "KERN OS", *, border: bool = 
     return raw
 
 
+def _pil_frame_to_st7565(
+    pil_img: Any,
+    *,
+    threshold: int = 128,
+    dither: str = "bayer",
+    fit: str = "contain",
+    invert: bool = False,
+) -> bytearray:
+    """Quantize a single PIL Image into a 128x64 ST7565 VRAM buffer."""
+    from PIL import Image, ImageOps
+
+    # Composite transparent images onto white so dark ink maps cleanly
+    if pil_img.mode in ("RGBA", "LA") or (pil_img.mode == "P" and "transparency" in pil_img.info):
+        rgba = pil_img.convert("RGBA")
+        bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        gray = Image.alpha_composite(bg, rgba).convert("L")
+    else:
+        gray = pil_img.convert("L")
+
+    if fit == "cover":
+        canvas = ImageOps.fit(gray, (SPLASH_W, SPLASH_H), Image.Resampling.LANCZOS)
+    elif fit == "stretch":
+        canvas = gray.resize((SPLASH_W, SPLASH_H), Image.Resampling.LANCZOS)
+    else:
+        fitted = ImageOps.contain(gray, (SPLASH_W, SPLASH_H), Image.Resampling.LANCZOS)
+        canvas = Image.new("L", (SPLASH_W, SPLASH_H), 255)
+        canvas.paste(fitted, ((SPLASH_W - fitted.width) // 2, (SPLASH_H - fitted.height) // 2))
+
+    raw = bytearray(SPLASH_RAW_LEN)
+    px_data = list(canvas.getdata())
+    if dither == "floyd":
+        buf = [float(v) for v in px_data]
+        for y in range(SPLASH_H):
+            row_off = y * SPLASH_W
+            for x in range(SPLASH_W):
+                i = row_off + x
+                old = buf[i]
+                new = 0.0 if old < threshold else 255.0
+                err = old - new
+                if (new == 0.0) ^ invert:
+                    set_pixel(raw, x, y, True)
+                if x + 1 < SPLASH_W:
+                    buf[i + 1] += err * (7.0 / 16.0)
+                if y + 1 < SPLASH_H:
+                    ni = i + SPLASH_W
+                    if x > 0:
+                        buf[ni - 1] += err * (3.0 / 16.0)
+                    buf[ni] += err * (5.0 / 16.0)
+                    if x + 1 < SPLASH_W:
+                        buf[ni + 1] += err * (1.0 / 16.0)
+    elif dither == "bayer":
+        bias = threshold - 128
+        for y in range(SPLASH_H):
+            brow = _BAYER_4X4[y & 3]
+            row_off = y * SPLASH_W
+            for x in range(SPLASH_W):
+                t = max(1, min(254, brow[x & 3] * 16 + 8 + bias))
+                if (px_data[row_off + x] < t) ^ invert:
+                    set_pixel(raw, x, y, True)
+    else:
+        for y in range(SPLASH_H):
+            row_off = y * SPLASH_W
+            for x in range(SPLASH_W):
+                if (px_data[row_off + x] < threshold) ^ invert:
+                    set_pixel(raw, x, y, True)
+    return raw
+
+
 def image_to_st7565(
     path: Path | str,
     *,
     threshold: int = 128,
-    dither: bool = True,
+    dither: bool | str = "bayer",
+    fit: str = "contain",
     invert: bool = False,
 ) -> bytearray:
-    """Convert any PNG/JPG/BMP/WebP into a crisp 128x64 ST7565 buffer with optional Floyd-Steinberg dithering."""
-    from PIL import Image, ImageOps
+    """Convert any PNG/JPG/BMP/WebP/GIF first frame into a 128x64 ST7565 buffer."""
+    from PIL import Image
 
-    img = Image.open(path).convert("L")
-    img = ImageOps.contain(img, (SPLASH_W, SPLASH_H), Image.Resampling.LANCZOS)
-    canvas = Image.new("L", (SPLASH_W, SPLASH_H), 255)
-    ox = (SPLASH_W - img.width) // 2
-    oy = (SPLASH_H - img.height) // 2
-    canvas.paste(img, (ox, oy))
+    mode = ("floyd" if dither else "threshold") if isinstance(dither, bool) else str(dither)
+    with Image.open(path) as img:
+        return _pil_frame_to_st7565(img, threshold=threshold, dither=mode, fit=fit, invert=invert)
 
-    raw = bytearray(SPLASH_RAW_LEN)
-    if dither:
-        # Floyd-Steinberg error diffusion around the user's threshold
-        buf = [[float(canvas.getpixel((x, y))) for x in range(SPLASH_W)] for y in range(SPLASH_H)]
-        for y in range(SPLASH_H):
-            for x in range(SPLASH_W):
-                old = buf[y][x]
-                new = 0.0 if old < threshold else 255.0
-                err = old - new
-                ink = (new == 0.0) ^ invert
-                set_pixel(raw, x, y, ink)
-                if x + 1 < SPLASH_W:
-                    buf[y][x + 1] += err * (7.0 / 16.0)
-                if y + 1 < SPLASH_H:
-                    if x > 0:
-                        buf[y + 1][x - 1] += err * (3.0 / 16.0)
-                    buf[y + 1][x] += err * (5.0 / 16.0)
-                    if x + 1 < SPLASH_W:
-                        buf[y + 1][x + 1] += err * (1.0 / 16.0)
-    else:
-        for y in range(SPLASH_H):
-            for x in range(SPLASH_W):
-                ink = (canvas.getpixel((x, y)) < threshold) ^ invert
-                set_pixel(raw, x, y, ink)
-    return raw
+
+def import_media_frames(
+    path: Path | str,
+    *,
+    threshold: int = 128,
+    dither: str = "bayer",
+    fit: str = "contain",
+    invert: bool = False,
+    max_frames: int = ANIM_MAX_FRAMES,
+) -> dict[str, Any]:
+    """Import static images, animated GIF/WebP/APNG, or native `.rle`/`.img`/`.anm` files."""
+    p = Path(path)
+    ext = p.suffix.lower()
+    if ext in (".rle", ".img", ".anm"):
+        return decode_splash_blob(p.read_bytes())
+
+    from PIL import Image, ImageSequence
+
+    frames: list[bytearray] = []
+    durations: list[int] = []
+    with Image.open(p) as img:
+        for idx, frame in enumerate(ImageSequence.Iterator(img)):
+            if idx >= max_frames:
+                break
+            dur = int(frame.info.get("duration", img.info.get("duration", 80)) or 80)
+            durations.append(dur)
+            frames.append(_pil_frame_to_st7565(frame.copy(), threshold=threshold, dither=dither, fit=fit, invert=invert))
+    if not frames:
+        frames = [bytearray(SPLASH_RAW_LEN)]
+    avg_ms = max(30, min(1000, int(round(sum(durations) / max(1, len(durations)))))) if durations else 80
+    return {
+        "format": "anm" if len(frames) > 1 else "rle",
+        "codec": ANIM_CODEC_XOR_PACKBITS if len(frames) > 1 else ANIM_CODEC_PACKBITS,
+        "frame_ms": avg_ms,
+        "loop": True,
+        "width": SPLASH_W,
+        "height": SPLASH_H,
+        "frames": frames,
+    }
+
+
+def export_splash_png(raw: bytes | bytearray, dest: Path | str, *, scale: int = 4) -> Path:
+    """Export a 128x64 ST7565 frame as a crisp scaled PNG image."""
+    from PIL import Image
+
+    out_path = Path(dest)
+    im = Image.new("1", (SPLASH_W, SPLASH_H), 1)
+    px = im.load()
+    for y in range(SPLASH_H):
+        for x in range(SPLASH_W):
+            if get_pixel(raw, x, y):
+                px[x, y] = 0
+    if scale > 1:
+        im = im.resize((SPLASH_W * scale, SPLASH_H * scale), Image.Resampling.NEAREST)
+    im.save(out_path, format="PNG")
+    return out_path
 
 
 # ── KT v1 Melody Codec (.ton) ────────────────────────────────────────────────

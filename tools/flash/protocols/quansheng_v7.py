@@ -39,7 +39,8 @@ class QuanshengV7Protocol(FlashProtocol):
         wire.use_x25 = False
         ver_payload = info.version[:4].encode("ascii", errors="ignore")
         wire.send(MSG_BL_VER, ver_payload)
-        time.sleep(0.04 if wire.is_tcp else 0.16)
+        wire.flush()
+        time.sleep(0.02 if wire.is_tcp else 0.05)
         wire.drain()
 
     def build_page_frame(
@@ -50,7 +51,7 @@ class QuanshengV7Protocol(FlashProtocol):
         page_index: int,
         total_pages: int,
         chunk: bytes,
-    ) -> bytearray:
+    ) -> bytes:
         payload = bytearray(268)
         struct.pack_into("<IHH", payload, 0, session_id, page_index, total_pages)
         payload[12 : 12 + len(chunk)] = chunk

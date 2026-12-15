@@ -32,16 +32,19 @@ def detect_bootloader(
     *,
     protocol_id: str | None = None,
     timeout_s: float = 15.0,
-    required_beacons: int = 2,
+    required_beacons: int = 1,
     on_wait: Callable[[float], None] | None = None,
 ) -> tuple[FlashProtocol, BootloaderInfo]:
-    """Wait for and classify a connected radio bootloader beacon using event-driven RX."""
+    """Wait for and classify a connected radio bootloader beacon using event-driven RX.
+
+    Locks instantaneously on the 1st beacon when strict CRC-16 validates; requires 2 beacons
+    only when the bootloader emits a `0xFFFF` placeholder CRC on hardware serial.
+    """
     allowed = {get_protocol(protocol_id).beacon_cmd: get_protocol(protocol_id)} if protocol_id else _BEACON_MAP
     start = time.monotonic()
     last_ts = 0.0
     acc = 0
     matched_proto: FlashProtocol | None = None
-    needed = 1 if wire.is_tcp else max(1, required_beacons)
 
     while True:
         elapsed = time.monotonic() - start
@@ -66,6 +69,9 @@ def detect_bootloader(
         else:
             matched_proto = proto
             acc = 1
+
+        # Instant lock on strict CRC-16 or TCP; confirm 2 beacons if 0xFFFF placeholder CRC on serial
+        needed = 1 if (wire.is_tcp or wire.last_rx_crc_strict) else max(2, required_beacons)
         if acc >= needed:
             return proto, proto.parse_beacon(payload)
 
