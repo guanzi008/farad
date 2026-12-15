@@ -76,6 +76,38 @@ impl EventSubscription {
             credits: 0,
         }
     }
+
+    /// Dispatch `CH_EVENTS` (`SUBSCRIBE`, `UNSUBSCRIBE`, `CREDIT`) in-place.
+    pub fn handle_op(
+        &mut self,
+        op: u8,
+        c: &mut super::cursor::WireCursor<'_>,
+    ) -> Option<abi::Status> {
+        use super::ops_events::*;
+        match op {
+            OP_EVENTS_SUBSCRIBE => Some(match c.rd_u32().and_then(|m| Ok((m, c.rd_u16()?))) {
+                Ok((m, cr)) => {
+                    self.active_mask = m;
+                    self.credits = cr;
+                    abi::Status::Ok
+                }
+                Err(e) => e,
+            }),
+            OP_EVENTS_UNSUBSCRIBE => {
+                self.active_mask = 0;
+                self.credits = 0;
+                Some(abi::Status::Ok)
+            }
+            OP_EVENTS_CREDIT => Some(match c.rd_u16() {
+                Ok(g) => {
+                    self.credits = self.credits.saturating_add(g);
+                    abi::Status::Ok
+                }
+                Err(e) => e,
+            }),
+            _ => None,
+        }
+    }
 }
 
 #[inline(always)]

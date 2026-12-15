@@ -302,29 +302,7 @@ pub fn dispatch_wire_record(header: &WireHeader, hw: &mut SystemHardware, now: u
             }
             CH_EVENTS => {
                 let sub = unsafe { &mut *core::ptr::addr_of_mut!(ACTIVE_SUBSCRIPTION) };
-                match header.op {
-                    OP_EVENTS_SUBSCRIBE => match c.rd_u32().and_then(|m| Ok((m, c.rd_u16()?))) {
-                        Ok((m, cr)) => {
-                            sub.active_mask = m;
-                            sub.credits = cr;
-                            Some(Status::Ok)
-                        }
-                        Err(e) => Some(e),
-                    },
-                    OP_EVENTS_UNSUBSCRIBE => {
-                        sub.active_mask = 0;
-                        sub.credits = 0;
-                        Some(Status::Ok)
-                    }
-                    OP_EVENTS_CREDIT => Some(match c.rd_u16() {
-                        Ok(g) => {
-                            sub.credits = sub.credits.saturating_add(g);
-                            Status::Ok
-                        }
-                        Err(e) => e,
-                    }),
-                    _ => None,
-                }
+                sub.handle_op(header.op, &mut c)
             }
             _ => {
                 // Extensible custom RigWire channels (e.g. real-time audio/telemetry modules).
@@ -526,8 +504,7 @@ fn on_handle_get(
             let pwr = crate::services::power();
             let rgb = drivers::backlight::current_rgb_bytes();
             let bk = bk_gpio.to_le_bytes();
-            c.wr_u32(now);
-            c.wr_u32(py32_hal::rcc::sysclk_hz());
+            c.put_u32s(&[now, py32_hal::rcc::sysclk_hz()]);
             c.wr_u16(pwr.battery_voltage_mv());
             c.put(&[
                 pwr.battery_percentage(),
@@ -549,8 +526,7 @@ fn on_handle_get(
         (DOMAIN_SYSTEM, FACET_SYS_CALIBRATION) => {
             let calib = crate::calibration_mut();
             c.wr_u8((calib.is_valid() && calib.is_device_bound()) as u8);
-            c.wr_u16(calib.xtal_freq_low() as u16);
-            c.wr_u16(calib.battery_calib_const());
+            c.put_u16s(&[calib.xtal_freq_low() as u16, calib.battery_calib_const()]);
         }
         (DOMAIN_SYSTEM, FACET_SYS_AUDIO) => {
             let dst = c.out_slice_mut(64);
@@ -562,8 +538,10 @@ fn on_handle_get(
             let (slot, ch) = active_radio_slot(hw, handle.instance);
             match facet {
                 FACET_RADIO_TUNING => {
-                    c.wr_u32(ch.effective_rx_freq().raw());
-                    c.wr_u32(ch.step_setting().in_hz());
+                    c.put_u32s(&[
+                        ch.effective_rx_freq().raw(),
+                        ch.step_setting().in_hz(),
+                    ]);
                     c.wr_u8(hw.radio.active_vfo as u8);
                 }
                 FACET_RADIO_MODULATION => {
@@ -606,14 +584,12 @@ fn on_handle_get(
         }
         (DOMAIN_STORAGE, _) => {
             let s = hw.filesystem.stats();
-            for v in [
+            c.put_u16s(&[
                 s.active_files,
                 s.used_sectors,
                 s.free_sectors,
                 s.deleted_sectors,
-            ] {
-                c.wr_u16(v);
-            }
+            ]);
             c.wr_u32(s.wear_cycles);
             c.wr_u16(s.total_sectors);
         }
@@ -670,27 +646,14 @@ fn handle_resource_set(
                 }
                 FACET_RADIO_TRANSMIT => {
                     let tx = c.rd_u8()? != 0;
-                    let ok = if tx {
-                        let env = crate::services::radio::radio_env();
-                        crate::TX_ACTIVE_IRQ.store(true, core::sync::atomic::Ordering::Release);
-                        hw.radio
-                            .request_tx_start(
-                                kernel::service::radio::Actor::Wire(0),
-                                kernel::service::radio::tier::FG,
-                                kernel::service::radio::TxPayload::Voice,
-                                &env,
-                            )
-                            .is_granted()
-                    } else {
-                        hw.radio.request_tx_stop();
-                        true
-                    };
-                    let tx_now = hw.radio.is_tx();
-                    crate::TX_ACTIVE_IRQ.store(tx_now, core::sync::atomic::Ordering::Release);
-                    if !ok {
+                    if crate::runtime::syscall::radio::radio_prop_set(
+                        ::abi::prop::RF_TX,
+                        usize::from(tx),
+                    ) != 0
+                    {
                         return Err(Status::SafetyBlocked);
                     }
-                    crate::system::set_wire_tx(tx_now);
+                    crate::system::set_wire_tx(hw.radio.is_tx());
                 }
                 FACET_RADIO_DIGITAL => {
                     let offset_dhz = c.rd_u16()? as i16;
