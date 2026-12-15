@@ -677,24 +677,14 @@ impl<B: UsbBus> UsbDriver<B> {
             return;
         }
         self.ep0_write_csr(EP0_SVRXPKTRDY);
-        if total >= 1 {
-            self.bus.fifo_write_byte(0, total_bytes as u8);
-        }
-        if total >= 2 {
-            self.bus.fifo_write_byte(0, DESC_TYPE_STRING);
-        }
-        let mut emitted = 2usize;
-        for &ch in &ascii[..len] {
-            if emitted >= total {
-                break;
-            }
-            self.bus.fifo_write_byte(0, ch);
-            emitted += 1;
-            if emitted >= total {
-                break;
-            }
-            self.bus.fifo_write_byte(0, 0);
-            emitted += 1;
+        for i in 0..total {
+            let b = match i {
+                0 => total_bytes as u8,
+                1 => DESC_TYPE_STRING,
+                _ if (i & 1) == 0 => ascii[(i - 2) >> 1],
+                _ => 0,
+            };
+            self.bus.fifo_write_byte(0, b);
         }
         self.wr(
             0x10,
@@ -731,8 +721,7 @@ impl<B: UsbBus> UsbDriver<B> {
             *d = s;
         }
         let mac_dst = unsafe { &mut *(buf.as_mut_ptr().add(5) as *mut [u8; 17]) };
-        let mac = self.mac_addr;
-        let _ = utils::format::format_mac_address(&mac, mac_dst);
+        let _ = utils::format::format_mac_address(&self.mac_addr, mac_dst);
         self.ep0_start_string_transfer(buf, max_len);
     }
 

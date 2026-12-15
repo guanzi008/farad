@@ -345,6 +345,11 @@ impl<'a> SystemHardware<'a> {
             self.sync_radio_calibration();
             let env = crate::services::radio::radio_env();
             let (radio_ev, view) = self.radio.tick_10ms(&env);
+            crate::services::trng::feed(
+                crypto::trng::EntropySource::RfNoise,
+                view.raw_rssi as u32,
+                1,
+            );
             let tx_now = self.radio.is_tx();
             crate::TX_ACTIVE_IRQ.store(tx_now, core::sync::atomic::Ordering::Release);
             if env.pvd_quenched && !tx_now {

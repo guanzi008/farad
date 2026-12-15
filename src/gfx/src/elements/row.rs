@@ -1,6 +1,6 @@
 //! Canonical List Row & Detail Row Elements (`draw_list_row`, `draw_detail_row`).
 
-use super::badge::{CAPSULE_FILL, CAPSULE_ROUND, draw_key_badge_box, draw_selection_capsule};
+use super::badge::{CAPSULE_FILL, CAPSULE_ROUND, draw_selection_capsule};
 use crate::fonts::mumatrix_regular::FONT as MUMATRIX;
 use crate::fonts::tomthumb::FONT as TOMTHUMB;
 use crate::icons;
@@ -92,39 +92,6 @@ fn draw_row_right_value(
     text::draw_str(canvas, val_right - sw, center_y + 2, val_str, &TOMTHUMB, tc);
 }
 
-fn draw_shortcut_row(
-    canvas: &mut Canvas,
-    s: &ListRowSpec<'_>,
-    mut tx: i16,
-    text_dy: i16,
-    icon_dy: i16,
-    right_edge: i16,
-    tc: Color,
-) {
-    tx += draw_key_badge_box(canvas, tx, s.y + 3, s.title, tc == Color::Clear) as i16 + 3;
-    if let Some(bmp) = s.icon
-        && !core::ptr::eq(bmp, &icons::ICON_NONE)
-    {
-        icons::draw_icon_8(canvas, tx, s.y + icon_dy, bmp, tc);
-        tx += 11;
-    }
-    let act_lbl = if s.localize_title {
-        text::localize_scratch(s.value, false)
-    } else {
-        s.value
-    };
-    text::draw_str_ellipsis(
-        canvas,
-        tx,
-        s.y + text_dy,
-        act_lbl,
-        &MUMATRIX,
-        tc,
-        right_edge - 10,
-    );
-    icons::draw_icon_8(canvas, right_edge - 8, s.y + 3, icons::ARROW_RIGHT, tc);
-}
-
 fn draw_row_title(
     canvas: &mut Canvas,
     s: &ListRowSpec<'_>,
@@ -176,7 +143,6 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
     let is_toggle = (s.flags & ROW_TOGGLE) != 0;
     let toggle_on = (s.flags & ROW_TOGGLE_ON) != 0;
     let has_chevron = (s.flags & ROW_CHEVRON) != 0;
-    let is_shortcut = (s.flags & ROW_SHORTCUT) != 0;
 
     let h_i16 = s.h as i16;
     let mut tc = Color::Fill;
@@ -207,11 +173,6 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
     };
     let right_edge = (s.x as i16) + (s.w as i16);
     let mut tx = (s.x as i16) + 3;
-
-    if is_shortcut {
-        draw_shortcut_row(canvas, s, tx, text_dy, icon_dy, right_edge, tc);
-        return 0;
-    }
 
     for opt in [s.prefix_icon, s.icon] {
         if let Some(bmp) = opt {

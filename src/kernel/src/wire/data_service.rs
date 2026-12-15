@@ -100,7 +100,7 @@ fn flush_write_stage<D: kernfs::BlockDevice, H: WireDataHost>(
     host: &mut H,
 ) -> Result<(), Status> {
     let len = t.stage_len as usize;
-    if len == 0 {
+    if len == 0 || t.is_calib {
         return Ok(());
     }
     let off = t.stage_off as usize;
@@ -226,26 +226,17 @@ fn op_transfer_chunk<D: kernfs::BlockDevice, H: WireDataHost>(
     if t.mode == TRANSFER_MODE_WRITE {
         let data = c.inp;
         let end = off.checked_add(data.len()).ok_or(Status::InvalidArg)?;
-        if end > MAX_WIRE_FILE_SIZE {
+        let limit = if t.is_calib { 512 } else { MAX_WIRE_FILE_SIZE };
+        if end > limit {
             return Err(Status::BadLength);
         }
-        if t.is_calib {
-            let staging = host.staging_buf();
-            if end > staging.len() {
-                return Err(Status::BadLength);
-            }
-            unsafe {
-                core::ptr::copy_nonoverlapping(
-                    data.as_ptr(),
-                    staging.as_mut_ptr().add(off),
-                    data.len(),
-                );
-            }
-        } else {
-            let mut ptr = data.as_ptr();
-            let mut left = data.len();
-            let mut cur_off = off;
-            while left > 0 {
+        let mut ptr = data.as_ptr();
+        let mut left = data.len();
+        let mut cur_off = off;
+        while left > 0 {
+            let st_len = if t.is_calib {
+                cur_off
+            } else {
                 let expected_off = (t.stage_off as usize) + (t.stage_len as usize);
                 if t.stage_len > 0 && cur_off != expected_off {
                     flush_write_stage(fs, t, host)?;
@@ -253,23 +244,25 @@ fn op_transfer_chunk<D: kernfs::BlockDevice, H: WireDataHost>(
                 if t.stage_len == 0 {
                     t.stage_off = cur_off as u32;
                 }
-                let st_len = t.stage_len as usize;
-                let take = left.min(512 - st_len);
-                unsafe {
-                    core::ptr::copy_nonoverlapping(
-                        ptr,
-                        host.staging_buf().as_mut_ptr().add(st_len),
-                        take,
-                    );
-                    ptr = ptr.add(take);
-                }
+                t.stage_len as usize
+            };
+            let take = left.min(512 - st_len);
+            unsafe {
+                core::ptr::copy_nonoverlapping(
+                    ptr,
+                    host.staging_buf().as_mut_ptr().add(st_len),
+                    take,
+                );
+                ptr = ptr.add(take);
+            }
+            if !t.is_calib {
                 t.stage_len = (st_len + take) as u16;
-                left -= take;
-                cur_off += take;
                 if t.stage_len as usize == 512 {
                     flush_write_stage(fs, t, host)?;
                 }
             }
+            left -= take;
+            cur_off += take;
         }
         t.current_len = t.current_len.max(end as u32);
         c.wr_u16(tid);

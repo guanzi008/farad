@@ -336,13 +336,7 @@ pub fn live_prop_get(id: u8) -> usize {
         prop::TICKS_MS => py32_hal::delay::millis() as usize,
         prop::CPU_HZ => py32_hal::rcc::sysclk_hz() as usize,
         prop::STACK_FREE => kernel::sys::SystemDiagnostics::stack_margin_bytes() as u16 as usize,
-        prop::RAND32 => {
-            let mut x = py32_hal::delay::millis() ^ (py32_hal::delay::micros() << 13);
-            x ^= x << 13;
-            x ^= x >> 17;
-            x ^= x << 5;
-            x as usize
-        }
+        prop::RAND32 => crate::services::trng::next_u32() as usize,
         prop::BATT_MV => p.battery_voltage_mv() as usize,
         prop::BATT_PCT => p.battery_percentage() as usize,
         prop::BATT_MA => p.battery_current_ma() as usize,

@@ -186,6 +186,9 @@ fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
     if release_guard {
         return;
     }
+    if had_event {
+        crate::services::trng::feed(crypto::trng::EntropySource::AsyncEvent, 0, 4);
+    }
     // Keep backlight and idle/auto-lock timers awake on every key transition AND
     // continuously while any key remains held (long press or key-repeat scrolling).
     if should_keep_awake_on_keypad(

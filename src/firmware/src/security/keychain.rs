@@ -2,7 +2,6 @@
 
 use crypto::ascon::Ascon128;
 use crypto::buffer::SecretBuf;
-use crypto::trng::HardwareTrng;
 
 use super::constants::*;
 
@@ -142,19 +141,14 @@ fn key_valid(
         && header[4] == KEY_CONTAINER_VERSION
 }
 
-fn fill_rand(trng: &mut HardwareTrng, buf: &mut [u8]) {
-    trng.fill_bytes(buf, bsp::entropy::sample_hardware_noise());
-}
-
 fn init_device_key(
     filesystem: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    trng: &mut HardwareTrng,
     uid: &[u8; 12],
 ) {
     let mut dev_key = PackedDeviceKey::empty();
     dev_key.ident = *FILE_ID_DEVICE_KEY;
     dev_key.version = KEY_CONTAINER_VERSION;
-    fill_rand(trng, &mut dev_key.hardware_nonce);
+    crate::services::trng::fill_bytes(&mut dev_key.hardware_nonce);
     dev_key.device_signature =
         compute_hw_mac(uid, &dev_key.hardware_nonce, FILE_ID_DEVICE_KEY, uid);
     let _ = filesystem.write_struct(KEY_PATHS[0], &dev_key);
@@ -162,7 +156,6 @@ fn init_device_key(
 
 pub fn write_passcode_key(
     filesystem: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    trng: &mut HardwareTrng,
     uid: &[u8; 12],
     new_passcode: &[u8],
     flags: u8,
@@ -198,7 +191,7 @@ pub fn write_passcode_key(
         passcode_verifier: [0; 32],
         mac: [0; 16],
     };
-    fill_rand(trng, &mut passcode_key.salt);
+    crate::services::trng::fill_bytes(&mut passcode_key.salt);
 
     let mut passcode_verifier = SecretBuf::<32>::new();
     derive_passcode_kek(
@@ -219,14 +212,13 @@ pub fn write_passcode_key(
 
 pub fn write_storage_key(
     filesystem: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    trng: &mut HardwareTrng,
     uid: &[u8; 12],
     seed: &[u8],
     master_key: &mut [u8; 32],
     progress: Option<super::kdf::ProgressHook>,
 ) -> Result<(), ()> {
     if master_key.iter().all(|&b| b == 0) {
-        fill_rand(trng, master_key);
+        crate::services::trng::fill_bytes(master_key);
     }
     let mut storage_key = PackedStorageKey {
         ident: *FILE_ID_STORAGE_KEY,
@@ -239,7 +231,7 @@ pub fn write_storage_key(
     let nonce_and_salt = unsafe {
         core::slice::from_raw_parts_mut(&mut storage_key.storage_nonce as *mut _ as *mut u8, 32)
     };
-    fill_rand(trng, nonce_and_salt);
+    crate::services::trng::fill_bytes(nonce_and_salt);
     xor_derived_key(
         uid,
         seed,
@@ -258,8 +250,6 @@ pub fn ensure_keychain(
     filesystem: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
 ) {
     let uid = bsp::uid::read_mcu_uid();
-    let mut trng = HardwareTrng::new();
-    trng.init_with_uid(&uid, bsp::entropy::sample_hardware_noise());
 
     let mut created = false;
     if !key_valid(
@@ -268,7 +258,7 @@ pub fn ensure_keychain(
         FILE_ID_DEVICE_KEY,
         core::mem::size_of::<PackedDeviceKey>(),
     ) {
-        init_device_key(filesystem, &mut trng, &uid);
+        init_device_key(filesystem, &uid);
         created = true;
     }
     if !key_valid(
@@ -277,7 +267,7 @@ pub fn ensure_keychain(
         FILE_ID_PASSCODE_KEY,
         core::mem::size_of::<PackedPasscodeKey>(),
     ) {
-        let _ = write_passcode_key(filesystem, &mut trng, &uid, &[], 0, DEFAULT_MAX_TRIES, None);
+        let _ = write_passcode_key(filesystem, &uid, &[], 0, DEFAULT_MAX_TRIES, None);
         created = true;
     }
     if !key_valid(
@@ -289,7 +279,6 @@ pub fn ensure_keychain(
         let mut mk = [0u8; 32];
         let _ = write_storage_key(
             filesystem,
-            &mut trng,
             &uid,
             DEFAULT_PASSCODE_SEED,
             &mut mk,

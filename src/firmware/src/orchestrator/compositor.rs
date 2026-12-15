@@ -503,7 +503,10 @@ impl OsCompositor {
             }
         }
         sb_cfg.left_icons = unsafe { core::slice::from_raw_parts(merged.as_ptr(), n) };
-        crate::services::draw_status_bar_cfg(canvas, &sb_cfg);
+        let right_limit = crate::services::draw_status_bar_right_mode(canvas, false, sb_cfg.partial);
+        if !sb_cfg.partial {
+            gfx::views::chrome::draw_status_bar_layout(canvas, sb_cfg, right_limit);
+        }
     }
 
     pub fn render(active_app_id: usize, canvas: &mut Canvas, lock_mgr: &KeypadLockManager) {

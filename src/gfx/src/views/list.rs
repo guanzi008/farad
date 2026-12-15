@@ -531,6 +531,31 @@ pub(crate) fn render_list_item_row(
         _ => {}
     }
 
+    if (row_flags & ROW_SHORTCUT) != 0 {
+        let tc = if is_selected {
+            let cap_flags = if is_editing || is_pressed {
+                crate::elements::CAPSULE_ROUND
+            } else {
+                crate::elements::CAPSULE_FILL | crate::elements::CAPSULE_ROUND
+            };
+            crate::elements::draw_selection_capsule(canvas, [0, row_y as u8, 124, 13], cap_flags)
+        } else {
+            Color::Fill
+        };
+        let mut tx = 3i16;
+        tx += crate::elements::draw_key_badge_box(canvas, tx, row_y + 3, item.title, tc == Color::Clear) as i16 + 3;
+        if let Some(bmp) = icon
+            && !core::ptr::eq(bmp, &crate::icons::ICON_NONE)
+        {
+            crate::icons::draw_icon_8(canvas, tx, row_y + 2, bmp, tc);
+            tx += 11;
+        }
+        let act_lbl = text::localize_scratch(value, false);
+        text::draw_str_ellipsis(canvas, tx, row_y + 9, act_lbl, &crate::fonts::mumatrix_regular::FONT, tc, 114);
+        crate::icons::draw_icon_8(canvas, 116, row_y + 3, crate::icons::ARROW_RIGHT, tc);
+        return 0;
+    }
+
     let mut spec = ListRowSpec::new(0, row_y, 124, 13, item.title);
     spec.flags = row_flags;
     spec.value = value;

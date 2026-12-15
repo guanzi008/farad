@@ -12,7 +12,6 @@ use super::constants::*;
 pub use super::kdf::ProgressHook;
 use super::keychain::{PackedPasscodeKey, PackedStorageKey};
 use crypto::buffer::SecretBuf;
-use crypto::trng::HardwareTrng;
 
 /// Initializes Passcode state on boot:
 pub fn unwrap_master_key(
@@ -158,8 +157,6 @@ pub fn set_passcode(
     };
 
     let uid = bsp::uid::read_mcu_uid();
-    let mut trng = HardwareTrng::new();
-    trng.init_with_uid(&uid, bsp::entropy::sample_hardware_noise());
 
     let flags = PASSCODE_FLAG_ENABLED
         | PASSCODE_FLAG_LOCK_BOOT
@@ -168,7 +165,6 @@ pub fn set_passcode(
 
     super::keychain::write_passcode_key(
         filesystem,
-        &mut trng,
         &uid,
         new_passcode,
         flags,
@@ -179,7 +175,6 @@ pub fn set_passcode(
 
     super::keychain::write_storage_key(
         filesystem,
-        &mut trng,
         &uid,
         seed,
         state.master_key.as_mut_slice(),

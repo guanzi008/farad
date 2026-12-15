@@ -4,6 +4,11 @@ use py32_hal::adc::Adc;
 
 pub fn sample_battery_and_system(adc: &Adc, audio_active: bool) {
     let (raw_adc, vdda_mv, mcu_temp) = adc.sample_injected_telemetry();
+    crate::services::trng::feed(
+        crypto::trng::EntropySource::AdcThermal,
+        (raw_adc as u32) ^ ((vdda_mv as u32) << 8) ^ ((mcu_temp as u16 as u32) << 16),
+        3,
+    );
 
     let radio = crate::services::radio_ref();
     let power_service = crate::power_service();

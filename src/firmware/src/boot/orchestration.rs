@@ -169,6 +169,7 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
     *passcode_state = crate::security::PasscodeState::new();
 
     let adc = py32_hal::adc::Adc::init();
+    crate::services::trng::init_cold_boot();
 
     master_cfg.load_into(hw.filesystem);
 
@@ -197,9 +198,7 @@ pub fn boot_orchestration(hw: &mut SystemHardware) -> Adc {
     }
 
     #[cfg(feature = "usb")]
-    if hw.usb.is_connected() || hw.usb.consecutive_sof() > 0 {
-        py32_hal::rcc::set_sysclk_48mhz();
-    } else {
+    if !hw.usb.is_connected() && hw.usb.consecutive_sof() == 0 {
         py32_hal::rcc::set_sysclk_index(master_cfg.system.cpu_clock);
     }
     #[cfg(not(feature = "usb"))]

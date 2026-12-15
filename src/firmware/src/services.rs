@@ -35,6 +35,7 @@ pub mod power;
 pub mod radio;
 pub mod rtc;
 pub mod telemetry;
+pub mod trng;
 #[cfg(feature = "wire")]
 pub mod wire;
 
@@ -282,7 +283,7 @@ pub fn draw_status_bar_right_mode(canvas: &mut gfx::Canvas, inverted: bool, part
         | ((partial as u8) << 7);
     let cfg = config();
 
-    draw_status_bar_right_raw(
+    draw_status_bar_right_for(
         canvas,
         power(),
         cfg.battery.battery_format,
@@ -294,22 +295,33 @@ pub fn draw_status_bar_right_mode(canvas: &mut gfx::Canvas, inverted: bool, part
     )
 }
 
-/// Renders a fully declarative, modular, auto-justified status bar.
-#[inline(never)]
-pub fn draw_status_bar_cfg(canvas: &mut gfx::Canvas, config: &kernel::app::StatusBarConfig<'_>) {
-    let right_limit = draw_status_bar_right_mode(canvas, false, config.partial);
-    if !config.partial {
-        gfx::views::chrome::draw_status_bar_layout(canvas, config, right_limit);
-    }
-}
-
 static mut STATUS_BAR_TRACKER: kernel::shell::status_bar::StatusBarDirtyTracker =
     kernel::shell::status_bar::StatusBarDirtyTracker::new();
 static mut STATUS_BAR_LAST_LIMIT: u8 = 0;
 
 #[inline(never)]
+fn render_status_right_tracked(
+    canvas: &mut gfx::Canvas,
+    cfg: &gfx::views::StatusRightConfig<'_>,
+) -> i16 {
+    let digest = cfg.state_digest();
+    let tracker = unsafe { &mut *core::ptr::addr_of_mut!(STATUS_BAR_TRACKER) };
+    if cfg.is_partial() {
+        if !tracker.check_digest(digest) {
+            let last = unsafe { STATUS_BAR_LAST_LIMIT };
+            return if last == 0 { 126 } else { last as i16 };
+        }
+    } else {
+        tracker.invalidate();
+        let _ = tracker.check_digest(digest);
+    }
+    let limit = cfg.render(canvas);
+    unsafe { STATUS_BAR_LAST_LIMIT = limit.clamp(1, 128) as u8 };
+    limit
+}
+
 #[allow(clippy::too_many_arguments)]
-pub fn draw_status_bar_right_raw(
+fn draw_status_bar_right_for(
     canvas: &mut gfx::Canvas,
     pwr: &drivers::battery::SystemPower,
     battery_format: u8,
@@ -334,27 +346,14 @@ pub fn draw_status_bar_right_raw(
         temp_deci_c: pwr.mcu_temperature_deci_c(),
         dynamic_glyphs,
     };
-    let digest = cfg.state_digest();
-    let tracker = unsafe { &mut *core::ptr::addr_of_mut!(STATUS_BAR_TRACKER) };
-    if cfg.is_partial() {
-        if !tracker.check_digest(digest) {
-            let last = unsafe { STATUS_BAR_LAST_LIMIT };
-            return if last == 0 { 126 } else { last as i16 };
-        }
-    } else {
-        tracker.invalidate();
-        let _ = tracker.check_digest(digest);
-    }
-    let limit = cfg.render(canvas);
-    unsafe { STATUS_BAR_LAST_LIMIT = limit.clamp(1, 128) as u8 };
-    limit
+    render_status_right_tracked(canvas, &cfg)
 }
 
 #[cfg(feature = "passcode")]
 #[inline(always)]
 pub fn draw_boot_status_right(canvas: &mut gfx::Canvas, battery_format: u8, is_usb: bool) -> i16 {
     let pwr = unsafe { &*core::ptr::addr_of!(crate::POWER_SERVICE) };
-    draw_status_bar_right_raw(
+    draw_status_bar_right_for(
         canvas,
         pwr,
         battery_format,

@@ -203,7 +203,7 @@ fn handle_core_service(
             c.pos = hw
                 .wire
                 .session
-                .handle_auth_step(inp, py32_hal::delay::micros(), auth_out)?;
+                .handle_auth_step(inp, crate::services::trng::next_u32(), auth_out)?;
         }
         OP_CORE_PING | OP_CORE_TIME_SYNC | OP_CORE_GET_TIME => {
             if op != OP_CORE_GET_TIME {
