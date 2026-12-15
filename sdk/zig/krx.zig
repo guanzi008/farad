@@ -105,17 +105,17 @@ pub fn hookId(point: []const u8) u16 {
     return if (folded == 0) 1 else folded;
 }
 
-/// Canonical Farad kernel hook points (`abi::hook::*`).
+/// Canonical system kernel hook points (`abi::hook::*`, `hook_id("sys.*")`).
 pub const Hook = struct {
-    pub const WIRE_STREAM: u16  = hookId("farad.wire.stream");
-    pub const WIRE_CONTROL: u16 = hookId("farad.wire.control");
-    pub const WIRE_CHANNEL: u16 = hookId("farad.wire.channel");
-    pub const AUDIO_CODEC: u16  = hookId("farad.audio.codec");
-    pub const RF_EXT_TUNER: u16 = hookId("farad.rf.tuner");
-    pub const POWER_POLICY: u16 = hookId("farad.power.policy");
-    pub const INPUT_FILTER: u16 = hookId("farad.input.filter");
-    pub const BOOT_SPLASH: u16  = hookId("farad.boot.splash");
-    pub const USB_CLASS: u16    = hookId("farad.usb.class");
+    pub const WIRE_STREAM: u16  = hookId("sys.wire.stream");
+    pub const WIRE_CONTROL: u16 = hookId("sys.wire.control");
+    pub const WIRE_CHANNEL: u16 = hookId("sys.wire.channel");
+    pub const AUDIO_CODEC: u16  = hookId("sys.audio.codec");
+    pub const RF_EXT_TUNER: u16 = hookId("sys.rf.tuner");
+    pub const POWER_POLICY: u16 = hookId("sys.power.policy");
+    pub const INPUT_FILTER: u16 = hookId("sys.input.filter");
+    pub const BOOT_SPLASH: u16  = hookId("sys.boot.splash");
+    pub const USB_CLASS: u16    = hookId("sys.usb.class");
 };
 
 pub const WireHookArgs = extern struct {

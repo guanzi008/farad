@@ -1186,7 +1186,7 @@ static inline void krx_delay_ms(const KrxApiTable* api, u32 ms) {
     krx_call(api, OP_SYS_CTL, SUB_SYS_CTL_DELAY_MS, ms, 0u);
 }
 
-// ── Farad Kernel Hook Bus (FARAD_HOOK_*) ─────────────────────────────────────
+// ── System Kernel Hook Bus (SYS_HOOK_*) ──────────────────────────────────────
 
 typedef struct {
     u8 domain;

@@ -272,7 +272,7 @@ pub mod intent {
     }
 }
 
-/// Canonical 16-bit Farad kernel hook identifiers (`hook_id("farad.*")`) published through
+/// Canonical 16-bit system kernel hook identifiers (`hook_id("sys.*")`) published through
 /// `Op::ProcCtl(SVC_REG)` on the unified `ServiceRegistry` (`0 B` resident Flash overhead).
 ///
 /// Resident driver/service `.mod`s register a Thumb-1 handler for any hook point; the kernel
@@ -282,25 +282,25 @@ pub mod hook {
     use super::hook_id;
 
     /// RigWire `OP_HANDLE_STREAM` extension (e.g. IMA ADPCM/u-law/PCM16 serial audio on `FACET_SYS_AUDIO`).
-    pub const WIRE_STREAM: u16 = hook_id(b"farad.wire.stream");
+    pub const WIRE_STREAM: u16 = hook_id(b"sys.wire.stream");
     /// RigWire `CH_CONTROL` fallback extension for custom domains/facets (`GET`/`SET`/`INVOKE`).
-    pub const WIRE_CONTROL: u16 = hook_id(b"farad.wire.control");
+    pub const WIRE_CONTROL: u16 = hook_id(b"sys.wire.control");
     /// RigWire custom channel handler (`CH >= 0x04`, e.g. real-time audio/telemetry channels).
-    pub const WIRE_CHANNEL: u16 = hook_id(b"farad.wire.channel");
+    pub const WIRE_CHANNEL: u16 = hook_id(b"sys.wire.channel");
     /// Pluggable baseband audio codec (`IMA ADPCM` / `u-law` / `Codec2`).
-    pub const AUDIO_CODEC: u16 = hook_id(b"farad.audio.codec");
+    pub const AUDIO_CODEC: u16 = hook_id(b"sys.audio.codec");
     /// Secondary/external RF receiver driver (`Si4732` HF/SSB, `BK1080` FM).
-    pub const RF_EXT_TUNER: u16 = hook_id(b"farad.rf.tuner");
+    pub const RF_EXT_TUNER: u16 = hook_id(b"sys.rf.tuner");
     /// Sleep/wake/soft-off power policy hook (`op = 0` pre-sleep, `1` post-wake, `2` pre-soft-off).
-    pub const POWER_POLICY: u16 = hook_id(b"farad.power.policy");
+    pub const POWER_POLICY: u16 = hook_id(b"sys.power.policy");
     /// Global keypad / F-key drawer / shortcut filter hook.
-    pub const INPUT_FILTER: u16 = hook_id(b"farad.input.filter");
+    pub const INPUT_FILTER: u16 = hook_id(b"sys.input.filter");
     /// Custom boot splash / animation module hook.
-    pub const BOOT_SPLASH: u16 = hook_id(b"farad.boot.splash");
+    pub const BOOT_SPLASH: u16 = hook_id(b"sys.boot.splash");
     /// Composite USB class driver hook (`MSC` / `UAC1` / `HID`).
-    pub const USB_CLASS: u16 = hook_id(b"farad.usb.class");
+    pub const USB_CLASS: u16 = hook_id(b"sys.usb.class");
 
-    /// `(name, id)` of every canonical Farad kernel hook point for host-side SDK generators.
+    /// `(name, id)` of every canonical system kernel hook point for host-side SDK generators.
     #[cfg(feature = "describe")]
     pub const NAMES: &[(&str, u16)] = &[
         ("WIRE_STREAM", WIRE_STREAM),
@@ -314,7 +314,7 @@ pub mod hook {
         ("USB_CLASS", USB_CLASS),
     ];
 
-    // Compile-time collision guard across all canonical Farad kernel hook IDs.
+    // Compile-time collision guard across all canonical system kernel hook IDs.
     const _: () = {
         let ids = [
             WIRE_STREAM,
@@ -332,7 +332,7 @@ pub mod hook {
             assert!(ids[i] != 0, "hook ID must be non-zero");
             let mut j = i + 1;
             while j < ids.len() {
-                assert!(ids[i] != ids[j], "duplicate Farad kernel hook ID");
+                assert!(ids[i] != ids[j], "duplicate system kernel hook ID");
                 j += 1;
             }
             i += 1;
