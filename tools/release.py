@@ -47,6 +47,7 @@ RELEASE_MODULES: list[tuple[str, str, str]] = [
     ("packages/sys/calib/calib.mod", "/apps/calib.mod", "always"),
     ("packages/sys/storage/storage.mod", "/apps/storage.mod", "always"),
     ("packages/sys/sysinfo/sysinfo.mod", "/apps/sysinfo.mod", "always"),
+    ("packages/sys/rtc/rtc.mod", "/apps/rtc.mod", "always"),
 ]
 
 

@@ -104,8 +104,24 @@ fn rd_u16_le(buf: &[u8], off: usize) -> u16 {
 /// Scan `/apps` for installed `.krx`/`.mod` packages declaring `scope::HOOK` matching
 /// `target_hook_id` (or ALL hooks if `target_hook_id == 0`), streaming sections with a
 /// 24-byte stack buffer (zero large stack frames, handles headers of any size).
-#[inline(never)]
+#[inline]
 pub fn scan_hooks(api: &KrxApiTable, target_hook_id: u16, out: &mut [KrxHookEntry]) -> usize {
+    if target_hook_id == 0 {
+        scan_hooks_matching(api, &[], out)
+    } else {
+        let one = [target_hook_id];
+        scan_hooks_matching(api, &one, out)
+    }
+}
+
+/// Scan `/apps` for `scope::HOOK` declarations whose `action_id` appears in `wanted`
+/// (or ALL hooks when `wanted` is empty). Prevents unrelated hooks from exhausting caller slots.
+#[inline(never)]
+pub fn scan_hooks_matching(
+    api: &KrxApiTable,
+    wanted: &[u16],
+    out: &mut [KrxHookEntry],
+) -> usize {
     if out.is_empty() {
         return 0;
     }
@@ -193,7 +209,18 @@ pub fn scan_hooks(api: &KrxApiTable, target_hook_id: u16, out: &mut [KrxHookEntr
             let aid = rd_u16_le(sbuf, 0);
             let smask = byte_at(sbuf, 2);
             let flags = byte_at(sbuf, 3);
-            if (smask & scope::HOOK) != 0 && (target_hook_id == 0 || aid == target_hook_id) {
+            let mut want_ok = wanted.is_empty();
+            if !want_ok {
+                let mut wi = 0usize;
+                while wi < wanted.len() {
+                    if unsafe { *wanted.get_unchecked(wi) } == aid {
+                        want_ok = true;
+                        break;
+                    }
+                    wi += 1;
+                }
+            }
+            if (smask & scope::HOOK) != 0 && want_ok {
                 let dst = unsafe { out.get_unchecked_mut(found) };
                 zero_raw(
                     dst as *mut KrxHookEntry as *mut u8,

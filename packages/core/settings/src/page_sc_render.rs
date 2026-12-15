@@ -11,7 +11,7 @@ const SLOT_LABELS: &[u8] =
     b"S1\0S1+\0S2\0S2+\0M+\0F+1\0F+2\0F+3\0F+4\0F+5\0F+6\0F+7\0F+8\0F+9\0F+0\0F+*\0F+M\0F+S1\0F+S2\0";
 const CTX_NAMES: &[u8] = b"Global\0VFO\0Home\0Settings\0Apps\0";
 const BUILTIN_NAMES: &[u8] =
-    b"None\0Flashlight\0Settings\0Lock Keys\0Home\0Sleep\0TX Lock\0Cycle Color\0";
+    b"None\0Torch\0Settings\0Lock Keys\0Home\0Sleep\0TX Lock\0Cycle Color\0";
 const BUILTIN_ICONS: [u8; 8] = [
     0,
     icon::APP_TORCH,
@@ -111,9 +111,8 @@ fn sc_load(api: &KrxApiTable, st: &mut SharedState) {
                     let mut k = 0usize;
                     while k < cnt && n < MAX_SC_APPS {
                         let eb = k * 16;
-                        let smask = byte_at(abuf, eb + 2);
                         // Only user-facing SHORTCUT actions; exclude internal SYSTEM_PAGE/SYSTEM_ACTION/HOOK entries
-                        if (smask & 1) != 0 && (smask & (4 | 8 | 16)) == 0 {
+                        if (byte_at(abuf, eb + 2) & 0x1D) == 1 {
                             let lbl = cstr_slice(subslice(abuf, eb + 4, eb + 16));
                             let sc = unsafe { &mut st.cache.sc };
                             push_sc_entry(sc, &mut n, full, rd16(abuf, eb), aicon, lbl);

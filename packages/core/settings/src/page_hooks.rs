@@ -7,7 +7,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, hook_id, krx_entry, nth_packed_slice, scan_hooks};
+use kern_sdk::{KrxApiTable, hook_id, krx_entry, nth_packed_slice, scan_hooks_matching};
 use shared::*;
 
 const CAT_HOOK_IDS: [u16; 12] = [
@@ -32,7 +32,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SharedState) };
     if cmd == 2 || cmd == 3 {
         if st.hooks_scanned == 0 {
-            st.all_hook_count = scan_hooks(api, 0, &mut st.hooks) as u8;
+            st.all_hook_count = scan_hooks_matching(api, &CAT_HOOK_IDS, &mut st.hooks) as u8;
             st.hooks_scanned = 1;
         }
         save_nav_frame(api, st);
@@ -84,7 +84,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);
     }
     if st.hooks_scanned == 0 {
-        st.all_hook_count = scan_hooks(api, 0, &mut st.hooks) as u8;
+        st.all_hook_count = scan_hooks_matching(api, &CAT_HOOK_IDS, &mut st.hooks) as u8;
         st.hooks_scanned = 1;
     }
     if st.view == VIEW_HOME {

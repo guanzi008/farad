@@ -115,7 +115,7 @@ pub const KIND_CHOICE: u8 = 2;
 pub const KIND_ACTION: u8 = 3;
 pub const KIND_HOOK: u8 = 4;
 
-pub const MAX_CAT_HOOKS: usize = 8;
+pub const MAX_CAT_HOOKS: usize = 16;
 
 pub const CH_BL_TIME: u8 = 0;
 pub const CH_SHADING: u8 = 1;
@@ -340,13 +340,13 @@ pub struct SharedState {
     pub hook_count: u8,
     pub all_hook_count: u8,
     pub hooks_scanned: u8,
-    pub cat_hook_map: [u8; MAX_CAT_HOOKS],
     /// `[0]=Splash, [1]=Roger, [2]=Jingle, [3]=Lang, [4]=Model, [5]=Owner, [6]=Tag, [7]=RadioID`
     pub str_fields: [[u8; 12]; 8],
     pub sheet_title: [u8; 16],
     pub sheet_buf: [u8; 120],
     pub fmt_buf: [u8; 20],
     pub cache: ViewCache,
+    pub cat_hook_map: [u8; MAX_CAT_HOOKS],
     pub hooks: [kern_sdk::KrxHookEntry; MAX_CAT_HOOKS],
 }
 
