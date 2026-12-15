@@ -88,30 +88,38 @@ pub fn reload_launcher<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, 
     crate::apps::AppRegistry::launcher_mut().refresh_after_reload();
 }
 
-static mut PAGE_BADGE_BUF: [u8; 5] = [0; 5];
+static mut HOME_LEFT_BUF: [u8; 5] = [0; 5];
 
-fn format_page_badge(page: u16, total_pages: u16) -> &'static str {
-    let dst = unsafe { &mut *core::ptr::addr_of_mut!(PAGE_BADGE_BUF) };
-    let mut p = 0usize;
-    for (i, v) in [page.min(99) as u8, total_pages.min(99) as u8]
-        .into_iter()
-        .enumerate()
-    {
-        if i == 1 {
-            dst[p] = b'/';
-            p += 1;
-        }
-        if v >= 10 {
-            let (q, r) = utils::math::div10_u16(v as u16);
-            dst[p] = b'0' + q as u8;
-            dst[p + 1] = b'0' + r as u8;
-            p += 2;
-        } else {
-            dst[p] = b'0' + v;
-            p += 1;
-        }
+/// Resolves the Home top-left status label:
+/// 1. `HH:MM` when the RTC clock is set/synced (`TimeSource != Unsynced`),
+/// 2. User radio tag (if customized),
+/// 3. Short device model (`UV-K1`, `UV-K5 V3`, `UV-K10 Pro`, or custom),
+/// 4. `"Home"` fallback.
+#[inline(never)]
+fn home_left_label() -> &'static str {
+    if crate::services::rtc::source() != kernel::service::rtc::TimeSource::Unsynced {
+        #[cfg(target_arch = "arm")]
+        let now_ms = py32_hal::delay::millis();
+        #[cfg(not(target_arch = "arm"))]
+        let now_ms = 0u32;
+        let dt = crate::services::rtc::now_civil(now_ms);
+        let (h10, h1) = utils::math::div10_u16(dt.hour as u16);
+        let (m10, m1) = utils::math::div10_u16(dt.min as u16);
+        let dst = unsafe { &mut *core::ptr::addr_of_mut!(HOME_LEFT_BUF) };
+        dst[0] = b'0' + h10 as u8;
+        dst[1] = b'0' + h1 as u8;
+        dst[2] = b':';
+        dst[3] = b'0' + m10 as u8;
+        dst[4] = b'0' + m1 as u8;
+        return unsafe { core::str::from_utf8_unchecked(dst) };
     }
-    unsafe { core::str::from_utf8_unchecked(&dst[..p]) }
+    let sys = &crate::services::config().system;
+    let tag = sys.tag_str();
+    if sys.tag[0] > b' ' && sys.tag[0] != b'0' && tag != bsp::uid::get_mac_tag_str() {
+        return tag;
+    }
+    let model = sys.model_str();
+    if model.is_empty() { "Home" } else { model }
 }
 
 #[inline(always)]
@@ -571,11 +579,8 @@ impl LauncherApp {
         let start_idx = page * 6;
         let end_idx = (start_idx + 6).min(total);
         let anim_hop = i16::from(!self.is_pressed && ((self.tick_counter >> 3) & 1) == 1);
-        let (base_ty, row_stride, tile_h, label_dy) = if total_pages > 1 {
-            (8u8, 26u8, 25u8, 23u8)
-        } else {
-            (9u8, 27u8, 26u8, 24u8)
-        };
+        let single = u8::from(total_pages == 1);
+        let tile_h = 25 + single;
 
         for idx in start_idx..end_idx {
             let page_rel = idx - start_idx;
@@ -585,7 +590,7 @@ impl LauncherApp {
                 (page_rel, 0u8)
             };
             let tx = 2u8 + (col_idx as u8) * 42;
-            let ty = base_ty + row_idx * row_stride;
+            let ty = 8 + single + row_idx * (26 + single);
             let is_sel = idx == self.selected_idx as usize;
             let Some(item) = self.target_at(idx) else {
                 continue;
@@ -637,7 +642,7 @@ impl LauncherApp {
                 gfx::text::draw_str_ellipsis(
                     canvas,
                     lx,
-                    (ty + label_dy) as i16,
+                    (ty + tile_h - 2) as i16,
                     lbl,
                     &TOMTHUMB,
                     fg,
@@ -647,18 +652,23 @@ impl LauncherApp {
         }
 
         if total_pages > 1 {
-            let visible_dots = total_pages.min(11);
-            let first_dot = page.saturating_sub(5).min(total_pages - visible_dots);
-            let dot_spacing = 7u8;
-            let dots_w = (visible_dots as u8 - 1) * dot_spacing + 4;
-            let start_x = 64u8.saturating_sub(dots_w >> 1);
-            for d in 0..visible_dots {
-                let dx = start_x + (d as u8 * dot_spacing);
-                if first_dot + d == page {
-                    canvas.fill_rect(dx, 61, 4, 2, Color::Fill);
+            let visible = total_pages.min(9);
+            let first = page.saturating_sub(4).min(total_pages - visible);
+            let total_w = (visible as u8 - 1) * 5 + 8;
+            let mut x = 64u8 - (total_w >> 1);
+            for d in 0..visible {
+                let p = first + d;
+                let is_edge =
+                    (d == 0 && first > 0) || (d + 1 == visible && first + visible < total_pages);
+                let w = if p == page {
+                    8u8
+                } else if is_edge {
+                    1u8
                 } else {
-                    canvas.fill_rect(dx + 1, 61, 2, 2, Color::DarkGray);
-                }
+                    2u8
+                };
+                canvas.fill_rect(x, 61, w, 2, Color::Fill);
+                x += w + 3;
             }
         }
     }
@@ -790,13 +800,8 @@ impl LauncherApp {
         self.render(canvas);
         sb_cfg.visible = true;
         sb_cfg.context = ::abi::StatusBarContext::IconicHome;
-        sb_cfg.title = None;
-        let total = self.total_len();
-        if !self.is_list_mode && total > 6 {
-            let page = Self::div6(self.selected_idx as usize) as u16 + 1;
-            let pages = Self::div6(total + 5) as u16;
-            sb_cfg.left_badge = Some(format_page_badge(page, pages.max(1)));
-        }
+        sb_cfg.title = Some(home_left_label());
+        sb_cfg.left_badge = None;
     }
 }
 
@@ -887,8 +892,6 @@ mod tests {
         assert_eq!(app.total_len(), 67);
         assert_eq!(LauncherApp::div6(66), 11);
         assert_eq!(LauncherApp::div6(67 + 5), 12);
-        assert_eq!(format_page_badge(12, 12), "12/12");
-        assert_eq!(format_page_badge(3, 12), "3/12");
 
         // Slot 26 = user app global index 24 -> resolved from sliding window at win_start=24
         let e26 = app.target_at(26).unwrap();
@@ -905,6 +908,21 @@ mod tests {
         app.selected_idx = 66;
         let mut canvas = Canvas::new();
         app.render(&mut canvas);
+
+        // Home status bar top-left shows synced RTC HH:MM when set, otherwise model/tag/Home
+        let lbl = home_left_label();
+        assert!(!lbl.is_empty());
+        let dt = kernel::service::rtc::CivilDateTime {
+            year: 2026,
+            month: 12,
+            day: 15,
+            hour: 9,
+            min: 7,
+            sec: 0,
+            weekday: 2,
+        };
+        assert!(crate::services::rtc::set_civil_time(&dt, 0));
+        assert_eq!(home_left_label(), "09:07");
 
         cat.entries.clear();
         cat.total_apps = 0;
