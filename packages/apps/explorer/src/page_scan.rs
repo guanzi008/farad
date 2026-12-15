@@ -114,7 +114,13 @@ fn rewindow(api: &KrxApiTable, st: &mut State) {
     if st.cur_dir_len == 0 || st.total_count == 0 {
         return;
     }
-    st.win_start = st.top.saturating_sub(4);
+    // Scrolling down aligns window directly to `top` (1 single 4-entry SPI Flash walk);
+    // scrolling up keeps 4 rows of upward headroom. Rest of 16-row window streams on idle ticks.
+    st.win_start = if st.top < st.win_start {
+        st.top.saturating_sub(4)
+    } else {
+        st.top
+    };
     st.win_len = 0;
     st.scan_pos = 0;
     let vis_end = st.top.saturating_add(WINDOW_ROWS as u16).min(st.total_count);

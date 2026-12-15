@@ -14,12 +14,6 @@ pub enum LauncherTarget {
     Package(u16),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LauncherEntry {
-    pub target: LauncherTarget,
-    pub icon_slot: u8,
-}
-
 const MAX_CUSTOM_ICONS_16: usize = 6;
 
 /// Dedicated `.uninit` cache for installed packages' `16x16` `SECTION_ASSETS` icons (`192 B`),
@@ -48,44 +42,37 @@ static BUILTIN_ICONS_16: [&[u8; 32]; 3] = [
     gfx::icons::ICON_16_FLASHLIGHT,
 ];
 
-impl LauncherEntry {
-    pub const fn builtin(target: LauncherTarget) -> Self {
-        Self {
-            target,
-            icon_slot: 0xFF,
-        }
-    }
-
+impl LauncherTarget {
     #[inline(always)]
-    fn builtin_idx(&self) -> usize {
-        match self.target {
-            LauncherTarget::App(id) if id == APP_ID_VFO as u8 => 0,
-            LauncherTarget::App(_) => 1,
+    fn builtin_idx(self) -> usize {
+        match self {
+            Self::App(id) if id == APP_ID_VFO as u8 => 0,
+            Self::App(_) => 1,
             _ => 2,
         }
     }
 
-    pub fn title(&self) -> &'static str {
-        if let LauncherTarget::Package(idx) = self.target {
+    pub fn title(self) -> &'static str {
+        if let Self::Package(idx) = self {
             catalog_entry(idx).map_or("App", |e| e.title.as_str())
         } else {
             utils::format::nth_cstr(&BUILTIN_TITLES, self.builtin_idx() as u8)
         }
     }
 
-    pub fn icon_8(&self) -> &'static [u8; 8] {
-        if let LauncherTarget::Package(idx) = self.target {
+    pub fn icon_8(self) -> &'static [u8; 8] {
+        if let Self::Package(idx) = self {
             catalog_entry(idx).map_or(gfx::icons::ICON_FOLDER, |e| e.resolved_icon_8())
         } else {
             BUILTIN_ICONS_8[self.builtin_idx()]
         }
     }
 
-    pub fn icon_16(&self) -> &'static [u8; 32] {
-        if (self.icon_slot as usize) < MAX_CUSTOM_ICONS_16 {
-            return unsafe { &(&*core::ptr::addr_of!(LAUNCHER_ICONS_16))[self.icon_slot as usize] };
+    pub fn icon_16(self, icon_slot: u8) -> &'static [u8; 32] {
+        if (icon_slot as usize) < MAX_CUSTOM_ICONS_16 {
+            return unsafe { &(&*core::ptr::addr_of!(LAUNCHER_ICONS_16))[icon_slot as usize] };
         }
-        if let LauncherTarget::Package(idx) = self.target {
+        if let Self::Package(idx) = self {
             catalog_entry(idx).map_or(gfx::icons::ICON_16_APPS, |e| e.resolved_icon_16())
         } else {
             BUILTIN_ICONS_16[self.builtin_idx()]
@@ -103,27 +90,27 @@ pub fn reload_launcher<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, 
 
 static mut PAGE_BADGE_BUF: [u8; 5] = [0; 5];
 
-fn push_u8_dec(dst: &mut [u8; 5], mut p: usize, v: u8) -> usize {
-    let mut v = v.min(99);
-    if v >= 10 {
-        let mut tens = 0u8;
-        while v >= 10 {
-            v -= 10;
-            tens += 1;
-        }
-        dst[p] = b'0' + tens;
-        p += 1;
-    }
-    dst[p] = b'0' + v;
-    p + 1
-}
-
 fn format_page_badge(page: u16, total_pages: u16) -> &'static str {
     let dst = unsafe { &mut *core::ptr::addr_of_mut!(PAGE_BADGE_BUF) };
-    let mut p = push_u8_dec(dst, 0, page.min(99) as u8);
-    dst[p] = b'/';
-    p += 1;
-    p = push_u8_dec(dst, p, total_pages.min(99) as u8);
+    let mut p = 0usize;
+    for (i, v) in [page.min(99) as u8, total_pages.min(99) as u8]
+        .into_iter()
+        .enumerate()
+    {
+        if i == 1 {
+            dst[p] = b'/';
+            p += 1;
+        }
+        if v >= 10 {
+            let (q, r) = utils::math::div10_u16(v as u16);
+            dst[p] = b'0' + q as u8;
+            dst[p + 1] = b'0' + r as u8;
+            p += 2;
+        } else {
+            dst[p] = b'0' + v;
+            p += 1;
+        }
+    }
     unsafe { core::str::from_utf8_unchecked(&dst[..p]) }
 }
 
@@ -171,7 +158,9 @@ impl LauncherApp {
 
     #[inline(always)]
     pub fn is_animating(&self) -> bool {
-        self.icon_cursor < 6 || (self.is_list_mode && self.scroller.is_animating())
+        self.icon_cursor < 6
+            || catalog::get_catalog().needs_hydration()
+            || (self.is_list_mode && self.scroller.is_animating())
     }
 
     #[inline(always)]
@@ -195,65 +184,45 @@ impl LauncherApp {
     }
 
     #[inline(never)]
-    fn entry_at(&self, idx: usize) -> Option<LauncherEntry> {
+    fn target_at(&self, idx: usize) -> Option<LauncherTarget> {
         if idx == 0 {
-            return Some(LauncherEntry::builtin(LauncherTarget::App(
-                APP_ID_VFO as u8,
-            )));
+            return Some(LauncherTarget::App(APP_ID_VFO as u8));
         }
         if idx == 1 {
-            return Some(LauncherEntry::builtin(LauncherTarget::App(
-                APP_ID_SETTINGS as u8,
-            )));
+            return Some(LauncherTarget::App(APP_ID_SETTINGS as u8));
         }
         let user_apps = catalog::get_catalog().total_apps as usize;
         let user_rel = idx - 2;
         if user_rel < user_apps {
-            return Some(LauncherEntry {
-                target: LauncherTarget::Package(user_rel as u16),
-                icon_slot: self.icon_slot_for(idx),
-            });
+            return Some(LauncherTarget::Package(user_rel as u16));
         }
         if crate::hardware::HAS_FLASHLIGHT && user_rel == user_apps {
-            return Some(LauncherEntry::builtin(LauncherTarget::Shortcut(
-                Shortcut::Flashlight,
-            )));
+            return Some(LauncherTarget::Shortcut(Shortcut::Flashlight));
         }
         None
     }
 
     #[inline(never)]
-    fn ensure_catalog_window(&mut self) {
+    fn sync_window_and_icons(&mut self) {
         #[cfg(feature = "filesystem")]
         {
             let cat = catalog::get_catalog();
-            if cat.total_apps as usize <= catalog::MAX_CATALOG_PACKAGES {
-                return;
+            if cat.total_apps as usize > catalog::MAX_CATALOG_PACKAGES {
+                let (vis_lo, vis_hi) = if self.is_list_mode {
+                    (self.scroll_top, self.scroll_top.saturating_add(5))
+                } else {
+                    let page_start = (Self::div6(self.selected_idx as usize) * 6) as u16;
+                    (page_start, page_start.saturating_add(6))
+                };
+                let app_lo = vis_lo.saturating_sub(2);
+                let app_hi = vis_hi.saturating_sub(2).min(cat.total_apps);
+                let win_end = cat.win_start.saturating_add(cat.entries.len() as u16);
+                if app_hi > app_lo && (app_lo < cat.win_start || app_hi > win_end) {
+                    cat.begin_window(crate::services::storage_mut(), app_lo.saturating_sub(2));
+                    self.icon_page = u16::MAX;
+                    self.icon_mask = 0;
+                }
             }
-            let (vis_lo, vis_hi) = if self.is_list_mode {
-                (self.scroll_top, self.scroll_top.saturating_add(5))
-            } else {
-                let page_start = (Self::div6(self.selected_idx as usize) * 6) as u16;
-                (page_start, page_start.saturating_add(6))
-            };
-            let app_lo = vis_lo.saturating_sub(2);
-            let app_hi = vis_hi.saturating_sub(2).min(cat.total_apps);
-            if app_hi <= app_lo {
-                return;
-            }
-            let win_end = cat.win_start.saturating_add(cat.entries.len() as u16);
-            if app_lo < cat.win_start || app_hi > win_end {
-                let new_start = app_lo.saturating_sub(2);
-                cat.scan_window(crate::services::storage_mut(), new_start);
-                self.icon_page = u16::MAX;
-                self.icon_mask = 0;
-            }
-        }
-    }
-
-    fn ensure_icon_page(&mut self) {
-        #[cfg(feature = "filesystem")]
-        {
             let page = Self::div6(self.selected_idx as usize) as u16;
             if !self.is_list_mode && page != self.icon_page {
                 self.icon_page = page;
@@ -270,8 +239,7 @@ impl LauncherApp {
             let slot = self.icon_cursor as usize;
             self.icon_cursor += 1;
             let idx = (self.icon_page as usize) * 6 + slot;
-            if let Some(ent) = self.entry_at(idx)
-                && let LauncherTarget::Package(pkg_idx) = ent.target
+            if let Some(LauncherTarget::Package(pkg_idx)) = self.target_at(idx)
                 && let Some(app) = catalog_entry(pkg_idx)
                 && app.icon_16_off != 0
             {
@@ -294,8 +262,7 @@ impl LauncherApp {
         }
         self.icon_page = u16::MAX;
         self.icon_mask = 0;
-        self.ensure_catalog_window();
-        self.ensure_icon_page();
+        self.sync_window_and_icons();
     }
 
     fn sync_config(&mut self) {
@@ -329,12 +296,13 @@ impl LauncherApp {
     fn nav_delta(&self, code: KeyCode) -> Option<i8> {
         let dir = if self.nav_layout == 0 { -1 } else { 1 };
         match code {
-            KeyCode::Up => Some(dir),
-            KeyCode::Down => Some(-dir),
-            KeyCode::Key2 if !self.show_numbers => Some(if self.is_list_mode { -1 } else { -3 }),
-            KeyCode::Key8 if !self.show_numbers => Some(if self.is_list_mode { 1 } else { 3 }),
-            KeyCode::Key4 if !self.show_numbers && !self.is_list_mode => Some(-1),
-            KeyCode::Key6 if !self.show_numbers && !self.is_list_mode => Some(1),
+            KeyCode::Up => return Some(dir),
+            KeyCode::Down => return Some(-dir),
+            _ if self.show_numbers => return None,
+            KeyCode::Key2 => Some(if self.is_list_mode { -1 } else { -3 }),
+            KeyCode::Key8 => Some(if self.is_list_mode { 1 } else { 3 }),
+            KeyCode::Key4 if !self.is_list_mode => Some(-1),
+            KeyCode::Key6 if !self.is_list_mode => Some(1),
             _ => None,
         }
     }
@@ -385,8 +353,7 @@ impl LauncherApp {
             self.repeater.pause(6);
         }
         self.adjust_scroll(animate);
-        self.ensure_catalog_window();
-        self.ensure_icon_page();
+        self.sync_window_and_icons();
         if cfg.audio.key_beep != 0 {
             crate::services::play_beep(crate::services::melody::BeepType::Scroll);
         }
@@ -399,8 +366,7 @@ impl LauncherApp {
         let _ = crate::master_config()
             .prop_set(::abi::prop::LAUNCHER_STYLE, u8::from(self.is_list_mode));
         self.adjust_scroll(false);
-        self.ensure_catalog_window();
-        self.ensure_icon_page();
+        self.sync_window_and_icons();
         if crate::services::config().audio.key_beep != 0 {
             crate::services::play_beep(crate::services::melody::BeepType::Click);
         }
@@ -418,7 +384,7 @@ impl LauncherApp {
             LauncherTarget::Package(_pkg_idx) => {
                 #[cfg(feature = "filesystem")]
                 {
-                    self.ensure_catalog_window();
+                    self.sync_window_and_icons();
                     if let Some(pkg) = catalog::get_catalog().entry_at_global(_pkg_idx) {
                         if !crate::orchestrator::launch_krx_shortcut(pkg.path.as_str()) {
                             catalog::get_catalog().mark_dirty();
@@ -463,24 +429,30 @@ impl LauncherApp {
     }
 
     pub fn on_event(&mut self, event: &Event) -> EventResult {
-        self.sync_config();
         let animated = crate::services::config().display.animations_enabled();
 
         match *event {
             Event::Tick => {
                 self.tick_counter = self.tick_counter.wrapping_add(1);
-                // Yield background icon streaming whenever kinetic list scroll is active!
-                if !(self.is_list_mode && self.scroller.is_animating()) && self.stream_one_icon() {
-                    return EventResult::Consumed;
-                }
                 let animating = self.is_list_mode && self.scroller.tick();
+                // Decouple all SPI Flash I/O (KRX header hydration + 16x16 icon streaming) from
+                // active kinetic scroll so animations stay 100% jitter-free: at most 1 unit per idle tick.
+                if !animating {
+                    #[cfg(feature = "filesystem")]
+                    if catalog::get_catalog().hydrate_one(crate::services::storage_mut()) {
+                        return EventResult::Consumed;
+                    }
+                    if self.stream_one_icon() {
+                        return EventResult::Consumed;
+                    }
+                }
                 if let Some(code) = self.repeater.tick()
                     && let Some(delta) = self.nav_delta(code)
                     && self.step_by(delta, true)
                 {
                     return EventResult::Consumed;
                 }
-                let cadence_mask = if self.is_list_mode { 1 } else { 7 };
+                let cadence_mask = if self.is_list_mode { 3 } else { 7 };
                 return if animating || (animated && (self.tick_counter & cadence_mask) == 0) {
                     EventResult::Consumed
                 } else {
@@ -524,14 +496,13 @@ impl LauncherApp {
                                 self.selected_idx = next as u16;
                                 self.is_pressed = false;
                                 self.adjust_scroll(false);
-                                self.ensure_catalog_window();
-                                self.ensure_icon_page();
+                                self.sync_window_and_icons();
                             }
                             return EventResult::Consumed;
                         }
                         if code == KeyCode::Band {
-                            if let Some(entry) = self.entry_at(0) {
-                                self.execute_target(entry.target);
+                            if let Some(target) = self.target_at(0) {
+                                self.execute_target(target);
                             }
                             return EventResult::Consumed;
                         }
@@ -551,7 +522,7 @@ impl LauncherApp {
                             if let Some(idx) = self.resolve_digit_target_idx(d) {
                                 self.selected_idx = idx;
                                 self.adjust_scroll(animated);
-                                self.ensure_catalog_window();
+                                self.sync_window_and_icons();
                                 self.is_pressed = true;
                                 return EventResult::Consumed;
                             }
@@ -571,8 +542,8 @@ impl LauncherApp {
                     KeyState::Released => {
                         if self.is_pressed && is_direct {
                             self.is_pressed = false;
-                            if let Some(entry) = self.entry_at(self.selected_idx as usize) {
-                                self.execute_target(entry.target);
+                            if let Some(target) = self.target_at(self.selected_idx as usize) {
+                                self.execute_target(target);
                                 return EventResult::Consumed;
                             }
                         }
@@ -616,7 +587,7 @@ impl LauncherApp {
             let tx = 2u8 + (col_idx as u8) * 42;
             let ty = base_ty + row_idx * row_stride;
             let is_sel = idx == self.selected_idx as usize;
-            let Some(item) = self.entry_at(idx) else {
+            let Some(item) = self.target_at(idx) else {
                 continue;
             };
 
@@ -647,7 +618,13 @@ impl LauncherApp {
 
             let base_icon_y = if self.show_labels { ty + 2 } else { ty + 5 };
             let icon_y = base_icon_y as i16 - if is_sel { anim_hop } else { 0 };
-            gfx::icons::draw_icon_16(canvas, (tx + 12) as i16, icon_y, item.icon_16(), fg);
+            gfx::icons::draw_icon_16(
+                canvas,
+                (tx + 12) as i16,
+                icon_y,
+                item.icon_16(self.icon_slot_for(idx)),
+                fg,
+            );
 
             if self.show_labels {
                 let lbl = gfx::text::localize_scratch(item.title(), true);
@@ -671,14 +648,7 @@ impl LauncherApp {
 
         if total_pages > 1 {
             let visible_dots = total_pages.min(11);
-            let half = visible_dots >> 1;
-            let first_dot = if total_pages <= visible_dots || page <= half {
-                0
-            } else if page + half >= total_pages {
-                total_pages - visible_dots
-            } else {
-                page - half
-            };
+            let first_dot = page.saturating_sub(5).min(total_pages - visible_dots);
             let dot_spacing = 7u8;
             let dots_w = (visible_dots as u8 - 1) * dot_spacing + 4;
             let start_x = 64u8.saturating_sub(dots_w >> 1);
@@ -723,7 +693,7 @@ impl LauncherApp {
         };
 
         for i in start..end {
-            let Some(item) = self.entry_at(i) else {
+            let Some(item) = self.target_at(i) else {
                 continue;
             };
             let row_top = 9 + (i as i16 * 13) - scroll_y;
@@ -737,13 +707,13 @@ impl LauncherApp {
             spec.clip_top = 8;
             spec.prefix_icon = has_num.then_some(&gfx::icons::ICON_NONE);
             spec.icon = Some(item.icon_8());
-            if matches!(item.target, LauncherTarget::Shortcut(Shortcut::Flashlight)) && torch_on {
+            if matches!(item, LauncherTarget::Shortcut(Shortcut::Flashlight)) && torch_on {
                 spec.value = "ON";
             } else if i == 0 && !freq_str.is_empty() {
                 spec.value = freq_str;
             }
             if is_sel {
-                let phase = ((self.tick_counter >> 1) & 3) as i8;
+                let phase = ((self.tick_counter >> 2) & 3) as i8;
                 spec.flags = gfx::elements::ROW_SELECTED
                     | gfx::elements::ROW_CHEVRON
                     | if self.is_pressed {
@@ -783,7 +753,7 @@ impl LauncherApp {
     }
 
     fn selected_is_user_pkg(&self) -> Option<u8> {
-        match self.entry_at(self.selected_idx as usize)?.target {
+        match self.target_at(self.selected_idx as usize)? {
             LauncherTarget::Package(global_idx) => {
                 let cat = catalog::get_catalog();
                 let rel = global_idx.checked_sub(cat.win_start)?;
@@ -799,7 +769,7 @@ impl LauncherApp {
                 "/apps/pkgman.mod",
                 (idx as u32) | 0x8000_0000,
             );
-        } else if self.entry_at(self.selected_idx as usize).is_some() {
+        } else if self.target_at(self.selected_idx as usize).is_some() {
             crate::orchestrator::compositor::active_modal_mut().show_toast("Built-in OS App", 1200);
         }
     }
@@ -864,7 +834,6 @@ mod tests {
     fn launcher_entries_and_targets_are_compact() {
         let _guard = CatalogTestGuard::lock();
         assert!(core::mem::size_of::<LauncherTarget>() <= 4);
-        assert!(core::mem::size_of::<LauncherEntry>() <= 6);
         let cat = catalog::get_catalog();
         cat.entries.clear();
         cat.total_apps = 0;
@@ -877,18 +846,18 @@ mod tests {
         let app = unsafe { slot.assume_init_mut() };
 
         assert_eq!(app.total_len(), 3);
-        let e0 = app.entry_at(0).unwrap();
-        let e1 = app.entry_at(1).unwrap();
-        let e2 = app.entry_at(2).unwrap();
+        let e0 = app.target_at(0).unwrap();
+        let e1 = app.target_at(1).unwrap();
+        let e2 = app.target_at(2).unwrap();
         assert_eq!(e0.title(), "Radio");
         assert_eq!(e1.title(), "Settings");
-        assert_eq!(e1.target, LauncherTarget::App(APP_ID_SETTINGS as u8));
+        assert_eq!(e1, LauncherTarget::App(APP_ID_SETTINGS as u8));
 
         crate::data::arena::transient_arena_bytes_mut()[..1024].fill(0xAA);
         assert_eq!(e0.title(), "Radio");
         assert_eq!(e1.title(), "Settings");
         assert_eq!(e2.title(), "Torch");
-        assert_eq!(e0.icon_16(), gfx::icons::ICON_16_RADIO);
+        assert_eq!(e0.icon_16(0xFF), gfx::icons::ICON_16_RADIO);
     }
 
     #[test]
@@ -922,13 +891,13 @@ mod tests {
         assert_eq!(format_page_badge(3, 12), "3/12");
 
         // Slot 26 = user app global index 24 -> resolved from sliding window at win_start=24
-        let e26 = app.entry_at(26).unwrap();
-        assert_eq!(e26.target, LauncherTarget::Package(24));
+        let e26 = app.target_at(26).unwrap();
+        assert_eq!(e26, LauncherTarget::Package(24));
         assert_eq!(e26.title(), "App 25");
 
         // Last slot = Torch
         assert_eq!(
-            app.entry_at(66).unwrap().target,
+            app.target_at(66).unwrap(),
             LauncherTarget::Shortcut(Shortcut::Flashlight)
         );
 
