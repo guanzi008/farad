@@ -900,6 +900,70 @@ class DockLink:
             self._cmd_q.put(("vfo", None))
             self._wake_ev.set()
 
+    def get_app_lifecycle(self) -> dict[str, int]:
+        """Query active app ID and registered app count over RigWire `DOMAIN_APP`."""
+        if not self.connected or self.link_mode != "rigwire" or self.client is None:
+            return {"active_app_id": 0, "app_count": 0}
+        with self.lock:
+            cli = self.client
+            if cli is None:
+                return {"active_app_id": 0, "app_count": 0}
+            active_id = 0
+            count = 0
+            try:
+                raw = cli.handle_get(rigwire.DOMAIN_APP, 0, rigwire.FACET_APP_LIFECYCLE)
+                if raw:
+                    active_id = int(raw[0])
+            except Exception:
+                pass
+            try:
+                raw = cli.handle_get(rigwire.DOMAIN_APP, 0, rigwire.FACET_APP_REGISTRY)
+                if raw:
+                    count = int(raw[0])
+            except Exception:
+                pass
+            return {"active_app_id": active_id, "app_count": count}
+
+    def launch_app_id(self, app_id: int) -> bool:
+        """Launch a registered app ID (e.g. `0` = Home Launcher) over RigWire `DOMAIN_APP`."""
+        if not self.connected or self.link_mode != "rigwire" or self.client is None:
+            return False
+        with self.lock:
+            cli = self.client
+            if cli is None:
+                return False
+            try:
+                cli.handle_invoke(
+                    rigwire.DOMAIN_APP,
+                    0,
+                    rigwire.FACET_APP_LIFECYCLE,
+                    rigwire.ACTION_APP_LAUNCH,
+                    bytes([int(app_id) & 0xFF]),
+                )
+                return True
+            except Exception:
+                return False
+
+    def kill_active_app(self) -> bool:
+        """Force-close the currently running foreground app over RigWire `DOMAIN_APP`."""
+        if not self.connected or self.link_mode != "rigwire" or self.client is None:
+            return False
+        with self.lock:
+            cli = self.client
+            if cli is None:
+                return False
+            try:
+                cli.handle_invoke(
+                    rigwire.DOMAIN_APP,
+                    0,
+                    rigwire.FACET_APP_LIFECYCLE,
+                    rigwire.ACTION_APP_KILL,
+                    b"",
+                )
+                return True
+            except Exception:
+                return False
+
     def run_wire_command(self, cmd_line: str) -> str:
         parts = cmd_line.strip().split()
         if not parts:
