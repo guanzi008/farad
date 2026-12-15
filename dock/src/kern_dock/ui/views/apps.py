@@ -1,8 +1,10 @@
-"""Apps View: GNOME Software-style radio app manager, RigWire controls & workspace package browser."""
+"""Apps View: GNOME Software-style radio app manager, decentralized catalogs & RigWire controls."""
 
 from __future__ import annotations
 
+import json
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable
 
@@ -11,11 +13,22 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 import kernfs_mount
 
 from ... import REPO_ROOT
+from ...device.catalog import (
+    CATEGORY_LABELS,
+    CatalogSource,
+    classify_catalog_url,
+    download_catalog_package,
+    export_workspace_catalog,
+    load_cached_catalog,
+    load_catalog_sources,
+    save_catalog_sources,
+    sync_catalog_source,
+)
 from ...device.packages import (
     GROUP_LABELS,
     build_workspace_package,
@@ -65,6 +78,27 @@ def _clear_listbox(lb: Gtk.ListBox) -> None:
         c = n
 
 
+def _clear_flowbox(fb: Gtk.FlowBox) -> None:
+    c = fb.get_first_child()
+    while c is not None:
+        n = c.get_next_sibling()
+        fb.remove(c)
+        c = n
+
+
+def _fmt_sync_age(ts: int) -> str:
+    if ts <= 0:
+        return "Never synced"
+    delta = max(0, int(time.time()) - ts)
+    if delta < 60:
+        return "Synced just now"
+    if delta < 3600:
+        return f"Synced {delta // 60}m ago"
+    if delta < 86400:
+        return f"Synced {delta // 3600}h ago"
+    return f"Synced {delta // 86400}d ago"
+
+
 class AppsView:
     """Clean, 2-tab GNOME HIG Libadwaita radio app manager with scroll-preserving updates & RigWire controls."""
 
@@ -88,15 +122,26 @@ class AppsView:
         self._installed_by_name: dict[str, dict[str, Any]] = {}
         self._workspace_pkgs: list[dict[str, Any]] = []
         self._workspace_by_fname: dict[str, dict[str, Any]] = {}
+        self._catalog_sources: list[CatalogSource] = load_catalog_sources()
+        self._remote_by_source: dict[str, list[dict[str, Any]]] = {}
+        for src in self._catalog_sources:
+            self._remote_by_source[src.id] = load_cached_catalog(src)
         self._meta_cache: dict[tuple[str, str, int], dict[str, Any]] = {}
         self._lifecycle: dict[str, int] = {"active_app_id": 0, "app_count": 0}
         self._installed_query: str = ""
         self._filter_group: str = "all"
+        self._filter_source: str = "all"
         self._filter_query: str = ""
+        self._sort_mode: str = "name"
+        self._view_mode: str = "grid"
+        self._source_choices: list[tuple[str, str]] = []
+        self._rebuilding_source_dd: bool = False
         self._dirty: bool = True
         self._refresh_gen: int = 0
         self._busy: bool = False
         self._active_dialog: Adw.Dialog | None = None
+        self._sources_dialog: Adw.Dialog | None = None
+        self._sources_list_box: Gtk.ListBox | None = None
 
         self.widget = self._build()
         self.widget.connect("map", lambda _w: self._on_mapped())
@@ -107,6 +152,7 @@ class AppsView:
         runtime.events.subscribe("apps.changed", lambda _e: self._on_apps_changed(), main_thread=True)
 
         self._scan_workspace()
+        self._rebuild_source_dropdown()
         self._refresh_all_ui()
 
     # ------------------------------------------------------------------ UI Build
@@ -216,34 +262,101 @@ class AppsView:
         self.bundles_section.add(self.bundles_list)
         page.add(self.bundles_section)
 
-        # ── 2. Workspace Packages ──
-        self.ws_section = Adw.PreferencesGroup(title="Workspace Packages")
+        # ── 2. Unified Package Catalog (Workspace + Community Online Catalogs) ──
+        self.ws_section = Adw.PreferencesGroup(title="Catalog")
         ws_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4, valign=Gtk.Align.CENTER)
+        b_sources = Gtk.Button(
+            label="Catalogs…",
+            tooltip_text="Subscribe to online catalogs, GitHub Releases, or import/export catalog.json",
+        )
+        b_sources.connect("clicked", lambda _b: self._open_sources_dialog())
         b_side = Gtk.Button(label="Sideload…", tooltip_text="Open a .krx, .mod, or krx.toml file from disk")
         b_side.connect("clicked", lambda _b: self.open_sideload_picker())
-        ref_ws = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Rescan workspace packages")
+        ref_ws = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Rescan workspace and sync online catalogs")
         ref_ws.add_css_class("flat")
-        ref_ws.connect("clicked", lambda _b: (self._scan_workspace(), self._refresh_all_ui()))
+        ref_ws.connect("clicked", lambda _b: self._refresh_catalogs(force_remote=True))
+        ws_hdr.append(b_sources)
         ws_hdr.append(b_side)
         ws_hdr.append(ref_ws)
         self.ws_section.set_header_suffix(ws_hdr)
 
-        fbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_bottom=8)
-        self.search_entry = Gtk.SearchEntry(placeholder_text="Search packages…", hexpand=True)
+        # Row 1: Search + Linked Grid/List View Toggle
+        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_bottom=6)
+        self.search_entry = Gtk.SearchEntry(placeholder_text="Search apps, authors, tags…", hexpand=True)
         self.search_entry.connect("search-changed", self._on_search_changed)
-        fbar.append(self.search_entry)
+        top_bar.append(self.search_entry)
 
-        groups = (("all", "All"), ("core", "Core"), ("sys", "System"), ("usb", "USB"), ("apps", "Apps"), ("examples", "Examples"))
-        grp_dd = Gtk.DropDown.new_from_strings([g[1] for g in groups])
-        grp_dd.set_tooltip_text("Filter by package group")
-        grp_dd.set_valign(Gtk.Align.CENTER)
-        grp_dd.connect("notify::selected", lambda d, _p: self._set_group_filter(groups[d.get_selected()][0]))
-        fbar.append(grp_dd)
+        view_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0, valign=Gtk.Align.CENTER)
+        view_box.add_css_class("linked")
+        self.btn_view_grid = Gtk.ToggleButton(
+            icon_name="view-grid-symbolic",
+            tooltip_text="Grid View",
+            active=(self._view_mode == "grid"),
+        )
+        self.btn_view_list = Gtk.ToggleButton(
+            icon_name="view-list-symbolic",
+            tooltip_text="List View",
+            group=self.btn_view_grid,
+            active=(self._view_mode == "list"),
+        )
+        self.btn_view_grid.connect("toggled", self._on_view_mode_toggled)
+        view_box.append(self.btn_view_grid)
+        view_box.append(self.btn_view_list)
+        top_bar.append(view_box)
+        self.ws_section.add(top_bar)
+
+        # Row 2: Source, Category & Sort Filters + Package Count
+        fbar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, margin_bottom=10)
+
+        self._source_dd = Gtk.DropDown.new_from_strings(["All Sources", "Workspace"])
+        self._source_dd.set_tooltip_text("Filter by catalog source")
+        self._source_dd.set_valign(Gtk.Align.CENTER)
+        self._source_dd.connect("notify::selected", self._on_source_filter_changed)
+        fbar.append(self._source_dd)
+
+        cat_items = list(CATEGORY_LABELS.items())
+        cat_dd = Gtk.DropDown.new_from_strings([lbl for _k, lbl in cat_items])
+        cat_dd.set_tooltip_text("Filter by category")
+        cat_dd.set_valign(Gtk.Align.CENTER)
+        cat_dd.connect("notify::selected", lambda d, _p: self._set_group_filter(cat_items[d.get_selected()][0]))
+        fbar.append(cat_dd)
+
+        sort_items = (("name", "Sort: Name"), ("updates", "Sort: Updates"), ("size", "Sort: Size"))
+        sort_dd = Gtk.DropDown.new_from_strings([lbl for _k, lbl in sort_items])
+        sort_dd.set_tooltip_text("Sort packages")
+        sort_dd.set_valign(Gtk.Align.CENTER)
+        sort_dd.connect("notify::selected", lambda d, _p: self._set_sort_mode(sort_items[d.get_selected()][0]))
+        fbar.append(sort_dd)
+
+        self.lbl_catalog_count = Gtk.Label(xalign=1.0, hexpand=True, valign=Gtk.Align.CENTER)
+        self.lbl_catalog_count.add_css_class("dim-label")
+        self.lbl_catalog_count.add_css_class("caption")
+        fbar.append(self.lbl_catalog_count)
         self.ws_section.add(fbar)
+
+        # Stack switching between Grid View (FlowBox cards) and List View (boxed-list)
+        self.catalog_stack = Gtk.Stack(
+            transition_type=Gtk.StackTransitionType.CROSSFADE,
+            transition_duration=120,
+            vhomogeneous=False,
+        )
+
+        self.ws_grid = Gtk.FlowBox(
+            selection_mode=Gtk.SelectionMode.NONE,
+            homogeneous=True,
+            max_children_per_line=3,
+            min_children_per_line=1,
+            column_spacing=10,
+            row_spacing=10,
+        )
+        self.catalog_stack.add_named(self.ws_grid, "grid")
 
         self.ws_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         self.ws_list.add_css_class("boxed-list")
-        self.ws_section.add(self.ws_list)
+        self.catalog_stack.add_named(self.ws_list, "list")
+
+        self.catalog_stack.set_visible_child_name(self._view_mode)
+        self.ws_section.add(self.catalog_stack)
         page.add(self.ws_section)
 
         return page
@@ -283,9 +396,73 @@ class AppsView:
         return str(lk.last_telemetry.get("serial_str") or lk.port or lk.volume_name or "radio")
 
     def _scan_workspace(self) -> None:
-        self._workspace_pkgs = discover_workspace_packages(REPO_ROOT)
+        raw_ws = discover_workspace_packages(REPO_ROOT)
+        for p in raw_ws:
+            p["source_kind"] = "workspace"
+            p["source_id"] = "workspace"
+            p["source_name"] = "Workspace"
+        self._workspace_pkgs = raw_ws
         self._workspace_by_fname = {str(p.get("filename", "")): p for p in self._workspace_pkgs if p.get("filename")}
-        _preserve_scroll(self.page_catalog, lambda: (self._render_bundles(), self._render_workspace_list()))
+        _preserve_scroll(self.page_catalog, lambda: (self._render_bundles(), self._render_catalog()))
+
+    def _all_catalog_entries(self) -> list[dict[str, Any]]:
+        """Unify local workspace packages and all enabled remote community catalogs."""
+        out: list[dict[str, Any]] = list(self._workspace_pkgs)
+        for src in self._catalog_sources:
+            if not src.enabled:
+                continue
+            out.extend(self._remote_by_source.get(src.id, []))
+        return out
+
+    def _catalog_by_fname(self) -> dict[str, dict[str, Any]]:
+        """Map filename -> best available catalog entry (prefers built workspace, then remote)."""
+        by_f: dict[str, dict[str, Any]] = {}
+        for src in self._catalog_sources:
+            if not src.enabled:
+                continue
+            for p in self._remote_by_source.get(src.id, []):
+                fn = str(p.get("filename", ""))
+                if fn and fn not in by_f:
+                    by_f[fn] = p
+        for p in self._workspace_pkgs:
+            fn = str(p.get("filename", ""))
+            if fn and (p.get("built_exists") or fn not in by_f):
+                by_f[fn] = p
+        return by_f
+
+    def _rebuild_source_dropdown(self) -> None:
+        choices: list[tuple[str, str]] = [("all", "All Sources"), ("workspace", "Workspace")]
+        for src in self._catalog_sources:
+            if src.enabled:
+                choices.append((src.id, src.name))
+        self._source_choices = choices
+        ids = [c[0] for c in choices]
+        if self._filter_source not in ids:
+            self._filter_source = "all"
+        sel_idx = ids.index(self._filter_source)
+        self._rebuilding_source_dd = True
+        try:
+            self._source_dd.set_model(Gtk.StringList.new([c[1] for c in choices]))
+            self._source_dd.set_selected(sel_idx)
+        finally:
+            self._rebuilding_source_dd = False
+
+    def _on_view_mode_toggled(self, btn: Gtk.ToggleButton) -> None:
+        self._view_mode = "grid" if btn.get_active() else "list"
+        self.catalog_stack.set_visible_child_name(self._view_mode)
+        _preserve_scroll(self.page_catalog, self._render_catalog)
+
+    def _on_source_filter_changed(self, dd: Gtk.DropDown, _pspec: Any) -> None:
+        if self._rebuilding_source_dd:
+            return
+        idx = dd.get_selected()
+        if 0 <= idx < len(self._source_choices):
+            self._filter_source = self._source_choices[idx][0]
+            _preserve_scroll(self.page_catalog, self._render_catalog)
+
+    def _set_sort_mode(self, mode: str) -> None:
+        self._sort_mode = mode
+        _preserve_scroll(self.page_catalog, self._render_catalog)
 
     def _on_installed_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._installed_query = entry.get_text().strip().lower()
@@ -293,26 +470,73 @@ class AppsView:
 
     def _on_search_changed(self, entry: Gtk.SearchEntry) -> None:
         self._filter_query = entry.get_text().strip().lower()
-        _preserve_scroll(self.page_catalog, self._render_workspace_list)
+        _preserve_scroll(self.page_catalog, self._render_catalog)
 
     def _set_group_filter(self, group: str) -> None:
         self._filter_group = group
-        _preserve_scroll(self.page_catalog, self._render_workspace_list)
+        _preserve_scroll(self.page_catalog, self._render_catalog)
 
     def _outdated_packages(self) -> list[dict[str, Any]]:
-        """Return built workspace packages whose binary size differs from the installed radio copy."""
+        """Return built workspace or enabled remote packages whose version or size differs from radio."""
         out: list[dict[str, Any]] = []
+        cat_map = self._catalog_by_fname()
         for fname, inst in self._installed_by_name.items():
-            ws = self._workspace_by_fname.get(fname)
-            if not ws or not ws.get("built_exists"):
+            cand = cat_map.get(fname)
+            if not cand or not cand.get("built_exists"):
                 continue
-            ws_sz = int(ws.get("size", 0))
+            cand_sz = int(cand.get("size", 0))
             inst_sz = int(inst.get("size", 0))
-            ws_ver = str(ws.get("version", "")).strip()
+            cand_ver = str(cand.get("version", "")).strip()
             inst_ver = str((inst.get("meta") or {}).get("version", "")).strip()
-            if (ws_sz > 0 and ws_sz != inst_sz) or (ws_ver and inst_ver and ws_ver != inst_ver):
-                out.append(ws)
+            if (cand_sz > 0 and cand_sz != inst_sz) or (cand_ver and inst_ver and cand_ver != inst_ver):
+                out.append(cand)
         return out
+
+    def _refresh_catalogs(self, *, force_remote: bool = False) -> None:
+        self._scan_workspace()
+        enabled = [s for s in self._catalog_sources if s.enabled]
+        if not enabled:
+            self._refresh_all_ui()
+            return
+        self._sync_sources(enabled, force=force_remote)
+
+    def _sync_sources(self, targets: list[CatalogSource], *, force: bool = False) -> None:
+        if not targets or self._busy:
+            return
+        self._set_busy(True, f"Syncing {len(targets)} catalog(s)…", 0.2)
+
+        def _w() -> None:
+            synced = 0
+            errors: list[str] = []
+            updated_map: dict[str, tuple[CatalogSource, list[dict[str, Any]]]] = {}
+            for src in targets:
+                try:
+                    upd, entries = sync_catalog_source(src, force=force)
+                    updated_map[src.id] = (upd, entries)
+                    synced += 1
+                except Exception as exc:
+                    errors.append(f"{src.name}: {exc}")
+
+            def _done() -> bool:
+                for i, s in enumerate(self._catalog_sources):
+                    if s.id in updated_map:
+                        upd, entries = updated_map[s.id]
+                        self._catalog_sources[i] = upd
+                        self._remote_by_source[upd.id] = entries
+                save_catalog_sources(self._catalog_sources)
+                self._rebuild_source_dropdown()
+                self._set_busy(False)
+                if self._sources_list_box is not None:
+                    self._render_sources_list()
+                if errors:
+                    self._on_toast(f"Synced {synced}/{len(targets)} · {errors[0]}")
+                else:
+                    self._on_toast(f"Synced {synced} catalog(s)")
+                return False
+
+            GLib.idle_add(_done)
+
+        threading.Thread(target=_w, daemon=True, name="kern-dock-catalog-sync").start()
 
     def refresh_apps(self, *, force_headers: bool = False) -> None:
         lk = self.runtime.link
@@ -390,7 +614,7 @@ class AppsView:
 
     def _refresh_all_ui(self) -> None:
         _preserve_scroll(self.page_installed, lambda: (self._render_session_header(), self._render_apps()))
-        _preserve_scroll(self.page_catalog, lambda: (self._render_bundles(), self._render_workspace_list()))
+        _preserve_scroll(self.page_catalog, lambda: (self._render_bundles(), self._render_catalog()))
 
     # ------------------------------------------------------------------ Rendering (Scroll-Preserving)
     def _render_session_header(self) -> None:
@@ -484,12 +708,13 @@ class AppsView:
             )
 
             if has_update:
-                ws_pkg = self._workspace_by_fname[name]
-                upd_b = Gtk.Button(label="Update", valign=Gtk.Align.CENTER)
-                upd_b.add_css_class("suggested-action")
-                upd_b.set_sensitive(can_radio)
-                upd_b.connect("clicked", lambda _b, pkg=ws_pkg: self._install_package(pkg))
-                row.add_suffix(upd_b)
+                upd_pkg = self._catalog_by_fname().get(name)
+                if upd_pkg is not None:
+                    upd_b = Gtk.Button(label="Update", valign=Gtk.Align.CENTER)
+                    upd_b.add_css_class("suggested-action")
+                    upd_b.set_sensitive(can_radio)
+                    upd_b.connect("clicked", lambda _b, pkg=upd_pkg: self._install_package(pkg))
+                    row.add_suffix(upd_b)
 
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER))
             self.apps_list.append(row)
@@ -499,34 +724,197 @@ class AppsView:
             row.set_sensitive(False)
             self.apps_list.append(row)
 
-    def _render_workspace_list(self) -> None:
+    def _filtered_catalog_entries(self, outdated_names: set[str]) -> list[dict[str, Any]]:
+        all_pkgs = self._all_catalog_entries()
+        filtered: list[dict[str, Any]] = []
+        for p in all_pkgs:
+            if self._filter_source != "all" and p.get("source_id") != self._filter_source:
+                continue
+            if self._filter_group != "all" and p.get("group") != self._filter_group:
+                continue
+            if self._filter_query:
+                tags_s = " ".join(str(t) for t in (p.get("tags") or []))
+                hay = (
+                    f"{p.get('name', '')} {p.get('pkg_id', '')} {p.get('filename', '')} "
+                    f"{p.get('author', '')} {p.get('summary', '')} {p.get('source_name', '')} {tags_s}"
+                ).lower()
+                if self._filter_query not in hay:
+                    continue
+            filtered.append(p)
+
+        if self._sort_mode == "size":
+            filtered.sort(key=lambda x: (-int(x.get("size", 0)), str(x.get("name", "")).lower()))
+        elif self._sort_mode == "updates":
+            filtered.sort(
+                key=lambda x: (
+                    0 if str(x.get("filename", "")) in outdated_names else (1 if str(x.get("filename", "")) in self._installed_by_name else 2),
+                    str(x.get("name", "")).lower(),
+                )
+            )
+        else:
+            filtered.sort(key=lambda x: str(x.get("name", "")).lower())
+        return filtered
+
+    def _make_catalog_action_button(
+        self,
+        pkg: dict[str, Any],
+        *,
+        installed: bool,
+        needs_update: bool,
+        can_radio: bool,
+        online: bool,
+        hard: bool,
+    ) -> Gtk.Button:
+        built = bool(pkg.get("built_exists"))
+        if built:
+            lbl = "Update" if needs_update else ("Reinstall" if installed else "Install")
+            act_b = Gtk.Button(label=lbl, valign=Gtk.Align.CENTER)
+            if needs_update or not installed:
+                act_b.add_css_class("suggested-action")
+            else:
+                act_b.add_css_class("flat")
+            act_b.set_sensitive(bool(can_radio and not self._busy))
+            act_b.set_tooltip_text(
+                "Disabled in Safe Mode" if hard else ("Connect a RigWire radio first" if not online else None)
+            )
+            act_b.connect("clicked", lambda _b, p=pkg: self._install_package(p))
+        else:
+            act_b = Gtk.Button(label="Build", valign=Gtk.Align.CENTER)
+            act_b.set_sensitive(not self._busy)
+            act_b.connect("clicked", lambda _b, p=pkg: self._build_and_maybe_install(p, then_install=False))
+        return act_b
+
+    def _build_grid_card(
+        self,
+        pkg: dict[str, Any],
+        *,
+        installed: bool,
+        needs_update: bool,
+        can_radio: bool,
+        online: bool,
+        hard: bool,
+    ) -> Gtk.Box:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("card")
+        card.set_margin_top(2)
+        card.set_margin_bottom(2)
+
+        inner = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=8,
+            margin_top=12,
+            margin_bottom=12,
+            margin_start=12,
+            margin_end=12,
+        )
+
+        # Clickable top/middle area opens Package Inspector
+        info_area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        click = Gtk.GestureClick()
+        click.connect("released", lambda _g, _n, _x, _y, p=pkg: self._open_catalog_inspector(p))
+        info_area.add_controller(click)
+
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        head.append(
+            make_app_icon_widget(
+                str(pkg["name"]),
+                exec_type=str(pkg.get("exec_type", "App")),
+                icon_asset=int(pkg.get("icon_asset", 0) or 0),
+                bitmap=pkg.get("bitmap"),
+                size=36,
+            )
+        )
+        tbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, valign=Gtk.Align.CENTER, hexpand=True)
+        lbl_t = Gtk.Label(label=str(pkg["name"]), xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+        lbl_t.add_css_class("heading")
+        ver_auth = " · ".join(x for x in (str(pkg.get("version", "")), str(pkg.get("author", ""))) if x)
+        lbl_sub = Gtk.Label(label=ver_auth or str(pkg.get("filename", "")), xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+        lbl_sub.add_css_class("dim-label")
+        lbl_sub.add_css_class("caption")
+        tbox.append(lbl_t)
+        tbox.append(lbl_sub)
+        head.append(tbox)
+        info_area.append(head)
+
+        desc_txt = str(pkg.get("summary") or "").strip()
+        if not desc_txt:
+            desc_txt = CATEGORY_LABELS.get(str(pkg.get("group", "")), "") or str(pkg.get("profile_label", ""))
+        lbl_d = Gtk.Label(label=desc_txt, xalign=0.0, ellipsize=Pango.EllipsizeMode.END)
+        lbl_d.add_css_class("dim-label")
+        lbl_d.add_css_class("caption")
+        info_area.append(lbl_d)
+        inner.append(info_area)
+
+        # Footer: size / source / installed status + primary action button
+        foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+        built = bool(pkg.get("built_exists"))
+        sz_txt = fmt_size(int(pkg.get("size", 0))) if built and int(pkg.get("size", 0)) > 0 else ("Remote" if built else "Source")
+        src_txt = str(pkg.get("source_name") or "Workspace")
+        state_txt = "Update" if needs_update else ("Installed" if installed else src_txt)
+        lbl_meta = Gtk.Label(label=f"{sz_txt} · {state_txt}", xalign=0.0, hexpand=True, ellipsize=Pango.EllipsizeMode.END)
+        lbl_meta.add_css_class("dim-label")
+        lbl_meta.add_css_class("caption")
+        foot.append(lbl_meta)
+        foot.append(
+            self._make_catalog_action_button(
+                pkg,
+                installed=installed,
+                needs_update=needs_update,
+                can_radio=can_radio,
+                online=online,
+                hard=hard,
+            )
+        )
+        inner.append(foot)
+        card.append(inner)
+        return card
+
+    def _render_catalog(self) -> None:
         _clear_listbox(self.ws_list)
-        if not self._workspace_pkgs:
-            empty = Adw.ActionRow(title="No workspace packages found", subtitle="Drop a .krx/.mod file or click Sideload…")
-            empty.set_sensitive(False)
-            self.ws_list.append(empty)
-            return
+        _clear_flowbox(self.ws_grid)
 
         lk = self.runtime.link
         hard = self.runtime.security.hardened
         online = lk.connected and lk.link_mode == "rigwire"
         can_radio = online and not hard
         outdated_names = {str(p.get("filename", "")) for p in self._outdated_packages()}
+        filtered = self._filtered_catalog_entries(outdated_names)
 
-        filtered: list[dict[str, Any]] = []
-        for p in self._workspace_pkgs:
-            if self._filter_group != "all" and p.get("group") != self._filter_group:
-                continue
-            if self._filter_query:
-                hay = f"{p.get('name', '')} {p.get('pkg_id', '')} {p.get('filename', '')} {p.get('author', '')}".lower()
-                if self._filter_query not in hay:
-                    continue
-            filtered.append(p)
+        self.lbl_catalog_count.set_label(f"{len(filtered)} package{'s' if len(filtered) != 1 else ''}")
 
         if not filtered:
-            empty = Adw.ActionRow(title="No matching packages", subtitle="Try clearing the search or category filter")
-            empty.set_sensitive(False)
-            self.ws_list.append(empty)
+            empty_title = "No matching packages" if self._all_catalog_entries() else "No packages found"
+            empty_sub = (
+                "Try clearing the search, source, or category filter"
+                if self._all_catalog_entries()
+                else "Click Catalogs… to add a community repository or Sideload… to open a .krx file"
+            )
+            if self._view_mode == "grid":
+                eb = Adw.StatusPage(
+                    icon_name="system-software-install-symbolic",
+                    title=empty_title,
+                    description=empty_sub,
+                )
+                eb.add_css_class("compact")
+                self.ws_grid.insert(eb, -1)
+            else:
+                empty = Adw.ActionRow(title=empty_title, subtitle=empty_sub)
+                empty.set_sensitive(False)
+                self.ws_list.append(empty)
+            return
+
+        if self._view_mode == "grid":
+            for p in filtered:
+                fname = str(p.get("filename", ""))
+                card = self._build_grid_card(
+                    p,
+                    installed=(fname in self._installed_by_name),
+                    needs_update=(fname in outdated_names),
+                    can_radio=can_radio,
+                    online=online,
+                    hard=hard,
+                )
+                self.ws_grid.insert(card, -1)
             return
 
         for p in filtered:
@@ -534,17 +922,18 @@ class AppsView:
             fname = str(p.get("filename", ""))
             installed = fname in self._installed_by_name
             needs_update = fname in outdated_names
-            grp_lbl = GROUP_LABELS.get(str(p.get("group", "")), "")
-            sz_txt = fmt_size(int(p.get("size", 0))) if built else "Not built"
+            grp_lbl = CATEGORY_LABELS.get(str(p.get("group", "")), "") or GROUP_LABELS.get(str(p.get("group", "")), "")
+            src_lbl = str(p.get("source_name") or "") if p.get("source_kind") == "remote" else ""
+            sz_txt = fmt_size(int(p.get("size", 0))) if built and int(p.get("size", 0)) > 0 else ("Remote" if built else "Not built")
             state_txt = "Update available" if needs_update else ("Installed" if installed else "")
-            sub_parts = [x for x in (grp_lbl, fname, sz_txt, state_txt) if x]
+            sub_parts = [x for x in (grp_lbl, src_lbl, fname, sz_txt, state_txt) if x]
 
             row = Adw.ActionRow(
                 title=GLib.markup_escape_text(f"{p['name']} {p.get('version', '')}".strip()),
                 subtitle=GLib.markup_escape_text(" · ".join(sub_parts)),
                 activatable=True,
             )
-            row.connect("activated", lambda _r, pkg=p: self._open_workspace_inspector(pkg))
+            row.connect("activated", lambda _r, pkg=p: self._open_catalog_inspector(pkg))
             row.add_prefix(
                 make_app_icon_widget(
                     str(p["name"]),
@@ -554,24 +943,16 @@ class AppsView:
                     size=28,
                 )
             )
-
-            if built:
-                lbl = "Update" if needs_update else ("Reinstall" if installed else "Install")
-                act_b = Gtk.Button(label=lbl, valign=Gtk.Align.CENTER)
-                if needs_update or not installed:
-                    act_b.add_css_class("suggested-action")
-                else:
-                    act_b.add_css_class("flat")
-                act_b.set_sensitive(bool(can_radio and not self._busy))
-                act_b.set_tooltip_text(
-                    "Disabled in Safe Mode" if hard else ("Connect a RigWire radio first" if not online else None)
+            row.add_suffix(
+                self._make_catalog_action_button(
+                    p,
+                    installed=installed,
+                    needs_update=needs_update,
+                    can_radio=can_radio,
+                    online=online,
+                    hard=hard,
                 )
-                act_b.connect("clicked", lambda _b, pkg=p: self._install_package(pkg))
-            else:
-                act_b = Gtk.Button(label="Build", valign=Gtk.Align.CENTER)
-                act_b.set_sensitive(not self._busy)
-                act_b.connect("clicked", lambda _b, pkg=p: self._build_and_maybe_install(pkg, then_install=False))
-            row.add_suffix(act_b)
+            )
             row.add_suffix(Gtk.Image(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER))
             self.ws_list.append(row)
 
@@ -610,6 +991,226 @@ class AppsView:
             row.add_suffix(btn)
             self.bundles_list.append(row)
 
+    # ------------------------------------------------------------------ Native Adw.Dialog Manage Catalogs
+    def _open_sources_dialog(self) -> None:
+        if self._sources_dialog is not None:
+            try:
+                self._sources_dialog.close()
+            except Exception:
+                pass
+
+        dlg = Adw.Dialog(title="Community Catalogs", content_width=520, content_height=540)
+        self._sources_dialog = dlg
+
+        def _on_closed(_d: Any) -> None:
+            self._sources_dialog = None
+            self._sources_list_box = None
+
+        dlg.connect("closed", _on_closed)
+
+        tv = Adw.ToolbarView()
+        tv.add_top_bar(Adw.HeaderBar())
+        page = Adw.PreferencesPage()
+
+        # ── 1. Add Community Catalog ──
+        grp_add = Adw.PreferencesGroup(
+            title="Add Catalog",
+            description="Subscribe to any farad-catalog/1 JSON URL, GitHub owner/repo, or local .json file",
+        )
+        entry_row = Adw.EntryRow(title="Catalog URL or GitHub owner/repo")
+        btn_add = Gtk.Button(label="Add", valign=Gtk.Align.CENTER)
+        btn_add.add_css_class("suggested-action")
+        btn_add.connect("clicked", lambda _b: self._add_catalog_source_from_input(entry_row))
+        entry_row.connect("entry-activated", lambda _r: self._add_catalog_source_from_input(entry_row))
+        entry_row.add_suffix(btn_add)
+        grp_add.add(entry_row)
+
+        imp_row = Adw.ActionRow(
+            title="Import Local Catalog…",
+            subtitle="Load a community or offline catalog.json from disk",
+            activatable=True,
+        )
+        imp_row.add_prefix(Gtk.Image(icon_name="document-open-symbolic", pixel_size=20))
+        imp_row.add_suffix(Gtk.Image(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER))
+        imp_row.connect("activated", lambda _r: self._import_local_catalog_dialog())
+        grp_add.add(imp_row)
+        page.add(grp_add)
+
+        # ── 2. Subscribed Sources ──
+        grp_src = Adw.PreferencesGroup(title="Subscribed Catalogs")
+        btn_sync_all = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Sync all enabled catalogs")
+        btn_sync_all.add_css_class("flat")
+        btn_sync_all.connect("clicked", lambda _b: self._refresh_catalogs(force_remote=True))
+        grp_src.set_header_suffix(btn_sync_all)
+
+        self._sources_list_box = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self._sources_list_box.add_css_class("boxed-list")
+        grp_src.add(self._sources_list_box)
+        self._render_sources_list()
+        page.add(grp_src)
+
+        # ── 3. Publish / Share ──
+        grp_pub = Adw.PreferencesGroup(title="Publish &amp; Share")
+        exp_row = Adw.ActionRow(
+            title="Export Workspace Catalog…",
+            subtitle="Generate a farad-catalog/1 JSON index with SHA-256 hashes for hosting",
+        )
+        btn_exp = Gtk.Button(label="Export…", valign=Gtk.Align.CENTER)
+        btn_exp.connect("clicked", lambda _b: self._export_workspace_catalog_dialog())
+        exp_row.add_suffix(btn_exp)
+        grp_pub.add(exp_row)
+        page.add(grp_pub)
+
+        tv.set_content(page)
+        dlg.set_child(tv)
+        dlg.present(self.win)
+
+    def _render_sources_list(self) -> None:
+        lb = self._sources_list_box
+        if lb is None:
+            return
+        _clear_listbox(lb)
+
+        ws_row = Adw.ActionRow(
+            title="Local Workspace",
+            subtitle=GLib.markup_escape_text(f"{len(self._workspace_pkgs)} built-in packages · Built-in"),
+        )
+        ws_row.add_prefix(Gtk.Image(icon_name="folder-symbolic", pixel_size=20))
+        lb.append(ws_row)
+
+        if not self._catalog_sources:
+            hint = Adw.ActionRow(
+                title="No community catalogs subscribed",
+                subtitle="Add a catalog.json URL or GitHub owner/repo above to browse community apps",
+            )
+            hint.set_sensitive(False)
+            lb.append(hint)
+            return
+
+        for src in self._catalog_sources:
+            meta_txt = f"{src.package_count} pkg · {src.kind.upper()} · {_fmt_sync_age(src.last_synced)}"
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(src.name),
+                subtitle=GLib.markup_escape_text(meta_txt),
+                tooltip_text=src.url,
+            )
+            icon_n = "folder-remote-symbolic" if src.kind == "json" else ("emblem-shared-symbolic" if src.kind == "github" else "text-x-generic-symbolic")
+            row.add_prefix(Gtk.Image(icon_name=icon_n, pixel_size=20))
+
+            ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
+            sw = Gtk.Switch(active=src.enabled, valign=Gtk.Align.CENTER)
+            sw.connect("notify::active", lambda w, _p, sid=src.id: self._toggle_source(sid, w.get_active()))
+            ctrl.append(sw)
+
+            b_sync = Gtk.Button(icon_name="view-refresh-symbolic", tooltip_text="Sync catalog now")
+            b_sync.add_css_class("flat")
+            b_sync.connect("clicked", lambda _b, s=src: self._sync_sources([s], force=True))
+            ctrl.append(b_sync)
+
+            b_rm = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Remove catalog")
+            b_rm.add_css_class("flat")
+            b_rm.connect("clicked", lambda _b, sid=src.id: self._remove_source(sid))
+            ctrl.append(b_rm)
+
+            row.add_suffix(ctrl)
+            lb.append(row)
+
+    def _add_catalog_source_from_input(self, entry_row: Adw.EntryRow) -> None:
+        raw = entry_row.get_text().strip()
+        try:
+            kind, norm_url, def_name = classify_catalog_url(raw)
+        except ValueError as exc:
+            self._on_toast(str(exc))
+            return
+        if any(s.kind == kind and s.url == norm_url for s in self._catalog_sources):
+            self._on_toast("Catalog is already subscribed")
+            return
+        src = CatalogSource.from_dict({"name": def_name, "url": norm_url, "kind": kind, "enabled": True})
+        # Ensure unique id
+        existing_ids = {s.id for s in self._catalog_sources}
+        base_id = src.id
+        n = 2
+        while src.id in existing_ids:
+            src.id = f"{base_id}-{n}"
+            n += 1
+        self._catalog_sources.append(src)
+        save_catalog_sources(self._catalog_sources)
+        entry_row.set_text("")
+        self._rebuild_source_dropdown()
+        self._render_sources_list()
+        self._sync_sources([src], force=True)
+
+    def _import_local_catalog_dialog(self) -> None:
+        dlg = Gtk.FileDialog(title="Import Community Catalog (.json)")
+        flt = Gtk.FileFilter()
+        flt.set_name("Farad Catalog JSON (*.json)")
+        flt.add_pattern("*.json")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        dlg.set_filters(store)
+
+        def _done(d: Any, res: Any) -> None:
+            try:
+                fpath = d.open_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not fpath:
+                return
+            try:
+                kind, norm_url, def_name = classify_catalog_url(fpath)
+            except ValueError as exc:
+                self._on_toast(str(exc))
+                return
+            if any(s.kind == kind and s.url == norm_url for s in self._catalog_sources):
+                self._on_toast("Catalog is already subscribed")
+                return
+            src = CatalogSource.from_dict({"name": def_name, "url": norm_url, "kind": kind, "enabled": True})
+            self._catalog_sources.append(src)
+            save_catalog_sources(self._catalog_sources)
+            self._rebuild_source_dropdown()
+            self._render_sources_list()
+            self._sync_sources([src], force=True)
+
+        dlg.open(self.win, None, _done)
+
+    def _toggle_source(self, source_id: str, enabled: bool) -> None:
+        for s in self._catalog_sources:
+            if s.id == source_id:
+                s.enabled = enabled
+                break
+        save_catalog_sources(self._catalog_sources)
+        self._rebuild_source_dropdown()
+        self._refresh_all_ui()
+
+    def _remove_source(self, source_id: str) -> None:
+        self._catalog_sources = [s for s in self._catalog_sources if s.id != source_id]
+        self._remote_by_source.pop(source_id, None)
+        save_catalog_sources(self._catalog_sources)
+        self._rebuild_source_dropdown()
+        self._render_sources_list()
+        self._refresh_all_ui()
+        self._on_toast("Removed catalog source")
+
+    def _export_workspace_catalog_dialog(self) -> None:
+        dlg = Gtk.FileDialog(title="Export Farad Catalog JSON")
+        dlg.set_initial_name("catalog.json")
+
+        def _done(d: Any, res: Any) -> None:
+            try:
+                dest = d.save_finish(res).get_path()
+            except GLib.Error:
+                return
+            if not dest:
+                return
+            try:
+                doc = export_workspace_catalog(self._workspace_pkgs)
+                Path(dest).write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+                self._on_toast(f"Exported {len(doc['packages'])} packages to {Path(dest).name}")
+            except Exception as exc:
+                self._on_toast(f"Export failed: {exc}")
+
+        dlg.save(self.win, None, _done)
+
     # ------------------------------------------------------------------ Native Adw.Dialog Inspector
     def load_package_path(self, fpath: Path) -> None:
         try:
@@ -620,15 +1221,20 @@ class AppsView:
         self.staged = info
         self._present_inspector_dialog(info)
 
-    def _open_workspace_inspector(self, pkg: dict[str, Any]) -> None:
-        mpath = pkg.get("manifest_path") or pkg.get("path")
-        if mpath and Path(mpath).is_file():
-            try:
-                fresh = inspect_package_path(Path(mpath))
-                fresh["group"] = pkg.get("group", "")
-                fresh["pkg_id"] = pkg.get("pkg_id", "")
-                pkg = fresh
-            except Exception:
+    def _open_catalog_inspector(self, pkg: dict[str, Any]) -> None:
+        if pkg.get("source_kind") != "remote":
+            mpath = pkg.get("manifest_path") or pkg.get("path")
+            if mpath and Path(mpath).is_file():
+                try:
+                    fresh = inspect_package_path(Path(mpath))
+                    fresh["group"] = pkg.get("group", "")
+                    fresh["pkg_id"] = pkg.get("pkg_id", "")
+                    fresh["source_kind"] = "workspace"
+                    fresh["source_name"] = "Workspace"
+                    pkg = fresh
+                except Exception:
+                    pkg = dict(pkg)
+            else:
                 pkg = dict(pkg)
         else:
             pkg = dict(pkg)
@@ -667,9 +1273,11 @@ class AppsView:
         remote_path = str(pkg.get("remote_path") or (f"/apps/{fname}" if fname else ""))
         installed_entry = self._installed_by_name.get(fname)
         is_installed = installed_entry is not None
+        is_remote = pkg.get("source_kind") == "remote"
         built_ok = bool(pkg.get("built_exists"))
+        local_bin = bool(pkg.get("built_path") and Path(str(pkg.get("built_path"))).is_file())
         protected = bool(pkg.get("protected")) or (remote_path in kernfs_mount.PROTECTED_RECOVERY_MODS)
-        has_manifest = bool(pkg.get("pkg_id"))
+        has_manifest = (not is_remote) and bool(pkg.get("pkg_id"))
         stem = Path(fname).stem
 
         lk = self.runtime.link
@@ -741,10 +1349,10 @@ class AppsView:
             b_dl.connect("clicked", lambda _b: self._download_radio_app(remote_path, fname))
             act_box.append(b_dl)
 
-        if built_ok or (is_installed and online):
+        if local_bin or (is_installed and online):
             b_hex = Gtk.Button(icon_name="kern-hex-symbolic", tooltip_text="Inspect Package Hex")
             b_hex.add_css_class("flat")
-            if built_ok:
+            if local_bin:
                 b_hex.connect("clicked", lambda _b: self._inspect_pkg_hex(pkg))
             else:
                 b_hex.connect("clicked", lambda _b: self._inspect_app_hex(remote_path, fname))
@@ -774,21 +1382,40 @@ class AppsView:
 
         # ── Metadata & Properties ──
         grp_meta = Adw.PreferencesGroup(title="Package Info")
+        if pkg.get("summary"):
+            r_sum = Adw.ActionRow(title="Summary", subtitle=GLib.markup_escape_text(str(pkg["summary"])))
+            r_sum.add_css_class("property")
+            grp_meta.add(r_sum)
+
         meta_parts = [str(pkg.get("exec_type", "App"))]
         if pkg.get("profile_label"):
             meta_parts.append(str(pkg["profile_label"]))
-        if built_ok:
+        if built_ok and int(pkg.get("size", 0)) > 0:
             meta_parts.append(fmt_size(int(pkg.get("size", 0))))
-            if "crc_ok" in pkg:
+            if (not is_remote) and ("crc_ok" in pkg):
                 meta_parts.append("CRC-32 verified" if pkg.get("crc_ok") else "CRC mismatch")
         elif is_installed:
             meta_parts.append(fmt_size(int(pkg.get("installed_size", 0))))
 
-        for k_lbl, v_lbl in (
+        info_rows: list[tuple[str, str]] = [
+            ("Source", str(pkg.get("source_name") or ("Remote Catalog" if is_remote else "Workspace"))),
             ("Format", " · ".join(meta_parts)),
             ("Radio Path", remote_path or "—"),
-        ):
-            r = Adw.ActionRow(title=k_lbl, subtitle=GLib.markup_escape_text(v_lbl))
+        ]
+        if pkg.get("targets"):
+            info_rows.append(("Targets", ", ".join(str(t) for t in pkg["targets"])))
+        if pkg.get("tags"):
+            info_rows.append(("Tags", ", ".join(str(t) for t in pkg["tags"])))
+        if pkg.get("license"):
+            info_rows.append(("License", str(pkg["license"])))
+        if pkg.get("sha256"):
+            sha = str(pkg["sha256"])
+            info_rows.append(("SHA-256", f"{sha[:16]}…{sha[-8:]}" if len(sha) > 28 else sha))
+        if pkg.get("homepage"):
+            info_rows.append(("Homepage", str(pkg["homepage"])))
+
+        for k_lbl, v_lbl in info_rows:
+            r = Adw.ActionRow(title=k_lbl, subtitle=GLib.markup_escape_text(v_lbl), subtitle_selectable=True)
             r.add_css_class("property")
             grp_meta.add(r)
 
@@ -952,6 +1579,13 @@ class AppsView:
     def sideload_path(self, fpath: Path) -> None:
         self.load_package_path(fpath)
 
+    def _update_busy_progress(self, text: str, frac: float) -> bool:
+        if self._busy:
+            self.busy_banner.set_title(text)
+            if self._on_progress is not None:
+                self._on_progress(True, frac, text)
+        return False
+
     def _set_busy(self, busy: bool, text: str = "", frac: float = 0.0) -> None:
         self._busy = busy
         self.busy_banner.set_title(text or "Working…")
@@ -996,17 +1630,29 @@ class AppsView:
         if not lk.connected or lk.link_mode != "rigwire":
             self._on_toast("Connect a RigWire radio first")
             return
-        bpath = Path(str(pkg.get("built_path") or pkg.get("path") or ""))
-        if not bpath.is_file():
+        is_remote = pkg.get("source_kind") == "remote" and bool(pkg.get("download_url"))
+        bpath_str = str(pkg.get("built_path") or pkg.get("path") or "")
+        if not is_remote and not (bpath_str and Path(bpath_str).is_file()):
             self._on_toast("Package binary not found — build it first")
             return
         if self._busy:
             return
 
-        self._set_busy(True, f"Installing {pkg['name']}…", 0.35)
+        init_msg = f"Downloading {pkg['name']}…" if is_remote else f"Installing {pkg['name']}…"
+        self._set_busy(True, init_msg, 0.15)
 
         def _w() -> None:
             try:
+                if is_remote:
+                    bpath = download_catalog_package(
+                        pkg,
+                        progress_cb=lambda f: GLib.idle_add(
+                            self._update_busy_progress, f"Downloading {pkg['name']}…", 0.1 + 0.5 * f
+                        ),
+                    )
+                    GLib.idle_add(self._update_busy_progress, f"Installing {pkg['name']}…", 0.7)
+                else:
+                    bpath = Path(bpath_str)
                 if not lk.client:
                     raise RuntimeError("No active RigWire client")
                 with lk.lock:
@@ -1059,10 +1705,15 @@ class AppsView:
             total = max(1, len(pkgs))
             try:
                 for i, pkg in enumerate(pkgs):
-                    bpath = Path(str(pkg.get("built_path") or ""))
-                    if not bpath.is_file():
-                        continue
-                    frac = (i + 0.5) / float(total)
+                    is_remote = pkg.get("source_kind") == "remote" and bool(pkg.get("download_url"))
+                    if is_remote:
+                        GLib.idle_add(self._set_busy, True, f"Downloading {pkg['name']} ({i + 1}/{total})…", (i + 0.25) / float(total))
+                        bpath = download_catalog_package(pkg)
+                    else:
+                        bpath = Path(str(pkg.get("built_path") or ""))
+                        if not bpath.is_file():
+                            continue
+                    frac = (i + 0.6) / float(total)
                     GLib.idle_add(self._set_busy, True, f"Installing {pkg['name']} ({i + 1}/{total})…", frac)
                     if not lk.client:
                         raise RuntimeError("No active RigWire client")

@@ -1063,6 +1063,94 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             self.assertTrue(info["vector_ok"])
             self.assertEqual(info["reset_pc"] & ~1, 0x080020D4)
 
+    def test_farad_community_catalog_v1(self) -> None:
+        import hashlib
+        import json
+        from kern_dock.device.catalog import (
+            CATALOG_SCHEMA,
+            CatalogSource,
+            classify_catalog_url,
+            download_catalog_package,
+            export_workspace_catalog,
+            load_cached_catalog,
+            load_catalog_sources,
+            parse_catalog_document,
+            save_catalog_sources,
+            sync_catalog_source,
+        )
+
+        # 1. URL classification (JSON URL, GitHub slug/URL, local file, invalid)
+        self.assertEqual(classify_catalog_url("https://apps.farad.radio/catalog.json")[:2], ("json", "https://apps.farad.radio/catalog.json"))
+        self.assertEqual(classify_catalog_url("farad-radio/homebrew-apps")[:2], ("github", "farad-radio/homebrew-apps"))
+        self.assertEqual(classify_catalog_url("https://github.com/farad-radio/homebrew-apps/releases")[:2], ("github", "farad-radio/homebrew-apps"))
+        with self.assertRaises(ValueError):
+            classify_catalog_url("   ")
+
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            # Create a dummy .krx payload and workspace package dict
+            krx_file = tdp / "aprs_beacon.krx"
+            krx_bytes = b"\xC0\xDE\x01\xFE" + b"\x42" * 128
+            krx_file.write_bytes(krx_bytes)
+            expected_sha = hashlib.sha256(krx_bytes).hexdigest()
+
+            ws_pkgs = [
+                {
+                    "pkg_id": "radio/aprs_beacon",
+                    "name": "APRS Beacon",
+                    "version": "1.2.0",
+                    "author": "K7DRW",
+                    "group": "radio",
+                    "filename": "aprs_beacon.krx",
+                    "exec_type": "App",
+                    "built_exists": True,
+                    "built_path": str(krx_file),
+                    "cap_list": [{"label": "RadioTx", "sensitive": True}],
+                    "bitmap": bytes([0xFF] * 32),
+                }
+            ]
+
+            # 2. Export workspace catalog -> write JSON -> classify -> sync -> cache round-trip
+            exported = export_workspace_catalog(ws_pkgs, name="Ham Community")
+            self.assertEqual(exported["schema"], CATALOG_SCHEMA)
+            self.assertEqual(len(exported["packages"]), 1)
+            self.assertEqual(exported["packages"][0]["sha256"], expected_sha)
+
+            cat_json = tdp / "community.json"
+            cat_json.write_text(json.dumps(exported), encoding="utf-8")
+            kind, norm_url, _def_name = classify_catalog_url(str(cat_json))
+            self.assertEqual(kind, "file")
+            self.assertEqual(norm_url, str(cat_json.resolve()))
+
+            # Persist & reload sources
+            cfg_file = tdp / "catalogs.json"
+            cache_dir = tdp / "cache"
+            src = CatalogSource.from_dict({"name": "Ham Community", "url": norm_url, "kind": kind})
+            save_catalog_sources([src], config_path=cfg_file)
+            loaded_sources = load_catalog_sources(config_path=cfg_file)
+            self.assertEqual(len(loaded_sources), 1)
+            self.assertEqual(loaded_sources[0].url, norm_url)
+
+            # Sync local catalog and verify cached read
+            upd_src, entries = sync_catalog_source(loaded_sources[0], cache_dir=cache_dir)
+            self.assertEqual(upd_src.package_count, 1)
+            self.assertEqual(len(entries), 1)
+            pkg = entries[0]
+            self.assertEqual(pkg["name"], "APRS Beacon")
+            self.assertEqual(pkg["source_kind"], "remote")
+            self.assertEqual(pkg["sha256"], expected_sha)
+            self.assertEqual(len(pkg["bitmap"]), 32)
+            self.assertEqual(len(load_cached_catalog(upd_src, cache_dir=cache_dir)), 1)
+
+            # 3. Download + SHA-256 verification (pass & mismatch rejection)
+            dl_path = download_catalog_package(pkg, cache_dir=cache_dir)
+            self.assertTrue(dl_path.is_file())
+            self.assertEqual(dl_path.read_bytes(), krx_bytes)
+
+            bad_pkg = dict(pkg, sha256="0" * 64)
+            with self.assertRaises(ValueError):
+                download_catalog_package(bad_pkg, cache_dir=cache_dir)
+
 
 if __name__ == "__main__":
     unittest.main()
