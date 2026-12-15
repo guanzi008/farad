@@ -39,7 +39,7 @@ pub use abi::{
     TEXT_FLAG_PASSCODE, VERSION, domain, hash_app_action, hook, hook_id, icon, idx, ipc_flags,
     ipc_msg_type, ipc_target, pack_xy, prop, scope, sub, types,
 };
-pub use hooks::{KrxHookEntry, scan_hook_first, scan_hooks, scan_hooks_window};
+pub use hooks::{KrxHookEntry, scan_hook_first, scan_hooks, scan_hooks_buf, scan_hooks_window};
 
 /// Divisionless `/ 10` and `% 10` for `0..=255` on ARM Cortex-M0+ (`__aeabi_uidiv`-free).
 #[inline(always)]

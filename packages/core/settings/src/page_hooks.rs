@@ -7,9 +7,7 @@
 
 mod shared;
 
-use kern_sdk::{
-    KrxApiTable, hook_id, krx_entry, nth_packed_slice, scan_hook_first, scan_hooks_window,
-};
+use kern_sdk::{KrxApiTable, KrxHookEntry, hook_id, krx_entry, nth_packed_slice, scan_hooks_buf};
 use shared::*;
 
 const CAT_HOOK_IDS: [u16; 15] = [
@@ -35,6 +33,11 @@ fn cat_hook_id(idx: u8) -> u16 {
     unsafe { *CAT_HOOK_IDS.get_unchecked((idx as usize).min(14)) }
 }
 
+#[inline(never)]
+fn find_one(api: &KrxApiTable, hbuf: &mut [u8], want: u16, skip: usize, out: &mut KrxHookEntry) -> bool {
+    scan_hooks_buf(api, want, skip, core::slice::from_mut(out), hbuf, true).0 > 0
+}
+
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
@@ -44,21 +47,24 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if cmd == 4 {
         // Resolve `os.textinput` hook into `st.hook_win[0]` (shared scanner; keeps `page_device` tiny!)
         st.hook_win_cat = 0xFF;
-        return u32::from(scan_hook_first(
+        return u32::from(find_one(
             api,
+            &mut st.sheet_buf,
             hook_id(kern_sdk::textinput::HOOK_POINT),
+            0,
             &mut st.hook_win[0],
         ));
     }
 
     if cmd == 2 || cmd == 3 {
         let mut ok = false;
+        let mut one_u = core::mem::MaybeUninit::<KrxHookEntry>::uninit();
+        let one = unsafe { one_u.assume_init_mut() };
         if cmd == 2 {
             let cid = st.arg0.min(14);
-            st.hook_win_cat = 0xFF;
-            if scan_hook_first(api, cat_hook_id(cid), &mut st.hook_win[0]) {
+            if find_one(api, &mut st.sheet_buf, cat_hook_id(cid), 0, one) {
                 save_nav_frame(api, st);
-                ok = st.hook_win[0].invoke(api);
+                ok = one.invoke(api);
             } else if cid == CAT_LANGUAGE {
                 return chain_page(PAGE_ASSETS, CMD_ASSET_OPEN, ASSET_LANG);
             }
@@ -69,14 +75,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             if st.hook_win_cat == st.cat_idx && rel < HOOK_WIN as u8 {
                 ok = unsafe { st.hook_win.get_unchecked(rel as usize) }.invoke(api);
             } else {
-                st.hook_win_cat = 0xFF;
-                let (n, _) = scan_hooks_window(
-                    api,
-                    cat_hook_id(st.cat_idx),
-                    slot as usize,
-                    core::slice::from_mut(&mut st.hook_win[0]),
-                );
-                ok = n > 0 && st.hook_win[0].invoke(api);
+                ok = find_one(api, &mut st.sheet_buf, cat_hook_id(st.cat_idx), slot as usize, one)
+                    && one.invoke(api);
             }
         }
         if !ok {
@@ -115,7 +115,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     // cmd == 0: Populate/slide the 4-slot viewport window for `st.cat_idx` starting at `base = st.arg0`
     let base = st.arg0;
-    let (_, total) = scan_hooks_window(api, cat_hook_id(st.cat_idx), base as usize, &mut st.hook_win);
+    let (_, total) = scan_hooks_buf(
+        api,
+        cat_hook_id(st.cat_idx),
+        base as usize,
+        &mut st.hook_win,
+        &mut st.sheet_buf,
+        false,
+    );
     st.hook_count = total.min(255) as u8;
     st.hook_win_base = base;
     st.hook_win_cat = st.cat_idx;

@@ -102,8 +102,7 @@ fn rd_u16_le(buf: &[u8], off: usize) -> u16 {
 }
 
 /// Scan `/apps` for installed `.krx`/`.mod` packages declaring `scope::HOOK` matching
-/// `target_hook_id` (or ALL hooks if `target_hook_id == 0`), streaming headers in 128-byte
-/// chunks (typically 1 flash read per package, zero large stack frames).
+/// `target_hook_id` (or ALL hooks if `target_hook_id == 0`).
 #[inline]
 pub fn scan_hooks(api: &KrxApiTable, target_hook_id: u16, out: &mut [KrxHookEntry]) -> usize {
     scan_hooks_window(api, target_hook_id, 0, out).0
@@ -112,7 +111,9 @@ pub fn scan_hooks(api: &KrxApiTable, target_hook_id: u16, out: &mut [KrxHookEntr
 /// Fast-path single-hook lookup: stops scanning `/apps` as soon as the first match is found.
 #[inline]
 pub fn scan_hook_first(api: &KrxApiTable, target_hook_id: u16, out: &mut KrxHookEntry) -> bool {
-    scan_hooks_core(api, target_hook_id, 0, core::slice::from_mut(out), true).0 > 0
+    let mut hbuf = core::mem::MaybeUninit::<[u8; 48]>::uninit();
+    let hbuf = unsafe { hbuf.assume_init_mut() };
+    scan_hooks_buf(api, target_hook_id, 0, core::slice::from_mut(out), hbuf, true).0 > 0
 }
 
 /// Unbounded streaming hook scanner with sliding viewport window.
@@ -127,23 +128,26 @@ pub fn scan_hooks_window(
     skip: usize,
     out: &mut [KrxHookEntry],
 ) -> (usize, usize) {
-    scan_hooks_core(api, target_hook_id, skip, out, false)
+    let mut hbuf = core::mem::MaybeUninit::<[u8; 48]>::uninit();
+    let hbuf = unsafe { hbuf.assume_init_mut() };
+    scan_hooks_buf(api, target_hook_id, skip, out, hbuf, false)
 }
 
+/// Zero-stack-bloat streaming hook scanner using a caller-provided scratch buffer `hbuf`
+/// (ideally `120..=256 B` so each package header is read in 1–2 flash I/O calls).
 #[inline(never)]
-fn scan_hooks_core(
+pub fn scan_hooks_buf(
     api: &KrxApiTable,
     target_hook_id: u16,
     skip: usize,
     out: &mut [KrxHookEntry],
+    hbuf: &mut [u8],
     stop_when_full: bool,
 ) -> (usize, usize) {
     let mut ents = core::mem::MaybeUninit::<[KrxDirEntry; 3]>::uninit();
     let ents = unsafe { ents.assume_init_mut() };
     let mut pbuf = core::mem::MaybeUninit::<[u8; 28]>::uninit();
     let pbuf = unsafe { pbuf.assume_init_mut() };
-    let mut hbuf = core::mem::MaybeUninit::<[u8; 32]>::uninit();
-    let hbuf = unsafe { hbuf.assume_init_mut() };
     let mut found = 0usize;
     let mut total = 0usize;
     let mut dir_off = 0u32;
@@ -206,7 +210,7 @@ fn scan_hooks_core(
             let mut act_end = 0usize;
 
             while off + 4 <= hdr_len {
-                if off < win_off || off + 16 > win_off + win_len {
+                if off < win_off || off + 4 > win_off + win_len {
                     win_off = off;
                     win_len = api.read_file_at(path, win_off as u32, hbuf);
                     if win_len < 4 {
@@ -222,6 +226,7 @@ fn scan_hooks_core(
                 if sid == 0x000B && slen >= 20 {
                     act_off = off + 4;
                     act_end = off + slen;
+                    break;
                 }
                 off += slen;
             }
