@@ -877,6 +877,9 @@ impl<B: UsbBus> UsbDriver<B> {
             self.wr(0x16, 8);
             self.wr(0x19, OUTCSR1_CLRDT | OUTCSR1_FLUSHFIFO);
             self.wr(0x1A, 8);
+            // Enable EP4 IN/OUT like the CDC endpoints (the core only services enabled EPs).
+            self.wr(0x0A, self.rd(0x0A) | (1 << 4));
+            self.wr(0x09, self.rd(0x09) | (1 << 4));
         }
     }
 
