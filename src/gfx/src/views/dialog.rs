@@ -255,7 +255,7 @@ pub fn draw_lock_sheet(
 
 fn draw_dialog_header(canvas: &mut Canvas, big_title: &str, sub_title: &str) {
     canvas.clear();
-    draw_negated_header(canvas, 0, "KERN");
+    draw_negated_header(canvas, 0, "FARAD");
     text::draw_str(canvas, 4, 22, big_title, &MUMATRIX, Color::Fill);
     if !sub_title.is_empty() {
         text::draw_str(canvas, 4, 34, sub_title, &TOMTHUMB, Color::Fill);
@@ -365,7 +365,7 @@ mod tests {
         model.custom_title.push_str("Radio App");
         model
             .custom_msg
-            .push_str("Not installed.\nSync via Kern Dock.");
+            .push_str("Not installed.\nSync via Farad Dock.");
         model.anim.jump_complete();
 
         let mut canvas = Canvas::new();

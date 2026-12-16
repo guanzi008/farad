@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Kern Firmware Container (.xfw v1.0) — Reference Tool & Library.
+Open Firmware Container (.xfw v1.0) — Reference Tool & Library.
 
 Zero-dependency Python 3 implementation of `docs/xfw-spec.md`:
   • 3 binary structures: XfwHeader (64 B), XfwPart (32 B), XfwTlv (4 B)

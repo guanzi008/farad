@@ -307,8 +307,8 @@ fn handoff(hw: &mut SystemHardware) {
         cat.scan(hw.filesystem);
         if !cat.has_any_apps() {
             crate::orchestrator::compositor::queue_system_alert_if_empty(
-                "Welcome to KERN",
-                "Sync apps in Kern Dock.",
+                "Welcome to Farad",
+                "Sync apps in Farad Dock.",
             );
         }
         master_config_ref().apps.startup_app == 1 && cat.has_vfo_krx

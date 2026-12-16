@@ -752,7 +752,7 @@ impl<B: UsbBus> UsbDriver<B> {
                     } else if desc_index == 4 {
                         b"Serial"
                     } else {
-                        b"Kern USB"
+                        b"Farad USB"
                     };
                     self.ep0_start_string_transfer(s, w_length);
                     return;

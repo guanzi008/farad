@@ -1,5 +1,5 @@
 /*
- * XFW — Kern Firmware Container (v1.0) — Standalone ANSI C89 Reference Header
+ * XFW — Open Firmware Container (v1.0) — Standalone ANSI C89 Reference Header
  *
  * Unified 3-structure signed multi-board firmware container (.xfw):
  *   1. XfwHeader (64 B): Ascon-Hash256 root_digest, sec_cnt anti-rollback, flags

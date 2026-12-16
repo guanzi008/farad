@@ -61,8 +61,8 @@ utils::static_bytes!(
     static BOOT_STRS = b"\
 Storage Corrupt\0Calib safe\0Default calib\0Restoring\0Calibration...\0\
 First-Time Setup\0Formatting\0Initializing...\0Safe Mode\0\
-Storage unmounted.\nRepair in Kern Dock.\0Default Calib\0\
-Factory calib missing.\nRestore in Kern Dock.\0";
+Storage unmounted.\nRepair in Farad Dock.\0Default Calib\0\
+Factory calib missing.\nRestore in Farad Dock.\0";
 );
 
 #[cfg(feature = "filesystem")]
@@ -83,17 +83,10 @@ fn show_boot_screen(
     let canvas = crate::system_canvas();
     let title = bstr(title_idx);
     let sub = bstr(sub_idx);
+    gfx::views::dialog::draw_dialog_progress(canvas, title, sub, progress_percent);
     if (flags & 1) != 0 {
-        gfx::views::dialog::draw_dialog_hold_prompt(
-            canvas,
-            title,
-            sub,
-            "Hold",
-            "Safe",
-            progress_percent,
-        );
-    } else {
-        gfx::views::dialog::draw_dialog_progress(canvas, title, sub, progress_percent);
+        gfx::elements::draw_key_badge(canvas, 4, 55, "M", "Hold");
+        gfx::elements::draw_key_badge_right(canvas, 124, 55, "EXIT", "Safe");
     }
     lcd.blit(canvas);
     if (flags & 2) != 0 {

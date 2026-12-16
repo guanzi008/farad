@@ -61,7 +61,7 @@ TARGET_PROFILES = {
     },
 }
 
-def print_header(title="Kern Firmware Builder & Analyzer"):
+def print_header(title="Farad Firmware Builder & Analyzer"):
     cli_ui.header(title)
 
 def draw_bar(used, total, width=32, label=""):

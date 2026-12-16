@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, indent=2))
         return cli_ui.EXIT_OK if not failed else cli_ui.EXIT_ERR
 
-    cli_ui.header("Kern Verification Suite", "UV-K1 / PY32F071xB · Zero-Heap Cortex-M0+ Microkernel")
+    cli_ui.header("Farad Verification Suite", "UV-K1 / PY32F071xB · Zero-Heap Cortex-M0+ Microkernel")
     cli_ui.table(
         ("Suite", "Status", "Summary", "Time"),
         (

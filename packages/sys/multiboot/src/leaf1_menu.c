@@ -4,7 +4,7 @@
 #include "mb_shared.h"
 
 static void render_menu(const KrxApiTable* api, const MbState* st, u8 sel, u8 solid) {
-    static const char TITLES[] = "Boot Slots\0Backup Kern OS\0Restore Golden\0Slot Status\0";
+    static const char TITLES[] = "Boot Slots\0Backup Farad OS\0Restore Golden\0Slot Status\0";
     static const u8 ICONS[4] = { KRX_ICON_SECURITY, KRX_ICON_UPLOAD, KRX_ICON_APP_RADIO, KRX_ICON_APP_ABOUT };
 
     krx_clear(api);

@@ -118,7 +118,7 @@ pub fn render_default_banner(canvas: &mut Canvas) {
         canvas,
         64,
         35,
-        "KERN OS",
+        "FARAD OS",
         &gfx::fonts::mumatrix_regular::FONT,
         gfx::Color::Fill,
         gfx::text::Align::Center,
