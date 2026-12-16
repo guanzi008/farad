@@ -162,7 +162,7 @@ pub fn scan_hooks_buf(
         while ei < got {
             let ent = unsafe { ents.get_unchecked(ei) };
             ei += 1;
-            if ent.is_dir != 0 {
+            if ent.is_dir != 0 || ent.size < 64 {
                 continue;
             }
             let mut nlen = 0usize;
@@ -175,7 +175,7 @@ pub fn scan_hooks_buf(
             // Fast suffix check: only `.pkg` / `.mod` packages can declare KRX hooks.
             let d0 = byte_at(&ent.name, nlen - 4);
             let d3 = byte_at(&ent.name, nlen - 1);
-            if d0 != b'.' || (d3 != b'x' && d3 != b'd') {
+            if d0 != b'.' || (d3 != b'g' && d3 != b'd') {
                 continue;
             }
             let has_pfx = nlen > 6

@@ -101,9 +101,6 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         load_short_asset(cstr_slice(subslice(cfg, 12, 44)), byte_at(cfg, 4) != 0, &mut st.str_fields[1]);
         load_short_asset(cstr_slice(subslice(cfg, 44, 76)), byte_at(cfg, 7) != 0, &mut st.str_fields[2]);
     }
-    if st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU {
-        return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);
-    }
     if let Some((tag, confirmed, n)) = kern_sdk::textinput::take_result_with_scratch(
         api,
         &mut st.sheet_buf,
@@ -114,6 +111,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         st.modal_res = n as u8;
         let _ = call_page(api, PAGE_DEVICE, st, CMD_DEV_TEXT_APPLY, tag);
         api.show_toast(b"Saved", 900);
+    }
+    if st.view == VIEW_CATEGORY || st.view == VIEW_SUBMENU {
+        return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);
     }
     // Delegate 0-stack NavFrame restore + status title to PAGE_HOOKS(cmd=1) (0 /apps/* scan on cold start!)
     chain_page(PAGE_HOOKS, 1, 0)
