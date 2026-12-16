@@ -274,7 +274,6 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 out_ep_mask: 1 << 4,
                 _pad: [0; 2],
             };
-            let _ = call_paged(api, 1, st, 0);
             let _ = api.usb_attach(&st.ext);
             set_status_title(api, b"USB Drive");
             1
@@ -285,6 +284,10 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             }
             let ev = unsafe { &*(param as *const KrxEvent) };
             if ev.kind == KRX_EV_TICK {
+                if st.scanned == 0 {
+                    let _ = call_paged(api, 1, st, 0);
+                    return 1;
+                }
                 return u32::from(pump_msc(api, st));
             }
             if ev.kind == KRX_EV_KEY && ev.payload == key::STATE_RELEASED {

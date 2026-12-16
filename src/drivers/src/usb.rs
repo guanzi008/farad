@@ -863,10 +863,11 @@ impl<B: UsbBus> UsbDriver<B> {
         }
 
         if !self.ext.is_null() {
-            // Configure EP4 (64 B IN + 64 B OUT) for Composite USB class modules alongside CDC!
+            // Configure EP4 (64 B IN/OUT) for Composite USB class modules alongside CDC!
             self.wr(0x0E, 4);
             self.wr(0x15, INCSR1_CLRDT | INCSR1_FLUSHFIFO);
-            self.wr(0x14, INCSR2_MODE);
+            let has_out = unsafe { ((*self.ext).out_ep_mask & (1 << 4)) != 0 };
+            self.wr(0x14, if has_out { 0 } else { INCSR2_MODE });
             self.wr(0x16, 8);
             self.wr(0x19, OUTCSR1_CLRDT | OUTCSR1_FLUSHFIFO);
             self.wr(0x1A, 8);
@@ -1010,6 +1011,12 @@ impl<B: UsbBus> UsbDriver<B> {
                 }
                 self.wr(0x0E, ep);
                 if ((a0 >> 12) & 1) != 0 {
+                    if (self.rd(0x19) & OUTCSR1_OUTPKTRDY) != 0 {
+                        return 0;
+                    }
+                    if (self.rd(0x14) & INCSR2_MODE) == 0 {
+                        self.wr(0x14, INCSR2_MODE);
+                    }
                     if (self.rd(0x15) & INCSR1_INPKTRDY) == 0 {
                         self.write_fifo(ep, unsafe {
                             core::slice::from_raw_parts(a1 as *const u8, max_n)
@@ -1019,15 +1026,23 @@ impl<B: UsbBus> UsbDriver<B> {
                     } else {
                         0
                     }
-                } else if (self.rd(0x19) & OUTCSR1_OUTPKTRDY) != 0 {
-                    let cnt = (self.rd16(0x1C) as usize).min(max_n);
-                    self.read_fifo(ep, unsafe {
-                        core::slice::from_raw_parts_mut(a1 as *mut u8, cnt)
-                    });
-                    self.wr(0x19, 0);
-                    cnt
                 } else {
-                    0
+                    if (self.rd(0x15) & INCSR1_INPKTRDY) != 0 {
+                        return 0;
+                    }
+                    if (self.rd(0x14) & INCSR2_MODE) != 0 {
+                        self.wr(0x14, 0);
+                    }
+                    if (self.rd(0x19) & OUTCSR1_OUTPKTRDY) != 0 {
+                        let cnt = (self.rd16(0x1C) as usize).min(max_n);
+                        self.read_fifo(ep, unsafe {
+                            core::slice::from_raw_parts_mut(a1 as *mut u8, cnt)
+                        });
+                        self.wr(0x19, 0);
+                        cnt
+                    } else {
+                        0
+                    }
                 }
             }
             _ => 0,
