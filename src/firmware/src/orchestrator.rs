@@ -281,9 +281,15 @@ impl Orchestrator {
         self.lock_mgr.reset_input_tracking();
     }
 
-    fn tick_background_services(&mut self) {
+    fn tick_background_services(&mut self) -> bool {
         #[cfg(feature = "krx_native")]
-        crate::runtime::background::BgManager::tick_system(py32_hal::delay::millis());
+        {
+            crate::runtime::background::BgManager::tick_system(py32_hal::delay::millis())
+        }
+        #[cfg(not(feature = "krx_native"))]
+        {
+            false
+        }
     }
 
     fn quench_app_radio(app_id: usize) {
@@ -546,8 +552,8 @@ impl Orchestrator {
 
         self.handle_system_audio_events(event);
 
-        if matches!(event, Event::Tick) {
-            self.tick_background_services();
+        if matches!(event, Event::Tick) && self.tick_background_services() {
+            return FilterFlow::DirtyContinue;
         }
 
         if let Event::Sys(sys_evt) = *event {
@@ -601,6 +607,16 @@ impl Orchestrator {
     }
 
     fn filter_active_app(&mut self, event: &Event) -> FilterFlow {
+        #[cfg(feature = "krx_native")]
+        if let Event::Key { code, state } = *event
+            && crate::runtime::background::BgManager::overlay_dispatch(
+                kernel::proc::abi::KRX_OP_EVENT,
+                code as u8,
+                state as u8,
+            )
+        {
+            return FilterFlow::Stop(true);
+        }
         let prev_app = self.active_app_id;
 
         let is_key = matches!(*event, Event::Key { .. });
@@ -615,6 +631,21 @@ impl Orchestrator {
 
         // Track key ownership or release
         self.update_key_ownership(event, status);
+
+        // An app that consumes a held EXIT handled it locally (e.g. leaving an editor):
+        // cancel the global close/sleep hold and swallow the trailing release.
+        if status == EventResult::Consumed
+            && matches!(
+                event,
+                Event::Key {
+                    code: KeyCode::Exit,
+                    state: KeyState::Held
+                }
+            )
+        {
+            self.lock_mgr.reset_hold_tracking();
+            sink_exit_key();
+        }
 
         // If foreground app consumed the event or owns this key, it is sunk.
         // Exception: when an app consumes EXIT Pressed (so hold-to-close can arm) and then

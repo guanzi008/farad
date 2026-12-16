@@ -292,6 +292,14 @@ impl KeypadLockManager {
                     } else if self.held_confirmed
                         && self.delay_elapsed_ms >= self.hold_start_threshold_ms
                     {
+                        if self.hold_kind == HoldKind::Sleep
+                            && crate::system::sleep_block_now() != crate::system::SleepBlock::None
+                        {
+                            self.is_long_press_triggered = true;
+                            self.sleep_requested = true;
+                            self.clear_hold_overlay(true);
+                            return true;
+                        }
                         self.hold_ui_open = true;
                         self.hold.active = true;
                         self.hold.elapsed_ms = 0;
@@ -398,7 +406,10 @@ impl KeypadLockManager {
                     }
                     KeyState::Held => {
                         self.held_confirmed = true;
-                        if is_hash_f || self.held_code == Some(KeyCode::Exit) {
+                        // Exit Held reaches the app until the close/sleep sheet is showing, so
+                        // editors can use hold-EXIT locally (see `Orchestrator::filter_active_app`).
+                        if is_hash_f || (self.held_code == Some(KeyCode::Exit) && self.hold_ui_open)
+                        {
                             return true;
                         }
                     }
