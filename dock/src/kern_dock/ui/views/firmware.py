@@ -1,4 +1,4 @@
-"""Firmware Flasher View: clean, native GNOME Firmware-style bootloader & .kfw/.bin flasher."""
+"""Firmware Flasher View: clean, native GNOME Firmware-style bootloader & .xfw/.bin flasher."""
 
 from __future__ import annotations
 
@@ -134,7 +134,7 @@ class FirmwareView:
 
         # === FIRMWARE IMAGE ===
         grp_img = Adw.PreferencesGroup(title="Firmware Image")
-        self.img_row = Adw.ActionRow(title="No Image Selected", subtitle="Drop or choose a .kfw or .bin file")
+        self.img_row = Adw.ActionRow(title="No Image Selected", subtitle="Drop or choose a .xfw or .bin file")
         self.img_icon = Gtk.Image(icon_name="package-x-generic-symbolic")
         self.img_row.add_prefix(self.img_icon)
 
@@ -217,7 +217,7 @@ class FirmwareView:
         # === REMOTE SOURCES & GITHUB RELEASES ===
         self.grp_remote = Adw.PreferencesGroup(
             title="Remote Sources &amp; GitHub Releases",
-            description="Fetch .kfw / .bin releases from GitHub or download &amp; validate a direct image URL",
+            description="Fetch .xfw / .bin releases from GitHub or download &amp; validate a direct image URL",
         )
         self.remote_src_row = Adw.EntryRow(title="GitHub Repo (owner/repo) or Firmware URL")
         self.remote_src_row.connect("entry-activated", lambda _w: self._fetch_remote())
@@ -360,9 +360,9 @@ class FirmwareView:
         fw = self.selected_fw
         if not lk.emu_ctl_port or fw is None:
             return
-        # Write raw firmware bytes to a temporary file if source was a .kfw container
+        # Write raw firmware bytes to a temporary file if source was a .xfw container
         src_path = Path(fw["path"])
-        if fw.get("format") == "KFW":
+        if fw.get("format") == "XFW":
             import tempfile
             tmp = Path(tempfile.gettempdir()) / f"kern-emu-hotload-{src_path.stem}.bin"
             tmp.write_bytes(fw["fw_bytes"])
@@ -446,7 +446,7 @@ class FirmwareView:
     def _populate_releases(self, releases: list[dict[str, Any]]) -> None:
         self._clear_remote_rows()
         if not releases:
-            row = Adw.ActionRow(title="No .kfw / .bin release assets found", subtitle="Check repository name or upload a .kfw/.bin asset")
+            row = Adw.ActionRow(title="No .xfw / .bin release assets found", subtitle="Check repository name or upload a .xfw/.bin asset")
             row.set_sensitive(False)
             self.grp_remote.add(row)
             self._remote_rows.append(row)
@@ -595,7 +595,7 @@ class FirmwareView:
             self.check_icon.set_css_classes(["success"] if good_chk else ["warning"])
         else:
             self.img_row.set_title("No Image Selected")
-            self.img_row.set_subtitle("Drop or choose a .kfw or .bin file")
+            self.img_row.set_subtitle("Drop or choose a .xfw or .bin file")
 
         self.hex_btn.set_visible(has_fw)
         self.clear_btn.set_visible(has_fw and not self.runtime.flashing_active)
@@ -637,7 +637,7 @@ class FirmwareView:
             self._on_toast(f"Loaded {fpath.name} ({fmt_size(info['size'])})")
 
     def open_firmware_picker(self) -> None:
-        dlg = Gtk.FileDialog(title="Select Firmware Image (.kfw or .bin)")
+        dlg = Gtk.FileDialog(title="Select Firmware Image (.xfw or .bin)")
 
         def _picked(d: Any, res: Any) -> None:
             try:

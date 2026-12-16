@@ -17,7 +17,7 @@ for _p in (str(_DOCK_ROOT / "src"), str(_REPO_ROOT / "tools")):
         sys.path.insert(0, _p)
 
 import kernfs_mount
-import kfw
+import xfw
 import rigwire
 
 from kern_dock.core.config import ConfigManager
@@ -25,7 +25,7 @@ from kern_dock.core.events import EventBus
 from kern_dock.core.options import DockOptions
 from kern_dock.core.registry import ActionSpec, CommandRegistry, PageRegistry, PageSpec
 from kern_dock.core.security import SecurityController, SecurityError, sanitize_kernfs_path
-from kern_dock.device.firmware import build_kfw_backup_from_backend, restore_kfw_backup_to_backend
+from kern_dock.device.firmware import build_xfw_backup_from_backend, restore_xfw_backup_to_backend
 from kern_dock.device.keys import APP_SHORTCUTS, DOCK_ACTIONS, KEY_BINDINGS, binding_index, resolve_binding
 from kern_dock.device.link import DockLink, REBOOT_BOOTLOADER, REBOOT_FIRMWARE
 from kern_dock.device.t9 import T9Planner, T9_MAX_LEN, simulate_text_input, text_to_keypad_sequence
@@ -202,14 +202,14 @@ class TestDeviceAndKeys(unittest.TestCase):
         self.assertEqual(parsed_ch["fourcc"], "CHAN")
         self.assertEqual(len(parsed_ch["records"]), 3)
 
-        # .kfw backup + /sys shielded restore
+        # .xfw backup + /sys shielded restore
         with tempfile.TemporaryDirectory() as td:
-            bk_cal = Path(td) / "calib.kfw"
-            bk_full = Path(td) / "full.kfw"
-            bk_cal.write_bytes(build_kfw_backup_from_backend(link.fs_backend, volume_name=link.volume_name, calib_only=True))
-            bk_full.write_bytes(build_kfw_backup_from_backend(link.fs_backend, volume_name=link.volume_name, calib_only=False))
-            self.assertEqual(kfw.parse_kfw(bk_cal.read_bytes(), verify_root=True).kind, kfw.KIND_BACKUP)
-            rest, skip = restore_kfw_backup_to_backend(bk_full, link.fs_backend, link.policy)
+            bk_cal = Path(td) / "calib.xfw"
+            bk_full = Path(td) / "full.xfw"
+            bk_cal.write_bytes(build_xfw_backup_from_backend(link.fs_backend, volume_name=link.volume_name, calib_only=True))
+            bk_full.write_bytes(build_xfw_backup_from_backend(link.fs_backend, volume_name=link.volume_name, calib_only=False))
+            self.assertEqual(xfw.parse_xfw(bk_cal.read_bytes(), verify_root=True).kind, xfw.KIND_BACKUP)
+            rest, skip = restore_xfw_backup_to_backend(bk_full, link.fs_backend, link.policy)
             self.assertGreaterEqual(rest, 3)
             self.assertGreaterEqual(skip, 2)
 
@@ -324,9 +324,9 @@ class TestRenderingAndCapture(unittest.TestCase):
         self.assertEqual(hit_test_handset(boxes, 130.0, 195.0), "big_key")
         self.assertIsNone(hit_test_handset(boxes, 130.0, 190.0))
 
-    def test_zip_and_kfw_backups_and_hex_format_detection(self) -> None:
+    def test_zip_and_xfw_backups_and_hex_format_detection(self) -> None:
         from kern_dock.device.firmware import (
-            build_kfw_backup_from_backend,
+            build_xfw_backup_from_backend,
             build_zip_backup_from_backend,
             inspect_backup_file,
             restore_backup_to_backend,
@@ -403,13 +403,13 @@ class TestRenderingAndCapture(unittest.TestCase):
         _attach_mem_link(link, volume="UV-K1")
         assert link.fs_backend is not None
         with tempfile.TemporaryDirectory() as td:
-            kfw_p = Path(td) / "snap.kfw"
+            xfw_p = Path(td) / "snap.xfw"
             zip_p = Path(td) / "snap.zip"
-            kfw_p.write_bytes(build_kfw_backup_from_backend(link.fs_backend, volume_name="UV-K1"))
+            xfw_p.write_bytes(build_xfw_backup_from_backend(link.fs_backend, volume_name="UV-K1"))
             zip_p.write_bytes(build_zip_backup_from_backend(link.fs_backend, volume_name="UV-K1"))
-            ki = inspect_backup_file(kfw_p)
+            ki = inspect_backup_file(xfw_p)
             zi = inspect_backup_file(zip_p)
-            self.assertEqual(ki["format"], "KFW (Ascon-Hash256)")
+            self.assertEqual(ki["format"], "XFW (Ascon-Hash256)")
             self.assertEqual(zi["format"], "ZIP Archive")
             self.assertGreaterEqual(len(ki["entries"]), 4)
             self.assertGreaterEqual(len(zi["entries"]), 4)
@@ -679,7 +679,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
 
         self.assertEqual(parse_github_repo_slug("kern-os/kern"), "kern-os/kern")
         self.assertEqual(parse_github_repo_slug("https://github.com/kern-os/kern/releases"), "kern-os/kern")
-        self.assertIsNone(parse_github_repo_slug("https://example.com/firmware.kfw"))
+        self.assertIsNone(parse_github_repo_slug("https://example.com/firmware.xfw"))
 
         tools = available_hw_tools()
         self.assertIn("openocd", tools)

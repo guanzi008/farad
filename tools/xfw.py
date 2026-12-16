@@ -1088,7 +1088,7 @@ def compute_root_digest(header_prefix_32: bytes, tail_after_header: bytes) -> by
     return h.digest()
 
 
-def build_kfw(
+def build_xfw(
     *,
     kind: int,
     fw_version: int,
@@ -1719,7 +1719,7 @@ def extract_all_parts(parsed: ParsedXfw, decrypt_key: bytes | None = None) -> di
 
 
 def select_firmware_for_target(
-    kfw_path: str | Path,
+    xfw_path: str | Path,
     target_slug: str | None = None,
     *,
     mac_key: bytes | None = None,
@@ -1727,7 +1727,7 @@ def select_firmware_for_target(
     decrypt_key: bytes | None = None,
 ) -> tuple[bytes, TargetSpec, ParsedXfw]:
     """High-level verified loader used by `tools/flasher.py`."""
-    data = Path(kfw_path).read_bytes()
+    data = Path(xfw_path).read_bytes()
     parsed = parse_xfw(data, verify_root=True)
     if parsed.kind in (KIND_BACKUP, KIND_MODULE_PACK):
         raise XfwError(f"Refusing to flash container kind '{KIND_NAMES[parsed.kind]}' to MCU internal flash")
@@ -1915,7 +1915,7 @@ def cmd_pack(args: argparse.Namespace) -> int:
         for p in parts:
             p.encrypt_key = enc_key
 
-    out_bytes = build_kfw(
+    out_bytes = build_xfw(
         kind=c_kind,
         fw_version=pack_semver(args.version),
         sec_cnt=args.sec_cnt,
@@ -2174,7 +2174,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     lms_k = lms_keygen("test", height=4)
     lms_pk = bytes.fromhex(lms_k["pubkey_hex"])
 
-    kfw_blob = build_kfw(
+    xfw_blob = build_xfw(
         kind=KIND_BUNDLE,
         fw_version=pack_semver("0.2.0-rc.1"),
         sec_cnt=42,
@@ -2191,14 +2191,14 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         lms_key_obj=lms_k,
     )
 
-    parsed = parse_xfw(kfw_blob, verify_root=True)
+    parsed = parse_xfw(xfw_blob, verify_root=True)
     auths = verify_auth(parsed, mac_key=mac_key, lms_pubkey=lms_pk, require_auth=True)
     assert len(auths) == 2
     pts = extract_all_parts(parsed, decrypt_key=enc_key)
     assert pts[1] == fake_fw_bytes and pts[2] == fake_mod
 
     # 4. Tamper detection: flipping 1 bit in body must fail root_digest
-    bad = bytearray(kfw_blob)
+    bad = bytearray(xfw_blob)
     bad[100] ^= 0x01
     try:
         parse_xfw(bytes(bad), verify_root=True)
@@ -2208,7 +2208,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
 
     # 5. Anti-brick: protected QS-1 range overlap must be rejected
     try:
-        build_kfw(
+        build_xfw(
             kind=KIND_FIRMWARE, fw_version=pack_semver("0.1.0"),
             targets=[t0], boot_policies=[bp0], protect_ranges=prs0,
             parts=[PartInput(kind=PART_FIRMWARE, data=fake_fw_bytes, target_idx=0, load_addr=0x08002700)],
@@ -2345,8 +2345,8 @@ def check_for_updates(
                     mac_key=mac_key,
                     require_auth=require_auth,
                 )
-            kfw_assets = [a for n, a in assets.items() if n.lower().endswith(".xfw")]
-            if kfw_assets:
+            xfw_assets = [a for n, a in assets.items() if n.lower().endswith(".xfw")]
+            if xfw_assets:
                 tag = str(rel.get("tag_name", "")).lstrip("v")
                 newer = True
                 if current_version:
@@ -2364,7 +2364,7 @@ def check_for_updates(
                     "auth": [],
                     "assets": [
                         {"filename": a["name"], "url": a["browser_download_url"], "size": int(a.get("size", 0))}
-                        for a in kfw_assets
+                        for a in xfw_assets
                     ],
                 }
         raise XfwError(f"No matching '{channel}' releases found on GitHub repo {source}")
@@ -2441,7 +2441,7 @@ def backup_radio_over_rigwire(client: Any, out_path: Path) -> Path:
     if not parts:
         raise XfwError("Could not read any calibration or preference files for backup")
     t0, bp0, prs0 = _make_target_entries("uv-k1", 0)
-    kfw_blob = build_kfw(
+    xfw_blob = build_xfw(
         kind=KIND_BACKUP,
         fw_version=pack_semver("1.0.0"),
         krx_abi_ver=pack_abi(detect_workspace_abi()),
@@ -2453,11 +2453,11 @@ def backup_radio_over_rigwire(client: Any, out_path: Path) -> Path:
         manifest={"schema": 1, "name": "Pre-Upgrade Backup", "files": [p.dest_path for p in parts]},
     )
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(kfw_blob)
+    out_path.write_bytes(xfw_blob)
     return out_path
 
 
-def provision_kfw_parts_over_rigwire(
+def provision_xfw_parts_over_rigwire(
     client: Any,
     parsed: ParsedXfw,
     plaintexts: dict[int, bytes],
@@ -2596,7 +2596,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     chosen_tgt: TargetSpec | None = None
     if fw_parts and not args.skip_flash:
         chosen_fw, chosen_tgt, _ = select_firmware_for_target(
-            args.file if not args.file.startswith(("http://", "https://")) else _write_temp_kfw(raw),
+            args.file if not args.file.startswith(("http://", "https://")) else _write_temp_xfw(raw),
             args.target,
             mac_key=mac_key,
             lms_pubkey=lms_pk,
@@ -2669,7 +2669,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         try:
             cli2.hello()
             _log_ok(f"Reconnected over RigWire on {rw_port}")
-            rep = provision_kfw_parts_over_rigwire(cli2, parsed, plaintexts, dry_run=False)
+            rep = provision_xfw_parts_over_rigwire(cli2, parsed, plaintexts, dry_run=False)
             _log_ok(
                 f"Phase B sync complete: {len(rep['installed'])} installed, "
                 f"{len(rep['skipped'])} unchanged, {len(rep['deleted'])} deleted."
@@ -2683,7 +2683,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     return 0
 
 
-def _write_temp_kfw(raw: bytes) -> Path:
+def _write_temp_xfw(raw: bytes) -> Path:
     import tempfile
     p = Path(tempfile.gettempdir()) / f"kern-upgrade-{os.getpid()}.xfw"
     p.write_bytes(raw)
@@ -2790,7 +2790,7 @@ def main() -> int:
 
     p_ext = sub.add_parser("extract", help="Extract verified firmware/modules from a .xfw container")
     p_ext.add_argument("file", help="Input .xfw file")
-    p_ext.add_argument("-o", "--out", default="kfw_out", help="Output directory")
+    p_ext.add_argument("-o", "--out", default="xfw_out", help="Output directory")
     p_ext.add_argument("--target", help="Filter firmware by target slug")
     p_ext.add_argument("--xor", action="store_true", help="Apply Quansheng XOR-16 wire obfuscation to extracted firmware")
     p_ext.add_argument("--decrypt-key", help="16-byte hex key (or file) for encrypted parts")

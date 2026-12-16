@@ -41,8 +41,8 @@ def detect_binary_format(data: bytes, name: str = "") -> str:
         return f"KRX {meta['exec_type']} ({meta['name']}{ver})"
     if data[:4] == b"KRX1" or data[:4] == b"\x7fELF":
         return "KRX / ELF Executable"
-    if data[:8] == b"KFW1\x00\x00\x00\x00" or data[:4] == b"KFW1":
-        return "KFW Container"
+    if data[:8] == b"XFW1\x00\x00\x00\x00" or data[:4] == b"XFW1":
+        return "XFW Container"
     fourcc = data[:4]
     if fourcc in _TABLE_STRIDES:
         stride = _TABLE_STRIDES[fourcc]
@@ -281,7 +281,7 @@ class HexViewWidget(Gtk.Box):
             return explicit if len(data) >= explicit else 0
         if len(data) >= 24 and data[:4] == KRX_IDENT:
             return 24
-        if len(data) >= 32 and data[:4] == b"KFW1":
+        if len(data) >= 32 and data[:4] == b"XFW1":
             return 32
         if len(data) >= 16 and data[:4] in _TABLE_STRIDES:
             return 16

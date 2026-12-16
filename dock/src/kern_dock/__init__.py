@@ -16,6 +16,6 @@ ASSETS_DIR = DOCK_ROOT / "assets"
 WORKSPACE_PLUGINS_DIR = DOCK_ROOT / "plugins"
 TOOLS_DIR = REPO_ROOT / "tools"
 
-# Ensure Kern host tools (rigwire, kernfs_mount, kfw, flasher) are importable cleanly.
+# Ensure Kern host tools (rigwire, kernfs_mount, xfw, flasher) are importable cleanly.
 if TOOLS_DIR.is_dir() and str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))

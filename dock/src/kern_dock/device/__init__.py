@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from .firmware import (
-    build_kfw_backup_from_backend,
+    build_xfw_backup_from_backend,
     flash_via_stock_bootloader,
     inspect_firmware_file,
-    restore_kfw_backup_to_backend,
+    restore_xfw_backup_to_backend,
 )
 from .keys import APP_SHORTCUTS, DOCK_ACTIONS, KEY_BINDINGS, binding_index, keyval_label, resolve_binding
 from .link import DockLink, REBOOT_BOOTLOADER, REBOOT_FIRMWARE, REBOOT_MODES, REBOOT_RECOVERY
@@ -43,7 +43,7 @@ __all__ = [
     "VID_PID_KERN_CDC",
     "VID_PID_STOCK_BL",
     "binding_index",
-    "build_kfw_backup_from_backend",
+    "build_xfw_backup_from_backend",
     "classify_usb_mode",
     "detect_hardware_model",
     "discover_emulators",
@@ -51,7 +51,7 @@ __all__ = [
     "inspect_firmware_file",
     "keyval_label",
     "resolve_binding",
-    "restore_kfw_backup_to_backend",
+    "restore_xfw_backup_to_backend",
     "simulate_text_input",
     "text_to_keypad_sequence",
 ]

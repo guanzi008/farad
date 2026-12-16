@@ -66,7 +66,14 @@ KT_VERSION = 1
 KT_TAG_NAME = 0x01
 KT_MAX_NOTES = 32
 
-SPLASH_ANIM_NAMES = ("None", "Dither Fill", "Invert Dissolve", "Curtain Wipe")
+SPLASH_ANIM_NAMES = (
+    "None",
+    "Dither Fill",
+    "Invert Dissolve",
+    "Curtain Wipe",
+    "Center Reveal",
+    "Slide Up",
+)
 SPLASH_DUR_NAMES = ("Skip", "0.5 s", "1.0 s", "2.0 s", "3.0 s")
 
 # Exact ROM presets from src/firmware/src/boot/splash.rs

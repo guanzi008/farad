@@ -438,7 +438,7 @@ class _EmulatorStudioPage:
         self.target_combo.connect("notify::selected", self._on_online_combo_changed)
         grp_hw.add(self.target_combo)
 
-        fw_row = Adw.ActionRow(title="Firmware Image", subtitle="Build the selected target or load an .elf, .bin, or .kfw file")
+        fw_row = Adw.ActionRow(title="Firmware Image", subtitle="Build the selected target or load an .elf, .bin, or .xfw file")
         fw_btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
         self.btn_build_load = Gtk.Button(label="Build & Load")
         self.btn_build_load.add_css_class("suggested-action")
@@ -995,7 +995,7 @@ class _EmulatorStudioPage:
         threading.Thread(target=_worker, daemon=True, name="kern-dock-build-hotload").start()
 
     def _pick_hotload(self) -> None:
-        dlg = self._Gtk.FileDialog(title="Hot-Load Firmware into kern-emu (.elf, .bin, .kfw)")
+        dlg = self._Gtk.FileDialog(title="Hot-Load Firmware into kern-emu (.elf, .bin, .xfw)")
         win = self.widget.get_root()
 
         def _picked(d: Any, res: Any) -> None:
@@ -1007,14 +1007,14 @@ class _EmulatorStudioPage:
                 return
             p = Path(fpath)
             load_path = str(p)
-            if p.suffix.lower() == ".kfw":
+            if p.suffix.lower() == ".xfw":
                 try:
                     info = inspect_firmware_file(p)
                     tmp = Path(tempfile.gettempdir()) / f"kern-emu-hotload-{p.stem}.bin"
                     tmp.write_bytes(info["fw_bytes"])
                     load_path = str(tmp)
                 except Exception as exc:
-                    self._ctx.toast(f"Invalid .kfw: {exc}")
+                    self._ctx.toast(f"Invalid .xfw: {exc}")
                     return
             r = self._ctx.link.emu_hot_load_firmware(load_path)
             if r and r.get("ok"):

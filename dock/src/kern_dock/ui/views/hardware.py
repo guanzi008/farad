@@ -386,7 +386,7 @@ class HardwareView:
         threading.Thread(target=_w, daemon=True).start()
 
     def _pick_swd_flash(self) -> None:
-        dlg = Gtk.FileDialog(title="Select Firmware (.bin or .kfw) to Flash via SWD")
+        dlg = Gtk.FileDialog(title="Select Firmware (.bin or .xfw) to Flash via SWD")
 
         def _picked(d: Any, res: Any) -> None:
             try:

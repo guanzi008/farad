@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-import kfw
+import xfw
 
 SWD_PROBE_IDS: dict[tuple[str, str], tuple[str, str, str]] = {
     ("0483", "3748"): ("ST-Link/V2", "stlink", "interface/stlink.cfg"),
@@ -295,12 +295,12 @@ def uhubctl_power(action: str, location: str = "", port: str = "") -> tuple[bool
 
 def _extract_fw_bin_for_swd(fpath: Path, tmp_dir: Path) -> Path:
     data = fpath.read_bytes()
-    if data[:8] == kfw.FILE_ID_KFW:
-        parsed = kfw.parse_kfw(data, verify_root=True)
-        pts = kfw.extract_all_parts(parsed)
-        fw_parts = [pt for pt in parsed.parts if pt["kind"] == kfw.PART_FIRMWARE]
+    if data[:8] == xfw.FILE_ID_XFW:
+        parsed = xfw.parse_xfw(data, verify_root=True)
+        pts = xfw.extract_all_parts(parsed)
+        fw_parts = [pt for pt in parsed.parts if pt["kind"] == xfw.PART_FIRMWARE]
         if not fw_parts:
-            raise ValueError("KFW container has no firmware part")
+            raise ValueError("XFW container has no firmware part")
         out = tmp_dir / (fpath.stem + ".bin")
         out.write_bytes(pts[fw_parts[0]["index"]])
         return out

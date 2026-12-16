@@ -900,9 +900,9 @@ class KernDockApp(Adw.Application):
 
     def _handle_dropped_file(self, path: Path) -> None:
         ext = path.suffix.lower()
-        if ext in (".kfw", ".bin"):
-            # Inspect whether .kfw is a backup or firmware image
-            if ext == ".kfw":
+        if ext in (".xfw", ".bin"):
+            # Inspect whether .xfw is a backup or firmware image
+            if ext == ".xfw":
                 try:
                     from ..device.firmware import inspect_backup_file
 

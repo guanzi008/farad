@@ -19,7 +19,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from ...device.chirp import export_chirp_csv, import_chirp_csv
 from ...device.firmware import (
-    build_kfw_backup_from_backend,
+    build_xfw_backup_from_backend,
     build_zip_backup_from_backend,
     inspect_backup_file,
     restore_backup_to_backend,
@@ -113,7 +113,7 @@ class BackupsView:
         self.backup_split = Adw.SplitButton(
             label="Back Up Now",
             valign=Gtk.Align.CENTER,
-            tooltip_text="Save a verified .kfw snapshot to the backup vault",
+            tooltip_text="Save a verified .xfw snapshot to the backup vault",
         )
         self.backup_split.add_css_class("suggested-action")
         self.backup_split.connect("clicked", lambda _b: self.create_vault_backup(calib_only=False))
@@ -133,7 +133,7 @@ class BackupsView:
 
         b_menu = Gio.Menu()
         s_vault = Gio.Menu()
-        s_vault.append("Calibration Backup (.kfw)", "bkp.calib-vault")
+        s_vault.append("Calibration Backup (.xfw)", "bkp.calib-vault")
         b_menu.append_section(None, s_vault)
         s_exp = Gio.Menu()
         s_exp.append("Export Archive (.zip)…", "bkp.export-zip")
@@ -267,7 +267,7 @@ class BackupsView:
         files: list[Path] = []
         if vdir.is_dir():
             for p in vdir.iterdir():
-                if p.is_file() and p.suffix.lower() in (".kfw", ".zip", ".dat"):
+                if p.is_file() and p.suffix.lower() in (".xfw", ".zip", ".dat"):
                     files.append(p)
         files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         self._vault_files = files
@@ -292,7 +292,7 @@ class BackupsView:
         if not files:
             empty = Adw.ActionRow(
                 title="No Saved Backups",
-                subtitle="Click Back Up Now or drop a .kfw, .zip, or .dat file here",
+                subtitle="Click Back Up Now or drop a .xfw, .zip, or .dat file here",
             )
             empty.set_sensitive(False)
             self.vault_list.append(empty)
@@ -329,7 +329,7 @@ class BackupsView:
                 sel.add_css_class("accent")
                 row.add_suffix(sel)
 
-            if p.suffix.lower() in (".kfw", ".zip"):
+            if p.suffix.lower() in (".xfw", ".zip"):
                 rb = Gtk.Button(
                     icon_name="document-revert-symbolic",
                     valign=Gtk.Align.CENTER,
@@ -402,7 +402,7 @@ class BackupsView:
             and self._loaded_backup is not None
             and not ro
             and not hard
-            and self._loaded_backup["format"] in ("KFW (Ascon-Hash256)", "ZIP Archive")
+            and self._loaded_backup["format"] in ("XFW (Ascon-Hash256)", "ZIP Archive")
         )
         self.restore_btn.set_sensitive(can_restore)
         self.restore_btn.set_tooltip_text(
@@ -414,7 +414,7 @@ class BackupsView:
             self.refresh_vault()
 
     def create_vault_backup(self, *, calib_only: bool = False) -> None:
-        """1-click verified .kfw backup directly into the managed local backup vault."""
+        """1-click verified .xfw backup directly into the managed local backup vault."""
         if self._busy:
             self._on_toast("A backup or restore is already in progress")
             return
@@ -426,11 +426,11 @@ class BackupsView:
         vdir.mkdir(parents=True, exist_ok=True)
         tag = "calib" if calib_only else "kernfs"
         slug = re.sub(r"[^a-z0-9._-]+", "_", lk.volume_name.lower()).strip("_") or "radio"
-        dest = vdir / f"{slug}_{tag}_{time.strftime('%Y%m%d_%H%M%S')}.kfw"
-        self._execute_backup(dest=dest, fmt="kfw", calib_only=calib_only, refresh_vault=True)
+        dest = vdir / f"{slug}_{tag}_{time.strftime('%Y%m%d_%H%M%S')}.xfw"
+        self._execute_backup(dest=dest, fmt="xfw", calib_only=calib_only, refresh_vault=True)
 
     def run_backup(self, *, fmt: str, calib_only: bool) -> None:
-        """Export a backup (.kfw, .zip, or raw .dat) to a user-chosen path."""
+        """Export a backup (.xfw, .zip, or raw .dat) to a user-chosen path."""
         if self._busy:
             self._on_toast("A backup or restore is already in progress")
             return
@@ -475,7 +475,7 @@ class BackupsView:
                         progress_cb=lambda f, m: GLib.idle_add(self._on_progress, True, f, m),
                     )
                 else:
-                    blob = build_kfw_backup_from_backend(
+                    blob = build_xfw_backup_from_backend(
                         be,
                         volume_name=vname,
                         calib_only=calib_only,
@@ -500,7 +500,7 @@ class BackupsView:
         threading.Thread(target=_w, daemon=True).start()
 
     def open_inspect_picker(self) -> None:
-        dlg = Gtk.FileDialog(title="Open Backup (.kfw, .zip, or .dat)")
+        dlg = Gtk.FileDialog(title="Open Backup (.xfw, .zip, or .dat)")
 
         def _picked(d: Any, res: Any) -> None:
             try:
@@ -534,7 +534,7 @@ class BackupsView:
         self.inspect_hdr.set_subtitle(GLib.markup_escape_text(f"{len(entries)} file(s) · {fmt_size(total_b)}{prot_s}"))
         self.prop_fmt.set_subtitle(GLib.markup_escape_text(f"{info['format']}{ts}"))
 
-        self.restore_btn.set_visible(info["format"] in ("KFW (Ascon-Hash256)", "ZIP Archive"))
+        self.restore_btn.set_visible(info["format"] in ("XFW (Ascon-Hash256)", "ZIP Archive"))
         self.filter_entry.set_visible(len(entries) > 6)
         self.detail_group.set_visible(True)
         self._render_entries()

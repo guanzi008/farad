@@ -1,4 +1,4 @@
-"""Firmware images, stock-bootloader flashing and .kfw calibration / filesystem backups."""
+"""Firmware images, stock-bootloader flashing and .xfw calibration / filesystem backups."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import kernfs_mount
-import kfw
+import xfw
 
 try:
     import flasher as _flasher
@@ -36,7 +36,7 @@ def parse_github_repo_slug(repo_or_url: str) -> str | None:
         if parsed.netloc.lower() != "github.com":
             return None
         parts = [p for p in parsed.path.split("/") if p]
-        if len(parts) >= 2 and ("/releases/download/" not in parsed.path) and not parts[-1].lower().endswith((".kfw", ".bin")):
+        if len(parts) >= 2 and ("/releases/download/" not in parsed.path) and not parts[-1].lower().endswith((".xfw", ".bin")):
             return f"{parts[0]}/{parts[1].removesuffix('.git')}"
         return None
     m = _GH_REPO_RE.match(s)
@@ -44,7 +44,7 @@ def parse_github_repo_slug(repo_or_url: str) -> str | None:
 
 
 def fetch_github_releases(repo_or_url: str, *, limit: int = 8) -> list[dict[str, Any]]:
-    """Fetch GitHub releases & `.kfw`/`.bin` assets for an `owner/repo` slug or URL."""
+    """Fetch GitHub releases & `.xfw`/`.bin` assets for an `owner/repo` slug or URL."""
     slug = parse_github_repo_slug(repo_or_url)
     if not slug:
         raise ValueError("Enter a valid GitHub 'owner/repo' or repository URL")
@@ -63,7 +63,7 @@ def fetch_github_releases(repo_or_url: str, *, limit: int = 8) -> list[dict[str,
         assets: list[dict[str, Any]] = []
         for a in rel.get("assets", []):
             name = str(a.get("name", ""))
-            if name.lower().endswith((".kfw", ".bin")):
+            if name.lower().endswith((".xfw", ".bin")):
                 assets.append({
                     "name": name,
                     "size": int(a.get("size", 0)),
@@ -88,13 +88,13 @@ def download_firmware_url(
     expected_sha256: str = "",
     progress_cb: Callable[[float, str], None] | None = None,
 ) -> tuple[Path, dict[str, Any]]:
-    """Download a `.kfw` or `.bin` firmware image, verify optional SHA-256, and run pre-flight validation."""
+    """Download a `.xfw` or `.bin` firmware image, verify optional SHA-256, and run pre-flight validation."""
     parsed = urllib.parse.urlparse(url.strip())
     if parsed.scheme not in ("http", "https"):
         raise ValueError("Only http:// and https:// URLs are supported")
     fname = Path(urllib.parse.unquote(parsed.path)).name or "firmware.bin"
     fname = re.sub(r"[^A-Za-z0-9._-]", "_", fname)
-    if not fname.lower().endswith((".kfw", ".bin")):
+    if not fname.lower().endswith((".xfw", ".bin")):
         fname += ".bin"
 
     cache_dir = dest_dir or (Path.home() / ".cache" / "kern-dock" / "firmware")
@@ -182,20 +182,20 @@ def _check_armv6m_vectors(raw_fw: bytes) -> tuple[bool, int, int]:
 
 
 def discover_local_firmware(repo_root: Path) -> list[Path]:
-    """Return recently built `.kfw` or packed `.bin` firmware images under `target/` and `dist/`."""
+    """Return recently built `.xfw` or packed `.bin` firmware images under `target/` and `dist/`."""
     candidates: list[Path] = []
     target = repo_root / "target"
     if target.is_dir():
-        for name in ("kern.kfw", "firmware.kfw", "firmware_packed.bin"):
+        for name in ("kern.xfw", "firmware.xfw", "firmware_packed.bin"):
             p = target / name
             if p.is_file() and 256 <= p.stat().st_size <= FLASH_TOTAL_BYTES * 4:
                 candidates.append(p)
-        for p in sorted(target.glob("*.kfw"), key=lambda x: x.stat().st_mtime, reverse=True):
+        for p in sorted(target.glob("*.xfw"), key=lambda x: x.stat().st_mtime, reverse=True):
             if p not in candidates and p.is_file():
                 candidates.append(p)
     dist = repo_root / "dist"
     if dist.is_dir():
-        for p in sorted(dist.glob("*.kfw"), key=lambda x: x.stat().st_mtime, reverse=True):
+        for p in sorted(dist.glob("*.xfw"), key=lambda x: x.stat().st_mtime, reverse=True):
             if p not in candidates and p.is_file():
                 candidates.append(p)
     return candidates[:6]
@@ -206,16 +206,16 @@ def inspect_firmware_file(
     *,
     trust_store_path: str | Path | None = None,
 ) -> dict[str, Any]:
-    """Inspects and pre-flight validates a `.kfw` container or raw `.bin` firmware image."""
+    """Inspects and pre-flight validates a `.xfw` container or raw `.bin` firmware image."""
     p = Path(fpath)
     data = p.read_bytes()
-    if data[:8] == kfw.FILE_ID_KFW:
-        parsed = kfw.parse_kfw(data, verify_root=True)
-        pts = kfw.extract_all_parts(parsed)
-        fw_parts = [pt for pt in parsed.parts if pt["kind"] == kfw.PART_FIRMWARE]
+    if data[:8] == xfw.FILE_ID_XFW:
+        parsed = xfw.parse_xfw(data, verify_root=True)
+        pts = xfw.extract_all_parts(parsed)
+        fw_parts = [pt for pt in parsed.parts if pt["kind"] == xfw.PART_FIRMWARE]
         mod_parts = [
             pt for pt in parsed.parts
-            if pt["kind"] in (kfw.PART_KRX_MODULE, kfw.PART_KERNFS_FILE, kfw.PART_OPT_KRX, kfw.PART_OPT_FILE)
+            if pt["kind"] in (xfw.PART_KRX_MODULE, xfw.PART_KERNFS_FILE, xfw.PART_OPT_KRX, xfw.PART_OPT_FILE)
         ]
         targets = [t.slug for t in parsed.targets]
         if not fw_parts:
@@ -225,22 +225,22 @@ def inspect_firmware_file(
         pages = max(1, math.ceil(len(raw_fw) / 256.0))
         sha_short = hashlib.sha256(raw_fw).hexdigest()[:12]
 
-        ts_file = Path(trust_store_path) if trust_store_path else kfw.default_trust_store_path()
-        ts_obj = kfw.load_trust_store(ts_file) if ts_file.is_file() else None
+        ts_file = Path(trust_store_path) if trust_store_path else xfw.default_trust_store_path()
+        ts_obj = xfw.load_trust_store(ts_file) if ts_file.is_file() else None
         signed = bool(parsed.auth_tlvs)
         auth_notes: list[str] = []
         trusted = False
         if signed:
-            auth_notes = kfw.verify_auth(parsed, trust_store=ts_obj, require_auth=False)
+            auth_notes = xfw.verify_auth(parsed, trust_store=ts_obj, require_auth=False)
             trusted = bool(auth_notes) and all("UNTRUSTED" not in a and "UNPINNED" not in a for a in auth_notes)
 
         trust_label = "Signed & Trusted" if trusted else ("Signed (unpinned)" if signed else "Unsigned")
         mod_note = f" · +{len(mod_parts)} mod(s)" if mod_parts else ""
         return {
-            "format": "KFW",
-            "version": kfw.format_semver(parsed.fw_version),
+            "format": "XFW",
+            "version": xfw.format_semver(parsed.fw_version),
             "sec_cnt": parsed.sec_cnt,
-            "krx_abi": kfw.format_abi(parsed.krx_abi_ver) if parsed.krx_abi_ver else "",
+            "krx_abi": xfw.format_abi(parsed.krx_abi_ver) if parsed.krx_abi_ver else "",
             "targets": targets,
             "fw_bytes": raw_fw,
             "size": len(raw_fw),
@@ -257,7 +257,7 @@ def inspect_firmware_file(
             "parts_count": len(parsed.parts),
             "modules_count": len(mod_parts),
             "summary": (
-                f"KFW · {', '.join(targets) or 'generic'}"
+                f"XFW · {', '.join(targets) or 'generic'}"
                 f" · {len(raw_fw):,} B · {trust_label}{mod_note}"
             ),
         }
@@ -311,11 +311,11 @@ def inspect_firmware_file(
     }
 
 
-def sync_kfw_modules_over_rigwire(client: Any, kfw_path: str | Path) -> dict[str, list[str]]:
-    """Sync Phase B `POST_FLASH` KRX modules/assets from a verified `.kfw` container over RigWire."""
-    parsed = kfw.parse_kfw(Path(kfw_path).read_bytes(), verify_root=True)
-    plaintexts = kfw.extract_all_parts(parsed)
-    return kfw.provision_kfw_parts_over_rigwire(client, parsed, plaintexts, dry_run=False)
+def sync_xfw_modules_over_rigwire(client: Any, xfw_path: str | Path) -> dict[str, list[str]]:
+    """Sync Phase B `POST_FLASH` KRX modules/assets from a verified `.xfw` container over RigWire."""
+    parsed = xfw.parse_xfw(Path(xfw_path).read_bytes(), verify_root=True)
+    plaintexts = xfw.extract_all_parts(parsed)
+    return xfw.provision_xfw_parts_over_rigwire(client, parsed, plaintexts, dry_run=False)
 
 
 def flash_via_stock_bootloader(
@@ -470,14 +470,14 @@ def k8_cps_backup_flash(
             pass
 
 
-def build_kfw_backup_from_backend(
+def build_xfw_backup_from_backend(
     be: kernfs_mount.FsBackend,
     *,
     volume_name: str,
     calib_only: bool = False,
     progress_cb: Callable[[float, str], None] | None = None,
 ) -> bytes:
-    """Packs verified factory calibration (or full KernFS snapshot) into an Ascon-Hash256 `.kfw` container."""
+    """Packs verified factory calibration (or full KernFS snapshot) into an Ascon-Hash256 `.xfw` container."""
     files_to_pack: list[tuple[str, bytes]] = []
     if calib_only:
         paths = ["/sys/calib.dat", "/sys/calib.sig"]
@@ -505,17 +505,17 @@ def build_kfw_backup_from_backend(
     if not files_to_pack:
         raise RuntimeError("No readable files found to back up")
 
-    parts: list[kfw.PartInput] = []
+    parts: list[xfw.PartInput] = []
     for path, data in files_to_pack:
-        pkind = kfw.PART_CALIBRATION if path == "/sys/calib.dat" else kfw.PART_KERNFS_FILE
-        parts.append(kfw.PartInput(kind=pkind, data=data, dest_path=path, in_solid=True))
+        pkind = xfw.PART_CALIBRATION if path == "/sys/calib.dat" else xfw.PART_KERNFS_FILE
+        parts.append(xfw.PartInput(kind=pkind, data=data, dest_path=path, in_solid=True))
 
-    t0, bp0, prs0 = kfw._make_target_entries("uv-k1", 0)
+    t0, bp0, prs0 = xfw._make_target_entries("uv-k1", 0)
     if progress_cb:
-        progress_cb(0.95, "Sealing Ascon-Hash256 .kfw backup…")
-    blob = kfw.build_kfw(
-        kind=kfw.KIND_BACKUP,
-        fw_version=kfw.pack_semver("1.0.0"),
+        progress_cb(0.95, "Sealing Ascon-Hash256 .xfw backup…")
+    blob = xfw.build_xfw(
+        kind=xfw.KIND_BACKUP,
+        fw_version=xfw.pack_semver("1.0.0"),
         targets=[t0],
         boot_policies=[bp0],
         protect_ranges=prs0,
@@ -532,23 +532,23 @@ def build_kfw_backup_from_backend(
     return blob
 
 
-def restore_kfw_backup_to_backend(
-    kfw_path: str | Path,
+def restore_xfw_backup_to_backend(
+    xfw_path: str | Path,
     be: kernfs_mount.FsBackend,
     policy: kernfs_mount.SafetyPolicy,
     progress_cb: Callable[[float, str], None] | None = None,
 ) -> tuple[int, int]:
-    """Verifies Ascon digests & restores user/pref/app files from a `.kfw` backup while shielding `/sys/*`."""
-    parsed = kfw.parse_kfw(Path(kfw_path).read_bytes(), verify_root=True)
-    pts = kfw.extract_all_parts(parsed)
+    """Verifies Ascon digests & restores user/pref/app files from a `.xfw` backup while shielding `/sys/*`."""
+    parsed = xfw.parse_xfw(Path(xfw_path).read_bytes(), verify_root=True)
+    pts = xfw.extract_all_parts(parsed)
     restored = skipped = 0
     file_parts = [
         pt for pt in parsed.parts
-        if pt["index"] in parsed.part_paths or pt["kind"] == kfw.PART_CALIBRATION
+        if pt["index"] in parsed.part_paths or pt["kind"] == xfw.PART_CALIBRATION
     ]
     total = max(1, len(file_parts))
     for i, pt in enumerate(file_parts):
-        if pt["kind"] == kfw.PART_CALIBRATION:
+        if pt["kind"] == xfw.PART_CALIBRATION:
             skipped += 1
             continue
         path = parsed.part_paths[pt["index"]]["path"]
@@ -623,23 +623,23 @@ def build_zip_backup_from_backend(
 
 def inspect_backup_file(fpath: str | Path) -> dict[str, Any]:
     """
-    Inspect a `.kfw` sealed backup, portable `.zip` radio archive, or raw `.dat`/`.bin` calibration file.
+    Inspect a `.xfw` sealed backup, portable `.zip` radio archive, or raw `.dat`/`.bin` calibration file.
     Returns `{format, verified, name, scope, timestamp, entries: [{path, size, data, protected}]}`.
     """
     p = Path(fpath)
     raw = p.read_bytes()
-    if raw[:8] == kfw.FILE_ID_KFW:
-        parsed = kfw.parse_kfw(raw, verify_root=True)
-        pts = kfw.extract_all_parts(parsed)
+    if raw[:8] == xfw.FILE_ID_XFW:
+        parsed = xfw.parse_xfw(raw, verify_root=True)
+        pts = xfw.extract_all_parts(parsed)
         entries: list[dict[str, Any]] = []
         for pt in parsed.parts:
             idx = pt["index"]
             data = pts[idx]
             if idx in parsed.part_paths:
                 rpath = parsed.part_paths[idx]["path"]
-            elif pt["kind"] == kfw.PART_CALIBRATION:
+            elif pt["kind"] == xfw.PART_CALIBRATION:
                 rpath = "/sys/calib.dat"
-            elif pt["kind"] == kfw.PART_FIRMWARE:
+            elif pt["kind"] == xfw.PART_FIRMWARE:
                 rpath = "/firmware.bin"
             else:
                 rpath = f"/part_{idx}.bin"
@@ -647,7 +647,7 @@ def inspect_backup_file(fpath: str | Path) -> dict[str, Any]:
         man = parsed.manifest if isinstance(parsed.manifest, dict) else {}
         return {
             "path": str(p),
-            "format": "KFW (Ascon-Hash256)",
+            "format": "XFW (Ascon-Hash256)",
             "verified": True,
             "name": str(man.get("name", p.stem)),
             "scope": str(man.get("scope", "snapshot")),
@@ -699,10 +699,10 @@ def restore_backup_to_backend(
     policy: kernfs_mount.SafetyPolicy,
     progress_cb: Callable[[float, str], None] | None = None,
 ) -> tuple[int, int]:
-    """Restore user/pref/app files from either a `.kfw` or `.zip` backup while shielding `/sys/*`."""
+    """Restore user/pref/app files from either a `.xfw` or `.zip` backup while shielding `/sys/*`."""
     p = Path(backup_path)
-    if p.read_bytes()[:8] == kfw.FILE_ID_KFW:
-        return restore_kfw_backup_to_backend(p, be, policy, progress_cb=progress_cb)
+    if p.read_bytes()[:8] == xfw.FILE_ID_XFW:
+        return restore_xfw_backup_to_backend(p, be, policy, progress_cb=progress_cb)
     info = inspect_backup_file(p)
     entries = info["entries"]
     restored = skipped = 0
