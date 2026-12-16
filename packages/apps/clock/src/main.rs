@@ -51,6 +51,40 @@ fn sync_status_bar(api: &KrxApiTable, st: &State) {
     }
 }
 
+fn sync_rtc_anchor(api: &KrxApiTable, st: &mut State, now_ms: u32) -> bool {
+    let mut rtc = [0u8; 7];
+    if api.call_op(
+        Op::SysQuery,
+        sub::sys_query::RTC_GET as usize,
+        rtc.as_mut_ptr() as usize,
+        0,
+    ) != 0
+    {
+        return false;
+    }
+    let yr = ((byte_at(&rtc, 0) as u16) | ((byte_at(&rtc, 1) as u16) << 8)).max(2026);
+    let mon = byte_at(&rtc, 2).clamp(1, 12);
+    let day = byte_at(&rtc, 3).clamp(1, 31);
+    let hr = byte_at(&rtc, 4);
+    let min = byte_at(&rtc, 5);
+    let sec = byte_at(&rtc, 6);
+    if yr == st.cur_year
+        && mon == st.cur_mon
+        && day == st.cur_day
+        && hr == st.cur_hr
+        && min == st.cur_min
+        && sec == st.cur_sec
+    {
+        return false;
+    }
+    st.base_year = yr;
+    st.base_mon = mon;
+    st.base_day = day;
+    st.base_day_secs = (hr as u32) * 3600 + (min as u32) * 60 + (sec as u32);
+    st.base_ticks_ms = now_ms;
+    true
+}
+
 fn update_wall_clock(api: &KrxApiTable, st: &mut State, now_ms: u32) {
     let el_ms = now_ms.wrapping_sub(st.base_ticks_ms);
     let el_s = udiv(api, el_ms, 1000);
@@ -245,6 +279,10 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                 let old_ms = st.cur_ms;
                 let old_sec = st.cur_sec;
                 update_wall_clock(api, st, now_ms);
+                if sync_rtc_anchor(api, st, now_ms) {
+                    update_wall_clock(api, st, now_ms);
+                    redraw = true;
+                }
                 if st.cur_sec != old_sec && api.prop_get(prop::UI_ANIMATIONS) != 0 {
                     st.sec_anim = -4;
                     redraw = true;
@@ -418,28 +456,13 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                     (unsafe { si.assume_init_ref() }.flags & KRX_SYS_INFO_FLAG_HAS_SOFT_PWR) != 0,
                 );
             }
-            let mut rtc = [0u8; 7];
             let now_ms = api.ticks_ms();
-            if api.call_op(
-                Op::SysQuery,
-                sub::sys_query::RTC_GET as usize,
-                rtc.as_mut_ptr() as usize,
-                0,
-            ) == 0
-            {
-                let yr = (byte_at(&rtc, 0) as u16) | ((byte_at(&rtc, 1) as u16) << 8);
-                st.base_year = yr.max(2026);
-                st.base_mon = byte_at(&rtc, 2).clamp(1, 12);
-                st.base_day = byte_at(&rtc, 3).clamp(1, 31);
-                st.base_day_secs = (byte_at(&rtc, 4) as u32) * 3600
-                    + (byte_at(&rtc, 5) as u32) * 60
-                    + (byte_at(&rtc, 6) as u32);
-            } else {
+            if !sync_rtc_anchor(api, st, now_ms) {
                 st.base_year = 2026;
                 st.base_mon = 1;
                 st.base_day = 1;
+                st.base_ticks_ms = now_ms;
             }
-            st.base_ticks_ms = now_ms;
             st.tm_total_ms = 60_000;
             st.tm_rem_ms = 60_000;
             st.dot_x = 49;
