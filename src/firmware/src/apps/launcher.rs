@@ -236,6 +236,13 @@ impl LauncherApp {
                 self.icon_page = page;
                 self.icon_cursor = 0;
                 self.icon_mask = 0;
+                // Resolve the whole visible page before its first frame (<= 6 tiny flash reads) so
+                // icons never pop/swap in after the page appears; keeps scrolling itself flash-free.
+                let fs = crate::services::storage_mut();
+                while cat.needs_hydration() && cat.hydrate_one(fs) {}
+                while self.icon_cursor < 6 && self.icon_page != u16::MAX {
+                    let _ = self.stream_one_icon();
+                }
             }
         }
     }
@@ -468,7 +475,16 @@ impl LauncherApp {
                 };
             }
             Event::Encoder(delta) if delta != 0 => {
-                self.step_by(if delta > 0 { 1 } else { -1 }, false);
+                // Honor accumulated detents so fast spins scroll proportionally (wrap only on first step).
+                let dir: i8 = if delta > 0 { 1 } else { -1 };
+                let mut n = (delta as i32).unsigned_abs().min(8);
+                if !self.step_by(dir, false) {
+                    return EventResult::Consumed;
+                }
+                n -= 1;
+                while n > 0 && self.step_by(dir, true) {
+                    n -= 1;
+                }
                 return EventResult::Consumed;
             }
             Event::Key { code, state } => {
