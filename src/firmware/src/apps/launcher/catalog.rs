@@ -256,9 +256,15 @@ impl PackageCatalog {
             crate::runtime::read_krx_summary_in_scratch(filesystem, path.as_str())
         {
             let entry = &mut self.entries[idx];
-            if summary.preamble.execution_class().is_none()
-                || summary.exec_type != KrxExecType::App
-            {
+            if summary.preamble.execution_class().is_none() {
+                return true;
+            }
+            if summary.exec_type != KrxExecType::App {
+                // Valid non-app packages (system modules, services, drivers such as a stray
+                // `sysinfo.pkg`) are not launchable from Home: drop them from the grid.
+                self.entries.remove(idx);
+                self.hydrated_len -= 1;
+                self.total_apps = self.total_apps.saturating_sub(1);
                 return true;
             }
             entry.is_valid = true;
