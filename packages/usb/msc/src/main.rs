@@ -90,6 +90,8 @@ fn handle_cbw(api: &KrxApiTable, st: &mut MscState, cbw: &[u8; 64]) {
         | ((byte_at(cbw, 10) as u32) << 16)
         | ((byte_at(cbw, 11) as u32) << 24);
     let op = byte_at(cbw, 15);
+    st.cbw_cnt = st.cbw_cnt.wrapping_add(1);
+    st.last_op = op;
     st.csw_status = 0;
     st.residue = 0;
     st.rem_blocks = 0;
@@ -152,6 +154,20 @@ fn handle_cbw(api: &KrxApiTable, st: &mut MscState, cbw: &[u8; 64]) {
     }
 }
 
+/// Bulk IN with a short bounded spin: a 64 B full-speed packet leaves the FIFO in ~60 us, so
+/// finishing a transfer inside one UI tick avoids one-packet-per-50-ms throughput.
+#[inline(never)]
+fn ep_tx(api: &KrxApiTable, buf: *mut u8, len: usize) -> usize {
+    let mut tries = 0u16;
+    loop {
+        let n = api.usb_ep_io(4, true, buf, len);
+        if n != 0 || tries >= 400 {
+            return n;
+        }
+        tries += 1;
+    }
+}
+
 #[inline(never)]
 fn pump_msc(api: &KrxApiTable, st: &mut MscState) -> bool {
     let mut moved = false;
@@ -199,7 +215,7 @@ fn pump_msc(api: &KrxApiTable, st: &mut MscState) -> bool {
                     continue;
                 }
                 let chunk = rem.min(64);
-                let sent = api.usb_ep_io(4, true, unsafe { st.sec_buf.as_mut_ptr().add(off) }, chunk);
+                let sent = ep_tx(api, unsafe { st.sec_buf.as_mut_ptr().add(off) }, chunk);
                 if sent == 0 {
                     break;
                 }
@@ -240,7 +256,7 @@ fn pump_msc(api: &KrxApiTable, st: &mut MscState) -> bool {
                 set_byte(&mut csw, 10, ((res >> 16) & 0xFF) as u8);
                 set_byte(&mut csw, 11, ((res >> 24) & 0xFF) as u8);
                 set_byte(&mut csw, 12, st.csw_status);
-                if api.usb_ep_io(4, true, csw.as_mut_ptr(), 13) == 13 {
+                if ep_tx(api, csw.as_mut_ptr(), 13) == 13 {
                     st.bot_state = MSC_IDLE;
                     moved = true;
                 } else {
@@ -321,6 +337,10 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             api.draw_text(64, 33, subslice(&st.fmt, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
             let p = copy_bytes(&mut st.fmt, 0, b"Files: ");
             let p = push_u16_dec(&mut st.fmt, p, st.file_count as u16, 1);
+            let p = copy_bytes(&mut st.fmt, p, b" C");
+            let p = push_u16_dec(&mut st.fmt, p, st.cbw_cnt, 1);
+            let p = copy_bytes(&mut st.fmt, p, b" op");
+            let p = push_u16_dec(&mut st.fmt, p, st.last_op as u16, 1);
             api.draw_text(64, 43, subslice(&st.fmt, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
             api.fill_rect(0, 53, 128, 11, COLOR_CLEAR);
             api.draw_text(3, 61, b"RigWire Live", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);

@@ -47,6 +47,8 @@ pub struct MscState {
     pub sec_off: u16,
     pub tx_len: u16,
     pub rx_rem: u32,
+    pub cbw_cnt: u16,
+    pub last_op: u8,
     pub kb_read: u16,
     pub kb_written: u16,
     pub sec_buf: [u8; 512],

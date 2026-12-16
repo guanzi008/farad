@@ -653,8 +653,14 @@ impl<B: UsbBus> UsbDriver<B> {
         } else if req_type == 1 {
             // Class Request: route Interface 2+ to attached USB class module while keeping CDC (0/1) alive!
             if !self.ext.is_null() && (w_index & 0xFF) >= 2 {
-                self.ext_setup = *setup;
-                self.ext_setup_pending = true;
+                if b_request == 0xFE {
+                    // Mass Storage GET_MAX_LUN: answer in the ISR (single LUN) so enumeration
+                    // never waits on the module's 50 ms UI tick.
+                    self.ep0_start_transfer(&[0], w_length);
+                } else {
+                    self.ext_setup = *setup;
+                    self.ext_setup_pending = true;
+                }
             } else {
                 self.handle_class_request(bm_req_type, b_request, w_value, w_index, w_length);
             }
