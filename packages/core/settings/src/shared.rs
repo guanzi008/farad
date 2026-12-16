@@ -24,6 +24,7 @@ pub const PAGE_SYSTEM: u8 = 9;
 pub const PAGE_SUB_RENDER: u8 = 10;
 pub const PAGE_HOOKS: u8 = 11;
 pub const PAGE_RGB: u8 = 12;
+pub const PAGE_HSCAN: u8 = 13;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
@@ -350,6 +351,9 @@ pub struct SharedState {
     pub hook_count: u8,
     pub hook_win_base: u8,
     pub hook_win_cat: u8,
+    /// Gradual hook scan cursor (`/apps` dir offset) and the category it belongs to (`0xFF` = idle).
+    pub hook_scan_off: u8,
+    pub hook_scan_cat: u8,
     /// `[0]=Splash, [1]=Roger, [2]=Jingle, [3]=Lang, [4]=Model, [5]=Owner, [6]=Tag, [7]=RadioID`
     pub str_fields: [[u8; 12]; 8],
     pub sheet_title: [u8; 16],
@@ -407,6 +411,8 @@ impl SharedState {
             hook_count: 0,
             hook_win_base: 0,
             hook_win_cat: 0xFF,
+            hook_scan_off: 0,
+            hook_scan_cat: 0xFF,
             str_fields: [[0; 12]; 8],
             sheet_title: [0; 16],
             sheet_buf: [0; 120],

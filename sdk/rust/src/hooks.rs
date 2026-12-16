@@ -135,7 +135,7 @@ pub fn scan_hooks_window(
 
 /// Zero-stack-bloat streaming hook scanner using a caller-provided scratch buffer `hbuf`
 /// (ideally `120..=256 B` so each package header is read in 1–2 flash I/O calls).
-#[inline(never)]
+#[inline(always)]
 pub fn scan_hooks_buf(
     api: &KrxApiTable,
     target_hook_id: u16,
@@ -144,17 +144,42 @@ pub fn scan_hooks_buf(
     hbuf: &mut [u8],
     stop_when_full: bool,
 ) -> (usize, usize) {
+    let r = scan_hooks_step(api, target_hook_id, skip, out, hbuf, stop_when_full, 0, 255);
+    (r.0, r.1)
+}
+
+/// Resumable scanner: processes at most `max_pages` directory pages (3 entries each) starting
+/// at directory offset `start_off`. Returns `(found, total, next_off, done)` so callers can spread
+/// a full `/apps` scan across UI ticks (gradual, lag-free) with zero extra buffers.
+#[inline(never)]
+pub fn scan_hooks_step(
+    api: &KrxApiTable,
+    target_hook_id: u16,
+    skip: usize,
+    out: &mut [KrxHookEntry],
+    hbuf: &mut [u8],
+    stop_when_full: bool,
+    start_off: u32,
+    max_pages: u8,
+) -> (usize, usize, u32, bool) {
     let mut ents = core::mem::MaybeUninit::<[KrxDirEntry; 3]>::uninit();
     let ents = unsafe { ents.assume_init_mut() };
     let mut pbuf = core::mem::MaybeUninit::<[u8; 28]>::uninit();
     let pbuf = unsafe { pbuf.assume_init_mut() };
     let mut found = 0usize;
     let mut total = 0usize;
-    let mut dir_off = 0u32;
+    let mut dir_off = start_off;
+    let mut pages = 0u8;
+    let mut done = false;
 
     loop {
+        if pages >= max_pages {
+            break;
+        }
+        pages += 1;
         let got = api.list_dir_page(b"/apps", dir_off, ents);
         if got == 0 {
+            done = true;
             break;
         }
         dir_off += got as u32;
@@ -270,7 +295,7 @@ pub fn scan_hooks_buf(
                         dst.pkg_type = pkg_type;
                         found += 1;
                         if stop_when_full && found >= out.len() {
-                            return (found, total + 1);
+                            return (found, total + 1, dir_off, false);
                         }
                     }
                     total += 1;
@@ -279,5 +304,5 @@ pub fn scan_hooks_buf(
             }
         }
     }
-    (found, total)
+    (found, total, dir_off, done)
 }

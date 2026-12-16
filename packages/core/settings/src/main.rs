@@ -128,7 +128,7 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
             }
             if st.view == VIEW_CATEGORY && st.hook_win_cat != st.cat_idx {
                 // Lazy per-category unbounded hook window load (0 scan on Home!)
-                run_page(api, PAGE_HOOKS, st, 0, 0);
+                run_page(api, PAGE_HSCAN, st, 0, 0);
                 redraw = true;
             }
             if (st.tick_ctr & 7) == 0 && api.prop_get(prop::UI_ANIMATIONS) != 0 {
@@ -252,9 +252,7 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
                 } else {
                     st.top_row.saturating_sub(st.slice_count)
                 };
-                if st.hook_win_cat != st.cat_idx {
-                    run_page(api, PAGE_HOOKS, st, 0, h_slot);
-                } else if st.hook_count > HOOK_WIN as u8 {
+                if st.hook_win_cat == st.cat_idx && st.hook_count > HOOK_WIN as u8 {
                     let new_base = h_slot.min(st.hook_count - HOOK_WIN as u8);
                     if new_base != st.hook_win_base {
                         run_page(api, PAGE_HOOKS, st, 0, new_base);

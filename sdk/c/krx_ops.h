@@ -108,6 +108,8 @@
 #define SUB_WAKE_SERIAL_PROTO      8u
 #define SUB_WAKE_RF_RX             16u
 #define SUB_WAKE_AUD_DMA           32u
+#define SUB_WAKE_OVERLAY           64u
+#define SUB_WAKE_OVERLAY_KEY       128u
 
 /* fs_read */
 #define SUB_FS_READ_FILE_AT        0u

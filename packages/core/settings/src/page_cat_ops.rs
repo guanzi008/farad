@@ -63,6 +63,7 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
             st.top_row = 0;
             st.hook_count = 0;
             st.hook_win_cat = 0xFF;
+            st.hook_scan_cat = 0xFF;
             scroll_adjust(st, 0, 0, false);
             enter_view(_api, st, VIEW_CATEGORY, if is_bt { b"Bluetooth" } else { b"USB" }, 8);
             0
@@ -100,6 +101,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             st.top_row = 0;
             st.hook_count = 0;
             st.hook_win_cat = 0xFF;
+            st.hook_scan_cat = 0xFF;
             enter_cat(api, st, 8, 0)
         }
         VIEW_CATEGORY | VIEW_SUBMENU => {
@@ -169,6 +171,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
                 st.top_row = st.saved_cat_top;
                 st.hook_count = 0;
                 st.hook_win_cat = 0xFF;
+            st.hook_scan_cat = 0xFF;
                 return enter_cat(api, st, -8, 1);
             }
             st.sel = st.saved_home_sel;
