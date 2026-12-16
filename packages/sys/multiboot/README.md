@@ -10,7 +10,7 @@ Works seamlessly from **Settings → System → Multiboot**, from **Recovery →
 
 - **CRC-32 Deduplicated Golden Backup (`Backup Kern OS`):** Snapshots active internal App Flash (`0x0800_2800..`) to `/boot/kern_golden.bin` with read-back CRC-32 verification; skips writes when the backup already matches active flash to eliminate SPI flash wear.
 - **One-Tap Golden Restore (`Restore Golden`):** Restores `/boot/kern_golden.bin` with battery guard (`>= 6.80 V` or USB-C charging), 4-point ARM vector validation, 1.0 s Hold-`MENU` confirmation, and 100% SRAM-resident Page-0-Last programming.
-- **Boot Slot Switcher (`Boot Slots`):** Browses `/boot/*.kfw`, `/boot/*.uf2`, and `/boot/*.bin`, inspects format/size/target bounds, warns if no Golden OS backup exists before switching to a guest image, and switches safely via the SRAM Page-0-Last flasher.
+- **Boot Slot Switcher (`Boot Slots`):** Browses `/boot/*.xfw`, `/boot/*.uf2`, and `/boot/*.bin`, inspects format/size/target bounds, warns if no Golden OS backup exists before switching to a guest image, and switches safely via the SRAM Page-0-Last flasher.
 - **Live Slot Status (`Slot Status`):** Displays active OS size & CRC-32, Golden OS sync state & CRC-32, vector health, and live battery voltage.
 
 ---

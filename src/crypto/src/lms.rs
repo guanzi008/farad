@@ -4,7 +4,7 @@
 //! (`0 B` new crypto primitives, `#![no_std]`, zero heap allocation):
 //! - **Install-Time Tier (Asymmetric Post-Quantum):** `verify_lms_ascon` verifies
 //!   `LMS-Ascon (N=16, W=4, P=35, H=1..12)` Winternitz OTS + Merkle signatures —
-//!   byte-for-byte compatible with `tools/kfw.py` (`TLV_AUTH_LMS_ASCON = 0x0102`)
+//!   byte-for-byte compatible with `tools/xfw.py` (`TLV_AUTH_LMS_ASCON = 0x0102`)
 //!   and `.pkg` install-time signing.
 //! - **Launch-Time Tier (`< 0.3 ms` Symmetric Hardware-Rooted):** `compute_inode_cap_seal`
 //!   and `verify_inode_cap_seal` bind granted capabilities and payload digest to
@@ -12,7 +12,7 @@
 
 use crate::ascon::{Ascon128, AsconHash256, AsconHash256Hasher, HASH_SIZE, KEY_SIZE, TAG_SIZE};
 
-/// LMS-Ascon Winternitz parameters (exact match with `tools/kfw.py` §3).
+/// LMS-Ascon Winternitz parameters (exact match with `tools/xfw.py` §3).
 pub const LMS_N: usize = 16;
 pub const LMS_W: usize = 4;
 pub const LMS_LEN1: usize = 32;
@@ -78,7 +78,7 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 /// Advance a single WOTS+ chain (`w=4`, `0..=15`) from `start` for `steps` iterations:
-/// `cur = AsconHash256("KFW-WOTS" || tree_i || q_le32 || chain_idx_le16 || j_u8 || cur)[..16]`.
+/// `cur = AsconHash256("XFW-WOTS" || tree_i || q_le32 || chain_idx_le16 || j_u8 || cur)[..16]`.
 pub fn wots_chain(
     tree_i: &[u8; LMS_N],
     q: u32,
@@ -89,7 +89,7 @@ pub fn wots_chain(
 ) -> [u8; LMS_N] {
     let mut cur = *val;
     let mut buf = [0u8; 8 + LMS_N + 4 + 2 + 1 + LMS_N];
-    buf[0..8].copy_from_slice(b"KFW-WOTS");
+    buf[0..8].copy_from_slice(b"XFW-WOTS");
     buf[8..24].copy_from_slice(tree_i);
     buf[24..28].copy_from_slice(&q.to_le_bytes());
     buf[28..30].copy_from_slice(&chain_idx.to_le_bytes());
@@ -125,7 +125,7 @@ fn wots_nibbles(msg16: &[u8; LMS_N]) -> [u8; LMS_P] {
 /// Verify a complete post-quantum `LMS-Ascon (N=16, W=4, P=35, H=1..12)` signature payload
 /// against a 32-byte `root_digest` and pinned 32-byte `LmsPublicKey` in constant time.
 ///
-/// Wire format (identical to `tools/kfw.py::lms_sign` / `TLV_AUTH_LMS_ASCON`):
+/// Wire format (identical to `tools/xfw.py::lms_sign` / `TLV_AUTH_LMS_ASCON`):
 /// `[0..4] key_id | [4..8] signer | [8..12] q_le32 | [12] height | [13..16] pad(0)`
 /// `| [16..32] tree_i | [32..48] pub_root | [48..48+35*16] sig_chains | [..+H*16] auth_path`
 pub fn verify_lms_ascon(
@@ -160,9 +160,9 @@ pub fn verify_lms_ascon(
     }
 
     // Domain-separated message hash:
-    // msg16 = H16("KFW-LMS-V1\0" || tree_i || q_le32 || height_u8 || root_digest)
+    // msg16 = H16("XFW-LMS-V1\0" || tree_i || q_le32 || height_u8 || root_digest)
     let mut mh = AsconHash256Hasher::new();
-    mh.update(b"KFW-LMS-V1\0");
+    mh.update(b"XFW-LMS-V1\0");
     mh.update(&pinned_pk.tree_i);
     mh.update(&q.to_le_bytes());
     mh.update(&[height]);
@@ -172,7 +172,7 @@ pub fn verify_lms_ascon(
 
     // Reconstruct WOTS+ leaf public key by streaming all 35 completed chains into AsconHash256.
     let mut lh = AsconHash256Hasher::new();
-    lh.update(b"KFW-LEAF");
+    lh.update(b"XFW-LEAF");
     lh.update(&pinned_pk.tree_i);
     lh.update(&q.to_le_bytes());
     let mut off = LMS_HDR_LEN;
@@ -189,7 +189,7 @@ pub fn verify_lms_ascon(
     // Climb the Merkle authentication path to the root.
     let mut node = leaves + q;
     let mut node_buf = [0u8; 8 + LMS_N + 4 + LMS_N * 2];
-    node_buf[0..8].copy_from_slice(b"KFW-NODE");
+    node_buf[0..8].copy_from_slice(b"XFW-NODE");
     node_buf[8..24].copy_from_slice(&pinned_pk.tree_i);
     for _ in 0..height {
         let sib = &payload[off..off + LMS_N];
@@ -266,12 +266,12 @@ mod tests {
 
     fn test_leaf_pk(seed: &[u8; 32], tree_i: &[u8; LMS_N], q: u32) -> [u8; LMS_N] {
         let mut lh = AsconHash256Hasher::new();
-        lh.update(b"KFW-LEAF");
+        lh.update(b"XFW-LEAF");
         lh.update(tree_i);
         lh.update(&q.to_le_bytes());
         for i in 0..LMS_P {
             let mut sk_h = AsconHash256Hasher::new();
-            sk_h.update(b"KFW-SK00");
+            sk_h.update(b"XFW-SK00");
             sk_h.update(seed);
             sk_h.update(tree_i);
             sk_h.update(&q.to_le_bytes());
@@ -295,7 +295,7 @@ mod tests {
         }
         for node in (1..leaves).rev() {
             let mut nh = AsconHash256Hasher::new();
-            nh.update(b"KFW-NODE");
+            nh.update(b"XFW-NODE");
             nh.update(&tree_i);
             nh.update(&(node as u32).to_le_bytes());
             nh.update(&tree[node * 2]);
@@ -307,10 +307,10 @@ mod tests {
             root: tree[1],
         };
 
-        let digest = AsconHash256::hash(b"kern-kfw-v1-test-payload");
+        let digest = AsconHash256::hash(b"farad-xfw-v1-test-payload");
         let q: u32 = 2;
         let mut mh = AsconHash256Hasher::new();
-        mh.update(b"KFW-LMS-V1\0");
+        mh.update(b"XFW-LMS-V1\0");
         mh.update(&tree_i);
         mh.update(&q.to_le_bytes());
         mh.update(&[height]);
@@ -329,7 +329,7 @@ mod tests {
         let mut off = LMS_HDR_LEN;
         for i in 0..LMS_P {
             let mut sk_h = AsconHash256Hasher::new();
-            sk_h.update(b"KFW-SK00");
+            sk_h.update(b"XFW-SK00");
             sk_h.update(&seed);
             sk_h.update(&tree_i);
             sk_h.update(&q.to_le_bytes());

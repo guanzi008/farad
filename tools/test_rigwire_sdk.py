@@ -348,7 +348,7 @@ def main():
 #include "sdk/open/cpx.h"
 #include "sdk/open/bbox.h"
 #include "sdk/open/bhop.h"
-#include "sdk/open/kfw.h"
+#include "sdk/open/xfw.h"
 #include "sdk/open/rigwire_min.h"
 int main(void) {
     const uint8_t v[] = "123456789";
@@ -373,7 +373,7 @@ int main(void) {
                 ["gcc", "-std=c89", "-Wall", "-Wextra", "-Werror", "-pedantic", f"-I{ROOT}", cfile, "-o", ofile]
             )
             subprocess.check_call([ofile])
-        verified.append("ANSI C89 -pedantic Open Standards Suite (sdk/open/{cpx,bbox,bhop,kfw,rigwire_min}.h)")
+        verified.append("ANSI C89 -pedantic Open Standards Suite (sdk/open/{cpx,bbox,bhop,xfw,rigwire_min}.h)")
 
     subprocess.check_call([sys.executable, os.path.join(ROOT, "tools", "cpx.py"), "--self-test"], stdout=subprocess.DEVNULL)
     verified.append("CPX v1.0 Protocol-Agnostic Codec & Converters (tools/cpx.py)")

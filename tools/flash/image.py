@@ -1,4 +1,4 @@
-"""Unified firmware image loader & ARMv6-M vector validator (.kfw, raw .bin, Quansheng XOR-128/16)."""
+"""Unified firmware image loader & ARMv6-M vector validator (.xfw, raw .bin, Quansheng XOR-128/16)."""
 
 from __future__ import annotations
 
@@ -68,13 +68,13 @@ def unpack_quansheng_xor128(data: bytes) -> tuple[bytes, str] | None:
 
 def discover_default_firmware() -> Path | None:
     """Auto-discover the most recently built firmware artifact in `target/dist`, `target/`, or `dist/`."""
-    kfws = sorted(
-        glob.glob("target/dist/*.kfw") + glob.glob("target/*.kfw") + glob.glob("dist/*.kfw"),
+    xfws = sorted(
+        glob.glob("target/dist/*.xfw") + glob.glob("target/*.xfw") + glob.glob("dist/*.xfw"),
         key=os.path.getmtime,
         reverse=True,
     )
-    if kfws:
-        return Path(kfws[0])
+    if xfws:
+        return Path(xfws[0])
 
     qs_bins = sorted(glob.glob("target/dist/*.qs.bin"), key=os.path.getmtime, reverse=True)
     for cand in qs_bins + [
@@ -101,32 +101,32 @@ def load_firmware_image(
     lms_pubkey: str | None = None,
     decrypt_key: str | None = None,
 ) -> FirmwareImage:
-    """Load, verify, and normalize a `.kfw`, raw `.bin`, Quansheng XOR-128, or XOR-16 packed image."""
+    """Load, verify, and normalize a `.xfw`, raw `.bin`, Quansheng XOR-128, or XOR-16 packed image."""
     p = Path(file_path)
     if not p.is_file():
         raise FileNotFoundError(f"Firmware file not found: {p}")
 
     raw_bytes = p.read_bytes()
-    if p.suffix.lower() == ".kfw" or raw_bytes[:8] == b"KERNFW\x01\x00":
-        import kfw
+    if p.suffix.lower() == ".xfw" or raw_bytes[:8] == b"\x89XFW\r\n\x1a\n":
+        import xfw
 
-        fw_bytes, tgt, parsed = kfw.select_firmware_for_target(
+        fw_bytes, tgt, parsed = xfw.select_firmware_for_target(
             str(p),
             target_slug=target,
-            mac_key=kfw._parse_hex_key(mac_key, 16),
-            lms_pubkey=kfw._parse_hex_key(lms_pubkey, 32),
-            decrypt_key=kfw._parse_hex_key(decrypt_key, 16),
+            mac_key=xfw._parse_hex_key(mac_key, 16),
+            lms_pubkey=xfw._parse_hex_key(lms_pubkey, 32),
+            decrypt_key=xfw._parse_hex_key(decrypt_key, 16),
         )
         ok, sp, reset, base = check_armv6m_vectors(fw_bytes)
-        ver = kfw.format_semver(parsed.fw_version)
+        ver = xfw.format_semver(parsed.fw_version)
         summary = (
-            f"Verified .kfw v{ver} (target={tgt.slug}, sec_cnt={parsed.sec_cnt}, "
+            f"Verified .xfw v{ver} (target={tgt.slug}, sec_cnt={parsed.sec_cnt}, "
             f"ascon={parsed.root_digest.hex()[:12]}..)"
         )
         return FirmwareImage(
             path=p,
             data=fw_bytes,
-            format="KFW",
+            format="XFW",
             target_slug=tgt.slug,
             version=ver,
             initial_sp=sp,

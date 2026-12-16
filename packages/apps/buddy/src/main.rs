@@ -159,7 +159,7 @@ fn on_event(api: &KrxApiTable, st: &mut BuddyState, ev: &KrxEvent) -> u32 {
         if k == key::MENU || k == key::KEY5 {
             if st.view == VIEW_MENU {
                 match st.menu_sel {
-                    MODE_CLONE_OS => start_link(api, st, MODE_CLONE_OS, b"/boot/kern.kfw", 120832),
+                    MODE_CLONE_OS => start_link(api, st, MODE_CLONE_OS, b"/boot/kern.xfw", 120832),
                     MODE_FLASH_FW | MODE_PEER_CAL => {
                         st.mode = st.menu_sel;
                         st.view = VIEW_FILES;

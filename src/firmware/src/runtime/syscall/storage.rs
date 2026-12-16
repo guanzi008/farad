@@ -25,9 +25,10 @@ pub fn load_app_config<D: kernfs::BlockDevice>(
     app_name: &str,
     buf: &mut [u8],
 ) -> Result<usize, ()> {
-    let mut pbuf = [0u8; 32];
+    let mut pbuf = core::mem::MaybeUninit::<[u8; 32]>::uninit();
+    let pbuf = unsafe { &mut *pbuf.as_mut_ptr() };
     storage
-        .read_file(app_pref_path_into(app_name, b".cfg", &mut pbuf), buf)
+        .read_file(app_pref_path_into(app_name, b".cfg", pbuf), buf)
         .map_err(|_| ())
 }
 
@@ -36,10 +37,11 @@ pub fn save_app_config(
     app_name: &str,
     data: &[u8],
 ) -> Result<(), ()> {
-    let mut pbuf = [0u8; 32];
+    let mut pbuf = core::mem::MaybeUninit::<[u8; 32]>::uninit();
+    let pbuf = unsafe { &mut *pbuf.as_mut_ptr() };
     crate::security::write_classified_file(
         storage,
-        app_pref_path_into(app_name, b".cfg", &mut pbuf),
+        app_pref_path_into(app_name, b".cfg", pbuf),
         data,
     )
     .map_err(|_| ())
@@ -187,20 +189,18 @@ fn fs_read_stats(
 ) -> usize {
     if dst.len() >= 16 {
         let s = st.stats();
-        #[repr(C)]
-        struct WireStats(u16, u16, u16, u16, u16, u16, u32);
-        let w = WireStats(
+        let fields = [
             s.total_sectors,
             s.used_sectors,
             s.free_sectors,
             s.deleted_sectors,
             s.active_files,
             0,
-            s.wear_cycles,
-        );
-        unsafe {
-            core::ptr::copy_nonoverlapping(&raw const w as *const u8, dst.as_mut_ptr(), 16);
+        ];
+        for (i, &v) in fields.iter().enumerate() {
+            dst[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
         }
+        dst[12..16].copy_from_slice(&s.wear_cycles.to_le_bytes());
         return 16;
     }
     0

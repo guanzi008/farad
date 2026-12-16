@@ -62,7 +62,7 @@ fn detect_format(prev: &[u8], icon_id: u8) -> &'static [u8] {
         };
     }
     nth_packed_slice(
-        b"KRX2 Package\0KFW Firmware\0ORTF Table\0Kern Config\0VFO State\0Calib Data\0Text / Log\0Binary File\0",
+        b"KRX2 Package\0XFW Firmware\0ORTF Table\0Kern Config\0VFO State\0Calib Data\0Text / Log\0Binary File\0",
         idx,
     )
 }

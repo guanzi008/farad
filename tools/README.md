@@ -4,7 +4,7 @@
 
 # Kern Developer Tools
 
-**Zero-dependency host CLI, build & size ratchet engine, ABI verifier, KRX/KFW packers, WebDAV flash mounter, and high-volume fuzzing & verification suite.**
+**Zero-dependency host CLI, build & size ratchet engine, ABI verifier, KRX/XFW packers, WebDAV flash mounter, and high-volume fuzzing & verification suite.**
 
 [![CLI](https://img.shields.io/badge/CLI-.%2Fkern%20%7C%20kern.cmd-1f6feb)](#core-cli--verification)
 [![Python](https://img.shields.io/badge/Python-Stdlib%20Zero--Dep-3776ab?logo=python&logoColor=white)](#build-abi--static-analysis)
@@ -29,7 +29,7 @@ Every developer workflow in Kern is unified behind the cross-platform `./kern` (
 
 ```bash
 ./kern check                  # Zero-warning Cortex-M0+ release syntax/type check
-./kern build                  # Release firmware + .kfw container + bootloader payload
+./kern build                  # Release firmware + .xfw container + bootloader payload
 ./kern size                   # Flash & SRAM section breakdown + ceiling ratchet
 ./kern verify                 # Run arch, unit, emu, and budget suites
 ./kern verify --suite fuzz    # High-volume release adversarial fuzzing (KernFS, RigWire, RF, Calib)
@@ -62,7 +62,7 @@ Every developer workflow in Kern is unified behind the cross-platform `./kern` (
 | **Stack Analyzer** | [`stackcheck.py`](stackcheck.py) | Static Cortex-M0+ call-graph stack depth verifier (`./kern stack`) against 16 KiB SRAM |
 | **Arch Smell Linter** | [`archlint.py`](archlint.py) | Static architectural scanner (`./kern lint`) for layer violations, division traps, and packed alignment |
 | **CPU & Size Bench** | [`bench_cpu.py`](bench_cpu.py) | Reproducible Flash/SRAM telemetry and `kern-emu` boot/RigWire RTT benchmark (`--json`) |
-| **Release Packager** | [`release.py`](release.py) | Automated `.kfw` release bundling and checksum generation |
+| **Release Packager** | [`release.py`](release.py) | Automated `.xfw` release bundling and checksum generation |
 
 ---
 
@@ -70,7 +70,7 @@ Every developer workflow in Kern is unified behind the cross-platform `./kern` (
 
 | Tool | Script | Purpose |
 |---|---|---|
-| **`.kfw` Container** | [`kfw.py`](kfw.py) | `.kfw` v1.0 packer, verifier, and signer (`Ascon-Hash256`, `Ascon-AEAD128`, post-quantum `LMS-Ascon`, Solid `ARMTHUMB+LZMA2`) |
+| **`.xfw` Container** | [`xfw.py`](xfw.py) | `.xfw` v1.0 packer, verifier, and signer (`Ascon-Hash256`, `Ascon-AEAD128`, post-quantum `LMS-Ascon`, Solid `ARMTHUMB+LZMA2`) |
 | **Package Builder** | [`pkg.py`](pkg.py) + [`pack_krx.py`](pack_krx.py) | Compiles and validates `.pkg` / `.mod` binaries from `krx.toml` manifests against `sdk/krx.ld` and `sdk/c/krx_ops.h` |
 | **Luau AOT Compiler** | [`luau_krx.py`](luau_krx.py) | Zero-VM `--!strict` Luau-to-Thumb-1 AOT compiler targeting ABI v5 |
 | **Media & Splash** | [`pack_media.py`](pack_media.py), [`png_to_splash.py`](png_to_splash.py) | Builds icon/font/locale packs and converts PNGs to 128×64 1-bit `.img` / PackBits `.rle` |

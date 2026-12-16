@@ -1,5 +1,5 @@
 /*
- * Multiboot Leaf 5: Pre-Flight Slot Inspector (.kfw v1.0, .uf2, Raw ARM .bin)
+ * Multiboot Leaf 5: Pre-Flight Slot Inspector (.xfw v1.0, .uf2, Raw ARM .bin)
  */
 #include "mb_shared.h"
 
@@ -21,7 +21,7 @@ u32 leaf5_entry(u32 op, const KrxApiTable* api, void* param) {
     u32 hdr[16];
     u16 rd = st->ui.rd_at(api, path, plen, 0u, (u8*)hdr, 64u);
 
-    static const char KINDS[] = "Binary\0KFW\0KFW Raw\0KFW RLE\0UF2\0ARM Bin\0";
+    static const char KINDS[] = "Binary\0XFW\0XFW Raw\0XFW RLE\0UF2\0ARM Bin\0";
     static const char FITS[]  = "Unsupported\0Ready\0Need OTA\0Too Large\0Bad Target\0Bad Bounds\0";
     u8 ki = 0u, fi = 0u;
     u32 show_sz = sc->sel_size;
@@ -30,7 +30,7 @@ u32 leaf5_entry(u32 op, const KrxApiTable* api, void* param) {
     u32 app_max   = mb_app_max_bytes();
     u32 app_pages = mb_app_max_pages();
 
-    if (rd >= 64u && hdr[0] == 0x57464B89u && hdr[1] == 0x0A1A0A0Du && (((u8*)hdr)[8] >> 4) == 1u) {
+    if (rd >= 64u && hdr[0] == 0x57465889u && hdr[1] == 0x0A1A0A0Du && (((u8*)hdr)[8] >> 4) == 1u) {
         ki = 1u;
         u32 pcnt = (hdr[2] >> 16) & 0xFFFFu;
         if (pcnt > 16u) pcnt = 16u;
@@ -44,7 +44,7 @@ u32 leaf5_entry(u32 op, const KrxApiTable* api, void* param) {
                 else if (!part[3] || part[3] > app_max || part[1] + part[2] > sc->sel_size) fi = 3u;
                 else {
                     ki = comp ? 3u : 2u; fi = 1u;
-                    job->fmt = comp ? FLASH_FMT_KFW_RLE : FLASH_FMT_KFW_RAW;
+                    job->fmt = comp ? FLASH_FMT_XFW_RLE : FLASH_FMT_XFW_RAW;
                     job->data_off = part[1]; job->stored_size = part[2]; job->raw_size = part[3];
                 }
                 break;

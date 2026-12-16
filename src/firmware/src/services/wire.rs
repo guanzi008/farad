@@ -823,20 +823,24 @@ fn handle_control_service(
     };
     c.put(hdr);
 
-    let res = match opcode {
-        OP_HANDLE_GET => on_handle_get(handle, c, hw, now),
-        OP_HANDLE_SET => require_write_auth(hw).and_then(|()| handle_resource_set(handle, c, hw)),
-        OP_HANDLE_INVOKE => {
-            require_write_auth(hw).and_then(|()| handle_resource_invoke(handle, c, hw))
-        }
-        OP_HANDLE_STREAM => {
-            if handle.domain == DOMAIN_UI && handle.facet == FACET_UI_SURFACE {
-                stream_framebuffer(crate::system_canvas().buffer_flat(), c)
+    let res = if opcode == OP_HANDLE_SET || opcode == OP_HANDLE_INVOKE {
+        require_write_auth(hw).and_then(|()| {
+            if opcode == OP_HANDLE_SET {
+                handle_resource_set(handle, c, hw)
             } else {
-                Err(Status::Unsupported)
+                handle_resource_invoke(handle, c, hw)
             }
+        })
+    } else if opcode == OP_HANDLE_GET {
+        on_handle_get(handle, c, hw, now)
+    } else if opcode == OP_HANDLE_STREAM {
+        if handle.domain == DOMAIN_UI && handle.facet == FACET_UI_SURFACE {
+            stream_framebuffer(crate::system_canvas().buffer_flat(), c)
+        } else {
+            Err(Status::Unsupported)
         }
-        _ => return None,
+    } else {
+        return None;
     };
     let final_st = match res {
         Ok(()) => Status::Ok,

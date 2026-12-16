@@ -552,10 +552,10 @@ fn test_file_extents_indirect_physical_walk() {
     for (i, b) in payload.iter_mut().enumerate() {
         *b = ((i * 37) ^ (i >> 4)) as u8;
     }
-    fs.write_file("/boot/test.kfw", &payload).unwrap();
+    fs.write_file("/boot/test.xfw", &payload).unwrap();
 
     let mut l1 = [0u16; 8];
-    let (depth, size) = fs.file_extents("/boot/test.kfw", &mut l1).unwrap();
+    let (depth, size) = fs.file_extents("/boot/test.xfw", &mut l1).unwrap();
     assert_eq!(depth, crate::format::DEPTH_SINGLE_INDIRECT);
     assert_eq!(size, 4096);
     assert_ne!(l1[0], 0);

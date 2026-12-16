@@ -71,4 +71,4 @@ packages/dfu/
 - [`packages/multiboot/README.md`](../multiboot/README.md) — Golden backup & multiboot slot manager (`/apps/multiboot.mod`)
 - [`packages/calib/README.md`](../calib/README.md) — Standalone calibration editor & multimeter battery wizard (`/apps/calib.mod`)
 - [`docs/bootloader-protocol.md`](../../docs/bootloader-protocol.md) — Normative **KBHP v1.0** open handoff standard
-- [`docs/kfw-spec.md`](../../docs/kfw-spec.md) — `.kfw` v1.0 firmware & backup container specification
+- [`docs/xfw-spec.md`](../../docs/xfw-spec.md) — `.xfw` v1.0 firmware & backup container specification

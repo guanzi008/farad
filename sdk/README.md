@@ -61,7 +61,7 @@ Communicate with any Kern / RigWire v2 radio over USB-C CDC, UART, WebSerial, We
 
 | Directory | Contents | Purpose |
 |---|---|---|
-| [`open/`](open/) | `ortf.h`, `kfw.h`, `kcd.h`, `kbhp.h`, `rigwire_min.h` | Freestanding C headers for Kern's OS-agnostic open standards (ORTF tables, `.kfw` containers, minimal RigWire) |
+| [`open/`](open/) | `ortf.h`, `xfw.h`, `kcd.h`, `kbhp.h`, `rigwire_min.h` | Freestanding C headers for Kern's OS-agnostic open standards (ORTF tables, `.xfw` containers, minimal RigWire) |
 | [`flashcore/`](flashcore/) | Portable C reference implementation & tests | Standalone reference codec for the KernFS FlashCore storage layer |
 
 ---

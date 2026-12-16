@@ -49,8 +49,8 @@ static inline u32 rec_app_max_pages(void) {
 /* Image formats supported by the on-device SRAM Page-0-Last Flasher */
 #define FLASH_FMT_NONE     0u
 #define FLASH_FMT_RAW      1u /* Raw ARM .bin */
-#define FLASH_FMT_KFW_RAW  2u /* .kfw v1.0 PART_FIRMWARE COMP_NONE */
-#define FLASH_FMT_KFW_RLE  3u /* .kfw v1.0 PART_FIRMWARE COMP_PACKBITS_RLE (--mcu-ota) */
+#define FLASH_FMT_XFW_RAW  2u /* .xfw v1.0 PART_FIRMWARE COMP_NONE */
+#define FLASH_FMT_XFW_RLE  3u /* .xfw v1.0 PART_FIRMWARE COMP_PACKBITS_RLE (--mcu-ota) */
 #define FLASH_FMT_UF2      4u /* UF2 blocks (512 B, 256 B payload) */
 
 typedef struct {

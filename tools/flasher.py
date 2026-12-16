@@ -113,7 +113,7 @@ def draw_progress(
     return cli_ui.progress_bar(current, total, width=width, stats=stats)
 
 
-def load_kfw(
+def load_xfw(
     file_path: str,
     target: str | None = None,
     mac_key: str | None = None,
@@ -221,10 +221,10 @@ def main() -> None:
         prog="farad flash",
         description="Farad multi-target, multi-protocol serial bootloader flasher",
     )
-    parser.add_argument("file", nargs="?", help="Firmware image (.kfw, raw .bin, .qs.bin, or Quansheng XOR-128)")
+    parser.add_argument("file", nargs="?", help="Firmware image (.xfw, raw .bin, .qs.bin, or Quansheng XOR-128)")
     parser.add_argument("--port", "-p", help="Serial device or emulator tcp://host:port")
     parser.add_argument("--baud", "-b", type=int, default=BAUDRATE, help=f"Serial baudrate (default: {BAUDRATE})")
-    parser.add_argument("--target", "-t", help="Target slug for multi-target .kfw (e.g. uv-k1, uv-k10pro)")
+    parser.add_argument("--target", "-t", help="Target slug for multi-target .xfw (e.g. uv-k1, uv-k10pro)")
     parser.add_argument(
         "--protocol",
         choices=["auto", *PROTOCOLS.keys()],
@@ -239,7 +239,7 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="Bypass target flash-base mismatch safety check")
     parser.add_argument("--mac-key", help="16-byte hex key (or file) to verify Ascon-128-MAC auth")
     parser.add_argument("--lms-pubkey", help="32-byte hex public key (or file) to verify PQ LMS-Ascon signature")
-    parser.add_argument("--decrypt-key", help="16-byte hex key (or file) for encrypted .kfw payloads")
+    parser.add_argument("--decrypt-key", help="16-byte hex key (or file) for encrypted .xfw payloads")
     parser.add_argument("--verbose", "-v", action="store_true")
     args = parser.parse_args()
 

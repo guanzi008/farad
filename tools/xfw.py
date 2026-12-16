@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Kern Firmware Container (.kfw v1.0) — Reference Tool & Library.
+Kern Firmware Container (.xfw v1.0) — Reference Tool & Library.
 
-Zero-dependency Python 3 implementation of `docs/kfw-spec.md`:
-  • 3 binary structures: KfwHeader (64 B), KfwPart (32 B), KfwTlv (4 B)
+Zero-dependency Python 3 implementation of `docs/xfw-spec.md`:
+  • 3 binary structures: XfwHeader (64 B), XfwPart (32 B), XfwTlv (4 B)
   • 100% Ascon cryptography (bit-exact with `src/crypto/src/ascon.rs`):
       Ascon-Hash256, Ascon-AEAD128, Ascon-128-MAC, and PQ LMS-Ascon
   • Solid ARMTHUMB BCJ + LZMA2 compression (~41% universal multi-target size)
@@ -62,15 +62,15 @@ def _log_err(msg: str) -> None:  _cli_ui.err(msg)
 # 1. FORMAT CONSTANTS & REGISTRY
 # =============================================================================
 
-FILE_ID_KFW = b"\x89KFW\r\n\x1a\n"
-KFW_VERSION_1_0 = 0x10
-KFW_HEADER_FMT = "<8sBBHIIIIHH32s"
-KFW_PART_FMT = "<BBBBIII16s"
-KFW_TLV_FMT = "<HH"
+FILE_ID_XFW = b"\x89XFW\r\n\x1a\n"
+XFW_VERSION_1_0 = 0x10
+XFW_HEADER_FMT = "<8sBBHIIIIHH32s"
+XFW_PART_FMT = "<BBBBIII16s"
+XFW_TLV_FMT = "<HH"
 
-KFW_HEADER_SIZE = 64
-KFW_PART_SIZE = 32
-KFW_TLV_SIZE = 4
+XFW_HEADER_SIZE = 64
+XFW_PART_SIZE = 32
+XFW_TLV_SIZE = 4
 
 # Container kinds
 KIND_FIRMWARE = 0x01
@@ -296,8 +296,8 @@ BUILTIN_TARGETS["uv-k1-k5v3"] = BUILTIN_TARGETS["uv-k1"]
 BUILTIN_TARGETS["k10pro"] = BUILTIN_TARGETS["uv-k10pro"]
 
 
-class KfwError(Exception):
-    """Raised on any `.kfw` format, cryptographic, or anti-brick verification failure."""
+class XfwError(Exception):
+    """Raised on any `.xfw` format, cryptographic, or anti-brick verification failure."""
 
 
 # =============================================================================
@@ -396,7 +396,7 @@ def ascon_hash256(data: bytes | bytearray | memoryview) -> bytes:
 
 def _ascon128_init(key: bytes, nonce: bytes) -> tuple[list[int], int, int]:
     if len(key) != 16 or len(nonce) != 16:
-        raise KfwError("Ascon-128 requires a 16-byte key and 16-byte nonce")
+        raise XfwError("Ascon-128 requires a 16-byte key and 16-byte nonce")
     k0 = int.from_bytes(key[0:8], "big")
     k1 = int.from_bytes(key[8:16], "big")
     n0 = int.from_bytes(nonce[0:8], "big")
@@ -452,7 +452,7 @@ def ascon128_encrypt(key: bytes, nonce: bytes, aad: bytes, pt: bytes) -> tuple[b
 
 def ascon128_decrypt(key: bytes, nonce: bytes, aad: bytes, ct: bytes, tag: bytes) -> bytes:
     if len(tag) != 16:
-        raise KfwError("Ascon-128 tag must be 16 bytes")
+        raise XfwError("Ascon-128 tag must be 16 bytes")
     s, k0, k1 = _ascon128_init(key, nonce)
     _ascon128_ad(s, aad)
     pt = bytearray(len(ct))
@@ -480,7 +480,7 @@ def ascon128_decrypt(key: bytes, nonce: bytes, aad: bytes, ct: bytes, tag: bytes
     s[4] ^= k1
     expected = s[3].to_bytes(8, "big") + s[4].to_bytes(8, "big")
     if not hmac.compare_digest(tag, expected):
-        raise KfwError("Ascon-AEAD128 authentication tag mismatch")
+        raise XfwError("Ascon-AEAD128 authentication tag mismatch")
     return bytes(pt)
 
 
@@ -522,7 +522,7 @@ def _wots_nibbles(msg16: bytes) -> list[int]:
 
 def _wots_chain(tree_i: bytes, q: int, chain_idx: int, start: int, steps: int, val: bytes) -> bytes:
     cur = val
-    prefix = b"KFW-WOTS" + tree_i + struct.pack("<IH", q, chain_idx)
+    prefix = b"XFW-WOTS" + tree_i + struct.pack("<IH", q, chain_idx)
     for j in range(start, start + steps):
         cur = _h16(prefix + bytes([j]) + cur)
     return cur
@@ -530,9 +530,9 @@ def _wots_chain(tree_i: bytes, q: int, chain_idx: int, start: int, steps: int, v
 
 def _wots_leaf_pk(seed: bytes, tree_i: bytes, q: int) -> bytes:
     h = AsconHash256()
-    h.update(b"KFW-LEAF" + tree_i + struct.pack("<I", q))
+    h.update(b"XFW-LEAF" + tree_i + struct.pack("<I", q))
     for i in range(LMS_P):
-        sk_i = _h16(b"KFW-SK00" + seed + tree_i + struct.pack("<IH", q, i))
+        sk_i = _h16(b"XFW-SK00" + seed + tree_i + struct.pack("<IH", q, i))
         pk_i = _wots_chain(tree_i, q, i, 0, 15, sk_i)
         h.update(pk_i)
     return h.digest()[:16]
@@ -545,14 +545,14 @@ def _lms_build_tree(seed: bytes, tree_i: bytes, height: int) -> list[bytes]:
         tree[leaves + q] = _wots_leaf_pk(seed, tree_i, q)
     for node in range(leaves - 1, 0, -1):
         tree[node] = _h16(
-            b"KFW-NODE" + tree_i + struct.pack("<I", node) + tree[2 * node] + tree[2 * node + 1]
+            b"XFW-NODE" + tree_i + struct.pack("<I", node) + tree[2 * node] + tree[2 * node + 1]
         )
     return tree
 
 
 def lms_keygen(signer: str = "krel", height: int = LMS_DEFAULT_H) -> dict[str, Any]:
     if not (1 <= height <= 12):
-        raise KfwError(f"LMS-Ascon height must be 1..12 (got {height})")
+        raise XfwError(f"LMS-Ascon height must be 1..12 (got {height})")
     seed = secrets.token_bytes(32)
     tree_i = secrets.token_bytes(16)
     tree = _lms_build_tree(seed, tree_i, height)
@@ -578,7 +578,7 @@ def lms_sign(key_obj: dict[str, Any], root_digest: bytes, signer: str | None = N
     leaves = 1 << height
     q = int(key_obj["next_leaf"])
     if q < 0 or q >= leaves:
-        raise KfwError(f"LMS-Ascon key exhausted (next_leaf={q} >= {leaves})")
+        raise XfwError(f"LMS-Ascon key exhausted (next_leaf={q} >= {leaves})")
     seed = bytes.fromhex(key_obj["seed_hex"])
     tree_i = bytes.fromhex(key_obj["tree_i_hex"])
     if "tree_hex" in key_obj and len(key_obj["tree_hex"]) == 2 * leaves:
@@ -590,12 +590,12 @@ def lms_sign(key_obj: dict[str, Any], root_digest: bytes, signer: str | None = N
     key_id = ascon_hash256(pubkey)[:4]
     signer_b = (signer or key_obj.get("signer", "krel")).encode("ascii")[:4].ljust(4, b"\x00")
 
-    msg16 = _h16(b"KFW-LMS-V1\x00" + tree_i + struct.pack("<IB", q, height) + root_digest)
+    msg16 = _h16(b"XFW-LMS-V1\x00" + tree_i + struct.pack("<IB", q, height) + root_digest)
     nibs = _wots_nibbles(msg16)
 
     sig_chains = bytearray()
     for i, a in enumerate(nibs):
-        sk_i = _h16(b"KFW-SK00" + seed + tree_i + struct.pack("<IH", q, i))
+        sk_i = _h16(b"XFW-SK00" + seed + tree_i + struct.pack("<IH", q, i))
         sig_chains.extend(_wots_chain(tree_i, q, i, 0, a, sk_i))
 
     auth_path = bytearray()
@@ -618,34 +618,34 @@ def lms_sign(key_obj: dict[str, Any], root_digest: bytes, signer: str | None = N
 
 def lms_verify(payload: bytes, root_digest: bytes, pinned_pubkey: bytes | None = None) -> tuple[bytes, str, int]:
     if len(payload) < 48:
-        raise KfwError(f"LMS-Ascon payload too short ({len(payload)} B)")
+        raise XfwError(f"LMS-Ascon payload too short ({len(payload)} B)")
     key_id = payload[0:4]
     signer = payload[4:8].rstrip(b"\x00").decode("ascii", errors="replace")
     q, height, _pad = struct.unpack_from("<IB3s", payload, 8)
     if not (1 <= height <= 12):
-        raise KfwError(f"Invalid LMS-Ascon height {height}")
+        raise XfwError(f"Invalid LMS-Ascon height {height}")
     leaves = 1 << height
     expected_len = 48 + LMS_P * LMS_N + height * LMS_N
     if len(payload) != expected_len:
-        raise KfwError(f"Invalid LMS-Ascon payload size {len(payload)} != {expected_len}")
+        raise XfwError(f"Invalid LMS-Ascon payload size {len(payload)} != {expected_len}")
     if q >= leaves:
-        raise KfwError(f"LMS-Ascon leaf_idx {q} out of range for H={height}")
+        raise XfwError(f"LMS-Ascon leaf_idx {q} out of range for H={height}")
     tree_i = payload[16:32]
     pub_root = payload[32:48]
     embedded_pk = tree_i + pub_root
     if pinned_pubkey is not None:
         if len(pinned_pubkey) != 32:
-            raise KfwError("Pinned LMS-Ascon public key must be 32 bytes")
+            raise XfwError("Pinned LMS-Ascon public key must be 32 bytes")
         if not hmac.compare_digest(embedded_pk, pinned_pubkey):
-            raise KfwError("LMS-Ascon public key does not match pinned key")
+            raise XfwError("LMS-Ascon public key does not match pinned key")
     if not hmac.compare_digest(key_id, ascon_hash256(embedded_pk)[:4]):
-        raise KfwError("LMS-Ascon key_id mismatch")
+        raise XfwError("LMS-Ascon key_id mismatch")
 
-    msg16 = _h16(b"KFW-LMS-V1\x00" + tree_i + struct.pack("<IB", q, height) + root_digest)
+    msg16 = _h16(b"XFW-LMS-V1\x00" + tree_i + struct.pack("<IB", q, height) + root_digest)
     nibs = _wots_nibbles(msg16)
 
     h = AsconHash256()
-    h.update(b"KFW-LEAF" + tree_i + struct.pack("<I", q))
+    h.update(b"XFW-LEAF" + tree_i + struct.pack("<I", q))
     off = 48
     for i, a in enumerate(nibs):
         sig_i = payload[off : off + LMS_N]
@@ -660,13 +660,13 @@ def lms_verify(payload: bytes, root_digest: bytes, pinned_pubkey: bytes | None =
         off += LMS_N
         parent = node >> 1
         if node & 1:
-            cur = _h16(b"KFW-NODE" + tree_i + struct.pack("<I", parent) + sib + cur)
+            cur = _h16(b"XFW-NODE" + tree_i + struct.pack("<I", parent) + sib + cur)
         else:
-            cur = _h16(b"KFW-NODE" + tree_i + struct.pack("<I", parent) + cur + sib)
+            cur = _h16(b"XFW-NODE" + tree_i + struct.pack("<I", parent) + cur + sib)
         node = parent
 
     if not hmac.compare_digest(cur, pub_root):
-        raise KfwError("LMS-Ascon signature verification failed")
+        raise XfwError("LMS-Ascon signature verification failed")
     return embedded_pk, signer, q
 
 
@@ -680,7 +680,7 @@ DEFAULT_LZMA2_PROP = 0x14     # XZ/LZMA2 dict prop byte for 1 MiB
 
 def lzma2_prop_to_dict(prop: int) -> int:
     if prop > 40:
-        raise KfwError(f"Invalid LZMA2 dict property byte: 0x{prop:02x}")
+        raise XfwError(f"Invalid LZMA2 dict property byte: 0x{prop:02x}")
     if prop == 40:
         return 0xFFFFFFFF
     return (2 | (prop & 1)) << (prop // 2 + 11)
@@ -722,20 +722,20 @@ def packbits_decode(data: bytes, expected_len: int) -> bytes:
         if ctrl <= 127:
             count = ctrl + 1
             if i + count > n:
-                raise KfwError("Truncated PackBits literal run")
+                raise XfwError("Truncated PackBits literal run")
             out.extend(data[i : i + count])
             i += count
         elif ctrl >= 129:
             count = 257 - ctrl
             if i >= n:
-                raise KfwError("Truncated PackBits repeat run")
+                raise XfwError("Truncated PackBits repeat run")
             out.extend(bytes([data[i]]) * count)
             i += 1
         # 128 is NOP
         if len(out) > expected_len:
-            raise KfwError("PackBits output exceeds declared raw_size")
+            raise XfwError("PackBits output exceeds declared raw_size")
     if len(out) != expected_len:
-        raise KfwError(f"PackBits decoded {len(out)} B != raw_size {expected_len} B")
+        raise XfwError(f"PackBits decoded {len(out)} B != raw_size {expected_len} B")
     return bytes(out)
 
 
@@ -757,7 +757,7 @@ def compress_payload(data: bytes, comp: int, dict_size: int = DEFAULT_LZMA2_DICT
             {"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": dict_size},
         ]
         return lzma.compress(data, format=lzma.FORMAT_RAW, filters=filters), DEFAULT_LZMA2_PROP
-    raise KfwError(f"Unsupported compression algorithm: {comp}")
+    raise XfwError(f"Unsupported compression algorithm: {comp}")
 
 
 def decompress_payload(data: bytes, comp: int, raw_size: int, lzma2_prop: int = DEFAULT_LZMA2_PROP) -> bytes:
@@ -769,7 +769,7 @@ def decompress_payload(data: bytes, comp: int, raw_size: int, lzma2_prop: int = 
         d = zlib.decompressobj(wbits=-15)
         out = d.decompress(data, raw_size + 1)
         if len(out) > raw_size or not d.eof:
-            raise KfwError("Deflate stream exceeded raw_size or failed to terminate")
+            raise XfwError("Deflate stream exceeded raw_size or failed to terminate")
     elif comp in (COMP_LZMA2, COMP_ARMTHUMB_LZMA2):
         dict_size = lzma2_prop_to_dict(lzma2_prop or DEFAULT_LZMA2_PROP)
         filters = []
@@ -779,12 +779,12 @@ def decompress_payload(data: bytes, comp: int, raw_size: int, lzma2_prop: int = 
         dec = lzma.LZMADecompressor(format=lzma.FORMAT_RAW, filters=filters)
         out = dec.decompress(data, max_length=raw_size + 1)
         if len(out) > raw_size:
-            raise KfwError("LZMA2 output exceeded declared raw_size (zip-bomb guard)")
+            raise XfwError("LZMA2 output exceeded declared raw_size (zip-bomb guard)")
     else:
-        raise KfwError(f"Unsupported compression algorithm: {comp}")
+        raise XfwError(f"Unsupported compression algorithm: {comp}")
 
     if len(out) != raw_size:
-        raise KfwError(f"Decompressed length {len(out)} != declared raw_size {raw_size}")
+        raise XfwError(f"Decompressed length {len(out)} != declared raw_size {raw_size}")
     return out
 
 
@@ -800,10 +800,10 @@ def pack_semver(ver_str: str) -> int:
     """Packs 'MAJOR.MINOR.PATCH[-stage[.N]]' into monotonic u32."""
     m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:-(dev|alpha|beta|rc)(?:\.?(\d+))?)?$", ver_str.strip())
     if not m:
-        raise KfwError(f"Invalid SemVer '{ver_str}' (expected e.g. 0.1.0 or 0.2.0-rc.1)")
+        raise XfwError(f"Invalid SemVer '{ver_str}' (expected e.g. 0.1.0 or 0.2.0-rc.1)")
     maj, mn, pat = int(m.group(1)), int(m.group(2)), int(m.group(3))
     if not (0 <= maj <= 255 and 0 <= mn <= 255 and 0 <= pat <= 255):
-        raise KfwError(f"SemVer component out of 0..255 range: {ver_str}")
+        raise XfwError(f"SemVer component out of 0..255 range: {ver_str}")
     stage_name, stage_num = m.group(4), m.group(5)
     n = int(stage_num) if stage_num else 1
     if stage_name is None:
@@ -853,7 +853,7 @@ def pack_abi(s: str) -> int:
         return int(s_clean) << 8
     m = re.match(r"^(\d+)\.(\d+)$", s_clean)
     if not m:
-        raise KfwError(f"Invalid ABI version '{s}' (expected MAJOR or MAJOR.MINOR, e.g. 5.0)")
+        raise XfwError(f"Invalid ABI version '{s}' (expected MAJOR or MAJOR.MINOR, e.g. 5.0)")
     return (int(m.group(1)) << 8) | int(m.group(2))
 
 
@@ -863,9 +863,9 @@ def format_abi(v: int) -> str:
 
 def encode_tlv(tag: int, value: bytes) -> bytes:
     if len(value) > 0xFFFF:
-        raise KfwError(f"TLV 0x{tag:04x} value exceeds 65535 bytes ({len(value)})")
+        raise XfwError(f"TLV 0x{tag:04x} value exceeds 65535 bytes ({len(value)})")
     pad = (4 - (len(value) & 3)) & 3
-    return struct.pack(KFW_TLV_FMT, tag, len(value)) + value + (b"\x00" * pad)
+    return struct.pack(XFW_TLV_FMT, tag, len(value)) + value + (b"\x00" * pad)
 
 
 def parse_tlvs(buf: bytes | memoryview, strict_critical: bool = True) -> list[tuple[int, bytes]]:
@@ -873,36 +873,36 @@ def parse_tlvs(buf: bytes | memoryview, strict_critical: bool = True) -> list[tu
     off = 0
     total = len(buf)
     while off < total:
-        if off + KFW_TLV_SIZE > total:
-            raise KfwError(f"Truncated TLV header at offset {off}")
-        tag, length = struct.unpack_from(KFW_TLV_FMT, buf, off)
-        off += KFW_TLV_SIZE
+        if off + XFW_TLV_SIZE > total:
+            raise XfwError(f"Truncated TLV header at offset {off}")
+        tag, length = struct.unpack_from(XFW_TLV_FMT, buf, off)
+        off += XFW_TLV_SIZE
         if off + length > total:
-            raise KfwError(f"TLV 0x{tag:04x} length {length} overruns region")
+            raise XfwError(f"TLV 0x{tag:04x} length {length} overruns region")
         val = bytes(buf[off : off + length])
         pad = (4 - (length & 3)) & 3
         if off + length + pad > total:
-            raise KfwError(f"TLV 0x{tag:04x} alignment padding overruns region")
+            raise XfwError(f"TLV 0x{tag:04x} alignment padding overruns region")
         if any(buf[off + length : off + length + pad]):
-            raise KfwError(f"Non-zero padding after TLV 0x{tag:04x}")
+            raise XfwError(f"Non-zero padding after TLV 0x{tag:04x}")
         off += length + pad
         if strict_critical and (tag & 0x8000) and tag not in KNOWN_CRITICAL_TLVS:
-            raise KfwError(f"Unknown critical TLV tag 0x{tag:04x}")
+            raise XfwError(f"Unknown critical TLV tag 0x{tag:04x}")
         out.append((tag, val))
     return out
 
 
 def validate_kernfs_path(path: str, allow_calib: bool = False) -> None:
     if not path or not path.startswith("/"):
-        raise KfwError(f"KernFS path must be absolute (start with '/'): {path!r}")
+        raise XfwError(f"KernFS path must be absolute (start with '/'): {path!r}")
     if len(path) > 96:
-        raise KfwError(f"KernFS path too long: {path!r}")
+        raise XfwError(f"KernFS path too long: {path!r}")
     if any(ord(c) < 0x21 or ord(c) > 0x7E for c in path):
-        raise KfwError(f"KernFS path contains invalid characters: {path!r}")
+        raise XfwError(f"KernFS path contains invalid characters: {path!r}")
     if "\\" in path or "//" in path or "/../" in path or path.endswith("/..") or path == "/..":
-        raise KfwError(f"Path traversal forbidden in KernFS path: {path!r}")
+        raise XfwError(f"Path traversal forbidden in KernFS path: {path!r}")
     if not allow_calib and (path == "/sys/calib.dat" or path == "/sys/calib.sig" or path.startswith("/sys/calib.")):
-        raise KfwError(f"Refusing to overwrite protected calibration file {path!r} outside backup/recovery")
+        raise XfwError(f"Refusing to overwrite protected calibration file {path!r} outside backup/recovery")
 
 
 def inspect_krx_binary(data: bytes) -> dict[str, Any]:
@@ -936,23 +936,23 @@ def inspect_krx_binary(data: bytes) -> dict[str, Any]:
 
 def validate_arm_vectors(fw: bytes, load_addr: int, sram_kb: int, expected_sp: int = 0, expected_pc: int = 0) -> tuple[int, int]:
     if len(fw) < 16:
-        raise KfwError(f"Firmware too short for ARM vector table ({len(fw)} B)")
+        raise XfwError(f"Firmware too short for ARM vector table ({len(fw)} B)")
     sp, reset_pc, nmi_pc, hf_pc = struct.unpack_from("<IIII", fw, 0)
     sram_base = 0x20000000
     sram_end = sram_base + sram_kb * 1024
     if not (sram_base < sp <= sram_end) or (sp & 3) != 0:
-        raise KfwError(f"Invalid ARM initial SP 0x{sp:08X} (expected 4B-aligned in 0x{sram_base:08X}..0x{sram_end:08X})")
+        raise XfwError(f"Invalid ARM initial SP 0x{sp:08X} (expected 4B-aligned in 0x{sram_base:08X}..0x{sram_end:08X})")
     fw_end = load_addr + len(fw)
     for label, vec in (("Reset_Handler", reset_pc), ("NMI_Handler", nmi_pc), ("HardFault_Handler", hf_pc)):
         if (vec & 1) != 1:
-            raise KfwError(f"ARM {label} 0x{vec:08X} missing Thumb bit (bit 0)")
+            raise XfwError(f"ARM {label} 0x{vec:08X} missing Thumb bit (bit 0)")
         addr = vec & ~1
         if not (load_addr <= addr < fw_end):
-            raise KfwError(f"ARM {label} 0x{vec:08X} outside firmware bounds [0x{load_addr:08X}, 0x{fw_end:08X})")
+            raise XfwError(f"ARM {label} 0x{vec:08X} outside firmware bounds [0x{load_addr:08X}, 0x{fw_end:08X})")
     if expected_sp and sp != expected_sp:
-        raise KfwError(f"SP mismatch: binary 0x{sp:08X} != TLV 0x{expected_sp:08X}")
+        raise XfwError(f"SP mismatch: binary 0x{sp:08X} != TLV 0x{expected_sp:08X}")
     if expected_pc and reset_pc != expected_pc:
-        raise KfwError(f"Reset_Handler mismatch: binary 0x{reset_pc:08X} != TLV 0x{expected_pc:08X}")
+        raise XfwError(f"Reset_Handler mismatch: binary 0x{reset_pc:08X} != TLV 0x{expected_pc:08X}")
     return sp, reset_pc
 
 
@@ -998,7 +998,7 @@ class TargetSpec:
     @classmethod
     def unpack(cls, b: bytes) -> "TargetSpec":
         if len(b) < 25:
-            raise KfwError("TLV_TARGET too short")
+            raise XfwError("TLV_TARGET too short")
         vals = struct.unpack_from("<IHBBIIHHHH", b, 0)
         slug = b[24:].decode("utf-8")
         return cls(*vals, slug)
@@ -1032,7 +1032,7 @@ class BootPolicySpec:
     @classmethod
     def unpack(cls, b: bytes) -> "BootPolicySpec":
         if len(b) != 32:
-            raise KfwError(f"TLV_BOOT_POLICY size {len(b)} != 32")
+            raise XfwError(f"TLV_BOOT_POLICY size {len(b)} != 32")
         return cls(*struct.unpack("<BBBBIIHHHHII4s", b))
 
 
@@ -1050,7 +1050,7 @@ class ProtectRangeSpec:
     @classmethod
     def unpack(cls, b: bytes) -> "ProtectRangeSpec":
         if len(b) != 12:
-            raise KfwError(f"TLV_PROTECT_RANGE size {len(b)} != 12")
+            raise XfwError(f"TLV_PROTECT_RANGE size {len(b)} != 12")
         return cls(*struct.unpack("<BBHII", b))
 
 
@@ -1082,7 +1082,7 @@ class PartInput:
 
 def compute_root_digest(header_prefix_32: bytes, tail_after_header: bytes) -> bytes:
     h = AsconHash256()
-    h.update(b"KFW-ROOT-V1\x00")
+    h.update(b"XFW-ROOT-V1\x00")
     h.update(header_prefix_32)
     h.update(tail_after_header)
     return h.digest()
@@ -1108,7 +1108,7 @@ def build_kfw(
     signer: str | None = None,
     lms_key_obj: dict[str, Any] | None = None,
 ) -> bytes:
-    """Packs a conformant, deterministic `.kfw` v1.0 container."""
+    """Packs a conformant, deterministic `.xfw` v1.0 container."""
     tlvs: list[tuple[int, bytes]] = []
     for t in targets:
         tlvs.append((TLV_TARGET, t.pack()))
@@ -1133,7 +1133,7 @@ def build_kfw(
         solid_raw = bytearray()
         for p in solid_members:
             if p.kind == PART_DEBUG_SYMBOLS:
-                raise KfwError("PART_DEBUG_SYMBOLS must not be placed inside PART_SOLID_ARENA")
+                raise XfwError("PART_DEBUG_SYMBOLS must not be placed inside PART_SOLID_ARENA")
             solid_raw.extend(p.data)
         solid_raw_bytes = bytes(solid_raw)
         solid_comp_bytes, lzma2_prop = compress_payload(solid_raw_bytes, solid_comp)
@@ -1156,10 +1156,10 @@ def build_kfw(
         pidx = idx_in + part_offset_idx
         plain_digest = ascon_hash256(p.data)[:16]
 
-        # Pre-flight validation at pack time (never emit a brickable .kfw!)
+        # Pre-flight validation at pack time (never emit a brickable .xfw!)
         if p.kind in (PART_FIRMWARE, PART_BOOTLOADER):
             if p.target_idx >= len(targets):
-                raise KfwError(f"Firmware part {pidx} references invalid target_idx {p.target_idx}")
+                raise XfwError(f"Firmware part {pidx} references invalid target_idx {p.target_idx}")
             tgt = targets[p.target_idx]
             load_addr = p.load_addr if p.load_addr is not None else tgt.flash_base
             # Check protected ranges for PART_FIRMWARE; for PART_BOOTLOADER still enforce strict (bit 1) ranges like QS-1
@@ -1168,12 +1168,12 @@ def build_kfw(
                     if p.kind == PART_BOOTLOADER and (pr.flags & 0x0002) == 0:
                         continue
                     if load_addr < pr.end and (load_addr + len(p.data)) > pr.start:
-                        raise KfwError(
+                        raise XfwError(
                             f"Part {pidx} [0x{load_addr:08X}..0x{load_addr+len(p.data):08X}] "
                             f"overlaps protected range [0x{pr.start:08X}..0x{pr.end:08X}]"
                         )
             if p.kind == PART_FIRMWARE and p.bus == BUS_INTERNAL_FLASH and len(p.data) > tgt.flash_max:
-                raise KfwError(f"Firmware size {len(p.data)} B exceeds target flash_max {tgt.flash_max} B")
+                raise XfwError(f"Firmware size {len(p.data)} B exceeds target flash_max {tgt.flash_max} B")
             sp, pc = (0, 0)
             if p.fw_flags & FWFLAG_HAS_VECTORS:
                 sp, pc = validate_arm_vectors(p.data, load_addr, tgt.sram_kb)
@@ -1183,11 +1183,11 @@ def build_kfw(
                 tlvs.append((TLV_BUILD_STATS, struct.pack("<HHIIII", pidx, clk, t_sz, r_sz, d_sz, sram_sz)))
         elif p.kind in (PART_KRX_MODULE, PART_KERNFS_FILE, PART_OPT_KRX, PART_OPT_FILE):
             if not p.dest_path:
-                raise KfwError(f"KernFS/KRX part {pidx} missing dest_path")
+                raise XfwError(f"KernFS/KRX part {pidx} missing dest_path")
             validate_kernfs_path(p.dest_path, allow_calib=(kind in (KIND_BACKUP, KIND_RECOVERY)))
             if p.kind in (PART_KRX_MODULE, PART_OPT_KRX) and p.min_abi and krx_abi_ver:
                 if krx_abi_ver < p.min_abi or (p.max_abi and krx_abi_ver > p.max_abi):
-                    raise KfwError(f"KRX module {p.dest_path} ABI mismatch with container krx_abi_ver")
+                    raise XfwError(f"KRX module {p.dest_path} ABI mismatch with container krx_abi_ver")
             tlvs.append((
                 TLV_PART_PATH,
                 struct.pack(
@@ -1226,12 +1226,12 @@ def build_kfw(
 
     tlv_blob = b"".join(encode_tlv(t, v) for t, v in tlvs)
     if len(tlv_blob) > 0xFFFF:
-        raise KfwError(f"Protected TLV region exceeds 65535 bytes ({len(tlv_blob)})")
+        raise XfwError(f"Protected TLV region exceeds 65535 bytes ({len(tlv_blob)})")
 
     part_count = len(all_parts_meta)
-    cur_off = align_up(KFW_HEADER_SIZE + part_count * KFW_PART_SIZE + len(tlv_blob), 16)
+    cur_off = align_up(XFW_HEADER_SIZE + part_count * XFW_PART_SIZE + len(tlv_blob), 16)
 
-    # Assign offsets & encrypt stored blobs (now that exact KfwPart[0..16] AAD is final)
+    # Assign offsets & encrypt stored blobs (now that exact XfwPart[0..16] AAD is final)
     part_entries = list(all_parts_meta)
     final_blobs: list[tuple[int, bytes]] = []
     for pidx, comp_bytes, page_aligned in stored_blobs:
@@ -1245,23 +1245,23 @@ def build_kfw(
             # Deterministic nonce if REPRODUCIBLE? Never reuse nonces with same key; use CSPRNG 128-bit nonce.
             nonce = secrets.token_bytes(16)
             part_hdr16 = struct.pack("<BBBBIII", k_kind, pflags, tidx, sop, cur_off, stored_len, raw_len)
-            ct, tag = ascon128_encrypt(enc_key, nonce, b"KFW-ENC-V1\x00" + part_hdr16, comp_bytes)
+            ct, tag = ascon128_encrypt(enc_key, nonce, b"XFW-ENC-V1\x00" + part_hdr16, comp_bytes)
             blob = nonce + tag + ct
             assert len(blob) == stored_len
         final_blobs.append((cur_off, blob))
         cur_off += len(blob)
 
     body_size = align_up(cur_off, 16)
-    part_table_bytes = b"".join(struct.pack(KFW_PART_FMT, *pe) for pe in part_entries)
+    part_table_bytes = b"".join(struct.pack(XFW_PART_FMT, *pe) for pe in part_entries)
 
     body = bytearray(body_size)
     header_prefix = struct.pack(
         "<8sBBHIIIIHH",
-        FILE_ID_KFW, KFW_VERSION_1_0, kind, part_count,
+        FILE_ID_XFW, XFW_VERSION_1_0, kind, part_count,
         header_flags, body_size, fw_version, sec_cnt, krx_abi_ver, len(tlv_blob),
     )
     body[0:32] = header_prefix
-    pt_start = KFW_HEADER_SIZE
+    pt_start = XFW_HEADER_SIZE
     body[pt_start : pt_start + len(part_table_bytes)] = part_table_bytes
     tlv_start = pt_start + len(part_table_bytes)
     body[tlv_start : tlv_start + len(tlv_blob)] = tlv_blob
@@ -1284,16 +1284,16 @@ def build_kfw(
 
 def make_mac_auth_tlv(root_digest: bytes, key: bytes, signer: str = "krel") -> bytes:
     if len(key) != 16:
-        raise KfwError("Ascon-128-MAC key must be 16 bytes")
+        raise XfwError("Ascon-128-MAC key must be 16 bytes")
     key_id = ascon_hash256(key)[:4]
     signer_b = signer.encode("ascii")[:4].ljust(4, b"\x00")
-    nonce = b"KFW-MAC-V1\x00\x00" + key_id
+    nonce = b"XFW-MAC-V1\x00\x00" + key_id
     tag = ascon128_mac(key, nonce, signer_b + root_digest, b"")
     return encode_tlv(TLV_AUTH_ASCON_MAC, key_id + signer_b + tag)
 
 
 @dataclass
-class ParsedKfw:
+class ParsedXfw:
     raw: bytes
     version: int
     kind: int
@@ -1316,54 +1316,54 @@ class ParsedKfw:
     auth_tlvs: list[tuple[int, bytes]]
 
 
-def parse_kfw(data: bytes, verify_root: bool = True) -> ParsedKfw:
-    if len(data) < KFW_HEADER_SIZE:
-        raise KfwError(f"File too short ({len(data)} B < 64 B)")
+def parse_xfw(data: bytes, verify_root: bool = True) -> ParsedXfw:
+    if len(data) < XFW_HEADER_SIZE:
+        raise XfwError(f"File too short ({len(data)} B < 64 B)")
     (
         ident, version, kind, part_count, flags, body_size,
         fw_version, sec_cnt, krx_abi_ver, tlv_size, root_digest,
-    ) = struct.unpack_from(KFW_HEADER_FMT, data, 0)
+    ) = struct.unpack_from(XFW_HEADER_FMT, data, 0)
 
-    if ident != FILE_ID_KFW:
-        raise KfwError("Invalid .kfw format identifier")
+    if ident != FILE_ID_XFW:
+        raise XfwError("Invalid .xfw format identifier")
     if (version >> 4) != 1:
-        raise KfwError(f"Unsupported .kfw major version {version >> 4}")
+        raise XfwError(f"Unsupported .xfw major version {version >> 4}")
     if (flags & 0xFFFF0000) & ~HCRIT_KNOWN_MASK:
-        raise KfwError(f"Unknown critical header flags: 0x{(flags & 0xFFFF0000) & ~HCRIT_KNOWN_MASK:08X}")
-    if body_size < KFW_HEADER_SIZE or body_size > len(data) or (body_size & 15) != 0:
-        raise KfwError(f"Invalid body_size {body_size} (file len {len(data)})")
+        raise XfwError(f"Unknown critical header flags: 0x{(flags & 0xFFFF0000) & ~HCRIT_KNOWN_MASK:08X}")
+    if body_size < XFW_HEADER_SIZE or body_size > len(data) or (body_size & 15) != 0:
+        raise XfwError(f"Invalid body_size {body_size} (file len {len(data)})")
     if (tlv_size & 3) != 0:
-        raise KfwError(f"tlv_size {tlv_size} not 4-byte aligned")
+        raise XfwError(f"tlv_size {tlv_size} not 4-byte aligned")
 
-    pt_end = KFW_HEADER_SIZE + part_count * KFW_PART_SIZE
+    pt_end = XFW_HEADER_SIZE + part_count * XFW_PART_SIZE
     tlv_end = pt_end + tlv_size
     if tlv_end > body_size:
-        raise KfwError("Part table + TLV region exceeds body_size")
+        raise XfwError("Part table + TLV region exceeds body_size")
 
     if verify_root:
         calc_root = compute_root_digest(data[0:32], data[64:body_size])
         if not hmac.compare_digest(calc_root, root_digest):
-            raise KfwError("Root Ascon-Hash256 digest mismatch (file corrupted or tampered)")
+            raise XfwError("Root Ascon-Hash256 digest mismatch (file corrupted or tampered)")
 
     parts: list[dict[str, Any]] = []
     spans: list[tuple[int, int]] = []
     for i in range(part_count):
         p_kind, p_flags, tidx, sop, off, s_sz, r_sz, dig = struct.unpack_from(
-            KFW_PART_FMT, data, KFW_HEADER_SIZE + i * KFW_PART_SIZE
+            XFW_PART_FMT, data, XFW_HEADER_SIZE + i * XFW_PART_SIZE
         )
         if (p_kind & 0x80) == 0 and p_kind not in KNOWN_CRITICAL_PARTS:
-            raise KfwError(f"Unknown critical part kind 0x{p_kind:02X} at index {i}")
+            raise XfwError(f"Unknown critical part kind 0x{p_kind:02X} at index {i}")
         in_solid = bool(p_flags & PFLAG_IN_SOLID)
         if not in_solid:
             align = 256 if (p_flags & PFLAG_PAGE_ALIGNED) else 16
             if (off & (align - 1)) != 0 or off < tlv_end or off + s_sz > body_size:
-                raise KfwError(f"Part {i} offset/size [0x{off:X}..0x{off+s_sz:X}] invalid or unaligned")
+                raise XfwError(f"Part {i} offset/size [0x{off:X}..0x{off+s_sz:X}] invalid or unaligned")
             for a, b in spans:
                 if off < b and off + s_sz > a:
-                    raise KfwError(f"Part {i} overlaps another stored part")
+                    raise XfwError(f"Part {i} overlaps another stored part")
             spans.append((off, off + s_sz))
         elif s_sz != 0:
-            raise KfwError(f"IN_SOLID part {i} must have stored_size == 0")
+            raise XfwError(f"IN_SOLID part {i} must have stored_size == 0")
 
         parts.append({
             "index": i,
@@ -1402,12 +1402,12 @@ def parse_kfw(data: bytes, verify_root: bool = True) -> ParsedKfw:
             protect_ranges.append(ProtectRangeSpec.unpack(val))
         elif tag == TLV_PART_ADDR:
             if len(val) != 16:
-                raise KfwError("Invalid TLV_PART_ADDR length")
+                raise XfwError("Invalid TLV_PART_ADDR length")
             pidx, bus, fwf, load_addr, sp, pc = struct.unpack("<HBBIII", val)
             part_addrs[pidx] = (bus, fwf, load_addr, sp, pc)
         elif tag == TLV_PART_PATH:
             if len(val) < 21:
-                raise KfwError("Invalid TLV_PART_PATH length")
+                raise XfwError("Invalid TLV_PART_PATH length")
             pidx, ftype, prof, min_abi, max_abi, caps, pver = struct.unpack_from("<HBBHHQI", val, 0)
             path_str = val[20:].decode("utf-8")
             validate_kernfs_path(path_str, allow_calib=(kind in (KIND_BACKUP, KIND_RECOVERY)))
@@ -1417,12 +1417,12 @@ def parse_kfw(data: bytes, verify_root: bool = True) -> ParsedKfw:
             }
         elif tag == TLV_SOLID_PARAMS:
             if len(val) != 12:
-                raise KfwError("Invalid TLV_SOLID_PARAMS length")
+                raise XfwError("Invalid TLV_SOLID_PARAMS length")
             pidx, lprop, bcj_sh, d_kb, ram_kb = struct.unpack("<HBBII", val)
             solid_params[pidx] = (lprop, bcj_sh, d_kb, ram_kb)
         elif tag == TLV_BUILD_STATS:
             if len(val) != 20:
-                raise KfwError("Invalid TLV_BUILD_STATS length")
+                raise XfwError("Invalid TLV_BUILD_STATS length")
             pidx, clk, t_sz, r_sz, d_sz, sram = struct.unpack("<HHIIII", val)
             build_stats[pidx] = (clk, t_sz, r_sz, d_sz, sram)
         elif tag == TLV_MANIFEST:
@@ -1430,7 +1430,7 @@ def parse_kfw(data: bytes, verify_root: bool = True) -> ParsedKfw:
 
     auth_tlvs = parse_tlvs(memoryview(data)[body_size:], strict_critical=False) if body_size < len(data) else []
 
-    return ParsedKfw(
+    return ParsedXfw(
         raw=data, version=version, kind=kind, flags=flags, body_size=body_size,
         fw_version=fw_version, sec_cnt=sec_cnt, krx_abi_ver=krx_abi_ver,
         tlv_size=tlv_size, root_digest=root_digest, parts=parts, targets=targets,
@@ -1465,10 +1465,10 @@ def load_trust_store(path: str | Path | None) -> dict[str, Any]:
         return {"schema": 1, "keys": []}
     p = Path(path)
     if not p.is_file():
-        raise KfwError(f"Trust store not found: {p}")
+        raise XfwError(f"Trust store not found: {p}")
     obj = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(obj, dict) or not isinstance(obj.get("keys"), list):
-        raise KfwError(f"Invalid trust store JSON format: {p}")
+        raise XfwError(f"Invalid trust store JSON format: {p}")
     return obj
 
 
@@ -1492,17 +1492,17 @@ def lookup_trusted_lms_key(
             continue
         status = str(entry.get("status", "active")).lower()
         if status == "revoked":
-            raise KfwError(
+            raise XfwError(
                 f"Signing key {entry.get('key_id_hex', pk_hex[:8])} ({entry.get('signer', '?')}) is REVOKED in trust store"
             )
         if status != "active":
-            raise KfwError(
+            raise XfwError(
                 f"Signing key {entry.get('key_id_hex', pk_hex[:8])} has non-active status '{status}'"
             )
         if channel:
             allowed = entry.get("channels") or ([entry["channel"]] if entry.get("channel") else [])
             if allowed and channel not in allowed and "*" not in allowed:
-                raise KfwError(
+                raise XfwError(
                     f"Signing key {entry.get('key_id_hex', pk_hex[:8])} is not authorized for channel '{channel}'"
                 )
         return entry
@@ -1517,7 +1517,7 @@ def sign_manifest_bytes(
     signer: str = "krel",
 ) -> dict[str, Any]:
     """Produce a detached signature envelope over a canonical `release-manifest.json`."""
-    digest = ascon_hash256(b"KFW-MANIFEST-V1\x00" + canonical_json)
+    digest = ascon_hash256(b"XFW-MANIFEST-V1\x00" + canonical_json)
     sigs: list[dict[str, Any]] = []
     if lms_key_obj is not None:
         raw_sig = lms_sign(lms_key_obj, digest, signer=signer)
@@ -1532,7 +1532,7 @@ def sign_manifest_bytes(
     if mac_key is not None:
         key_id = ascon_hash256(mac_key)[:4]
         signer_b = signer.encode("ascii")[:4].ljust(4, b"\x00")
-        nonce = b"KFW-MAC-V1\x00\x00" + key_id
+        nonce = b"XFW-MAC-V1\x00\x00" + key_id
         tag = ascon128_mac(mac_key, nonce, signer_b + digest, b"")
         sigs.append({
             "alg": "ascon-128-mac",
@@ -1541,7 +1541,7 @@ def sign_manifest_bytes(
             "tag_hex": tag.hex(),
         })
     if not sigs:
-        raise KfwError("Supply lms_key_obj and/or mac_key to sign manifest")
+        raise XfwError("Supply lms_key_obj and/or mac_key to sign manifest")
     return {
         "schema": 1,
         "manifest_ascon256": digest.hex(),
@@ -1559,10 +1559,10 @@ def verify_manifest_bytes(
     channel: str | None = None,
     require_auth: bool = True,
 ) -> list[str]:
-    digest = ascon_hash256(b"KFW-MANIFEST-V1\x00" + canonical_json)
+    digest = ascon_hash256(b"XFW-MANIFEST-V1\x00" + canonical_json)
     exp = str(sig_envelope.get("manifest_ascon256", "")).lower()
     if exp and not hmac.compare_digest(bytes.fromhex(exp), digest):
-        raise KfwError("Release manifest Ascon-Hash256 mismatch against signature envelope")
+        raise XfwError("Release manifest Ascon-Hash256 mismatch against signature envelope")
     verified: list[str] = []
     for s in sig_envelope.get("signatures", []):
         alg = str(s.get("alg", ""))
@@ -1572,7 +1572,7 @@ def verify_manifest_bytes(
             if trust_store is not None:
                 entry = lookup_trusted_lms_key(pk, trust_store, channel=channel)
                 if entry is None:
-                    raise KfwError(f"Manifest LMS-Ascon key {pk[:4].hex()}.. is not in trust store")
+                    raise XfwError(f"Manifest LMS-Ascon key {pk[:4].hex()}.. is not in trust store")
                 verified.append(f"LMS-Ascon PQ ({signer}, leaf={leaf_idx}, trusted={entry.get('key_id_hex', pk[:4].hex())})")
             elif lms_pubkey is not None:
                 verified.append(f"LMS-Ascon PQ ({signer}, leaf={leaf_idx}, pinned={pk[:4].hex()}..)")
@@ -1583,18 +1583,18 @@ def verify_manifest_bytes(
             signer_b = str(s.get("signer", "krel")).encode("ascii")[:4].ljust(4, b"\x00")
             tag = bytes.fromhex(str(s["tag_hex"]))
             if hmac.compare_digest(key_id, ascon_hash256(mac_key)[:4]):
-                nonce = b"KFW-MAC-V1\x00\x00" + key_id
+                nonce = b"XFW-MAC-V1\x00\x00" + key_id
                 exp_tag = ascon128_mac(mac_key, nonce, signer_b + digest, b"")
                 if not hmac.compare_digest(tag, exp_tag):
-                    raise KfwError("Manifest Ascon-128-MAC verification failed")
+                    raise XfwError("Manifest Ascon-128-MAC verification failed")
                 verified.append(f"Ascon-128-MAC ({s.get('signer', 'krel')}, key={key_id.hex()})")
     if require_auth and not verified:
-        raise KfwError("Release manifest has no trusted signature (provide --trust-store, --lms-pubkey, or --mac-key)")
+        raise XfwError("Release manifest has no trusted signature (provide --trust-store, --lms-pubkey, or --mac-key)")
     return verified
 
 
 def verify_auth(
-    parsed: ParsedKfw,
+    parsed: ParsedXfw,
     *,
     mac_key: bytes | None = None,
     lms_pubkey: bytes | None = None,
@@ -1609,16 +1609,16 @@ def verify_auth(
     for tag, val in parsed.auth_tlvs:
         if tag == TLV_AUTH_ASCON_MAC:
             if len(val) != 24:
-                raise KfwError("Invalid TLV_AUTH_ASCON_MAC length")
+                raise XfwError("Invalid TLV_AUTH_ASCON_MAC length")
             key_id, signer_b, sig_tag = val[0:4], val[4:8], val[8:24]
             signer = signer_b.rstrip(b"\x00").decode("ascii", errors="replace")
             if mac_key is not None:
                 expected_id = ascon_hash256(mac_key)[:4]
                 if hmac.compare_digest(key_id, expected_id):
-                    nonce = b"KFW-MAC-V1\x00\x00" + key_id
+                    nonce = b"XFW-MAC-V1\x00\x00" + key_id
                     expected_tag = ascon128_mac(mac_key, nonce, signer_b + parsed.root_digest, b"")
                     if not hmac.compare_digest(sig_tag, expected_tag):
-                        raise KfwError(f"Ascon-128-MAC verification failed for signer '{signer}'")
+                        raise XfwError(f"Ascon-128-MAC verification failed for signer '{signer}'")
                     verified.append(f"Ascon-128-MAC ({signer}, key={key_id.hex()})")
         elif tag == TLV_AUTH_LMS_ASCON:
             pk, signer, leaf_idx = lms_verify(val, parsed.root_digest, pinned_pubkey=lms_pubkey)
@@ -1635,15 +1635,15 @@ def verify_auth(
 
     if must_verify and not verified:
         if unpinned:
-            raise KfwError(
+            raise XfwError(
                 f"Container authentication failed: signature not anchored to a trusted key ({'; '.join(unpinned)}). "
                 "Supply --trust-store or --lms-pubkey / --mac-key."
             )
-        raise KfwError("Container requires authentication but no trusted auth record verified")
+        raise XfwError("Container requires authentication but no trusted auth record verified")
     return verified if verified else unpinned
 
 
-def extract_all_parts(parsed: ParsedKfw, decrypt_key: bytes | None = None) -> dict[int, bytes]:
+def extract_all_parts(parsed: ParsedXfw, decrypt_key: bytes | None = None) -> dict[int, bytes]:
     """Decompresses/decrypts and verifies every part's 128-bit Ascon plaintext digest + anti-brick invariants."""
     plaintexts: dict[int, bytes] = {}
     solid_plain: bytes | None = None
@@ -1655,19 +1655,19 @@ def extract_all_parts(parsed: ParsedKfw, decrypt_key: bytes | None = None) -> di
         raw_stored = parsed.raw[p["offset"] : p["offset"] + p["stored_size"]]
         if p["encrypted"]:
             if decrypt_key is None:
-                raise KfwError(f"Part {p['index']} is encrypted; supply --decrypt-key")
+                raise XfwError(f"Part {p['index']} is encrypted; supply --decrypt-key")
             if len(raw_stored) < 32:
-                raise KfwError(f"Encrypted part {p['index']} missing 32 B Ascon-AEAD128 envelope")
+                raise XfwError(f"Encrypted part {p['index']} missing 32 B Ascon-AEAD128 envelope")
             nonce, tag, ct = raw_stored[0:16], raw_stored[16:32], raw_stored[32:]
             part_hdr16 = struct.pack(
                 "<BBBBIII", p["kind"], p["flags"], p["target_idx"], p["slot_or_policy"],
                 p["offset"], p["stored_size"], p["raw_size"],
             )
-            raw_stored = ascon128_decrypt(decrypt_key, nonce, b"KFW-ENC-V1\x00" + part_hdr16, ct, tag)
+            raw_stored = ascon128_decrypt(decrypt_key, nonce, b"XFW-ENC-V1\x00" + part_hdr16, ct, tag)
         lprop = parsed.solid_params.get(p["index"], (DEFAULT_LZMA2_PROP, 0, 0, 0))[0]
         pt = decompress_payload(raw_stored, p["comp"], p["raw_size"], lzma2_prop=lprop)
         if not hmac.compare_digest(ascon_hash256(pt)[:16], p["digest"]):
-            raise KfwError(f"Part {p['index']} ({PART_KIND_NAMES.get(p['kind'], p['kind'])}) plaintext Ascon digest mismatch")
+            raise XfwError(f"Part {p['index']} ({PART_KIND_NAMES.get(p['kind'], p['kind'])}) plaintext Ascon digest mismatch")
         plaintexts[p["index"]] = pt
         if p["kind"] == PART_SOLID_ARENA:
             solid_plain = pt
@@ -1677,13 +1677,13 @@ def extract_all_parts(parsed: ParsedKfw, decrypt_key: bytes | None = None) -> di
         if not p["in_solid"]:
             continue
         if solid_plain is None:
-            raise KfwError(f"Part {p['index']} marked IN_SOLID but no PART_SOLID_ARENA present")
+            raise XfwError(f"Part {p['index']} marked IN_SOLID but no PART_SOLID_ARENA present")
         end = p["offset"] + p["raw_size"]
         if end > len(solid_plain):
-            raise KfwError(f"IN_SOLID part {p['index']} slice [{p['offset']}..{end}] exceeds solid arena {len(solid_plain)}")
+            raise XfwError(f"IN_SOLID part {p['index']} slice [{p['offset']}..{end}] exceeds solid arena {len(solid_plain)}")
         pt = solid_plain[p["offset"] : end]
         if not hmac.compare_digest(ascon_hash256(pt)[:16], p["digest"]):
-            raise KfwError(f"IN_SOLID part {p['index']} plaintext Ascon digest mismatch")
+            raise XfwError(f"IN_SOLID part {p['index']} plaintext Ascon digest mismatch")
         plaintexts[p["index"]] = pt
 
     # 3. Anti-brick checks on all firmware/bootloader/KRX parts
@@ -1691,29 +1691,29 @@ def extract_all_parts(parsed: ParsedKfw, decrypt_key: bytes | None = None) -> di
         pidx = p["index"]
         if p["kind"] in (PART_FIRMWARE, PART_BOOTLOADER):
             if p["target_idx"] >= len(parsed.targets):
-                raise KfwError(f"Firmware part {pidx} has invalid target_idx {p['target_idx']}")
+                raise XfwError(f"Firmware part {pidx} has invalid target_idx {p['target_idx']}")
             if pidx not in parsed.part_addrs:
-                raise KfwError(f"Firmware part {pidx} missing critical TLV_PART_ADDR")
+                raise XfwError(f"Firmware part {pidx} missing critical TLV_PART_ADDR")
             tgt = parsed.targets[p["target_idx"]]
             bus, fwf, load_addr, sp, pc = parsed.part_addrs[pidx]
             fw = plaintexts[pidx]
             if p["kind"] == PART_FIRMWARE and bus == BUS_INTERNAL_FLASH and len(fw) > tgt.flash_max:
-                raise KfwError(f"Firmware part {pidx} size {len(fw)} > target max {tgt.flash_max}")
+                raise XfwError(f"Firmware part {pidx} size {len(fw)} > target max {tgt.flash_max}")
             for pr in parsed.protect_ranges:
                 if pr.target_idx in (0xFF, p["target_idx"]) and pr.bus == bus:
                     if p["kind"] == PART_BOOTLOADER and (pr.flags & 0x0002) == 0:
                         continue
                     if load_addr < pr.end and (load_addr + len(fw)) > pr.start:
-                        raise KfwError(f"Firmware part {pidx} violates protected range [0x{pr.start:08X}..0x{pr.end:08X}]")
+                        raise XfwError(f"Firmware part {pidx} violates protected range [0x{pr.start:08X}..0x{pr.end:08X}]")
             if fwf & FWFLAG_HAS_VECTORS:
                 validate_arm_vectors(fw, load_addr, tgt.sram_kb, expected_sp=sp, expected_pc=pc)
         elif p["kind"] in (PART_KRX_MODULE, PART_OPT_KRX):
             meta = parsed.part_paths.get(pidx)
             if not meta:
-                raise KfwError(f"KRX part {pidx} missing TLV_PART_PATH")
+                raise XfwError(f"KRX part {pidx} missing TLV_PART_PATH")
             if meta["min_abi"] and parsed.krx_abi_ver:
                 if parsed.krx_abi_ver < meta["min_abi"] or (meta["max_abi"] and parsed.krx_abi_ver > meta["max_abi"]):
-                    raise KfwError(f"KRX module {meta['path']} ABI incompatible with firmware")
+                    raise XfwError(f"KRX module {meta['path']} ABI incompatible with firmware")
 
     return plaintexts
 
@@ -1725,18 +1725,18 @@ def select_firmware_for_target(
     mac_key: bytes | None = None,
     lms_pubkey: bytes | None = None,
     decrypt_key: bytes | None = None,
-) -> tuple[bytes, TargetSpec, ParsedKfw]:
+) -> tuple[bytes, TargetSpec, ParsedXfw]:
     """High-level verified loader used by `tools/flasher.py`."""
     data = Path(kfw_path).read_bytes()
-    parsed = parse_kfw(data, verify_root=True)
+    parsed = parse_xfw(data, verify_root=True)
     if parsed.kind in (KIND_BACKUP, KIND_MODULE_PACK):
-        raise KfwError(f"Refusing to flash container kind '{KIND_NAMES[parsed.kind]}' to MCU internal flash")
+        raise XfwError(f"Refusing to flash container kind '{KIND_NAMES[parsed.kind]}' to MCU internal flash")
     verify_auth(parsed, mac_key=mac_key, lms_pubkey=lms_pubkey)
     plaintexts = extract_all_parts(parsed, decrypt_key=decrypt_key)
 
     fw_parts = [p for p in parsed.parts if p["kind"] == PART_FIRMWARE]
     if not fw_parts:
-        raise KfwError("Container contains no PART_FIRMWARE image")
+        raise XfwError("Container contains no PART_FIRMWARE image")
 
     chosen = None
     if target_slug:
@@ -1748,7 +1748,7 @@ def select_firmware_for_target(
                 break
         if chosen is None:
             avail = ", ".join(parsed.targets[p["target_idx"]].slug for p in fw_parts)
-            raise KfwError(f"Target '{target_slug}' not found in .kfw (available: {avail})")
+            raise XfwError(f"Target '{target_slug}' not found in .xfw (available: {avail})")
     elif len(fw_parts) == 1:
         chosen = fw_parts[0]
     else:
@@ -1759,7 +1759,7 @@ def select_firmware_for_target(
                 break
         if chosen is None:
             avail = ", ".join(parsed.targets[p["target_idx"]].slug for p in fw_parts)
-            raise KfwError(f"Multi-target .kfw requires --target ({avail})")
+            raise XfwError(f"Multi-target .xfw requires --target ({avail})")
 
     tgt = parsed.targets[chosen["target_idx"]]
     return plaintexts[chosen["index"]], tgt, parsed
@@ -1776,7 +1776,7 @@ def _parse_hex_key(s: str | None, expected_len: int) -> bytes | None:
     raw = p.read_text().strip() if p.exists() and p.is_file() else s.strip()
     b = bytes.fromhex(raw)
     if len(b) != expected_len:
-        raise KfwError(f"Expected {expected_len}-byte hex key, got {len(b)} bytes")
+        raise XfwError(f"Expected {expected_len}-byte hex key, got {len(b)} bytes")
     return b
 
 
@@ -1790,7 +1790,7 @@ def _git_short_commit() -> str:
 def _make_target_entries(slug_key: str, tidx: int) -> tuple[TargetSpec, BootPolicySpec, list[ProtectRangeSpec]]:
     k = slug_key.lower()
     if k not in BUILTIN_TARGETS:
-        raise KfwError(f"Unknown target '{slug_key}' (supported: uv-k1, uv-k5v3, uv-k10pro)")
+        raise XfwError(f"Unknown target '{slug_key}' (supported: uv-k1, uv-k5v3, uv-k10pro)")
     prof = BUILTIN_TARGETS[k]
     t = TargetSpec(
         target_id=prof["target_id"], mcu_id=prof["mcu_id"], arch_rf=prof["arch_rf"],
@@ -1828,7 +1828,7 @@ def cmd_pack(args: argparse.Namespace) -> int:
 
     for spec in args.fw or []:
         if ":" not in spec:
-            raise KfwError(f"--fw must be TARGET:PATH (got {spec!r})")
+            raise XfwError(f"--fw must be TARGET:PATH (got {spec!r})")
         tname, fpath = spec.split(":", 1)
         tkey = tname.lower()
         if tkey not in target_map:
@@ -1843,7 +1843,7 @@ def cmd_pack(args: argparse.Namespace) -> int:
 
         fw_bytes = Path(fpath).read_bytes()
         if fpath.endswith("_packed.bin"):
-            raise KfwError("Pass raw plaintext firmware.bin to --fw (never XOR-packed *_packed.bin)")
+            raise XfwError("Pass raw plaintext firmware.bin to --fw (never XOR-packed *_packed.bin)")
         parts.append(PartInput(
             kind=PART_FIRMWARE, data=fw_bytes, target_idx=tidx, slot_or_policy=0,
             comp=comp, in_solid=use_solid, page_aligned=not use_solid,
@@ -1867,7 +1867,7 @@ def cmd_pack(args: argparse.Namespace) -> int:
     for spec in args.file or []:
         toks = spec.split(":")
         if len(toks) < 2:
-            raise KfwError(f"--file must be LOCAL_PATH:KERNFS_DEST[:POLICY] (got {spec!r})")
+            raise XfwError(f"--file must be LOCAL_PATH:KERNFS_DEST[:POLICY] (got {spec!r})")
         fpath, dest = Path(toks[0]), toks[1]
         pol = POLICY_BY_NAME[toks[2]] if len(toks) >= 3 else POLICY_IF_MISSING
         parts.append(PartInput(
@@ -1948,8 +1948,8 @@ def cmd_pack(args: argparse.Namespace) -> int:
 
 def cmd_inspect(args: argparse.Namespace) -> int:
     data = Path(args.file).read_bytes()
-    p = parse_kfw(data, verify_root=not args.no_verify)
-    print(f"\n  ⚡ {_BOLD}{_CYAN}KFW Container{_RESET} — {args.file} ({len(data):,} B, body={p.body_size:,} B)")
+    p = parse_xfw(data, verify_root=not args.no_verify)
+    print(f"\n  ⚡ {_BOLD}{_CYAN}XFW Container{_RESET} — {args.file} ({len(data):,} B, body={p.body_size:,} B)")
     print("  ══════════════════════════════════════════════════════════════════")
     print(f"  Spec:       v{p.version >> 4}.{p.version & 0xF} | Kind: {_BOLD}{KIND_NAMES.get(p.kind, p.kind)}{_RESET}")
     print(f"  Version:    {format_semver(p.fw_version)} | sec_cnt={p.sec_cnt} | KRX-ABI={format_abi(p.krx_abi_ver)}")
@@ -1987,7 +1987,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
 
 def cmd_verify(args: argparse.Namespace) -> int:
     data = Path(args.file).read_bytes()
-    p = parse_kfw(data, verify_root=True)
+    p = parse_xfw(data, verify_root=True)
     mac_key = _parse_hex_key(args.mac_key, 16)
     lms_pk = _parse_hex_key(args.lms_pubkey, 32)
     dec_key = _parse_hex_key(args.decrypt_key, 16)
@@ -2010,7 +2010,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
 def cmd_sign(args: argparse.Namespace) -> int:
     path = Path(args.file)
     data = path.read_bytes()
-    p = parse_kfw(data, verify_root=True)
+    p = parse_xfw(data, verify_root=True)
     trailer = bytearray()
     if args.mac_key:
         trailer.extend(make_mac_auth_tlv(p.root_digest, _parse_hex_key(args.mac_key, 16), args.signer))
@@ -2020,7 +2020,7 @@ def cmd_sign(args: argparse.Namespace) -> int:
         trailer.extend(encode_tlv(TLV_AUTH_LMS_ASCON, lms_sign(kobj, p.root_digest, args.signer)))
         save_lms_key_atomic(kp, kobj)
     if not trailer:
-        raise KfwError("Supply --mac-key and/or --lms-key")
+        raise XfwError("Supply --mac-key and/or --lms-key")
     out_path = Path(args.output) if args.output else path
     out_path.write_bytes(data + bytes(trailer))
     _log_ok(f"Appended {len(trailer)} B auth trailer to {_BOLD}{out_path}{_RESET} (body & root_digest unchanged).")
@@ -2067,7 +2067,7 @@ def cmd_trust(args: argparse.Namespace) -> int:
             signer = args.signer or "krel"
             alg = "lms-ascon"
         else:
-            raise KfwError("Supply --key-file (JSON) or --pubkey (64-char hex)")
+            raise XfwError("Supply --key-file (JSON) or --pubkey (64-char hex)")
         key_id_hex = ascon_hash256(bytes.fromhex(pk_hex))[:4].hex()
         channels = [c.strip() for c in (args.channels or "stable,beta,nightly").split(",") if c.strip()]
         keys = [k for k in store["keys"] if str(k.get("pubkey_hex", "")).lower() != pk_hex]
@@ -2093,11 +2093,11 @@ def cmd_trust(args: argparse.Namespace) -> int:
                 k["status"] = "revoked"
                 found = True
         if not found:
-            raise KfwError(f"Key '{args.key_id}' not found in {store_path}")
+            raise XfwError(f"Key '{args.key_id}' not found in {store_path}")
         save_trust_store(store_path, store)
         _log_ok(f"Revoked key {args.key_id} in {store_path}")
         return 0
-    raise KfwError(f"Unknown trust subcommand: {args.trust_cmd}")
+    raise XfwError(f"Unknown trust subcommand: {args.trust_cmd}")
 
 
 def cmd_keygen(args: argparse.Namespace) -> int:
@@ -2118,7 +2118,7 @@ def cmd_keygen(args: argparse.Namespace) -> int:
 
 def cmd_extract(args: argparse.Namespace) -> int:
     data = Path(args.file).read_bytes()
-    p = parse_kfw(data, verify_root=True)
+    p = parse_xfw(data, verify_root=True)
     dec_key = _parse_hex_key(args.decrypt_key, 16)
     pts = extract_all_parts(p, decrypt_key=dec_key)
     out_dir = Path(args.out)
@@ -2155,8 +2155,8 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     assert tag_inc == bytes.fromhex("e355159f292911f794cb1432a0103a8a"), "Ascon128 inc vector mismatch!"
     for n in (0, 1, 7, 8, 9, 15, 16, 33):
         msg = bytes((i * 13 + 5) & 0xFF for i in range(n))
-        ct, tg = ascon128_encrypt(b"\x5A" * 16, b"\xA5" * 16, b"KFW-AAD", msg)
-        assert ascon128_decrypt(b"\x5A" * 16, b"\xA5" * 16, b"KFW-AAD", ct, tg) == msg
+        ct, tg = ascon128_encrypt(b"\x5A" * 16, b"\xA5" * 16, b"XFW-AAD", msg)
+        assert ascon128_decrypt(b"\x5A" * 16, b"\xA5" * 16, b"XFW-AAD", ct, tg) == msg
 
     # 2. PackBits RLE roundtrip
     sample = b"AAAAABBCDEFGGGGGGGGGG" + bytes(range(64))
@@ -2191,7 +2191,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         lms_key_obj=lms_k,
     )
 
-    parsed = parse_kfw(kfw_blob, verify_root=True)
+    parsed = parse_xfw(kfw_blob, verify_root=True)
     auths = verify_auth(parsed, mac_key=mac_key, lms_pubkey=lms_pk, require_auth=True)
     assert len(auths) == 2
     pts = extract_all_parts(parsed, decrypt_key=enc_key)
@@ -2201,9 +2201,9 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     bad = bytearray(kfw_blob)
     bad[100] ^= 0x01
     try:
-        parse_kfw(bytes(bad), verify_root=True)
+        parse_xfw(bytes(bad), verify_root=True)
         raise AssertionError("Tampered body was not rejected!")
-    except KfwError:
+    except XfwError:
         pass
 
     # 5. Anti-brick: protected QS-1 range overlap must be rejected
@@ -2214,19 +2214,19 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
             parts=[PartInput(kind=PART_FIRMWARE, data=fake_fw_bytes, target_idx=0, load_addr=0x08002700)],
         )
         raise AssertionError("QS-1 factory page overlap was not rejected!")
-    except KfwError:
+    except XfwError:
         pass
 
     # 6. Anti-brick: path traversal onto /sys/calib.dat must be rejected
     try:
         validate_kernfs_path("/sys/calib.dat", allow_calib=False)
         raise AssertionError("Calibration overwrite path was not rejected!")
-    except KfwError:
+    except XfwError:
         pass
     try:
         validate_kernfs_path("/apps/../sys/calib.dat", allow_calib=False)
         raise AssertionError("Path traversal was not rejected!")
-    except KfwError:
+    except XfwError:
         pass
 
     # 7. Anti-brick: corrupted ARM vector table (bad SP) must be rejected
@@ -2234,7 +2234,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
         bad_fw = struct.pack("<IIII", 0x00001234, 0x08002841, 0x08002851, 0x08002861) + b"\x00" * 64
         validate_arm_vectors(bad_fw, 0x08002800, 16)
         raise AssertionError("Invalid ARM SP was not rejected!")
-    except KfwError:
+    except XfwError:
         pass
 
     # 8. Real KRX ABI v5 inspection + Trust Store verification, unpinned rejection, revocation, & manifest signing
@@ -2256,7 +2256,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     try:
         verify_auth(parsed, require_auth=True)
         raise AssertionError("Unpinned self-signed LMS-Ascon was not rejected under require_auth=True!")
-    except KfwError:
+    except XfwError:
         pass
 
     # Active trust-store entry must verify, and revoked entry must fail
@@ -2285,10 +2285,10 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
     try:
         verify_auth(parsed, trust_store=t_store, require_auth=True)
         raise AssertionError("Revoked LMS key was not rejected!")
-    except KfwError as exc:
+    except XfwError as exc:
         assert "REVOKED" in str(exc)
 
-    _log_ok("All .kfw selftests passed (Ascon-Hash256, Ascon-AEAD128, Ascon-128-MAC, PQ LMS-Ascon, Trust Store, Manifest Sig, KRX ABI v5, Solid ARMTHUMB+LZMA2, RLE, anti-brick guards).")
+    _log_ok("All .xfw selftests passed (Ascon-Hash256, Ascon-AEAD128, Ascon-128-MAC, PQ LMS-Ascon, Trust Store, Manifest Sig, KRX ABI v5, Solid ARMTHUMB+LZMA2, RLE, anti-brick guards).")
     return 0
 
 
@@ -2305,7 +2305,7 @@ def _fetch_bytes_or_file(src: str, timeout: float = 20.0) -> tuple[bytes, str]:
             return resp.read(), src
     p = Path(src)
     if not p.is_file():
-        raise KfwError(f"File not found: {p}")
+        raise XfwError(f"File not found: {p}")
     return p.read_bytes(), str(p)
 
 
@@ -2345,14 +2345,14 @@ def check_for_updates(
                     mac_key=mac_key,
                     require_auth=require_auth,
                 )
-            kfw_assets = [a for n, a in assets.items() if n.lower().endswith(".kfw")]
+            kfw_assets = [a for n, a in assets.items() if n.lower().endswith(".xfw")]
             if kfw_assets:
                 tag = str(rel.get("tag_name", "")).lstrip("v")
                 newer = True
                 if current_version:
                     try:
                         newer = pack_semver(tag) > pack_semver(current_version)
-                    except KfwError:
+                    except XfwError:
                         newer = tag != current_version
                 return {
                     "source": source,
@@ -2367,7 +2367,7 @@ def check_for_updates(
                         for a in kfw_assets
                     ],
                 }
-        raise KfwError(f"No matching '{channel}' releases found on GitHub repo {source}")
+        raise XfwError(f"No matching '{channel}' releases found on GitHub repo {source}")
 
     raw, resolved = _fetch_bytes_or_file(source)
     manifest = json.loads(raw.decode("utf-8"))
@@ -2393,7 +2393,7 @@ def check_for_updates(
         )
         manifest_verified = bool(auth_notes) and all("UNPINNED" not in a for a in auth_notes)
     elif require_auth:
-        raise KfwError(f"Release manifest signature missing: {sig_src}")
+        raise XfwError(f"Release manifest signature missing: {sig_src}")
 
     ver = str(manifest.get("version", "0.0.0"))
     sec_cnt = int(manifest.get("sec_cnt", 0))
@@ -2401,7 +2401,7 @@ def check_for_updates(
     if current_version:
         try:
             newer = (pack_semver(ver) > pack_semver(current_version)) or (sec_cnt > current_sec_cnt)
-        except KfwError:
+        except XfwError:
             newer = ver != current_version
     return {
         "source": resolved,
@@ -2417,7 +2417,7 @@ def check_for_updates(
 
 
 def backup_radio_over_rigwire(client: Any, out_path: Path) -> Path:
-    """Pull calibration + /pref/*.cfg over RigWire (v1 or v2) into an Ascon-verified `.kfw` backup."""
+    """Pull calibration + /pref/*.cfg over RigWire (v1 or v2) into an Ascon-verified `.xfw` backup."""
     paths = ["/sys/calib.dat", "/sys/calib.sig"]
     try:
         for ent in client.ls("/pref"):
@@ -2439,7 +2439,7 @@ def backup_radio_over_rigwire(client: Any, out_path: Path) -> Path:
             continue
 
     if not parts:
-        raise KfwError("Could not read any calibration or preference files for backup")
+        raise XfwError("Could not read any calibration or preference files for backup")
     t0, bp0, prs0 = _make_target_entries("uv-k1", 0)
     kfw_blob = build_kfw(
         kind=KIND_BACKUP,
@@ -2459,7 +2459,7 @@ def backup_radio_over_rigwire(client: Any, out_path: Path) -> Path:
 
 def provision_kfw_parts_over_rigwire(
     client: Any,
-    parsed: ParsedKfw,
+    parsed: ParsedXfw,
     plaintexts: dict[int, bytes],
     *,
     dry_run: bool = False,
@@ -2492,7 +2492,7 @@ def provision_kfw_parts_over_rigwire(
             continue
         if policy == POLICY_VERIFY_ONLY:
             if not same:
-                raise KfwError(f"Verify-only part mismatch on radio: {rpath}")
+                raise XfwError(f"Verify-only part mismatch on radio: {rpath}")
             report["verified"].append(rpath)
             continue
         if policy in (POLICY_IF_MISSING, POLICY_PRESERVE_USER) and exists:
@@ -2509,7 +2509,7 @@ def provision_kfw_parts_over_rigwire(
             client.push_bytes(data, rpath)
             post = client.stat(rpath)
             if not post.get("exists") or int(post.get("size", -1)) != len(data) or (int(post.get("crc32", 0)) & 0xFFFFFFFF) != want_crc:
-                raise KfwError(f"Post-install CRC-32 verification failed for {rpath}")
+                raise XfwError(f"Post-install CRC-32 verification failed for {rpath}")
         report["installed"].append(rpath)
     return report
 
@@ -2526,7 +2526,7 @@ def _wait_for_port(vid_pid: str, preferred_port: str | None, timeout_s: float) -
         if preferred_port and Path(preferred_port).exists():
             return preferred_port
         time.sleep(0.2)
-    raise KfwError(f"Timed out waiting for USB device ({vid_pid}) after {timeout_s:.0f}s")
+    raise XfwError(f"Timed out waiting for USB device ({vid_pid}) after {timeout_s:.0f}s")
 
 
 def cmd_check_update(args: argparse.Namespace) -> int:
@@ -2565,7 +2565,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     import flasher as _flasher  # noqa: E402
 
     raw, resolved = _fetch_bytes_or_file(args.file)
-    parsed = parse_kfw(raw, verify_root=True)
+    parsed = parse_xfw(raw, verify_root=True)
     mac_key = _parse_hex_key(args.mac_key, 16)
     lms_pk = _parse_hex_key(args.lms_pubkey, 32)
     dec_key = _parse_hex_key(args.decrypt_key, 16)
@@ -2624,7 +2624,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
             batt_mv = int(telem.get("battery_mv", 0))
             min_mv = max((bp.min_battery_mv for bp in parsed.boot_policies), default=0)
             if batt_mv > 0 and min_mv > 0 and batt_mv < min_mv and not args.ignore_battery:
-                raise KfwError(f"Battery voltage {batt_mv} mV is below safe flash threshold {min_mv} mV (charge radio or pass --ignore-battery)")
+                raise XfwError(f"Battery voltage {batt_mv} mV is below safe flash threshold {min_mv} mV (charge radio or pass --ignore-battery)")
             if batt_mv > 0:
                 _log_info(f"Battery check OK: {batt_mv} mV (min {min_mv} mV)")
 
@@ -2632,7 +2632,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                 bdir = Path(args.backup_dir) if args.backup_dir else (Path.home() / ".local" / "share" / "kern" / "backups")
                 ts = time.strftime("%Y%m%d-%H%M%S")
                 serial_tag = str(telem.get("serial_str") or "radio").replace(" ", "_")
-                bpath = backup_radio_over_rigwire(cli, bdir / f"kern-backup-{serial_tag}-{ts}.kfw")
+                bpath = backup_radio_over_rigwire(cli, bdir / f"kern-backup-{serial_tag}-{ts}.xfw")
                 _log_ok(f"Saved pre-upgrade calibration/config backup -> {bpath}")
 
             if chosen_fw is not None:
@@ -2640,11 +2640,11 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                 cli.reboot(mode=1)
         finally:
             cli.close()
-    except KfwError:
+    except XfwError:
         raise
     except Exception as exc:
         if chosen_fw is None:
-            raise KfwError(f"RigWire connection required for module-only update: {exc}") from exc
+            raise XfwError(f"RigWire connection required for module-only update: {exc}") from exc
         _cli_ui.warn(f"RigWire not online ({exc}); expecting radio already in bootloader (PTT+Power-On)...")
 
     if chosen_fw is not None:
@@ -2685,17 +2685,17 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
 
 def _write_temp_kfw(raw: bytes) -> Path:
     import tempfile
-    p = Path(tempfile.gettempdir()) / f"kern-upgrade-{os.getpid()}.kfw"
+    p = Path(tempfile.gettempdir()) / f"kern-upgrade-{os.getpid()}.xfw"
     p.write_bytes(raw)
     return p
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Kern Firmware Container (.kfw) Tool")
+    ap = argparse.ArgumentParser(description="Kern Firmware Container (.xfw) Tool")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p_pack = sub.add_parser("pack", help="Pack a .kfw container")
-    p_pack.add_argument("output", help="Output .kfw path")
+    p_pack = sub.add_parser("pack", help="Pack a .xfw container")
+    p_pack.add_argument("output", help="Output .xfw path")
     p_pack.add_argument("--name", default="Kern OS", help="Package display name")
     p_pack.add_argument("--version", default="0.1.0", help="SemVer (e.g. 0.1.0 or 0.2.0-rc.1)")
     p_pack.add_argument("--sec-cnt", type=int, default=0, help="Monotonic anti-rollback counter")
@@ -2714,13 +2714,13 @@ def main() -> int:
     p_pack.add_argument("--signer", default="krel", help="4-char ASCII signer tag")
     p_pack.set_defaults(func=cmd_pack)
 
-    p_insp = sub.add_parser("inspect", help="Inspect a .kfw header, targets, policy, and parts in O(1)")
-    p_insp.add_argument("file", help="Path to .kfw file")
+    p_insp = sub.add_parser("inspect", help="Inspect a .xfw header, targets, policy, and parts in O(1)")
+    p_insp.add_argument("file", help="Path to .xfw file")
     p_insp.add_argument("--no-verify", action="store_true", help="Skip root Ascon-Hash256 verification")
     p_insp.set_defaults(func=cmd_inspect)
 
     p_ver = sub.add_parser("verify", help="Verify Ascon digests, auth records, vectors, and fences")
-    p_ver.add_argument("file", help="Path to .kfw file")
+    p_ver.add_argument("file", help="Path to .xfw file")
     p_ver.add_argument("--mac-key", help="16-byte hex key (or file) for Ascon-128-MAC")
     p_ver.add_argument("--lms-pubkey", help="32-byte hex public key (or file) for LMS-Ascon")
     p_ver.add_argument("--trust-store", help="Path to trusted-keys.json trust ring")
@@ -2730,8 +2730,8 @@ def main() -> int:
     p_ver.set_defaults(func=cmd_verify)
 
     p_sign = sub.add_parser("sign", help="Append Ascon-128-MAC or PQ LMS-Ascon auth block without mutating body")
-    p_sign.add_argument("file", help="Input .kfw file")
-    p_sign.add_argument("-o", "--output", help="Output .kfw path (default: overwrite in place)")
+    p_sign.add_argument("file", help="Input .xfw file")
+    p_sign.add_argument("-o", "--output", help="Output .xfw path (default: overwrite in place)")
     p_sign.add_argument("--mac-key", help="16-byte hex key (or file)")
     p_sign.add_argument("--lms-key", help="Path to LMS-Ascon private key JSON")
     p_sign.add_argument("--signer", default="krel", help="4-char ASCII signer tag")
@@ -2759,7 +2759,7 @@ def main() -> int:
     p_tr.set_defaults(func=cmd_trust)
 
     p_up = sub.add_parser("upgrade", help="Safe 2-phase radio upgrade (verify + auto-backup + Phase A flash + Phase B RigWire sync)")
-    p_up.add_argument("file", help="Path or http(s):// URL to .kfw container")
+    p_up.add_argument("file", help="Path or http(s):// URL to .xfw container")
     p_up.add_argument("-p", "--port", help="Serial port (auto-detected if omitted)")
     p_up.add_argument("-t", "--target", help="Target slug for multi-target bundles (e.g. uv-k1, uv-k10pro)")
     p_up.add_argument("--trust-store", help="Path to trusted-keys.json trust ring")
@@ -2767,8 +2767,8 @@ def main() -> int:
     p_up.add_argument("--lms-pubkey", help="32-byte hex LMS-Ascon public key")
     p_up.add_argument("--mac-key", help="16-byte hex Ascon-128-MAC key")
     p_up.add_argument("--decrypt-key", help="16-byte hex Ascon-AEAD128 decrypt key")
-    p_up.add_argument("--require-auth", action="store_true", help="Refuse unsigned or untrusted .kfw containers")
-    p_up.add_argument("--backup-dir", help="Directory for pre-upgrade calibration/config .kfw backups")
+    p_up.add_argument("--require-auth", action="store_true", help="Refuse unsigned or untrusted .xfw containers")
+    p_up.add_argument("--backup-dir", help="Directory for pre-upgrade calibration/config .xfw backups")
     p_up.add_argument("--skip-backup", action="store_true", help="Skip automatic pre-upgrade calibration backup")
     p_up.add_argument("--skip-flash", action="store_true", help="Skip Phase A MCU flash (sync modules/assets only)")
     p_up.add_argument("--skip-modules", action="store_true", help="Skip Phase B RigWire module/asset sync")
@@ -2788,8 +2788,8 @@ def main() -> int:
     p_cu.add_argument("--json", action="store_true", help="Emit JSON output")
     p_cu.set_defaults(func=cmd_check_update)
 
-    p_ext = sub.add_parser("extract", help="Extract verified firmware/modules from a .kfw container")
-    p_ext.add_argument("file", help="Input .kfw file")
+    p_ext = sub.add_parser("extract", help="Extract verified firmware/modules from a .xfw container")
+    p_ext.add_argument("file", help="Input .xfw file")
     p_ext.add_argument("-o", "--out", default="kfw_out", help="Output directory")
     p_ext.add_argument("--target", help="Filter firmware by target slug")
     p_ext.add_argument("--xor", action="store_true", help="Apply Quansheng XOR-16 wire obfuscation to extracted firmware")
@@ -2802,7 +2802,7 @@ def main() -> int:
     args = ap.parse_args()
     try:
         return args.func(args)
-    except KfwError as e:
+    except XfwError as e:
         _log_err(str(e))
         return 1
 

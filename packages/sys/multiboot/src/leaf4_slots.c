@@ -1,5 +1,5 @@
 /*
- * Multiboot Leaf 4: Borderless 5-Row Boot Slot Browser (/boot/*.kfw, *.uf2, *.bin)
+ * Multiboot Leaf 4: Borderless 5-Row Boot Slot Browser (/boot/*.xfw, *.uf2, *.bin)
  */
 #include "mb_shared.h"
 
@@ -14,7 +14,7 @@ static u8 is_img(const char* name, u32 len) {
     if (len < 4u || name[len - 4u] != '.') return 0u;
     const char* s = name + len - 3u;
     u32 w = ((u32)(s[0] | 32u) << 16) | ((u32)(s[1] | 32u) << 8) | (u32)(s[2] | 32u);
-    return (w == 0x6B6677u || w == 0x756632u || w == 0x62696Eu); /* kfw, uf2, bin */
+    return (w == 0x786677u || w == 0x756632u || w == 0x62696Eu); /* xfw, uf2, bin */
 }
 
 static void render_slots(const KrxApiTable* api, const MbState* st, u8 sel, u8 top, u8 solid) {
@@ -22,7 +22,7 @@ static void render_slots(const KrxApiTable* api, const MbState* st, u8 sel, u8 t
     krx_clear(api);
     if (!sc->slot_count) {
         st->ui.draw_ctr(api, 23, "No images in /boot");
-        st->ui.draw_ctr(api, 34, "Copy .kfw/.uf2/.bin");
+        st->ui.draw_ctr(api, 34, "Copy .xfw/.uf2/.bin");
     } else {
         for (u8 row = 0u; row < 5u; row++) {
             u8 idx = (u8)(top + row);

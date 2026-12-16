@@ -49,10 +49,10 @@ MIN_RECORD_LEN = 10
 def _ascon128_mac(key: bytes, nonce: bytes, data: bytes) -> bytes:
     """Bit-exact Ascon-128 MAC matching `crypto::ascon::Ascon128::compute_mac`."""
     try:
-        from kfw import ascon128_mac
+        from xfw import ascon128_mac
     except ImportError:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        from kfw import ascon128_mac
+        from xfw import ascon128_mac
     return ascon128_mac(key, nonce, b"", data)
 
 

@@ -17,14 +17,13 @@ fn trng_mut() -> &'static mut HardwareTrng {
 /// (before apps touch `TRANSIENT_ARENA`) and live multi-domain timer/ADC noise.
 #[inline(never)]
 pub fn init_cold_boot() {
-    let pool = trng_mut();
     #[cfg(all(target_arch = "arm", not(test)))]
     {
         // Harvest first 64 aligned words (256 B) of power-up `.uninit` SRAM metastability.
         let sram = unsafe {
             core::slice::from_raw_parts(crate::data::arena::arena_base_ptr() as *const u32, 64)
         };
-        pool.absorb_words(EntropySource::SramBoot, sram, 64);
+        trng_mut().absorb_words(EntropySource::SramBoot, sram, 64);
     }
     for _ in 0..8 {
         feed(EntropySource::ClockJitter, 0, 8);

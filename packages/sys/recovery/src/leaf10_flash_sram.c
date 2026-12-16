@@ -131,7 +131,7 @@ u32 leaf10_entry(u32 op, const KrxApiTable* api, void* param) {
     } else {
         u32 pages = (job->raw_size + 255u) >> 8;
         if (pages > max_pages) pages = max_pages;
-        u8 is_rle = (job->fmt == FLASH_FMT_KFW_RLE);
+        u8 is_rle = (job->fmt == FLASH_FMT_XFW_RLE);
         for (u32 p = 0u; p < pages; p++) {
             pull(&s, (u8*)pg, 256u, is_rle);
             if (p) flash_page(app_base, app_base + (p << 8), pg);

@@ -157,7 +157,7 @@ pub fn icon_for_entry(name: &[u8], is_dir: bool) -> u8 {
     if is_dir {
         return icon::FILE_FOLDER;
     }
-    const EXTS: &[u8] = b".pkg\0.mod\0.cfg\0.ch\0.ct\0.zn\0.bnd\0.vfo\0.dat\0.sig\0.bak\0.kfw\0.bin\0.log\0.hst\0.txt\0.anm\0.gif\0.rle\0.bmp\0";
+    const EXTS: &[u8] = b".pkg\0.mod\0.cfg\0.ch\0.ct\0.zn\0.bnd\0.vfo\0.dat\0.sig\0.bak\0.xfw\0.bin\0.log\0.hst\0.txt\0.anm\0.gif\0.rle\0.bmp\0";
     const ICONS: [u8; 20] = [
         icon::APPS,
         icon::APPS,

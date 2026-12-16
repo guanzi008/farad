@@ -83,7 +83,7 @@ static inline u8 dfu_is_k10pro(void) {
 #define KBHP_CMD_RESTORE_GOLDEN 2u /* Stage-2 kboot: restore /boot/kern_golden.bin */
 #define KBHP_CMD_UART_RESCUE    3u /* Stage-2 kboot: enter UART rescue console */
 #define KBHP_CMD_VERIFY_ONLY    4u /* Verify app flash integrity & reboot */
-#define KBHP_CMD_MSC_DFU        5u /* Staged USB MSC virtual drive (.uf2/.kfw) */
+#define KBHP_CMD_MSC_DFU        5u /* Staged USB MSC virtual drive (.uf2/.xfw) */
 #define KBHP_CMD_RAM_EXEC       6u /* Zero-wear SRAM live-boot handoff */
 
 /* Detected primary bootloader family at 0x0800_0000 */

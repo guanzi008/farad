@@ -45,8 +45,8 @@ static inline u32 mb_app_max_pages(void) {
 /* Flashable image formats */
 #define FLASH_FMT_NONE    0u
 #define FLASH_FMT_RAW     1u
-#define FLASH_FMT_KFW_RAW 2u
-#define FLASH_FMT_KFW_RLE 3u
+#define FLASH_FMT_XFW_RAW 2u
+#define FLASH_FMT_XFW_RLE 3u
 #define FLASH_FMT_UF2     4u
 
 typedef struct {

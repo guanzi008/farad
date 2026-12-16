@@ -143,7 +143,7 @@ impl FileType {
             FileType::ToneSequence => "ton",
             FileType::Calibration => "dat",
             FileType::Font => "fnt",
-            FileType::Firmware => "kfw",
+            FileType::Firmware => "xfw",
             FileType::Signature => "sig",
             FileType::Message => "msg",
             FileType::Text => "txt",
@@ -221,7 +221,7 @@ impl FileType {
             FileType::Font
         } else if name.ends_with(".lng") {
             FileType::Language
-        } else if name.ends_with(".kfw") {
+        } else if name.ends_with(".xfw") {
             FileType::Firmware
         } else if name.ends_with(".msg") {
             FileType::Message
@@ -1591,7 +1591,7 @@ mod tests {
     #[test]
     fn every_file_type_maps_to_valid_system_glyph() {
         assert_eq!(FileType::AppExecutable.icon_id(), icon::APPS);
-        assert_eq!(FileType::from_filename("kern.kfw"), FileType::Firmware);
+        assert_eq!(FileType::from_filename("farad.xfw"), FileType::Firmware);
         assert_eq!(FileType::from_filename("channels.ch"), FileType::Channels);
         assert_eq!(FileType::from_filename("contacts.ct"), FileType::Contacts);
     }

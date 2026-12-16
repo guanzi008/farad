@@ -211,11 +211,11 @@ def main():
     parser.add_argument("--size", action="store_true", help="Display memory section allocation breakdown")
     parser.add_argument("--deny-warnings", action="store_true", help="Fail the build if any compiler warnings are emitted")
     parser.add_argument("--json", dest="json_out", help="Write structured memory usage telemetry to a JSON file")
-    parser.add_argument("--version", dest="fw_version", help="Override firmware SemVer embedded in target/kern.kfw")
-    parser.add_argument("--sec-cnt", type=int, default=0, help="Monotonic anti-rollback security counter for target/kern.kfw")
-    parser.add_argument("--lms-key", help="LMS-Ascon private key JSON to sign target/kern.kfw (or env KERN_LMS_KEY)")
+    parser.add_argument("--version", dest="fw_version", help="Override firmware SemVer embedded in target/kern.xfw")
+    parser.add_argument("--sec-cnt", type=int, default=0, help="Monotonic anti-rollback security counter for target/kern.xfw")
+    parser.add_argument("--lms-key", help="LMS-Ascon private key JSON to sign target/kern.xfw (or env KERN_LMS_KEY)")
     parser.add_argument("--mac-key", help="16-byte hex key/file for Ascon-128-MAC signing (or env KERN_MAC_KEY)")
-    parser.add_argument("--signer", default="krel", help="4-char ASCII signer tag for .kfw auth trailer")
+    parser.add_argument("--signer", default="krel", help="4-char ASCII signer tag for .xfw auth trailer")
     parser.add_argument("--require-signed", action="store_true", help="Fail build if no signing key is configured")
 
     args = parser.parse_args()
@@ -392,7 +392,7 @@ def main():
 
     # Step 3: Resolve Canonical Standard Artifact Naming (`target/dist/kern-<ver>-<target>-<sha>.*`)
     fw_ver = args.fw_version or (cfg.get("project", {}) if cfg else {}).get("version", "0.1.0")
-    kfw_slug = "uv-k10pro" if device_raw.lower() == "uv-k10pro" else "uv-k1"
+    xfw_slug = "uv-k10pro" if device_raw.lower() == "uv-k10pro" else "uv-k1"
     target_slug = device_raw.lower().replace(" ", "-")
     git_sha = git_short_sha(root_dir)
     profile_suffix = "-dev" if args.dev else ""
@@ -402,7 +402,7 @@ def main():
     dist_dir.mkdir(parents=True, exist_ok=True)
     dist_bin = dist_dir / f"{stem}.bin"
     dist_qs = dist_dir / f"{stem}.qs.bin"
-    dist_kfw = dist_dir / f"{stem}.kfw"
+    dist_xfw = dist_dir / f"{stem}.xfw"
     dist_elf = dist_dir / f"{stem}.elf"
     dist_manifest = dist_dir / f"{stem}.manifest.json"
     dist_sums = dist_dir / "SHA256SUMS"
@@ -413,7 +413,7 @@ def main():
     update_default_aliases = not args.target
     target_bin = root_dir / "target" / "firmware.bin"
     target_packed = root_dir / "target" / "firmware_packed.bin"
-    target_kfw = root_dir / "target" / "kern.kfw"
+    target_xfw = root_dir / "target" / "kern.xfw"
     target_elf = root_dir / "target" / "kern_firmware.elf"
 
     print(f" {BLUE}{INVERT} BIN   {RESET} Extracting raw ARM Cortex-M0+ binary ({dist_bin.name})...")
@@ -443,35 +443,35 @@ def main():
     else:
         print(f" {YELLOW}{INVERT} SKIP  {RESET} tools/pack.py not found, skipping bootloader packaging.")
 
-    # Step 4.05: Pack MCU-OTA .kfw Container (verifiable & flashable on-device from Recovery)
-    kfw_tool = root_dir / "tools" / "kfw.py"
-    if kfw_tool.exists():
+    # Step 4.05: Pack MCU-OTA .xfw Container (verifiable & flashable on-device from Recovery)
+    xfw_tool = root_dir / "tools" / "xfw.py"
+    if xfw_tool.exists():
         lms_key = args.lms_key or os.environ.get("KERN_LMS_KEY")
         mac_key = args.mac_key or os.environ.get("KERN_MAC_KEY")
         if args.require_signed and not (lms_key or mac_key):
             print(f" {RED}{INVERT} ERROR {RESET} --require-signed set, but no --lms-key / --mac-key / KERN_LMS_KEY / KERN_MAC_KEY provided.")
             sys.exit(1)
         signed_note = " + signing" if (lms_key or mac_key) else ""
-        print(f" {BLUE}{INVERT} KFW   {RESET} Packing & verifying MCU-OTA .kfw container ({dist_kfw.name}{signed_note})...")
-        kfw_argv = [
-            sys.executable, str(kfw_tool), "pack", str(dist_kfw),
+        print(f" {BLUE}{INVERT} XFW   {RESET} Packing & verifying MCU-OTA .xfw container ({dist_xfw.name}{signed_note})...")
+        xfw_argv = [
+            sys.executable, str(xfw_tool), "pack", str(dist_xfw),
             "--kind", "firmware", "--mcu-ota",
             "--name", "Kern OS",
             "--version", str(fw_ver),
             "--sec-cnt", str(args.sec_cnt),
-            "--fw", f"{kfw_slug}:{dist_bin}",
+            "--fw", f"{xfw_slug}:{dist_bin}",
         ]
         if lms_key:
-            kfw_argv.extend(["--lms-key", lms_key])
+            xfw_argv.extend(["--lms-key", lms_key])
         if mac_key:
-            kfw_argv.extend(["--mac-key", mac_key])
+            xfw_argv.extend(["--mac-key", mac_key])
         if lms_key or mac_key:
-            kfw_argv.extend(["--signer", args.signer])
-        res_kfw = subprocess.run(kfw_argv, capture_output=True, text=True, env=cli_ui.cargo_env())
-        if res_kfw.returncode != 0:
-            print(f" {RED}{INVERT} ERROR {RESET} KFW packing failed: {res_kfw.stderr or res_kfw.stdout}")
+            xfw_argv.extend(["--signer", args.signer])
+        res_xfw = subprocess.run(xfw_argv, capture_output=True, text=True, env=cli_ui.cargo_env())
+        if res_xfw.returncode != 0:
+            print(f" {RED}{INVERT} ERROR {RESET} XFW packing failed: {res_xfw.stderr or res_xfw.stdout}")
             sys.exit(1)
-        verify_argv = [sys.executable, str(kfw_tool), "verify", str(dist_kfw)]
+        verify_argv = [sys.executable, str(xfw_tool), "verify", str(dist_xfw)]
         trust_store = root_dir / "keys" / "trusted-keys.json"
         if trust_store.is_file() and (lms_key or mac_key):
             verify_argv.extend(["--trust-store", str(trust_store)])
@@ -481,10 +481,10 @@ def main():
             verify_argv.append("--require-auth")
         res_ver = subprocess.run(verify_argv, capture_output=True, text=True, env=cli_ui.cargo_env())
         if res_ver.returncode != 0:
-            print(f" {RED}{INVERT} ERROR {RESET} KFW verification failed: {res_ver.stderr or res_ver.stdout}")
+            print(f" {RED}{INVERT} ERROR {RESET} XFW verification failed: {res_ver.stderr or res_ver.stdout}")
             sys.exit(1)
         if update_default_aliases:
-            shutil.copy2(dist_kfw, target_kfw)
+            shutil.copy2(dist_xfw, target_xfw)
 
     # Step 4.1: Stage Native ARM ELF for `kern-emu` & GDB/SWD debugging
     if elf_path.exists():
@@ -493,7 +493,7 @@ def main():
             shutil.copy2(elf_path, target_elf)
 
     # Step 4.2: Emit Standard Build Manifest & GNU SHA256SUMS
-    staged = [p for p in (dist_kfw, dist_qs, dist_bin, dist_elf) if p.exists()]
+    staged = [p for p in (dist_xfw, dist_qs, dist_bin, dist_elf) if p.exists()]
     artifact_entries = {}
     sum_lines = []
     for p in staged:
@@ -523,8 +523,8 @@ def main():
     dist_sums.write_text("\n".join(sum_lines) + "\n")
 
     print(f"\n {GREEN}{BOLD}✨ Build Artifacts Ready ({stem}):{RESET}")
-    if dist_kfw.exists():
-        print(f"   • KFW Container: {WHITE}target/dist/{dist_kfw.name}{RESET} ({dist_kfw.stat().st_size:,} B, MCU-OTA verified)")
+    if dist_xfw.exists():
+        print(f"   • XFW Container: {WHITE}target/dist/{dist_xfw.name}{RESET} ({dist_xfw.stat().st_size:,} B, MCU-OTA verified)")
     if dist_qs.exists():
         print(f"   • Bootloader:    {WHITE}target/dist/{dist_qs.name}{RESET} ({dist_qs.stat().st_size:,} B)")
     print(f"   • Raw Binary:    {WHITE}target/dist/{dist_bin.name}{RESET} ({total_flash:,} B)")
@@ -536,7 +536,7 @@ def main():
     if args.flash:
         print(f"\n {BLUE}{INVERT} FLASH {RESET} Launching radio bootloader flasher...")
         flasher_tool = root_dir / "tools" / "flasher.py"
-        flash_src = dist_kfw if dist_kfw.exists() else dist_qs
+        flash_src = dist_xfw if dist_xfw.exists() else dist_qs
         flash_cmd = f"python3 {flasher_tool} {flash_src}"
         if args.port:
             flash_cmd += f" --port {args.port}"

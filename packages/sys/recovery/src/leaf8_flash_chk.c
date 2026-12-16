@@ -50,7 +50,7 @@ u32 leaf8_entry(u32 op, const KrxApiTable* api, void* param) {
     } else {
         for (u32 i = 0u; i < 256u; i++) job->page0[i] = 0xFFu;
         u8 ok = 0u;
-        if (job->fmt == FLASH_FMT_RAW || job->fmt == FLASH_FMT_KFW_RAW) {
+        if (job->fmt == FLASH_FMT_RAW || job->fmt == FLASH_FMT_XFW_RAW) {
             ok = st->ui.rd_at(api, path, plen, job->data_off, job->page0, 256u) >= 16u;
         } else if (job->fmt == FLASH_FMT_UF2) {
             for (u32 b = 0u, n = job->stored_size >> 9; b < n; b++) {
