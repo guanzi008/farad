@@ -964,12 +964,10 @@ impl<B: UsbBus> UsbDriver<B> {
                 self.ext_setup_pending = false;
                 self.configured = false;
                 if self.is_initialized {
-                    let pwr = self.rd(0x01);
-                    self.wr(0x01, pwr & !USB_POWER_SOFTCONN);
-                    self.is_connected = false;
-                    self.consecutive_sof = 0;
-                    // 150 ms SE0 disconnect satisfies Linux/macOS/Windows 100 ms hub debounce
-                    // for automatic cable-free re-enumeration (headless-safe).
+                    // Truly drop the PHY (SOFTCONN alone never released the pull-up), then let
+                    // `poll()` re-init after 150 ms so the host re-enumerates the new descriptor
+                    // (satisfies the 100 ms hub debounce on Linux/macOS/Windows).
+                    self.disconnect_for_sleep();
                     self.backoff_until_ms = self.bus.millis().wrapping_add(150).max(1);
                 } else {
                     self.init();

@@ -49,12 +49,20 @@ fn scan_all(api: &KrxApiTable, st: &mut MscState) {
     let mut dir_id = 0u8;
     while (dir_id as usize) < NUM_DIRS {
         let dir = nth_dir_path(dir_id as usize);
-        let mut ent_u = MaybeUninit::<KrxDirEntry>::uninit();
-        let ent = unsafe { ent_u.assume_init_mut() };
         let mut off = 0u32;
-        while (st.file_count as usize) < MAX_FILES
-            && api.list_dir_page(dir, off, core::slice::from_mut(ent)) > 0
-        {
+        // `sec_buf` is idle during the scan (4-byte aligned): batch 16 entries per flash walk.
+        let ents = unsafe {
+            core::slice::from_raw_parts_mut(st.sec_buf.as_mut_ptr() as *mut KrxDirEntry, 16)
+        };
+        'dir: while (st.file_count as usize) < MAX_FILES {
+            let got = api.list_dir_page(dir, off, ents);
+            if got == 0 {
+                break;
+            }
+            let mut gi = 0usize;
+            while gi < got && (st.file_count as usize) < MAX_FILES {
+            let ent = unsafe { &*(st.sec_buf.as_ptr() as *const KrxDirEntry).add(gi) };
+            gi += 1;
             off += 1;
             if ent.is_dir != 0 || ent.size == 0 {
                 continue;
@@ -79,6 +87,10 @@ fn scan_all(api: &KrxApiTable, st: &mut MscState) {
             }
             next_cl = next_cl.saturating_add(((ent.size + 2047) >> 11).max(1) as u16);
             st.file_count += 1;
+            }
+            if got < 16 {
+                break 'dir;
+            }
         }
         dir_id += 1;
     }
