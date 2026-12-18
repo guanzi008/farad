@@ -11,6 +11,7 @@ use gfx::Canvas;
 use kernel::app::{EventResult, ModalResult, StatusBarConfig};
 use kernel::event::{Event, KeyState};
 use kernel::proc::abi::*;
+#[cfg(test)]
 use kernel::proc::memory::{MemoryRegionDescriptor, RegionKind, region_flags};
 #[cfg(feature = "krx_paged")]
 use kernel::runtime::paged::{
@@ -78,6 +79,7 @@ impl NativeExecSlot {
         self.pkg_path.set(path);
     }
 
+    #[cfg(test)]
     pub(crate) fn query_region(&self, rk: RegionKind) -> Option<MemoryRegionDescriptor> {
         let zone_a_off = crate::data::arena::zone_a_used_bytes();
         let load_base = crate::data::arena::zone_b_base_ptr() as u32;

@@ -559,6 +559,31 @@ pub fn try_launch_boot_module(
     Ok(res)
 }
 
+/// Boot-start every installed `/apps/*.dmn` daemon into Zone A (`notifyd`, BLE, codecs, …).
+///
+/// Daemons are opt-in by installation: no registry, no config, `0 B` resident cost when none are
+/// installed. Names are collected first (the walk borrows KernFS), then each is launched; a daemon
+/// that fails to load (caps, arena) is skipped so one bad image never blocks boot.
+#[cfg(feature = "filesystem")]
+pub fn autostart_daemons() {
+    let mut paths = [*b"/apps/\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"; super::background::MAX_BG_SLOTS];
+    let mut n = 0usize;
+    let _ = crate::services::storage_mut().list_dir("/apps", 0, &mut |name, size, _, is_dir, _| {
+        let b = name.as_bytes();
+        if !is_dir && size != 0 && b.len() <= 18 && b.ends_with(b".dmn") {
+            paths[n][6..6 + b.len()].copy_from_slice(b);
+            n += 1;
+        }
+        n < paths.len()
+    });
+    for p in &paths[..n] {
+        let len = p.iter().position(|&b| b == 0).unwrap_or(24);
+        if let Some(path) = utils::format::ascii_str(&p[..len]) {
+            let _ = launch_krx_package(path, 0);
+        }
+    }
+}
+
 /// Display a concise, actionable error popup for KRX package launch failures.
 pub fn show_launch_error_dialog(path: &str, err: KrxLaunchError) {
     crate::services::show_confirm(

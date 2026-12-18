@@ -1290,11 +1290,14 @@ static inline u8 krx_hook_register(
     ) == 0u);
 }
 
-static inline u32 krx_hook_resolve(const KrxApiTable* api, u16 hook_id, u16 min_version) {
+/* Call service `iface` with (op, param). Returns 0xFFFFFFFF when no provider is installed,
+ * so calls into optional services (e.g. notifyd.dmn) degrade to a no-op. */
+#define KRX_SVC_ABSENT 0xFFFFFFFFu
+static inline u32 krx_svc_call(const KrxApiTable* api, u16 iface, u32 op, const void* param) {
     return krx_call(
         api, OP_PROC_CTL,
-        (u32)SUB_PROC_CTL_SVC_RES | ((u32)hook_id << 8),
-        (u32)min_version, 0u
+        (u32)SUB_PROC_CTL_SVC_RES | ((u32)iface << 8),
+        op, (u32)param
     );
 }
 

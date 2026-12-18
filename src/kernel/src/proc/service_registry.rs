@@ -18,7 +18,6 @@ pub struct ServiceEntry {
     pub provider_pid: Pid,
     pub vtable_ptr: usize,
     pub pinned: bool,
-    pub client_count: u8,
 }
 
 impl ServiceEntry {
@@ -29,7 +28,6 @@ impl ServiceEntry {
             provider_pid: Pid(0),
             vtable_ptr: 0,
             pinned: false,
-            client_count: 0,
         }
     }
 
@@ -91,7 +89,6 @@ impl<const N: usize> ServiceRegistry<N> {
                     provider_pid,
                     vtable_ptr,
                     pinned,
-                    client_count: 0,
                 };
                 return true;
             }
@@ -99,35 +96,21 @@ impl<const N: usize> ServiceRegistry<N> {
         false
     }
 
-    fn find_slot_idx(&self, interface_id: u16, min_abi: u16) -> Option<usize> {
-        let mut fallback: Option<usize> = None;
-        for (idx, slot) in self.entries.iter().enumerate() {
-            if slot.is_active() && slot.interface_id == interface_id && slot.abi_version >= min_abi
-            {
+    /// Zero-overhead read-only lookup for hot kernel hook dispatch (returns `(provider_pid, fn_ptr)`).
+    /// A pinned provider wins over the first unpinned provider of the same interface.
+    pub fn peek_entry(&self, interface_id: u16) -> Option<(Pid, usize)> {
+        let mut found: Option<&ServiceEntry> = None;
+        for slot in self.entries.iter() {
+            if slot.is_active() && slot.interface_id == interface_id {
                 if slot.pinned {
-                    return Some(idx);
+                    return Some((slot.provider_pid, slot.vtable_ptr));
                 }
-                if fallback.is_none() {
-                    fallback = Some(idx);
+                if found.is_none() {
+                    found = Some(slot);
                 }
             }
         }
-        fallback
-    }
-
-    /// Zero-overhead read-only lookup for hot kernel hook dispatch (returns `(provider_pid, fn_ptr)`).
-    pub fn peek_entry(&self, interface_id: u16) -> Option<(Pid, usize)> {
-        let slot = &self.entries[self.find_slot_idx(interface_id, 0)?];
-        Some((slot.provider_pid, slot.vtable_ptr))
-    }
-
-    /// Resolve an interface by `interface_id` and minimum ABI level `min_abi`.
-    /// Returns the raw vtable pointer (`usize`) if found and compatible.
-    pub fn resolve(&mut self, interface_id: u16, min_abi: u16) -> Option<usize> {
-        let idx = self.find_slot_idx(interface_id, min_abi)?;
-        let slot = &mut self.entries[idx];
-        slot.client_count = slot.client_count.saturating_add(1);
-        Some(slot.vtable_ptr)
+        found.map(|s| (s.provider_pid, s.vtable_ptr))
     }
 
     /// Unregister a service interface by `interface_id`.
@@ -168,28 +151,26 @@ mod tests {
     fn test_service_registry_pin_provider_and_reclaim() {
         let mut reg = ServiceRegistry::<4>::new();
         assert!(reg.register(0x0100, 1, Pid(5), 0x2000_1000, false));
-        assert_eq!(reg.resolve(0x0100, 1), Some(0x2000_1000));
-        // Higher min_abi fails
-        assert_eq!(reg.resolve(0x0100, 2), None);
+        assert_eq!(reg.peek_entry(0x0100), Some((Pid(5), 0x2000_1000)));
 
         // Pinned provider overrides unpinned provider
         assert!(reg.register(0x0100, 2, Pid(6), 0x2000_2000, true));
-        assert_eq!(reg.resolve(0x0100, 1), Some(0x2000_2000));
+        assert_eq!(reg.peek_entry(0x0100), Some((Pid(6), 0x2000_2000)));
 
         // Unbind provider Pid(6)
         assert_eq!(reg.unbind_provider(Pid(6)), 1);
-        assert_eq!(reg.resolve(0x0100, 1), None);
+        assert_eq!(reg.peek_entry(0x0100), None);
     }
 
     #[test]
     fn test_service_registry_release() {
         let mut reg = ServiceRegistry::<4>::new();
         assert!(reg.register(0x0105, 1, Pid(1), 0x2000_3000, false));
-        assert_eq!(reg.resolve(0x0105, 1), Some(0x2000_3000));
+        assert_eq!(reg.peek_entry(0x0105), Some((Pid(1), 0x2000_3000)));
         assert_eq!(reg.active_count(), 1);
 
         assert!(reg.release(0x0105));
-        assert_eq!(reg.resolve(0x0105, 1), None);
+        assert_eq!(reg.peek_entry(0x0105), None);
         assert_eq!(reg.active_count(), 0);
 
         // Releasing already released interface returns false
@@ -253,15 +234,11 @@ mod tests {
                     }
                 }
                 4..=5 => {
-                    let before_counts: [u8; 6] = core::array::from_fn(|i| reg.entries[i].client_count);
+                    let before = reg.entries;
                     let peeked = reg.peek_entry(iface);
-                    let after_counts: [u8; 6] = core::array::from_fn(|i| reg.entries[i].client_count);
-                    assert_eq!(before_counts, after_counts, "peek_entry must not mutate client_count");
-                    if let Some((_, p_ptr)) = peeked {
-                        assert_eq!(reg.resolve(iface, 0), Some(p_ptr));
-                    } else {
-                        assert_eq!(reg.resolve(iface, 0), None);
-                    }
+                    assert_eq!(before, reg.entries, "peek_entry must not mutate the registry");
+                    let active = reg.entries.iter().any(|e| e.is_active() && e.interface_id == iface);
+                    assert_eq!(peeked.is_some(), active);
                 }
                 6..=7 => {
                     let existed = reg.peek_entry(iface).is_some();

@@ -6,6 +6,8 @@
 #![no_std]
 
 pub mod hooks;
+pub mod notify;
+pub mod svc;
 pub mod textinput;
 pub mod util;
 pub use abi::{

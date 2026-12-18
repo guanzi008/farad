@@ -305,6 +305,8 @@ fn handoff(hw: &mut SystemHardware) {
     let launch_vfo = {
         let cat = crate::apps::launcher::catalog::get_catalog();
         cat.scan(hw.filesystem);
+        #[cfg(feature = "krx_native")]
+        crate::runtime::autostart_daemons();
         if !cat.has_any_apps() {
             crate::orchestrator::compositor::queue_system_alert_if_empty(
                 "Welcome to Farad",

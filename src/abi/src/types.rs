@@ -1219,14 +1219,19 @@ impl KrxApiTable {
         self.call_op(Op::ProcCtl, a0, version as usize, handler as usize) == 0
     }
 
-    /// Resolve a registered kernel hook / service interface meeting `min_version` (returns `0` if absent).
+    /// Call service `iface` (`ServiceRegistry` provider) with `(op, param)`.
+    ///
+    /// Runs the provider's registered handler synchronously under its own GOT and caps.
+    /// Returns `None` when no provider is installed, so calls into optional services
+    /// (e.g. `notifyd.dmn`) degrade to a no-op without any resident kernel code.
     #[inline(always)]
-    pub fn resolve_hook(&self, hook_id: u16, min_version: u16) -> usize {
-        let a0 = (crate::sub::proc_ctl::SVC_RES as usize) | ((hook_id as usize) << 8);
-        self.call_op(Op::ProcCtl, a0, min_version as usize, 0)
+    pub fn call_service(&self, iface: u16, op: u32, param: *const ()) -> Option<u32> {
+        let a0 = (crate::sub::proc_ctl::SVC_RES as usize) | ((iface as usize) << 8);
+        let r = self.call_op(Op::ProcCtl, a0, op as usize, param as usize);
+        if r == usize::MAX { None } else { Some(r as u32) }
     }
 
-    /// Release a previously resolved kernel hook / service reference.
+    /// Unregister a kernel hook / service interface previously published with [`Self::register_hook`].
     #[inline(always)]
     pub fn release_hook(&self, hook_id: u16) -> bool {
         let a0 = (crate::sub::proc_ctl::SVC_REL as usize) | ((hook_id as usize) << 8);
@@ -1779,8 +1784,15 @@ pub const KRX_SYS_INFO_FLAG_HAS_GNSS: u16 = 1 << 6;
 pub const KRX_SYS_INFO_FLAG_HAS_SI4732: u16 = 1 << 7;
 pub const KRX_SYS_INFO_FLAG_HAS_BLUETOOTH: u16 = 1 << 8;
 
-/// Well-known `ServiceRegistry` ID for the Zone A push-notification daemon (`notifyd.mod`).
+/// Well-known `ServiceRegistry` ID for the Zone A push-notification daemon (`notifyd.dmn`).
 pub const SVC_NOTIFY: u16 = 0x4E54; // "NT"
+/// Universal service-call convention (`Op::ProcCtl(SVC_RES)` / `KrxApiTable::call_service`):
+/// op `0` is answered by every provider with its interface version (availability probe).
+pub const SVC_OP_PROBE: u32 = 0;
+/// `notifyd` op: post/update the `KrxNotify` at `param` (returns `0` on success).
+pub const NOTIFY_OP_POST: u32 = 1;
+/// `notifyd` op: dismiss the banner whose `tag_id` equals `param as u16` (`0` = any).
+pub const NOTIFY_OP_DISMISS: u32 = 2;
 /// Dedicated `IPC_HANDOFF` kind used when a notification launches an app with an action payload.
 pub const HANDOFF_NOTIFY: u8 = 0x4F; // 'O'
 

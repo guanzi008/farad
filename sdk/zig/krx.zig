@@ -207,9 +207,11 @@ pub const ApiTable = extern struct {
         return self.call(Op.PROC_CTL, a0, version, @intFromPtr(handler)) == 0;
     }
 
-    pub inline fn resolveHook(self: *const ApiTable, hook_id: u16, min_version: u16) usize {
-        const a0 = SubProcCtl.SVC_RES | (@as(u32, hook_id) << 8);
-        return @intCast(self.call(Op.PROC_CTL, a0, min_version, 0));
+    /// Call service `iface` with `(op, param)`; `null` when no provider is installed.
+    pub inline fn callService(self: *const ApiTable, iface: u16, op: u32, param: ?*const anyopaque) ?u32 {
+        const a0 = SubProcCtl.SVC_RES | (@as(u32, iface) << 8);
+        const r = self.call(Op.PROC_CTL, a0, op, @intFromPtr(param));
+        return if (r == 0xFFFF_FFFF) null else r;
     }
 
     pub inline fn releaseHook(self: *const ApiTable, hook_id: u16) bool {

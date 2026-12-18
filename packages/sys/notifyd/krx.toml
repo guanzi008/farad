@@ -1,0 +1,14 @@
+name = "Notifications"
+output = "notifyd.dmn"
+author = "KERN-SYS"
+type = "daemon"
+runtime = "resident"
+icon = "BELL"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "AUDIO_OUTPUT",
+    "SERVICE_REGISTRY",
+    "TASK_CONTROL",
+]
+root = "main.rs"

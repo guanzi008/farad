@@ -708,44 +708,12 @@ unsafe fn op_proc_kill_or_launch(is_kill: bool, target: u8, a1: usize) -> usize 
 
 pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::proc_ctl;
-    use kernel::proc::{LeaseKind, Pid};
+    use kernel::proc::Pid;
 
     let sub = a0 as u8;
     let target = (a0 >> 8) as u8;
     match sub {
         proc_ctl::INFO => unsafe { fill_proc_info(target, a1 as *mut KrxProcInfo) },
-        proc_ctl::MEM => {
-            let slot = super::super::native_runner::slot_ref();
-            if !slot.is_loaded {
-                return 1;
-            }
-            let Some(out_desc) =
-                (unsafe { ptr_ref_mut(a1 as *mut kernel::proc::MemoryRegionDescriptor) })
-            else {
-                return 1;
-            };
-            if let Some(rk) = kernel::proc::RegionKind::from_u8(target)
-                && let Some(desc) = slot.query_region(rk)
-            {
-                *out_desc = desc;
-                0
-            } else {
-                1
-            }
-        }
-        proc_ctl::LEASE => {
-            let Some(kind) = LeaseKind::from_u8(target & 0x7F) else {
-                return 1;
-            };
-            let pid = Pid(active_caller_pid());
-            let mgr = crate::orchestrator::lease_manager_mut();
-            let res = if (target & 0x80) != 0 {
-                mgr.acquire(pid, kind, a1 as u32, py32_hal::delay::millis())
-            } else {
-                mgr.release(pid, kind)
-            };
-            usize::from(res.is_err())
-        }
         proc_ctl::FIND => {
             if let Some(name_str) = unsafe { parse_str(a1 as *const u8, (target as usize).min(16)) }
                 && let Some(pcb) = crate::orchestrator::proc_table_mut().find_by_name(name_str)
@@ -765,7 +733,11 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
                     a2,
                     false,
                 )),
-                proc_ctl::SVC_RES => reg.resolve(iface, a1 as u16).unwrap_or(0),
+                // Call service: invoke provider `iface` with `(op = a1, param = a2)` on the caller's
+                // stack under the provider's GOT and caps. `usize::MAX` = no provider registered,
+                // so SDK calls into optional services (e.g. `notifyd`) degrade to a no-op.
+                proc_ctl::SVC_RES => dispatch_kernel_hook(iface, a1 as u32, a2 as *const ())
+                    .map_or(usize::MAX, |r| r as usize),
                 _ => usize::from(!reg.release(iface)),
             }
         }

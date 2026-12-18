@@ -515,6 +515,7 @@ def _provision_core_packages_if_present(emu: KernEmulator) -> list[str]:
         Path("packages/core/settings/settings.pkg"),
         Path("packages/sys/recovery/recovery.mod"),
         Path("packages/sys/dfu/dfu.mod"),
+        Path("packages/sys/notifyd/notifyd.dmn"),
     ):
         full = REPO_ROOT / rel
         if full.is_file():

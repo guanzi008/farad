@@ -1,7 +1,7 @@
 //! Cooperative Multi-Slot Background Task Runtime (Zone A: Daemons, Services, Drivers, Modules).
 //!
 //! Hosts up to [`MAX_BG_SLOTS`] concurrent resident background packages in the lower
-//! [`ZONE_A_MAX_BYTES`] (`1,024 B`) partition of `TRANSIENT_ARENA`, while foreground
+//! [`ZONE_A_MAX_BYTES`] (`2,048 B`) partition of `TRANSIENT_ARENA`, while foreground
 //! applications and P1 demand-paged windows execute cleanly in Zone B above `zone_a_used_bytes()`.
 
 use ::abi::CapabilitySet;
@@ -547,7 +547,7 @@ pub(crate) mod tests {
                 KrxExecType::Module,
                 Priority::Idle,
                 CapabilitySet::NONE,
-                600,
+                ZONE_A_MAX_BYTES - 640,
                 100
             ),
             Err(BgError::OutOfArena)

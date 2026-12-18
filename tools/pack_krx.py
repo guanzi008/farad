@@ -82,7 +82,7 @@ def compute_ascon128_mac(key: bytes, nonce: bytes, aad: bytes, msg: bytes) -> by
 
 # Resident arena limits (must match `TRANSIENT_ARENA_BYTES` and `ZONE_A_MAX_BYTES` in firmware).
 RESIDENT_ARENA_BYTES = 6144
-ZONE_A_ARENA_BYTES = 1024
+ZONE_A_ARENA_BYTES = 2048
 # Scratch reserve at top of TRANSIENT_ARENA when a resident app also exports services.
 LOADER_SCRATCH_RESERVE_BYTES = 512 + 160
 

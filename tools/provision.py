@@ -75,9 +75,9 @@ def find_artifact(rel_pkg: str) -> str:
     if not os.path.isdir(pkg_dir):
         raise SystemExit(f"ERROR: package directory not found: {pkg_dir}")
     for entry in sorted(os.listdir(pkg_dir)):
-        if entry.endswith(".pkg") or entry.endswith(".mod"):
+        if entry.endswith((".pkg", ".mod", ".dmn")):
             return os.path.join(pkg_dir, entry)
-    raise SystemExit(f"ERROR: no built .pkg/.mod artifact found in {pkg_dir} (pass --build)")
+    raise SystemExit(f"ERROR: no built .pkg/.mod/.dmn artifact found in {pkg_dir} (pass --build)")
 
 
 def build_packages(pkg_names: list[str]) -> None:
