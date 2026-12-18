@@ -110,6 +110,17 @@ def sideload_artifact(port: str, baud: int, artifact: str, dry_run: bool) -> Non
 
     with open(artifact, "rb") as f:
         pack_krx.verify_package(f.read())
+    # System modules (`.mod`) must never linger as launchable `.pkg` siblings from older installs
+    # (they would show up as apps in Home): drop the stale sibling before pushing.
+    stem, ext = os.path.splitext(os.path.basename(artifact))
+    if ext == ".mod":
+        subprocess.run(
+            [sys.executable, RIGWIRE_TOOL, "--port", port, "--baud", str(baud), "rm", f"/apps/{stem}.pkg"],
+            check=False,
+            cwd=ROOT,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     print(f"  -> push {rel} -> {remote_path} ({os.path.getsize(artifact)} B)")
     subprocess.run(cmd, check=True, cwd=ROOT)
 

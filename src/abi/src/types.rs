@@ -348,6 +348,81 @@ impl KrxApiTable {
         let _ = self.call_op(Op::GfxDraw, crate::sub::gfx_draw::COMMIT as usize, 0, 0);
     }
 
+    /// Userland dotted horizontal rule (one pixel every `step` columns) written straight into
+    /// the framebuffer. 0 B resident kernel cost.
+    pub fn draw_dotted_h(&self, x0: i16, x1: i16, y: i16, step: u8, color: u8) {
+        let fb = self.framebuffer_ptr();
+        if fb.is_null() || !(0..64).contains(&y) {
+            return;
+        }
+        let bit = 1u8 << (y & 7);
+        let (set, clr) = if color == COLOR_CLEAR { (0, bit) } else { (bit, 0) };
+        // SAFETY: page row base for `0 <= y < 64`; columns clamped to `0..128` below.
+        let row = unsafe { fb.add(((y >> 3) as usize) << 7) };
+        let mut x = x0.max(0) as usize;
+        let end = x1.min(127);
+        while x as i16 <= end {
+            unsafe { *row.add(x) = (*row.add(x) & !clr) | set };
+            x += step.max(1) as usize;
+        }
+    }
+
+    /// Userland Bayer 4x4 ordered-dither fill (`progress` 0..=16) rendered directly into the
+    /// page-major `128x64` framebuffer. Lives in the SDK (inlined into the calling package)
+    /// so the resident kernel carries 0 B for it.
+    #[inline(never)]
+    pub fn fill_rect_dither(&self, x: i16, y: i16, w: i16, h: i16, progress: u8) {
+        const BAYER: [u8; 16] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+        let (x0, y0) = (x.max(0), y.max(0));
+        let (x1, y1) = ((x + w).min(128), (y + h).min(64));
+        if progress == 0 || x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let mut masks = [0u8; 4];
+        for (c, m) in masks.iter_mut().enumerate() {
+            let mut nib = 0u8;
+            for r in 0..4 {
+                nib |= ((BAYER[(r << 2) + c] < progress) as u8) << r;
+            }
+            *m = nib | (nib << 4);
+        }
+        let fb = self.framebuffer_ptr();
+        if fb.is_null() {
+            return;
+        }
+        for page in (y0 >> 3)..=((y1 - 1) >> 3) {
+            let top = (y0 - (page << 3)).max(0);
+            let bot = (y1 - (page << 3)).min(8);
+            let y_mask = (0xFFu8 >> (8 - bot)) & (0xFFu8 << top);
+            for col in x0..x1 {
+                // SAFETY: `page < 8`, `col < 128`; `fb` is the live 1 KiB kernel framebuffer.
+                unsafe { *fb.add(((page as usize) << 7) + col as usize) |= masks[(col & 3) as usize] & y_mask };
+            }
+        }
+    }
+
+    /// Userland horizontal framebuffer shift (slide transitions). Positive `dx` moves content
+    /// right; vacated columns are filled with `fill`. 0 B resident kernel cost.
+    pub fn scroll_x(&self, dx: i8, fill: u8) {
+        let shift = (dx.unsigned_abs() as usize).min(128);
+        let fb = self.framebuffer_ptr();
+        if shift == 0 || fb.is_null() {
+            return;
+        }
+        // Plain volatile byte loops: no `memmove`/`memset` pulled into the package image.
+        for page in 0..8usize {
+            // SAFETY: indices stay within one 128 B page row of the live kernel framebuffer.
+            unsafe {
+                let row = fb.add(page << 7);
+                for i in 0..128usize {
+                    let (dst, src) = if dx > 0 { (127 - i, (127 - i).wrapping_sub(shift)) } else { (i, i + shift) };
+                    let v = if src < 128 { row.add(src).read_volatile() } else { fill };
+                    row.add(dst).write_volatile(v);
+                }
+            }
+        }
+    }
+
     #[inline(always)]
     pub fn fill_rect(&self, x: i16, y: i16, w: u8, h: u8, color: u8) {
         let sub_color = (crate::sub::gfx_draw::FILL_RECT as usize) | ((color as usize) << 8);
@@ -639,12 +714,17 @@ impl KrxApiTable {
 
     #[inline(always)]
     pub fn draw_bitmap(&self, x: i16, y: i16, w: u8, h: u8, bits: &[u8]) {
+        self.draw_bitmap_color(x, y, w, h, bits, COLOR_FILL);
+    }
+
+    /// 1-bit MSB-first row bitmap drawn in an explicit color (`COLOR_CLEAR` for inverted rows).
+    pub fn draw_bitmap_color(&self, x: i16, y: i16, w: u8, h: u8, bits: &[u8], color: u8) {
         let req_bytes = (((w as usize) + 7) >> 3) * (h as usize);
         if bits.len() < req_bytes || req_bytes == 0 {
             return;
         }
         let a0 = (crate::sub::gfx_draw::BITMAP as usize)
-            | ((COLOR_FILL as usize) << 8)
+            | ((color as usize) << 8)
             | ((w as usize) << 16)
             | ((h as usize) << 24);
         let _ = self.call_op(Op::GfxDraw, a0, pack_xy(x, y), bits.as_ptr() as usize);
@@ -728,10 +808,55 @@ impl KrxApiTable {
         }
     }
 
+    /// Line primitive: axis-aligned spans use one `FILL_RECT` syscall (inlined); diagonals run
+    /// a single out-of-line userland Bresenham into the framebuffer (0 B resident kernel cost).
     #[inline(always)]
     pub fn draw_line(&self, x0: i16, y0: i16, x1: i16, y1: i16, color: u8) {
-        let sub_color = (crate::sub::gfx_draw::LINE as usize) | ((color as usize) << 8);
-        let _ = self.call_op(Op::GfxDraw, sub_color, pack_xy(x0, y0), pack_xy(x1, y1));
+        if y0 == y1 || x0 == x1 {
+            let (sx, sy) = (x0.min(x1), y0.min(y1));
+            let w = (x0.max(x1) - sx + 1) as u8;
+            let h = (y0.max(y1) - sy + 1) as u8;
+            self.fill_rect(sx, sy, w, h, color);
+        } else {
+            self.draw_line_diag(x0, y0, x1, y1, color);
+        }
+    }
+
+    #[inline(never)]
+    fn draw_line_diag(&self, mut x0: i16, mut y0: i16, x1: i16, y1: i16, color: u8) {
+        let fb = self.framebuffer_ptr();
+        if fb.is_null() {
+            return;
+        }
+        let dx = (x1 - x0).abs();
+        let dy = -(y1 - y0).abs();
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let sy = if y0 < y1 { 1 } else { -1 };
+        let mut err = dx + dy;
+        loop {
+            if (0..128).contains(&x0) && (0..64).contains(&y0) {
+                // SAFETY: bounds-checked page-major offset into the live 1 KiB framebuffer.
+                let cell = unsafe { &mut *fb.add((((y0 >> 3) as usize) << 7) + x0 as usize) };
+                let bit = 1u8 << (y0 & 7);
+                *cell = match color {
+                    COLOR_CLEAR => *cell & !bit,
+                    COLOR_INVERT => *cell ^ bit,
+                    _ => *cell | bit,
+                };
+            }
+            if x0 == x1 && y0 == y1 {
+                break;
+            }
+            let e2 = err << 1;
+            if e2 >= dy {
+                err += dy;
+                x0 += sx;
+            }
+            if e2 <= dx {
+                err += dx;
+                y0 += sy;
+            }
+        }
     }
 
     #[inline(always)]
@@ -1610,6 +1735,41 @@ pub const KRX_SYS_INFO_FLAG_HAS_SOFT_PWR: u16 = 1 << 5;
 pub const KRX_SYS_INFO_FLAG_HAS_GNSS: u16 = 1 << 6;
 pub const KRX_SYS_INFO_FLAG_HAS_SI4732: u16 = 1 << 7;
 pub const KRX_SYS_INFO_FLAG_HAS_BLUETOOTH: u16 = 1 << 8;
+
+/// Well-known `ServiceRegistry` ID for the Zone A push-notification daemon (`notifyd.mod`).
+pub const SVC_NOTIFY: u16 = 0x4E54; // "NT"
+/// Dedicated `IPC_HANDOFF` kind used when a notification launches an app with an action payload.
+pub const HANDOFF_NOTIFY: u8 = 0x4F; // 'O'
+
+pub const NOTIFY_FLAG_SILENT: u8 = 0;
+pub const NOTIFY_FLAG_WAKE: u8 = 1 << 2;
+pub const NOTIFY_FLAG_CHIME: u8 = 1 << 3;
+pub const NOTIFY_FLAG_ACTION: u8 = 1 << 4;
+pub const NOTIFY_FLAG_STICKY: u8 = 1 << 5;
+
+/// Fixed-geometry `64 B` (`2^6`) zero-copy push notification packet sent via `Op::Ipc (SEND)`.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KrxNotify {
+    /// App-chosen coalescing key (same `(sender_pid, tag_id)` updates in place; `0` = always append).
+    pub tag_id: u16,
+    /// Priority (`bits 0..1`) + `NOTIFY_FLAG_*` bits (`2..5`).
+    pub flags: u8,
+    /// Built-in 8×8 `abi::icon::*` ID (`0` = text-only).
+    pub icon_id: u8,
+    /// Auto-dismiss duration in ms (`0` = default 3500 ms, `0xFFFF` = sticky).
+    pub timeout_ms: u16,
+    /// Short header (null-padded).
+    pub title: [u8; 12],
+    /// Compact 1–2 line summary (null-padded).
+    pub body: [u8; 26],
+    /// Target package stem to launch on action (e.g. `b"clock"`), or empty for sender IPC callback.
+    pub action_pkg: [u8; 12],
+    /// Opaque payload passed via `HANDOFF_NOTIFY` when user activates the notification.
+    pub action_arg: [u8; 8],
+}
+
+const _: () = assert!(core::mem::size_of::<KrxNotify>() == 64);
 
 pub const KRX_QS1_NONE: u8 = 0;
 pub const KRX_QS1_EMPTY: u8 = 1;

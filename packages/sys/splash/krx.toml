@@ -40,3 +40,18 @@ icon_16 = """
 ................
 ................
 """
+
+# Declarative Settings integration — nothing is hardcoded in Settings beyond these hook points.
+# `settings.splash`: feature gate. Settings shows its Boot Splash (Display) and Startup Chime
+# (Audio) rows only while an installed package declares this hook.
+[[action]]
+scope = ["HOOK"]
+hook = "settings.splash"
+label = "Boot Splash"
+
+# `settings.display`: appended as a row to Settings -> Display; launches this module as a live
+# preview using the current splash image, transition, duration and startup chime.
+[[action]]
+scope = ["HOOK"]
+hook = "settings.display"
+label = "Test Splash"

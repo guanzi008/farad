@@ -131,7 +131,7 @@ fn step_nav(api: &KrxApiTable, st: &mut ScriptState, d: i8) {
             st.edit_line = wrap_step(st.edit_line, d, st.edit_lines_total.max(1));
         }
         VIEW_PERMS => {
-            st.perm_sel = wrap_step(st.perm_sel, d, 5);
+            st.perm_sel = wrap_step(st.perm_sel, d, PERM_COUNT);
         }
         VIEW_RUN if st.gfx_mode == 0 => {
             let max_top = st.con_count.saturating_sub(6);
@@ -252,13 +252,7 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
             return 1;
         }
         if st.view == VIEW_EDIT && st.edit_sub != 0 {
-            if k == key::EXIT {
-                // Hold EXIT: leave line-edit mode in one go (keeps text), no per-char backspacing.
-                st.edit_sub = 0;
-                st.tap_key = 0;
-                st.tap_ms = 0;
-                return 1;
-            }
+            // Held keys (incl. hold-EXIT to leave line-edit) are resolved by the T9 page.
             st.edit_key = k;
             return run_pg(api, st, PAGE_T9, 5);
         }
@@ -280,6 +274,11 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
             }
         }
         if k == key::EXIT {
+            if st.exit_eaten != 0 {
+                // Trailing release of the hold that already left line-edit mode.
+                st.exit_eaten = 0;
+                return 1;
+            }
             if st.view == VIEW_EDIT && st.edit_sub != 0 {
                 let _ = run_pg(api, st, PAGE_T9, 6);
                 return 1;
@@ -306,6 +305,7 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
     if ev.payload != key::STATE_PRESSED {
         return 0;
     }
+    st.exit_eaten = 0;
     if st.view == VIEW_EDIT {
         st.edit_key = k;
         return run_pg(api, st, PAGE_T9, 8);
@@ -397,7 +397,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         }
         KRX_OP_RENDER => {
             if st.view == VIEW_RUN && st.gfx_mode != 0 {
-                let _ = run_pg(api, st, PAGE_VM, 1);
+                let _ = run_pg(api, st, PAGE_GFX, 0);
             } else {
                 api.clear();
                 let (pg, cmd) = if st.view == VIEW_RUN {

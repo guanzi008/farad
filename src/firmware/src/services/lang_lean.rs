@@ -89,29 +89,8 @@ fn lean_localize_hook<'a>(key: &str, prefer_short: bool, out: &'a mut [u8]) -> O
     }
 }
 
-fn try_bind_path<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, D>, path: &str) -> bool {
-    let mut b = [0u8; 16];
-    if !path.is_empty()
-        && let Ok(ino) = storage.lookup_ino(path)
-        && ino >= 2
-        && storage.read_ino_at(ino, 0, &mut b).unwrap_or(0) == 16
-        && u32::from_be_bytes([b[0], b[1], b[2], b[3]]) == FILE_ID_LANG_PACK
-        && u16::from_le_bytes([b[4], b[5]]) >= 0x0100
-        && (b[13] & LANG_PACK_FLAG_BPE) == 0
-    {
-        let count = u16::from_le_bytes([b[6], b[7]]);
-        if count > 0 {
-            unsafe {
-                LANG_INO = ino;
-                LANG_COUNT = count;
-            }
-            return true;
-        }
-    }
-    false
-}
-
-/// Bind `/sys/lang.active` (materialized by `/apps/lang.mod`) or an uncompressed `.lng` pack.
+/// Bind `/sys/lang.active`, the flat `LNG1` table materialized by `/apps/lang.mod`
+/// (which owns pack discovery, BPE expansion, and the `system.cfg` selection).
 #[inline(never)]
 pub fn reload_os<D: kernfs::BlockDevice>(
     storage: &mut kernfs::KernFS<'_, D>,
@@ -121,8 +100,19 @@ pub fn reload_os<D: kernfs::BlockDevice>(
         LANG_INO = 0;
         LANG_COUNT = 0;
     }
-    let active = sys.lang_active != 0
-        && (try_bind_path(storage, ACTIVE_LANG_PATH)
-            || try_bind_path(storage, sys.lang_path_str()));
-    gfx::text::set_localize_hook(active.then_some(lean_localize_hook));
+    let mut b = [0u8; 16];
+    let mut hook: Option<gfx::text::LocalizeHookFn> = None;
+    if sys.lang_active != 0
+        && let Ok(ino) = storage.lookup_ino(ACTIVE_LANG_PATH)
+        && storage.read_ino_at(ino, 0, &mut b).unwrap_or(0) == 16
+        && u32::from_be_bytes([b[0], b[1], b[2], b[3]]) == FILE_ID_LANG_PACK
+        && (b[13] & LANG_PACK_FLAG_BPE) == 0
+    {
+        unsafe {
+            LANG_INO = ino;
+            LANG_COUNT = u16::from_le_bytes([b[6], b[7]]);
+        }
+        hook = Some(lean_localize_hook);
+    }
+    gfx::text::set_localize_hook(hook);
 }

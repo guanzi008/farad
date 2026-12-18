@@ -151,6 +151,7 @@ pub(crate) fn persist_calib_bundle<D: BlockDevice>(
 }
 
 #[cfg(feature = "filesystem")]
+#[inline(never)]
 pub fn reformat_storage<D: BlockDevice>(
     vfs: &mut KernFS<'_, D>,
     keep_calib: bool,

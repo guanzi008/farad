@@ -297,22 +297,16 @@ pub use kernel::shell::{AlertQueue, SystemAlert};
 static mut SYSTEM_ALERTS: AlertQueue = AlertQueue::new();
 
 fn wrap_alert_bytes(raw: &str, dst: &mut [u8]) -> usize {
-    const SPACE_PX: i16 = 4; // TomThumb ' ' glyph x_advance
+    const MAX_COLS: usize = (MAX_ALERT_LINE_PX as usize) / 4; // TomThumb glyphs <= 4 px
     let b = raw.as_bytes();
-    let mut i = 0usize;
-    let mut pos = 0usize;
-    let mut line_px: i16 = 0;
-
-    while i < b.len() {
+    let (mut i, mut pos, mut col) = (0usize, 0usize, 0usize);
+    while i < b.len() && pos < dst.len() {
         let ch = b[i];
         if ch == b'\n' || ch == b' ' {
             if ch == b'\n' {
-                if pos >= dst.len() {
-                    return pos;
-                }
                 dst[pos] = b'\n';
                 pos += 1;
-                line_px = 0;
+                col = 0;
             }
             i += 1;
             continue;
@@ -321,30 +315,23 @@ fn wrap_alert_bytes(raw: &str, dst: &mut [u8]) -> usize {
         while i < b.len() && b[i] != b' ' && b[i] != b'\n' {
             i += 1;
         }
-        let word_bytes = &b[s..i];
-        // SAFETY: `s` and `i` land on ASCII space/newline or slice bounds of valid UTF-8 `raw`.
-        let word = unsafe { core::str::from_utf8_unchecked(word_bytes) };
-        let word_px = gfx::text::str_width(word, &gfx::fonts::tomthumb::FONT);
-        if line_px > 0 {
-            if pos >= dst.len() {
-                return pos;
-            }
-            let sep = if line_px + SPACE_PX + word_px > MAX_ALERT_LINE_PX {
-                line_px = 0;
-                b'\n'
-            } else {
-                line_px += SPACE_PX;
-                b' '
-            };
-            dst[pos] = sep;
+        let wlen = i - s;
+        if col > 0 {
+            let wrap = col + 1 + wlen > MAX_COLS;
+            dst[pos] = if wrap { b'\n' } else { b' ' };
             pos += 1;
+            col = if wrap { 0 } else { col + 1 };
         }
-        if pos + word_bytes.len() > dst.len() {
-            return pos;
+        if pos + wlen > dst.len() {
+            break;
         }
-        dst[pos..pos + word_bytes.len()].copy_from_slice(word_bytes);
-        pos += word_bytes.len();
-        line_px += word_px;
+        let mut k = 0usize;
+        while k < wlen {
+            dst[pos + k] = b[s + k];
+            k += 1;
+        }
+        pos += wlen;
+        col += wlen;
     }
     pos
 }
@@ -541,6 +528,14 @@ impl OsCompositor {
                 render_f_shortcut_drawer(canvas, &cfg.keys, active_app_id, y_offset);
             }
         }
+
+        // Render active Zone A service overlays (notifications, HUDs, etc.) above foreground UI
+        #[cfg(feature = "krx_native")]
+        let _ = crate::runtime::background::BgManager::overlay_dispatch(
+            kernel::proc::abi::KRX_OP_RENDER,
+            0,
+            0,
+        );
 
         // Render Keypad Lock Toast Modal overlay on top of screen if active
         lock_mgr.render_overlay(canvas);

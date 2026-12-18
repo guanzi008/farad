@@ -252,9 +252,18 @@ static void materialize_active_pack(const KrxApiTable* api, const u8* src_path, 
     if (krx_fs_read_at(api, src_path, plen, 0, hdr, 16) != 16) return;
     u32 cnt = r16(hdr + 6);
     u8 is_bpe = (hdr[13] & LANG_FLAG_BPE) != 0;
-    if (!is_bpe || !cnt) {
-        /* Already uncompressed: remove stale /sys/lang.active so firmware binds src_path directly. */
-        krx_call(api, OP_FS_META, SUB_FS_META_REMOVE, (u32)"/sys/lang.active", 16u);
+    if (!cnt) return;
+    if (!is_bpe) {
+        /* Already uncompressed: byte-copy so firmware only ever binds /sys/lang.active. */
+        u32 total = krx_fs_size(api, src_path, plen);
+        if (krx_fs_write(api, (const u8*)"/sys/lang.active", 16, hdr, 16) != 0u) return;
+        for (u32 off = 16u; off < total;) {
+            u32 n = total - off;
+            if (n > 64u) n = 64u;
+            if (krx_fs_read_at(api, src_path, plen, off, g.out_pool, (u16)n) != n) return;
+            krx_fs_append(api, (const u8*)"/sys/lang.active", 16, g.out_pool, (u16)n);
+            off += n;
+        }
         return;
     }
     u8* dict = g.scratch;

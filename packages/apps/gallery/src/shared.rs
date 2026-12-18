@@ -66,10 +66,7 @@ pub fn fb_ptr(api: &KrxApiTable) -> *mut u8 {
 /// Draw a 50% Bayer-dithered rectangle (e.g. crisp hairline footer border when `h = 1, prog = 8`).
 #[inline(always)]
 pub fn dither_rect(api: &KrxApiTable, x: i16, y: i16, w: i16, h: i16, progress: u8) {
-    let a0 = (sub::gfx_draw::DITHER as usize) | ((progress as usize) << 16);
-    let a1 = (x as u16 as usize) | ((y as u16 as usize) << 16);
-    let a2 = (w as u16 as usize) | ((h as u16 as usize) << 16);
-    let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+    api.fill_rect_dither(x, y, w, h, progress);
 }
 
 /// Show or completely hide the top status bar (prevents overlap in full-screen viewer).

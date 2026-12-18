@@ -256,15 +256,9 @@ impl PackageCatalog {
             crate::runtime::read_krx_summary_in_scratch(filesystem, path.as_str())
         {
             let entry = &mut self.entries[idx];
-            if summary.preamble.execution_class().is_none() {
-                return true;
-            }
-            if summary.exec_type != KrxExecType::App {
-                // Valid non-app packages (system modules, services, drivers such as a stray
-                // `sysinfo.pkg`) are not launchable from Home: drop them from the grid.
-                self.entries.remove(idx);
-                self.hydrated_len -= 1;
-                self.total_apps = self.total_apps.saturating_sub(1);
+            if summary.preamble.execution_class().is_none()
+                || summary.exec_type != KrxExecType::App
+            {
                 return true;
             }
             entry.is_valid = true;
@@ -428,7 +422,8 @@ mod tests {
         assert_eq!(summary.title(), "Splash");
         assert_eq!(summary.abi, ::abi::VERSION);
         assert!(summary.exec().is_some());
-        assert!(summary.aux.actions.is_none());
+        // Splash declares only `HOOK`-scoped Settings integrations (no launcher shortcuts).
+        assert!(summary.aux.actions.is_some());
         assert_eq!(
             KrxPreamble::find_icon_asset(SPLASH_MOD, kernel::runtime::ASSET_ICON_8)
                 .map(|(w, h, b)| (w, h, b.len())),

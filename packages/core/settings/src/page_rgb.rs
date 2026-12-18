@@ -34,10 +34,7 @@ fn render_presets(api: &KrxApiTable, st: &mut SharedState) {
     while row < TOTAL_ROWS {
         let y = ROW_START_Y + (row as i16) * ROW_STEP_Y - sy;
         if row == PRESET_COUNT && y >= 10 && y < 63 {
-            let a0 = (sub::gfx_draw::DITHER as usize) | (8usize << 16);
-            let a1 = (6u16 as usize) | (((y - 1) as u16 as usize) << 16);
-            let a2 = (112u16 as usize) | (1usize << 16);
-            let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+            api.draw_dotted_h(6, 117, y - 1, 2, 1);
         }
         if y > -ROW_STEP_Y && y < 64 {
             let is_sel = row == sel;

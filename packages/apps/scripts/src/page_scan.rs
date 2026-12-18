@@ -54,7 +54,7 @@ fn parse_meta(buf: &[u8], len: usize, prev_out: &mut [u8]) -> u16 {
                     }
                     if ok {
                         if tag == b'p' {
-                            perm = v & 0x1F;
+                            perm = v & PERM_MASK;
                         } else {
                             ic = v;
                         }

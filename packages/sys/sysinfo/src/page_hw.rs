@@ -118,7 +118,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let pin_set = (sec_st & 1) != 0;
     sec_hdr(api, 212 - sy, b"SECURITY", if rdp { b"Locked" } else { b"Open" });
     kv_row(api, 223 - sy, b"Flash Lock", if rdp { b"RDP Protected" } else { b"Unlocked" });
-    kv_row(api, 233 - sy, b"Calib Seal", if cal { b"Verified OK" } else { b"Fallback" });
+    kv_row(api, 233 - sy, b"Calib Seal", if cal { b"Verified OK" } else { b"Default" });
     kv_row(api, 243 - sy, b"Factory Cert", if cert { b"QS-1 Present" } else { b"Not Found" });
     kv_row(api, 253 - sy, b"Passcode", if pin_set { b"Active" } else { b"Not Set" });
 

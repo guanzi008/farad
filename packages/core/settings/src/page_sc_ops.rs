@@ -26,14 +26,11 @@ const BUILTIN_ICONS: [u8; 8] = [
     icon::DISPLAY,
 ];
 
-/// Draw a subtle 50% Bayer-dithered dashed-dot divider line across the list between groups.
+/// Draw a crisp 1 px hairline divider between the System / Actions / Apps groups.
 #[inline(never)]
 fn draw_dashed_sep(api: &KrxApiTable, y: i16) {
     if y >= 9 && y < 63 {
-        let a0 = (sub::gfx_draw::DITHER as usize) | (8usize << 16);
-        let a1 = (6u16 as usize) | ((y as u16 as usize) << 16);
-        let a2 = (112u16 as usize) | (1usize << 16);
-        let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+        api.fill_rect(6, y, 112, 1, 1);
     }
 }
 

@@ -213,7 +213,30 @@ static inline u16 krx_strlen(const char* s) { u16 n = 0u; while (s[n]) n++; retu
 static inline void krx_clear(const KrxApiTable* api) { krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_CLEAR, 0u, 0u); }
 static inline void krx_commit_frame(const KrxApiTable* api) { krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_COMMIT, 0u, 0u); }
 static inline void krx_draw_pixel(const KrxApiTable* api, i16 x, i16 y, u8 c) { krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FILL_RECT | ((u32)c << 8), krx_pack_xy(x, y), krx_pack_xy(1, 1)); }
-static inline void krx_draw_line(const KrxApiTable* api, i16 x0, i16 y0, i16 x1, i16 y1, u8 c) { krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_LINE | ((u32)c << 8), krx_pack_xy(x0, y0), krx_pack_xy(x1, y1)); }
+static inline void krx_draw_line(const KrxApiTable* api, i16 x0, i16 y0, i16 x1, i16 y1, u8 c) {
+    /* Axis-aligned: one FILL_RECT. Diagonal: userland Bresenham into the framebuffer (0 B resident). */
+    i16 dx, dy, sx, sy, err, e2; u8* fb;
+    if (x0 == x1 || y0 == y1) {
+        i16 lx = x0 < x1 ? x0 : x1, ly = y0 < y1 ? y0 : y1;
+        krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FILL_RECT | ((u32)c << 8), krx_pack_xy(lx, ly),
+                 krx_pack_xy((i16)((x0 > x1 ? x0 : x1) - lx + 1), (i16)((y0 > y1 ? y0 : y1) - ly + 1)));
+        return;
+    }
+    fb = (u8*)krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FB, 0u, 0u);
+    if (!fb) return;
+    dx = (i16)(x1 > x0 ? x1 - x0 : x0 - x1); dy = (i16)-(y1 > y0 ? y1 - y0 : y0 - y1);
+    sx = (i16)(x0 < x1 ? 1 : -1); sy = (i16)(y0 < y1 ? 1 : -1); err = (i16)(dx + dy);
+    for (;;) {
+        if (x0 >= 0 && x0 < 128 && y0 >= 0 && y0 < 64) {
+            u8* p = fb + ((y0 >> 3) << 7) + x0; u8 bit = (u8)(1u << (y0 & 7));
+            if (c == COLOR_CLEAR) *p &= (u8)~bit; else if (c == COLOR_INVERT) *p ^= bit; else *p |= bit;
+        }
+        if (x0 == x1 && y0 == y1) break;
+        e2 = (i16)(err * 2);
+        if (e2 >= dy) { err = (i16)(err + dy); x0 = (i16)(x0 + sx); }
+        if (e2 <= dx) { err = (i16)(err + dx); y0 = (i16)(y0 + sy); }
+    }
+}
 static inline void krx_draw_rect(const KrxApiTable* api, i16 x, i16 y, i16 w, i16 h, u8 c) { krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_RECT | ((u32)c << 8), krx_pack_xy(x, y), krx_pack_xy(w, h)); }
 static inline void krx_fill_rect(const KrxApiTable* api, i16 x, i16 y, i16 w, i16 h, u8 c) { krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FILL_RECT | ((u32)c << 8), krx_pack_xy(x, y), krx_pack_xy(w, h)); }
 static inline void krx_draw_str_align(const KrxApiTable* api, i16 x, i16 y, const u8* text, u16 len, u8 font, u8 color, u8 align) {

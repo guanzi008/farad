@@ -175,6 +175,11 @@ impl SystemConfig {
         }
     }
 
+    /// `true` when the user replaced the factory MAC-derived tag with a custom label.
+    pub fn has_custom_tag(&self) -> bool {
+        self.tag[0] > b' ' && self.tag[0] != b'0' && self.tag_str() != bsp::uid::get_mac_tag_str()
+    }
+
     pub fn asset_tag_str(&self) -> &str {
         self.tag_str()
     }

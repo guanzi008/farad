@@ -286,6 +286,23 @@ impl<const N: usize> SerialRouter<N> {
 pub trait SerialPort {
     fn write(&mut self, data: &[u8]);
     fn read(&mut self, buf: &mut [u8]) -> usize;
+    /// Read up to `buf.len()` bytes, stopping at and consuming the first `0x00` COBS delimiter
+    /// (not written to `buf`). Returns `(bytes_written, saw_delim)`.
+    fn read_frame_chunk(&mut self, buf: &mut [u8]) -> (usize, bool) {
+        let mut n = 0usize;
+        let mut b = [0u8; 1];
+        while n < buf.len() {
+            if self.read(&mut b) == 0 {
+                return (n, false);
+            }
+            if b[0] == 0 {
+                return (n, true);
+            }
+            buf[n] = b[0];
+            n += 1;
+        }
+        (n, false)
+    }
     /// Drain TX hardware FIFO / endpoint before baud changes, sleep, or system reset.
     fn flush(&mut self) {}
 }
@@ -296,6 +313,9 @@ impl<T: SerialPort + ?Sized> SerialPort for &mut T {
     }
     fn read(&mut self, buf: &mut [u8]) -> usize {
         (**self).read(buf)
+    }
+    fn read_frame_chunk(&mut self, buf: &mut [u8]) -> (usize, bool) {
+        (**self).read_frame_chunk(buf)
     }
     fn flush(&mut self) {
         (**self).flush();

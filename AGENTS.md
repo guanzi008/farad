@@ -1,12 +1,12 @@
-# Kern Microkernel & Firmware Project Guidelines
+# Farad Microkernel & Firmware Project Guidelines
 
-These guidelines are always active for all agents working within the `kern` repository.
+These guidelines are always active for all agents working within the **Farad** repository (formerly `kern`; CLI is `./farad`).
 
 ---
 
 ## 1. Core Engineering Philosophy
 
-Every component, interface, driver, and application in Kern must strictly embody these seven architectural principles:
+Every component, interface, driver, and application in Farad must strictly embody these eight architectural principles:
 
 1. **Abstracted**:
    - Strict layered decoupling: microkernel contracts (`src/abi`, `src/hal-traits`, `src/kernel`), peripheral drivers (`src/drivers`), board support packages (`src/board/*`), and userland applications (`packages/*`).
@@ -104,18 +104,18 @@ Every component, interface, driver, and application in Kern must strictly embody
 
 ## 4. Developer CLI Toolchain
 
-Always use the `./kern` CLI for project tasks:
+Always use the `./farad` CLI for project tasks (`./kern` is a legacy alias):
 
-- `./kern check`: Fast type and syntax verification (must pass with **0 warnings**).
-- `./kern build`: Compile release firmware, `.kfw` v1.0 container, and bootloader payload.
-- `./kern size`: Display detailed Flash and SRAM memory section breakdown (enforces `flash_ceiling` ratchet in `kern.toml`).
-- `./kern test`: Run native host unit tests across all workspace crates (`cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu` runs the `kern-emu` ARMv6-M + PY32F071 silicon twin tests).
-- `./kern abi --check`: Verify generated SDK headers (`sdk/c/krx_ops.h`) match `src/abi`.
-- `./kern pkg`: Build `.pkg` / `.mod` userland packages (`packages/*`).
-- `./kern fmt`: Format all Rust code across the workspace using `rustfmt`.
-- `./kern disasm`: Disassemble compiled Cortex-M0+ release binary.
-- `./kern flash`: Flash firmware image to connected radio via serial bootloader.
-- `./kern clean`: Clean build artifacts.
+- `./farad check`: Fast type and syntax verification (must pass with **0 warnings**).
+- `./farad build`: Compile release firmware, `.kfw` container, and bootloader payload.
+- `./farad size`: Display detailed Flash and SRAM memory section breakdown (enforces `flash_ceiling` ratchet in `kern.toml`).
+- `./farad test`: Run native host unit tests across all workspace crates (`cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu` runs the silicon twin tests).
+- `./farad abi --check`: Verify generated SDK headers (`sdk/c/krx_ops.h`) match `src/abi`.
+- `./farad pkg`: Build `.pkg` / `.mod` userland packages (`packages/*`).
+- `./farad fmt`: Format all Rust code across the workspace using `rustfmt`.
+- `./farad disasm`: Disassemble compiled Cortex-M0+ release binary.
+- `./farad flash`: Flash firmware image to connected radio via serial bootloader.
+- `./farad clean`: Clean build artifacts.
 - `python3 tools/check_firmware_invariants.py`: Verify chip-isolation (`R-NO-CHIP-IN-KERNEL`), zero-heap, and architectural invariants.
 - `python3 tools/test_rigwire_sdk.py`: Verify cross-language RigWire v2 & `.pkg` SDK toolchains (Python, C89/C99/C++98, ES5 JS, Zig, Luau AOT).
 
@@ -144,6 +144,7 @@ New agents continuing architectural work in `kern` **must** read [`docs/active/e
 
 - **[`docs/active/execution-plan.md`](docs/active/execution-plan.md)** — **Primary Agent Handoff & Active Execution Roadmap**: Verified-against-`HEAD` baseline (already-done items excluded), measured Flash breakdown, and ordered remaining execution phases (**Phase 1 → Phase 6**).
 - **[`docs/active/kern-platform-and-modules-plan.md`](docs/active/kern-platform-and-modules-plan.md)** — Canonical v6 Platform, Open Ecosystem, ABI v6 & System Modules Specification.
+- **[`docs/active/coprocessor-framework.md`](docs/active/coprocessor-framework.md)** — Canonical Platform-Agnostic Coprocessor Framework (`CPRC`, 16 orthogonal classes, declarative `[[coproc]]`, 0-Flash-overhead `.mod`/`.pkg` ecosystem, and 7-gate Zero-Brick BLE OTA).
 - **[`docs/active/silicon-dma-audio-and-k10pro.md`](docs/active/silicon-dma-audio-and-k10pro.md)** — `PY32F071xB` `TIM6`/`TIM7` + `DMA1` `ADC1`/`DAC1` audio streaming and `Quansheng UV-K10 Pro` hardware map.
 - **[`docs/active/kern-open-standards.md`](docs/active/kern-open-standards.md)**, **[`docs/active/kfw-spec.md`](docs/active/kfw-spec.md)**, **[`docs/active/rigwire.md`](docs/active/rigwire.md)**, **[`docs/active/security.md`](docs/active/security.md)** — Normative `RigWire v2`, `KRX`, `KernFS v2.1`, `ORTF`, `.kfw`, and security specifications.
 - **`docs/ref/`** — Read-only historical plans, silicon notes, and competitive audits (`firmware-architecture-overhaul-plan.md`, `kern-nextgen-execution-blueprint.md`, `flash_audit_measured_plan.md`, etc. — preserved per `§5.1`, superseded for execution).

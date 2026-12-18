@@ -17,6 +17,7 @@ pub const PAGE_CON_UI: u8 = 6;
 pub const PAGE_BI: u8 = 7;
 pub const PAGE_T9: u8 = 8;
 pub const PAGE_DBG: u8 = 9;
+pub const PAGE_GFX: u8 = 10;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -46,6 +47,10 @@ pub const PERM_GFX: u8 = 1 << 1;
 pub const PERM_INPUT: u8 = 1 << 2;
 pub const PERM_AUDIO: u8 = 1 << 3;
 pub const PERM_SYS: u8 = 1 << 4;
+/// Sandboxed file access under `/user/scripts/data/`.
+pub const PERM_FS: u8 = 1 << 5;
+pub const PERM_COUNT: u8 = 6;
+pub const PERM_MASK: u8 = (1 << PERM_COUNT) - 1;
 pub const PERM_DEFAULT: u8 = PERM_CONSOLE | PERM_GFX | PERM_INPUT | PERM_SYS;
 
 // VM run states
@@ -195,10 +200,7 @@ pub fn cstr_len(buf: &[u8]) -> usize {
 
 #[inline(always)]
 pub fn dither_rect(api: &KrxApiTable, x: i16, y: i16, w: i16, h: i16, progress: u8) {
-    let a0 = (sub::gfx_draw::DITHER as usize) | ((progress as usize) << 16);
-    let a1 = (x as u16 as usize) | ((y as u16 as usize) << 16);
-    let a2 = (w as u16 as usize) | ((h as u16 as usize) << 16);
-    let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+    api.fill_rect_dither(x, y, w, h, progress);
 }
 
 #[inline(always)]
@@ -280,6 +282,8 @@ pub struct ScriptState {
     pub layout_mode: u8,
     pub sel_mask: u8,
     pub m_down: u8,
+    /// 1 = a held EXIT already left line-edit mode; swallow its trailing release.
+    pub exit_eaten: u8,
     pub edit_col: u8,
     pub edit_sub: u8,
     pub edit_t9_mode: u8,

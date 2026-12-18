@@ -78,6 +78,16 @@ pub fn now_civil(uptime_ms: u32) -> CivilDateTime {
     clock().now_civil(uptime_ms)
 }
 
+/// Current local civil date/time sampled at the live uptime clock (apps never read HAL ticks).
+#[inline]
+pub fn now_civil_live() -> CivilDateTime {
+    #[cfg(target_arch = "arm")]
+    let now_ms = py32_hal::delay::millis();
+    #[cfg(not(target_arch = "arm"))]
+    let now_ms = 0u32;
+    now_civil(now_ms)
+}
+
 /// Current Unix UTC timestamp in seconds.
 #[inline]
 pub fn now_unix(uptime_ms: u32) -> u32 {

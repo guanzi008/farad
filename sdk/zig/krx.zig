@@ -83,7 +83,6 @@ pub const Op = struct {
 };
 
 pub const SubGfxDraw = struct {
-    pub const LINE: u32      = 0;
     pub const RECT: u32      = 1;
     pub const FILL_RECT: u32 = 2;
 };

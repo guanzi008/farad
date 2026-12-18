@@ -716,7 +716,8 @@ mod tests {
             code: KeyCode::Exit,
             state: KeyState::Held,
         };
-        assert!(mgr.handle_event(&held, 400, 3000, 0, false));
+        // Held EXIT reaches the app until the close sheet opens (editors use hold-EXIT locally).
+        assert!(!mgr.handle_event(&held, 400, 3000, 0, false));
         assert!(!mgr.force_close_requested);
 
         tick_n(&mut mgr, 30, false);

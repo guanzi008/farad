@@ -159,15 +159,11 @@
 #define SUB_AUD_CAP_STOP           3u
 
 /* gfx_draw */
-#define SUB_GFX_DRAW_LINE          0u
 #define SUB_GFX_DRAW_RECT          1u
 #define SUB_GFX_DRAW_FILL_RECT     2u
 #define SUB_GFX_DRAW_CLR_CORNER    3u
-#define SUB_GFX_DRAW_DITHER        4u
 #define SUB_GFX_DRAW_CHAR          5u
 #define SUB_GFX_DRAW_ICON          6u
-#define SUB_GFX_DRAW_SCROLL        7u
-#define SUB_GFX_DRAW_DOTTED_H      8u
 #define SUB_GFX_DRAW_CLEAR         9u
 #define SUB_GFX_DRAW_FB            10u
 #define SUB_GFX_DRAW_BITMAP        11u

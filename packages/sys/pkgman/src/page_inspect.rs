@@ -25,16 +25,13 @@ HW Bus\0\
 Calib\0\
 Prefs\0";
 
-/// Crisp 5x5 checkmark (`✓`) and cross (`×`) glyphs drawn with 2 lines each.
-#[inline(never)]
+/// Crisp 5x5 checkmark (`✓`) and cross (`×`) glyphs, MSB-first rows (one syscall each).
+const MARK_OK: [u8; 5] = [0x08, 0x10, 0xA0, 0x40, 0x00];
+const MARK_NO: [u8; 5] = [0x88, 0x50, 0x20, 0x50, 0x88];
+
+#[inline(always)]
 fn draw_status_mark(api: &KrxApiTable, x: i16, y: i16, ok: bool, color: u8) {
-    if ok {
-        api.draw_line(x, y + 2, x + 1, y + 3, color);
-        api.draw_line(x + 1, y + 3, x + 4, y, color);
-    } else {
-        api.draw_line(x, y, x + 4, y + 4, color);
-        api.draw_line(x + 4, y, x, y + 4, color);
-    }
+    api.draw_bitmap_color(x, y, 5, 5, if ok { &MARK_OK } else { &MARK_NO }, color);
 }
 
 fn page_entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {

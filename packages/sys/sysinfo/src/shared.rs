@@ -72,7 +72,7 @@ pub fn sec_hdr(api: &KrxApiTable, y: i16, title: &[u8], tag: &[u8]) {
         if !tag.is_empty() {
             api.draw_text(120, y, tag, FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
         }
-        api.draw_line(4, y + 2, 120, y + 2, COLOR_FILL);
+        api.fill_rect(4, y + 2, 117, 1, COLOR_FILL);
     }
 }
 

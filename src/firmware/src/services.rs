@@ -1,17 +1,10 @@
 pub mod calibration;
 #[cfg(all(feature = "filesystem", feature = "i18n"))]
 pub mod lang;
-#[cfg(all(
-    feature = "filesystem",
-    feature = "target_k10pro",
-    not(feature = "i18n")
-))]
+#[cfg(all(feature = "filesystem", not(feature = "i18n")))]
 #[path = "services/lang_lean.rs"]
 pub mod lang;
-#[cfg(not(any(
-    all(feature = "filesystem", feature = "i18n"),
-    all(feature = "filesystem", feature = "target_k10pro")
-)))]
+#[cfg(not(feature = "filesystem"))]
 pub mod lang {
     #[inline(always)]
     pub fn zone_a_end_bytes() -> usize {

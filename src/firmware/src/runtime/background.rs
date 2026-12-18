@@ -362,12 +362,43 @@ impl BgManager {
         Some(Self::invoke_slot_fn(idx, fn_ptr, op, param))
     }
 
+    /// Generic Zone A overlay dispatcher (`0 B` SRAM):
+    /// - `op == KRX_OP_RENDER`: render all active slots with `wake::OVERLAY`.
+    /// - `op == KRX_OP_EVENT`: offer `(key, state)` to slots with `wake::OVERLAY_KEY`, returning `true` if consumed.
+    #[inline(never)]
+    pub fn overlay_dispatch(op: u32, key: u8, state: u8) -> bool {
+        let is_ev = op == kernel::proc::abi::KRX_OP_EVENT;
+        let mask = if is_ev { ::abi::sub::wake::OVERLAY_KEY } else { ::abi::sub::wake::OVERLAY };
+        let kev = kernel::proc::abi::KrxEvent {
+            kind: kernel::proc::abi::KRX_EV_KEY,
+            key,
+            flags: 0,
+            reserved: 0,
+            payload: state as u32,
+        };
+        let param = if is_ev { &raw const kev as *const () } else { core::ptr::null() };
+        let mut i = 0usize;
+        while i < MAX_BG_SLOTS {
+            let s = &slots_ref()[i];
+            if s.active && (s.wake_mask & mask) != 0 && Self::invoke_slot_op(i, op, param) != 0 && is_ev {
+                return true;
+            }
+            i += 1;
+        }
+        false
+    }
+
     /// Cooperative OS tick hook called from the orchestrator when background tasks are loaded.
-    pub fn tick_system(now_ms: u32) {
+    /// Returns `true` if any active Zone A service has `wake::OVERLAY` armed (requests compositor redraw).
+    pub fn tick_system(now_ms: u32) -> bool {
+        let mut has_ov = false;
         for idx in Self::prio_order() {
             let idx = idx as usize;
             let (pid, reason) = {
                 let s = &mut slots_mut()[idx];
+                if s.active && (s.wake_mask & ::abi::sub::wake::OVERLAY) != 0 {
+                    has_ov = true;
+                }
                 let r = s.due_reason(now_ms);
                 if r == 0 {
                     continue;
@@ -402,6 +433,7 @@ impl BgManager {
                 Self::stop_pid(pid);
             }
         }
+        has_ov
     }
 }
 

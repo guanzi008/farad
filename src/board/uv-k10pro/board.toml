@@ -108,6 +108,28 @@ half_duplex = true
 bands_hz = [[150_000, 30_000_000]]
 features = ["am-rx", "ssb-rx", "cw-rx"]
 
+[[coproc]]
+id = 0
+chip = "phyplus.phy6235sc"
+isa = "rv32imacb"
+bus = "usart3"
+baud_boot = 115_200
+baud_fast = 921_600
+power_gate = "bk4829:gpio5"
+pin_hygiene = "hiz_on_off"
+# What the PHY6235SC silicon + K10 Pro PCB physically support (unlocked by Farad-BT / homebrew):
+hw_classes = [
+  "transport", "radio_2g4", "periph_hub", "hid_gadget",
+  "crypto", "compute", "spool", "security_pair", "dfu", "bridge_legacy"
+]
+# What unmodified factory OEM firmware actually exposes out-of-the-box:
+stock_classes = ["transport", "dfu", "bridge_legacy"]
+protocol = "rigwire"
+stock_protocol = "quansheng.k10pro.ble"
+ota_gatt_service = "5833ff01-9b8b-5191-6142-22a4536ef123"
+flash_kb = 256
+sram_kb = 8
+
 [evidence]
 build = "verified"
 emu = "partial"

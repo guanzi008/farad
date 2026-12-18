@@ -6,7 +6,11 @@
  *     `krx_prop_get/set`, `krx_get_framebuffer`, `krx_commit_fb`, `krx_play_tone`, `krx_key_matrix`
  *   - Raw 1024/1032 B ST7565 VRAM, PackBits RLE, and `ANIM` v1 (raw, PackBits, XOR-delta)
  *   - Branded procedural fallback displaying KERN OS, owner callsign, resolved model, and battery %
- *   - Transitions: Instant (0), Bayer 4x4 Dither (1), Invert Dissolve (2), Curtain Wipe (3)
+ *   - Transitions: Instant (0), Bayer 4x4 Dither (1), Invert Dissolve (2), Curtain Wipe (3),
+ *     Center Reveal (4), Slide Up (5) — played over <= 500 ms, then the finished image is held
+ *   - Settings integration is purely declarative (`krx.toml`): `settings.splash` shows the Boot
+ *     Splash / Startup Chime rows only while this module is installed; `settings.display`
+ *     adds a "Test Splash" row that launches this module as a live preview.
  *   - Non-blocking boot jingle sequencer: custom KT v1 files (`/pref/audio.cfg`) + 4 built-in presets
  *   - Edge-triggered key-skip that cleanly silences audio without false-skipping held boot keys
  */
@@ -18,6 +22,11 @@ __attribute__((visibility("default"), naked, section(".text.entry")))
 void _start(void) {
     __asm__ volatile("push {lr}\n bl krx_main\n pop {pc}\n");
 }
+
+/* Boot launch argument (firmware `boot::orchestration`): bit 31 = cold boot, bit 0 = visual.
+ * Anything else is a Settings hook launch (`(arg << 16) | hook_id`) -> live preview. */
+#define SPLASH_ARG_BOOT   0x80000000u
+#define SPLASH_ARG_VISUAL 1u
 
 typedef struct {
     u16 freq_hz;
@@ -115,9 +124,32 @@ static void draw_default_banner(const KrxApiTable* api) {
 }
 
 static void apply_effect(u8* fb, const u8* base, u8 anim_type, u8 step) {
-    static const u8 bayer4[4] = { 0x0u, 0x8u, 0x2u, 0xAu };
+    static const u8 bayer4[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
     if (anim_type == 0u || step >= 16u) {
         copy_bytes(fb, base, 1024u);
+        return;
+    }
+    if (anim_type == 5u) { /* Slide Up: image rises from below the panel */
+        u32 off = (u32)(16u - step) * 4u;
+        u32 pg = off >> 3;
+        u32 sh = off & 7u;
+        for (u32 p = 0u; p < 8u; p++) {
+            for (u32 x = 0u; x < 128u; x++) {
+                u32 v = 0u;
+                if (p >= pg) v = (u32)base[(p - pg) * 128u + x] << sh;
+                if (sh != 0u && p > pg) v |= (u32)base[(p - pg - 1u) * 128u + x] >> (8u - sh);
+                fb[p * 128u + x] = (u8)v;
+            }
+        }
+        return;
+    }
+    if (anim_type == 4u) { /* Center Reveal: opens outward from the vertical centre line */
+        u32 lo = 64u - (u32)step * 4u;
+        u32 hi = 64u + (u32)step * 4u;
+        for (u32 p = 0u; p < 8u; p++) {
+            u32 row = p * 128u;
+            for (u32 x = 0u; x < 128u; x++) fb[row + x] = (x >= lo && x < hi) ? base[row + x] : 0u;
+        }
         return;
     }
     if (anim_type == 3u) {
@@ -133,17 +165,16 @@ static void apply_effect(u8* fb, const u8* base, u8 anim_type, u8 step) {
         for (u32 i = 0u; i < 1024u; i++) fb[i] = base[i] ^ inv;
         return;
     }
-    for (u32 p = 0u; p < 8u; p++) {
-        u32 row = p * 128u;
-        for (u32 x = 0u; x < 128u; x++) {
-            u8 m = 0u;
-            u8 bx = (u8)(x & 3u);
-            for (u8 b = 0u; b < 8u; b++) {
-                if (step > (u8)(bayer4[(b + bx) & 3u] + ((bx ^ b) & 3u))) m |= (u8)(1u << b);
-            }
-            fb[row + x] = (u8)(base[row + x] & m);
+    /* Ordered dither: pixel (x, y) lights once `step` exceeds bayer4[(y & 3) * 4 + (x & 3)]. */
+    u8 col_mask[4];
+    for (u32 c = 0u; c < 4u; c++) {
+        u8 m = 0u;
+        for (u32 r = 0u; r < 4u; r++) {
+            if (step > bayer4[r * 4u + c]) m |= (u8)(1u << r);
         }
+        col_mask[c] = (u8)(m | (m << 4));
     }
+    for (u32 i = 0u; i < 1024u; i++) fb[i] = (u8)(base[i] & col_mask[i & 3u]);
 }
 
 static u32 load_jingle(const KrxApiTable* api, u8 mode, SplashNote* out, u32 max_notes) {
@@ -249,12 +280,20 @@ u32 krx_main(u32 op, const KrxApiTable* api, const void* arg) {
     static const u16 dur_ms_lut[5] = { 0u, 500u, 1000u, 2000u, 3000u };
 
     if (op != KRX_OP_START) return 0u;
-    u8 allow_visual = (arg != (const void*)0) ? 1u : 0u;
+    u32 start_arg = (u32)arg;
+    u8 is_boot = ((start_arg & SPLASH_ARG_BOOT) != 0u) ? 1u : 0u;
 
-    u8 show_visual = allow_visual ? (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_MODE) : 0u;
+    /* Cold boot honours the stored settings; a Settings preview always shows the splash. */
+    u8 show_visual = is_boot
+        ? (((start_arg & SPLASH_ARG_VISUAL) != 0u) ? (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_MODE) : 0u)
+        : 1u;
     u8 anim_type = (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_ANIM);
     u8 dur_idx = (u8)krx_prop_get(api, KRX_PROP_BOOT_SPLASH_DURATION);
+    if (!is_boot && dur_idx == 0u) dur_idx = 2u;
     u32 target_ms = (show_visual != 0u && dur_idx < 5u) ? (u32)dur_ms_lut[dur_idx] : 0u;
+    /* The transition plays over at most half the duration (<= 500 ms); the rest holds the image. */
+    u32 trans_ms = target_ms >> 1;
+    if (trans_ms > 500u) trans_ms = 500u;
 
     u8 jingle_mode = (u8)krx_prop_get(api, KRX_PROP_BOOT_JINGLE);
     u32 note_cnt = load_jingle(api, jingle_mode, g_notes, 24u);
@@ -329,7 +368,7 @@ u32 krx_main(u32 op, const KrxApiTable* api, const void* arg) {
                     next_anim_ms = elapsed + anim_ms;
                 }
             } else if (cur_frame < 16u) {
-                u32 nf_ms = lit ? ((target_ms * cur_frame) >> 4) : 0u;
+                u32 nf_ms = lit ? ((trans_ms * cur_frame) >> 4) : 0u;
                 if (elapsed >= nf_ms) {
                     cur_frame++;
                     apply_effect(fb, g_base_vram, anim_type, (u8)cur_frame);
@@ -357,5 +396,6 @@ u32 krx_main(u32 op, const KrxApiTable* api, const void* arg) {
         }
         krx_delay_ms(api, 8u);
     }
-    return 1u;
+    /* A preview returns 0 so the OS closes it and Settings resumes. */
+    return is_boot;
 }

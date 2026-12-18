@@ -374,12 +374,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 finish_list_frame(api, st.cur_y, row_count(st));
             }
             if st.slide_x != 0 {
-                let _ = api.call_op(
-                    Op::GfxDraw,
-                    sub::gfx_draw::SCROLL as usize,
-                    (st.slide_x as u8) as usize,
-                    0,
-                );
+                api.scroll_x(st.slide_x as i8, 0);
             }
             1
         }

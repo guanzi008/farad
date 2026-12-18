@@ -98,11 +98,7 @@ static mut HOME_LEFT_BUF: [u8; 5] = [0; 5];
 #[inline(never)]
 fn home_left_label() -> &'static str {
     if crate::services::rtc::source() != kernel::service::rtc::TimeSource::Unsynced {
-        #[cfg(target_arch = "arm")]
-        let now_ms = py32_hal::delay::millis();
-        #[cfg(not(target_arch = "arm"))]
-        let now_ms = 0u32;
-        let dt = crate::services::rtc::now_civil(now_ms);
+        let dt = crate::services::rtc::now_civil_live();
         let (h10, h1) = utils::math::div10_u16(dt.hour as u16);
         let (m10, m1) = utils::math::div10_u16(dt.min as u16);
         let dst = unsafe { &mut *core::ptr::addr_of_mut!(HOME_LEFT_BUF) };
@@ -114,9 +110,8 @@ fn home_left_label() -> &'static str {
         return unsafe { core::str::from_utf8_unchecked(dst) };
     }
     let sys = &crate::services::config().system;
-    let tag = sys.tag_str();
-    if sys.tag[0] > b' ' && sys.tag[0] != b'0' && tag != bsp::uid::get_mac_tag_str() {
-        return tag;
+    if sys.has_custom_tag() {
+        return sys.tag_str();
     }
     let model = sys.model_str();
     if model.is_empty() { "Home" } else { model }
@@ -236,13 +231,6 @@ impl LauncherApp {
                 self.icon_page = page;
                 self.icon_cursor = 0;
                 self.icon_mask = 0;
-                // Resolve the whole visible page before its first frame (<= 6 tiny flash reads) so
-                // icons never pop/swap in after the page appears; keeps scrolling itself flash-free.
-                let fs = crate::services::storage_mut();
-                while cat.needs_hydration() && cat.hydrate_one(fs) {}
-                while self.icon_cursor < 6 && self.icon_page != u16::MAX {
-                    let _ = self.stream_one_icon();
-                }
             }
         }
     }
@@ -475,15 +463,12 @@ impl LauncherApp {
                 };
             }
             Event::Encoder(delta) if delta != 0 => {
-                // Honor accumulated detents so fast spins scroll proportionally (wrap only on first step).
+                // Honor accumulated detents so fast spins scroll proportionally.
                 let dir: i8 = if delta > 0 { 1 } else { -1 };
-                let mut n = (delta as i32).unsigned_abs().min(8);
-                if !self.step_by(dir, false) {
-                    return EventResult::Consumed;
-                }
-                n -= 1;
-                while n > 0 && self.step_by(dir, true) {
-                    n -= 1;
+                for _ in 0..(delta as i32).unsigned_abs().min(8) {
+                    if !self.step_by(dir, false) {
+                        break;
+                    }
                 }
                 return EventResult::Consumed;
             }

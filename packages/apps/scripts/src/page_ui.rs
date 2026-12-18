@@ -10,7 +10,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const PERM_NAMES: &[u8] = b"Console\0Graphics\0Keypad\0Audio & Torch\0System & IPC\0";
+const PERM_NAMES: &[u8] = b"Console\0Graphics\0Keypad\0Audio & Torch\0System & IPC\0Files\0";
 
 #[inline(never)]
 fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], fg: u8, align: i16) {
@@ -165,16 +165,17 @@ fn render_list(api: &KrxApiTable, st: &ScriptState) {
 
 #[inline(never)]
 fn render_perms(api: &KrxApiTable, st: &ScriptState) {
-    const PERM_ICONS: [u8; 5] = [
+    const PERM_ICONS: [u8; PERM_COUNT as usize] = [
         icon::FILE_LOG,
         icon::MONITOR,
         icon::KEYPAD,
         icon::SPEAKER,
         icon::APP_SETTINGS,
+        icon::FOLDER,
     ];
     let top = st.perm_sel.saturating_sub(3) as i16;
     let mut i = 0u8;
-    while i < 5 {
+    while i < PERM_COUNT {
         let y = 10 + ((i as i16) - top) * 11;
         if y >= 9 && y < 54 {
             let lbl = nth_packed_slice(PERM_NAMES, i);

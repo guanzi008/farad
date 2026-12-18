@@ -230,7 +230,7 @@ pub fn scan_hooks_step(
             let pkg_type = byte_at(hbuf, 4);
             let hdr_len = rd_u16_le(hbuf, 8) as usize;
             let mut off = 24usize;
-            let mut pkg_icon = crate::icon::APPS;
+            let pkg_icon = crate::icon::APPS;
             let mut act_off = 0usize;
             let mut act_end = 0usize;
 

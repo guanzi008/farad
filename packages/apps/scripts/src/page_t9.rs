@@ -126,6 +126,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     match cmd {
         // Hold digit 0..9 in Type Mode -> insert literal digit immediately (textinput.mod parity)
         5 => {
+            if st.edit_key == key::EXIT {
+                // Hold EXIT: leave line-edit mode in one go (keeps text), no per-char backspacing.
+                st.edit_sub = 0;
+                st.tap_key = 0;
+                st.tap_ms = 0;
+                st.exit_eaten = 1;
+                return 1;
+            }
             let d = key_to_digit(st.edit_key);
             if d > 9 {
                 return 0;

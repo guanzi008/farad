@@ -25,6 +25,39 @@ pub fn set_wire_tx(active: bool) {
     WIRE_TX_ACTIVE.store(active, Ordering::Relaxed);
 }
 
+/// Reason Deep Sleep / STOP mode is currently inhibited.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SleepBlock {
+    None = 0,
+    Headless = 1,
+    Usb = 2,
+    Remote = 3,
+}
+
+#[inline(always)]
+pub(super) const fn sleep_block_reason(
+    headless: bool,
+    usb_connected: bool,
+    wire_session_id: u32,
+    last_wire_ms: u32,
+    now: u32,
+) -> SleepBlock {
+    if headless {
+        SleepBlock::Headless
+    } else if usb_connected {
+        SleepBlock::Usb
+    } else if wire_session_id != 0
+        && last_wire_ms != 0
+        && now.wrapping_sub(last_wire_ms) < REMOTE_SLEEP_INHIBIT_MS
+    {
+        SleepBlock::Remote
+    } else {
+        SleepBlock::None
+    }
+}
+
+#[cfg(test)]
 #[inline(always)]
 pub(super) fn should_inhibit_deep_sleep(
     headless: bool,
@@ -33,12 +66,10 @@ pub(super) fn should_inhibit_deep_sleep(
     last_wire_ms: u32,
     now: u32,
 ) -> bool {
-    if headless || usb_connected {
-        return true;
-    }
-    wire_session_id != 0
-        && last_wire_ms != 0
-        && now.wrapping_sub(last_wire_ms) < REMOTE_SLEEP_INHIBIT_MS
+    !matches!(
+        sleep_block_reason(headless, usb_connected, wire_session_id, last_wire_ms, now),
+        SleepBlock::None
+    )
 }
 
 /// `true` when a wire-keyed transmission has outlived its link.
@@ -48,7 +79,7 @@ pub(super) fn tx_link_lost(wire_tx: bool, transmitting: bool, last_wire_ms: u32,
 }
 
 #[allow(unused_variables)]
-pub(super) fn is_remote_control_active(hw: &SystemHardware, now: u32) -> bool {
+pub(super) fn sleep_block_for(hw: &SystemHardware, now: u32) -> SleepBlock {
     #[cfg(feature = "usb")]
     let usb_connected = hw.usb.is_connected();
     #[cfg(not(feature = "usb"))]
@@ -59,13 +90,55 @@ pub(super) fn is_remote_control_active(hw: &SystemHardware, now: u32) -> bool {
     #[cfg(not(any(feature = "uart", feature = "usb_cdc")))]
     let session_id = 0u32;
 
-    should_inhibit_deep_sleep(
+    sleep_block_reason(
         super::is_headless(),
         usb_connected,
         session_id,
         LAST_WIRE_ACTIVITY_MS.load(Ordering::Relaxed),
         now,
     )
+}
+
+#[allow(unused_variables)]
+pub(super) fn is_remote_control_active(hw: &SystemHardware, now: u32) -> bool {
+    sleep_block_for(hw, now) != SleepBlock::None
+}
+
+/// Non-intrusive pre-flight query so `KeypadLockManager` can skip the 1 s Deep Sleep
+/// progress bar when USB or a remote RigWire session already inhibits STOP mode.
+pub fn sleep_block_now() -> SleepBlock {
+    #[cfg(not(test))]
+    {
+        sleep_block_for(crate::kern_hw(), py32_hal::delay::millis())
+    }
+    #[cfg(test)]
+    {
+        if super::is_headless() {
+            SleepBlock::Headless
+        } else {
+            SleepBlock::None
+        }
+    }
+}
+
+/// Hardened remote-control sleep guard: returns `true` if Deep Sleep must be aborted,
+/// surfacing a concise 128 px-safe toast and warning cue for attended operators.
+pub(super) fn guard_deep_sleep(hw: &mut SystemHardware) -> bool {
+    let block = sleep_block_for(hw, py32_hal::delay::millis());
+    if block == SleepBlock::None {
+        return false;
+    }
+    hw.orchestrator.reset_hold_tracking();
+    let msg = match block {
+        SleepBlock::Usb => Some("Unplug USB to sleep"),
+        SleepBlock::Remote => Some("Remote link active"),
+        SleepBlock::Headless | SleepBlock::None => None,
+    };
+    if let Some(msg) = msg {
+        crate::orchestrator::compositor::active_modal_mut().show_toast(msg, 1500);
+        crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Warning);
+    }
+    true
 }
 
 /// Failsafe: unkey a wire-keyed transmitter whose controlling link went silent.
@@ -93,6 +166,19 @@ mod tests {
 
     #[test]
     fn remote_sleep_inhibit_window() {
+        assert_eq!(
+            sleep_block_reason(true, true, 1, 100, 1000),
+            SleepBlock::Headless
+        );
+        assert_eq!(sleep_block_reason(false, true, 0, 0, 1000), SleepBlock::Usb);
+        assert_eq!(
+            sleep_block_reason(false, false, 0x4B45_524E, 10_000, 39_999),
+            SleepBlock::Remote
+        );
+        assert_eq!(
+            sleep_block_reason(false, false, 0x4B45_524E, 10_000, 40_000),
+            SleepBlock::None
+        );
         assert!(should_inhibit_deep_sleep(false, true, 0, 0, 1000));
         assert!(!should_inhibit_deep_sleep(false, false, 0, 0, 1000));
         assert!(should_inhibit_deep_sleep(

@@ -18,6 +18,7 @@
 pub mod app;
 pub mod boot;
 pub mod caps;
+pub mod coproc;
 pub mod dev;
 pub mod error;
 pub mod event;

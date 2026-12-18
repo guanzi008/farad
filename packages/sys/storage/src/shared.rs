@@ -31,10 +31,7 @@ pub const MAX_SCROLL: i16 = CONTENT_H - VIEW_H;
 /// Draw a Bayer-dithered rectangle (`progress`: `0..=16`, where `4` = 25%, `8` = 50%, `12` = 75%).
 #[inline(always)]
 pub fn dither_rect(api: &KrxApiTable, x: i16, y: i16, w: i16, h: i16, progress: u8) {
-    let a0 = (sub::gfx_draw::DITHER as usize) | ((progress as usize) << 16);
-    let a1 = (x as u16 as usize) | ((y as u16 as usize) << 16);
-    let a2 = (w as u16 as usize) | ((h as u16 as usize) << 16);
-    let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+    api.fill_rect_dither(x, y, w, h, progress);
 }
 
 /// Format a byte count into `dst` as `"512 B"` (< 1 KB), `"1.4 KB"` (1..10 KB), or `"124 KB"`.

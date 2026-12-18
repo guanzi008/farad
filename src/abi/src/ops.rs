@@ -394,6 +394,8 @@ abi_sub! {
         SERIAL_PROTO = 8,
         RF_RX        = 16,
         AUD_DMA      = 32,
+        OVERLAY      = 64,
+        OVERLAY_KEY  = 128,
     }
     fs_read {
         FILE_AT    = 0,
@@ -443,15 +445,11 @@ abi_sub! {
         CAP_STOP   = 3,
     }
     gfx_draw {
-        LINE       = 0,
         RECT       = 1,
         FILL_RECT  = 2,
         CLR_CORNER = 3,
-        DITHER     = 4,
         CHAR       = 5,
         ICON       = 6,
-        SCROLL     = 7,
-        DOTTED_H   = 8,
         CLEAR      = 9,
         FB         = 10,
         BITMAP     = 11,

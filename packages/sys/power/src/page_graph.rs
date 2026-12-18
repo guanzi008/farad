@@ -140,7 +140,9 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             let dy = udiv32(api, rel.saturating_mul(26), span).min(26) as i16;
             let y = (PY + PH as i16 - 2) - dy;
             if j > 0 {
-                api.draw_line(prev_x, prev_y, x, y, COLOR_FILL);
+                // Step polyline: samples sit 1–3 px apart, so two spans match a diagonal.
+                api.fill_rect(prev_x, prev_y, (x - prev_x) as u8, 1, COLOR_FILL);
+                api.fill_rect(x, prev_y.min(y), 1, ((y - prev_y).unsigned_abs() + 1) as u8, COLOR_FILL);
             }
             if j + 1 == len {
                 api.fill_rect(x - 1, y - 1, 3, 3, COLOR_FILL);

@@ -73,6 +73,9 @@ const fn whc(w: u8, h: u8, c: u8) -> u32 {
     (w as u32) | ((h as u32) << 8) | ((c as u32) << 16)
 }
 
+/// Pre-baked Bayer 4x4 (5/16 density) 5x28 meridian column: one BITMAP syscall, no fill loop.
+const MERIDIAN: [u8; 28] = [0x00, 0xA8, 0x40, 0xA8, 0x00, 0xA8, 0x40, 0xA8, 0x00, 0xA8, 0x40, 0xA8, 0x00, 0xA8, 0x40, 0xA8, 0x00, 0xA8, 0x40, 0xA8, 0x00, 0xA8, 0x40, 0xA8, 0x00, 0xA8, 0x40, 0xA8];
+
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
@@ -90,10 +93,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     // 2. Sleek translucent Bayer-dithered meridian column + crisp top/bottom framing caps (no heavy walls)
     let cx = st.tz_cur_x.clamp(6, 121);
     let sx = cx - 2;
-    let a0 = (sub::gfx_draw::DITHER as usize) | (5usize << 16);
-    let a1 = (sx as u16 as usize) | (11usize << 16);
-    let a2 = 5usize | (28usize << 16);
-    let _ = api.call_op(Op::GfxDraw, a0, a1, a2);
+    api.draw_bitmap(sx, 11, 5, 28, &MERIDIAN);
     fill_px(api, sx, 10, whc(5, 1, COLOR_FILL));
     fill_px(api, sx, 39, whc(5, 1, COLOR_FILL));
 

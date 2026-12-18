@@ -31,6 +31,9 @@ pub const CH_CONTROL: u8 = 0x01;
 pub const CH_EVENTS: u8 = 0x02;
 pub const CH_DATA: u8 = 0x03;
 pub const CH_DEBUG: u8 = 0x04;
+/// Multiplexed Coprocessor (`CPRC`) class RPC channel — reuses RigWire's 8 B `WireHeader`
+/// & COBS/CRC-32 parser for 0 B extra MCU framer overhead.
+pub const CH_COPROC: u8 = 0x05;
 
 /// Naturally aligned 8-byte RigWire v2 frame envelope (zero padding, Cortex-M0+ `ldrh`-friendly).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

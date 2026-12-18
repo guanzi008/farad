@@ -692,7 +692,35 @@ static inline void krx_draw_pixel(const KrxApiTable* api, i16 x, i16 y, u8 color
 }
 
 static inline void krx_draw_line(const KrxApiTable* api, i16 x0, i16 y0, i16 x1, i16 y1, u8 color) {
-    krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_LINE | ((u32)color << 8), krx_pack_xy(x0, y0), krx_pack_xy(x1, y1));
+    /* Axis-aligned: one FILL_RECT syscall. Diagonal: userland Bresenham into the framebuffer. */
+    i16 dx, dy, sx, sy, err, e2;
+    u8* fb;
+    if (x0 == x1 || y0 == y1) {
+        i16 lx = x0 < x1 ? x0 : x1, ly = y0 < y1 ? y0 : y1;
+        i16 w = (i16)((x0 > x1 ? x0 : x1) - lx + 1), h = (i16)((y0 > y1 ? y0 : y1) - ly + 1);
+        krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FILL_RECT | ((u32)color << 8), krx_pack_xy(lx, ly), krx_pack_xy(w, h));
+        return;
+    }
+    fb = (u8*)krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FB, 0u, 0u);
+    if (!fb) return;
+    dx = (i16)(x1 > x0 ? x1 - x0 : x0 - x1);
+    dy = (i16)-(y1 > y0 ? y1 - y0 : y0 - y1);
+    sx = (i16)(x0 < x1 ? 1 : -1);
+    sy = (i16)(y0 < y1 ? 1 : -1);
+    err = (i16)(dx + dy);
+    for (;;) {
+        if (x0 >= 0 && x0 < 128 && y0 >= 0 && y0 < 64) {
+            u8* c = fb + ((y0 >> 3) << 7) + x0;
+            u8 bit = (u8)(1u << (y0 & 7));
+            if (color == COLOR_CLEAR) *c &= (u8)~bit;
+            else if (color == COLOR_INVERT) *c ^= bit;
+            else *c |= bit;
+        }
+        if (x0 == x1 && y0 == y1) break;
+        e2 = (i16)(err * 2);
+        if (e2 >= dy) { err = (i16)(err + dy); x0 = (i16)(x0 + sx); }
+        if (e2 <= dx) { err = (i16)(err + dx); y0 = (i16)(y0 + sy); }
+    }
 }
 
 static inline void krx_draw_rect(const KrxApiTable* api, i16 x, i16 y, i16 w, i16 h, u8 color) {
@@ -716,7 +744,32 @@ static inline void krx_clear_corners(const KrxApiTable* api, i16 x, i16 y, i16 w
 }
 
 static inline void krx_fill_rect_dither(const KrxApiTable* api, i16 x, i16 y, i16 w, i16 h, u8 prog) {
-    krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_DITHER | ((u32)prog << 16), krx_pack_xy(x, y), krx_pack_xy(w, h));
+    /* Userland Bayer 4x4 dither straight into the framebuffer (0 B resident kernel cost). */
+    static const u8 bayer[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    u8 masks[4];
+    u8* fb;
+    i16 x1 = (i16)(x + w), y1 = (i16)(y + h), page, col;
+    u8 c, r;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x1 > 128) x1 = 128;
+    if (y1 > 64) y1 = 64;
+    if (prog == 0u || x >= x1 || y >= y1) return;
+    for (c = 0u; c < 4u; ++c) {
+        u8 nib = 0u;
+        for (r = 0u; r < 4u; ++r) nib |= (u8)((bayer[(r << 2) + c] < prog) << r);
+        masks[c] = (u8)(nib | (nib << 4));
+    }
+    fb = (u8*)krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FB, 0u, 0u);
+    if (!fb) return;
+    for (page = (i16)(y >> 3); page <= (i16)((y1 - 1) >> 3); ++page) {
+        i16 top = (i16)(y - (page << 3)), bot = (i16)(y1 - (page << 3));
+        u8 ym;
+        if (top < 0) top = 0;
+        if (bot > 8) bot = 8;
+        ym = (u8)((0xFFu >> (8 - bot)) & (0xFFu << top));
+        for (col = x; col < x1; ++col) fb[(page << 7) + col] |= (u8)(masks[col & 3] & ym);
+    }
 }
 
 static inline void krx_invert_rect(const KrxApiTable* api, i16 x, i16 y, i16 w, i16 h) {
@@ -734,16 +787,39 @@ static inline void krx_draw_icon(const KrxApiTable* api, i16 x, i16 y, u8 icon_i
 }
 
 static inline void krx_scroll(const KrxApiTable* api, i8 dx, i8 dy, u8 fill) {
-    krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_SCROLL | ((u32)fill << 8), ((u32)(u8)dx) | (((u32)(u8)dy) << 8), 0u);
+    /* Userland horizontal framebuffer shift (0 B resident kernel cost); `dy` is reserved. */
+    u8* fb = (u8*)krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FB, 0u, 0u);
+    i16 s = dx < 0 ? (i16)-dx : (i16)dx, p, i;
+    (void)dy;
+    if (!fb || s == 0) return;
+    if (s > 128) s = 128;
+    for (p = 0; p < 8; ++p) {
+        u8* row = fb + (p << 7);
+        if (dx > 0) {
+            for (i = 127; i >= s; --i) row[i] = row[i - s];
+            for (i = 0; i < s; ++i) row[i] = fill;
+        } else {
+            for (i = 0; i < 128 - s; ++i) row[i] = row[i + s];
+            for (i = (i16)(128 - s); i < 128; ++i) row[i] = fill;
+        }
+    }
 }
 
 static inline void krx_draw_dotted_line_h(
     const KrxApiTable* api, i16 x0, i16 x1, i16 y, u8 step, u8 color
 ) {
-    krx_call(
-        api, OP_GFX_DRAW, SUB_GFX_DRAW_DOTTED_H | ((u32)color << 8) | ((u32)step << 16),
-        krx_pack_xy(x0, y), (u32)(u16)x1
-    );
+    /* Userland dotted rule straight into the framebuffer (0 B resident kernel cost). */
+    u8* fb = (u8*)krx_call(api, OP_GFX_DRAW, SUB_GFX_DRAW_FB, 0u, 0u);
+    u8 bit;
+    if (!fb || y < 0 || y > 63) return;
+    if (step == 0u) step = 1u;
+    if (x0 < 0) x0 = 0;
+    if (x1 > 127) x1 = 127;
+    bit = (u8)(1u << (y & 7));
+    for (; x0 <= x1; x0 = (i16)(x0 + step)) {
+        u8* c = fb + ((y >> 3) << 7) + x0;
+        if (color == COLOR_CLEAR) *c &= (u8)~bit; else *c |= bit;
+    }
 }
 
 static inline void krx_draw_str_align(

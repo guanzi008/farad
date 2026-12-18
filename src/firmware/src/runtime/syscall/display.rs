@@ -72,22 +72,14 @@ pub unsafe fn op_gfx_draw(a0: usize, a1: usize, a2: usize) -> usize {
     let h = (a2 >> 16) as i16;
     let col = gfx::Color::from_u8(col_u8);
     match sub {
-        gfx_draw::LINE => gfx::draw::draw_line(canvas, x, y, w, h, col),
         gfx_draw::RECT => canvas.draw_rect_i(x, y, w, h, col),
         gfx_draw::FILL_RECT => canvas.fill_rect_i(x, y, w, h, col),
         gfx_draw::CLR_CORNER => canvas.clear_corners_i(x, y, w, h),
-        gfx_draw::DITHER => canvas.fill_rect_dither_i(x, y, w, h, extra),
         gfx_draw::CHAR => {
             return gfx::text::draw_char(canvas, x, y, a2 as u8 as char, font_from_u8(extra), col)
                 as u16 as usize;
         }
         gfx_draw::ICON => draw_icon(canvas, x, y, a2 as u8, col),
-        gfx_draw::SCROLL => {
-            let dx = a1 as i8;
-            if dx != 0 {
-                canvas.scroll_horizontal(dx, col_u8);
-            }
-        }
         gfx_draw::CLEAR => canvas.clear(),
         gfx_draw::FB => {
             canvas.mark_all_dirty();

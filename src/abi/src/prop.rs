@@ -83,7 +83,7 @@ props! {
         BACKLIGHT_MIN        = (0, 3)  0..=10  / 1,
         CONTRAST             = (0, 4)  0..=100 / 5,
         INVERT_PIXELS        = (0, 5)  0..=1   / 1,
-        BOOT_SPLASH_ANIM     = (0, 6)  0..=3   / 1,
+        BOOT_SPLASH_ANIM     = (0, 6)  0..=5   / 1,
         BOOT_SPLASH_MODE     = (0, 7)  0..=1   / 1,
         BOOT_SPLASH_DURATION = (0, 8)  0..=4   / 1,
         SHADING_MODE         = (0, 9)  0..=2   / 1,
@@ -258,7 +258,8 @@ pub mod options {
     pub const POWER_PROFILE: &str = "Power Save\0Balanced\0Performance\0";
 
     pub const SPLASH_TIME: &str = "Skip\00.5s\01.0s\02.0s\03.0s\0";
-    pub const BOOT_ANIM: &str = "None\0Dither Fill\0Invert Dissolve\0Curtain Wipe\0";
+    pub const BOOT_ANIM: &str =
+        "None\0Dither Fill\0Invert Dissolve\0Curtain Wipe\0Center Reveal\0Slide Up\0";
 
     pub const LAUNCHER_STYLE: &str = "Grid\0List\0";
     pub const STARTUP_APP: &str = "Home\0Radio\0";

@@ -7,7 +7,7 @@ pub struct DisplayConfig {
     pub backlight_min: u8,        // 0..10
     pub contrast: u8,             // 0..100%
     pub inverted: u8,             // 0=Normal, 1=Inverted
-    pub boot_splash_anim: u8,     // 0=None, 1=Dither Fill, 2=Invert Dissolve, 3=Curtain Wipe
+    pub boot_splash_anim: u8,     // 0=None, 1=Dither Fill, 2=Invert Dissolve, 3=Curtain Wipe, 4=Center Reveal, 5=Slide Up
     pub boot_splash_mode: u8,     // 0=None/Off, 1=Active
     pub boot_splash_duration: u8, // 0=Skip, 1=0.5s, 2=1.0s, 3=2.0s, 4=3.0s
     pub shading_mode: u8, // 0=Grayscale (2-bit FRC), 1=Dither (1-bit Bayer), 2=Monochrome (1-bit Binary)
