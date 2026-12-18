@@ -1,13 +1,14 @@
 //! P1 v2 Block 11 (`PAGE_HOOKS`): Unbounded Streaming Extension Hook Window (`scope::HOOK`).
 //!
-//! Zero artificial hook limit: streams `/apps` into a tiny 4-slot viewport window on category
-//! entry (and slides only when scrolling past 4 hooks), saving >500 B SRAM with 0 Home lag.
+//! Zero artificial hook limit: one resumable scanner (`scan_hooks_step`) serves every hook query.
+//! `CMD_HOOK_SCAN` discovers a category's hooks gradually (3 `/apps` entries per UI tick, headers
+//! read by inode — no path resolution), cmd 0 slides the 4-slot viewport past 4 hooks.
 #![no_std]
 #![no_main]
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, KrxHookEntry, hook_id, krx_entry, nth_packed_slice, scan_hooks_buf};
+use kern_sdk::{KrxApiTable, KrxHookEntry, hook_id, krx_entry, nth_packed_slice, scan_hooks_step};
 use shared::*;
 
 const CAT_HOOK_IDS: [u16; 15] = [
@@ -35,7 +36,7 @@ fn cat_hook_id(idx: u8) -> u16 {
 
 #[inline(never)]
 fn find_one(api: &KrxApiTable, hbuf: &mut [u8], want: u16, skip: usize, out: &mut KrxHookEntry) -> bool {
-    scan_hooks_buf(api, want, skip, core::slice::from_mut(out), hbuf, true).0 > 0
+    scan_hooks_step(api, want, skip, core::slice::from_mut(out), hbuf, true, 0, 255).0 > 0
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -57,31 +58,27 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
 
     if cmd == 2 || cmd == 3 {
-        let mut ok = false;
+        // 2: open category `arg0`'s first hook; 3: invoke hook row `sel_meta` of `cat_idx`.
+        let (cid, slot) = if cmd == 2 { (st.arg0.min(14), 0) } else { (st.cat_idx, st.sel_meta) };
+        let rel = slot.wrapping_sub(st.hook_win_base);
         let mut one_u = core::mem::MaybeUninit::<KrxHookEntry>::uninit();
         let one = unsafe { one_u.assume_init_mut() };
-        if cmd == 2 {
-            let cid = st.arg0.min(14);
-            if find_one(api, &mut st.sheet_buf, cat_hook_id(cid), 0, one) {
-                save_nav_frame(api, st);
-                ok = one.invoke(api);
-            } else if cid == CAT_LANGUAGE {
-                return chain_page(PAGE_ASSETS, CMD_ASSET_OPEN, ASSET_LANG);
-            }
+        let hit = if cmd == 3 && st.hook_win_cat == cid && rel < HOOK_WIN as u8 {
+            Some(unsafe { &*st.hook_win.as_ptr().add(rel as usize) })
+        } else if find_one(api, &mut st.sheet_buf, cat_hook_id(cid), slot as usize, one) {
+            Some(&*one)
         } else {
-            let slot = st.sel_meta;
+            None
+        };
+        if let Some(h) = hit {
             save_nav_frame(api, st);
-            let rel = slot.wrapping_sub(st.hook_win_base);
-            if st.hook_win_cat == st.cat_idx && rel < HOOK_WIN as u8 {
-                ok = unsafe { st.hook_win.get_unchecked(rel as usize) }.invoke(api);
-            } else {
-                ok = find_one(api, &mut st.sheet_buf, cat_hook_id(st.cat_idx), slot as usize, one)
-                    && one.invoke(api);
+            if h.invoke(api) {
+                return 0;
             }
+        } else if cid == CAT_LANGUAGE {
+            return chain_page(PAGE_ASSETS, CMD_ASSET_OPEN, ASSET_LANG);
         }
-        if !ok {
-            api.show_toast(b"Not installed", 1200);
-        }
+        api.show_toast(b"Not installed", 1200);
         return 0;
     }
 
@@ -113,27 +110,38 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 0);
     }
 
-    // cmd == 0: Populate/slide the 4-slot viewport window for `st.cat_idx` starting at `base = st.arg0`
-    let base = st.arg0;
-    let (_, total) = scan_hooks_buf(
+    // CMD_HOOK_SCAN: gradual discovery, one 3-entry `/apps` step per tick appending to the window.
+    // cmd 0: slide the 4-slot viewport for `st.cat_idx` to `base = st.arg0` (full pass).
+    let gradual = cmd == CMD_HOOK_SCAN as u32;
+    if gradual && st.hook_scan_cat != st.cat_idx {
+        st.hook_scan_cat = st.cat_idx;
+        st.hook_scan_off = 0;
+        st.hook_count = 0;
+    }
+    let (skip, filled, start, pages) = if gradual {
+        (0, (st.hook_count as usize).min(HOOK_WIN), st.hook_scan_off, 1)
+    } else {
+        st.hook_count = 0;
+        (st.arg0 as usize, 0, 0, 255)
+    };
+    let (_, total, next, done) = scan_hooks_step(
         api,
         cat_hook_id(st.cat_idx),
-        base as usize,
-        &mut st.hook_win,
+        skip,
+        unsafe { st.hook_win.get_unchecked_mut(filled..) },
         &mut st.sheet_buf,
         false,
+        start as u32,
+        pages,
     );
-    st.hook_count = total.min(255) as u8;
-    st.hook_win_base = base;
-    st.hook_win_cat = st.cat_idx;
-    if st.view == VIEW_CATEGORY {
-        let tot = st.slice_count.saturating_add(st.hook_count);
-        if tot > 0 && st.sel >= tot {
-            st.sel = tot - 1;
-        }
-        scroll_adjust(st, st.sel, tot, false);
+    st.hook_count = st.hook_count.saturating_add(total.min(255) as u8);
+    st.hook_scan_off = next.min(255) as u8;
+    if done {
+        st.hook_scan_cat = 0xFF;
+        st.hook_win_base = skip as u8;
+        st.hook_win_cat = st.cat_idx;
     }
-    0
+    u32::from(total != 0 || done)
 }
 
 krx_entry!(page_entry);

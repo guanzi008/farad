@@ -542,23 +542,6 @@ pub fn krx_return_thunk() -> usize {
     krx_page_fault(frame.caller_page_id, frame.return_offset)
 }
 
-/// Read an asset slice from the currently loaded KRX package on KernFS via `ExtentStreamer`.
-pub fn read_active_pkg_asset(
-    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    offset: u32,
-    dst: &mut [u8],
-) -> Result<usize, ()> {
-    let slot = slot_ref();
-    if !slot.is_loaded || slot.pkg_path.is_empty() || dst.is_empty() {
-        return Err(());
-    }
-    if read_slot_pkg_bytes(storage, offset as usize, dst) {
-        Ok(dst.len())
-    } else {
-        Err(())
-    }
-}
-
 pub(crate) fn apply_package_relocs_at(
     base_ptr: *mut u8,
     buffer_bytes: &[u8],

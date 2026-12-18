@@ -14,7 +14,8 @@ fn empty_entry() -> KrxDirEntry {
         name: [0; 24],
         size: 0,
         is_dir: 0,
-        reserved: [0; 3],
+        _pad: 0,
+        ino: 0,
     }
 }
 

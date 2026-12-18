@@ -20,57 +20,39 @@ pub(crate) fn app_pref_path_into<'a>(
     }
 }
 
-pub fn load_app_config<D: kernfs::BlockDevice>(
-    storage: &mut kernfs::KernFS<'_, D>,
-    app_name: &str,
-    buf: &mut [u8],
-) -> Result<usize, ()> {
-    let mut pbuf = core::mem::MaybeUninit::<[u8; 32]>::uninit();
-    let pbuf = unsafe { &mut *pbuf.as_mut_ptr() };
-    storage
-        .read_file(app_pref_path_into(app_name, b".cfg", pbuf), buf)
-        .map_err(|_| ())
-}
-
-pub fn save_app_config(
-    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    app_name: &str,
-    data: &[u8],
-) -> Result<(), ()> {
-    let mut pbuf = core::mem::MaybeUninit::<[u8; 32]>::uninit();
-    let pbuf = unsafe { &mut *pbuf.as_mut_ptr() };
-    crate::security::write_classified_file(
-        storage,
-        app_pref_path_into(app_name, b".cfg", pbuf),
-        data,
-    )
-    .map_err(|_| ())
-}
-
+/// Fills `out_entries` with children of `dir_path` whose inode number is `>= first_ino`,
+/// skipping the first `skip` of them; returns `(seen, written)`.
+///
+/// Inode-cursor paging (`skip = 0`, `first_ino = last.ino + 1`) makes a full walk a single pass
+/// over the metadata groups. The walk stops as soon as `out_entries` is full; an empty
+/// `out_entries` walks to the end, so `seen` is the directory's entry count.
 pub fn list_krx_dir_at<D: kernfs::BlockDevice>(
     storage: &mut kernfs::KernFS<'_, D>,
     dir_path: &str,
     skip: usize,
+    first_ino: u16,
     out_entries: &mut [KrxDirEntry],
 ) -> Result<(usize, usize), ()> {
     let mut total = 0usize;
     let mut written = 0usize;
     storage
-        .list_dir(dir_path, |path, size, _perm, is_dir| {
-            if total >= skip {
-                if let Some(dst) = out_entries.get_mut(written) {
-                    unsafe { core::ptr::write_bytes(dst, 0, 1) };
-                    let b = path.as_bytes();
-                    let n = b.len().min(24);
-                    unsafe {
-                        core::ptr::copy_nonoverlapping(b.as_ptr(), dst.name.as_mut_ptr(), n);
-                    }
-                    dst.size = size as u32;
-                    dst.is_dir = u8::from(is_dir);
-                    written += 1;
+        .list_dir(dir_path, first_ino, &mut |path, size, _perm, is_dir, ino| {
+            if total >= skip
+                && let Some(dst) = out_entries.get_mut(written)
+            {
+                unsafe { core::ptr::write_bytes(dst, 0, 1) };
+                let b = path.as_bytes();
+                let n = b.len().min(24);
+                unsafe {
+                    core::ptr::copy_nonoverlapping(b.as_ptr(), dst.name.as_mut_ptr(), n);
                 }
+                dst.size = size as u32;
+                dst.is_dir = u8::from(is_dir);
+                dst.ino = ino;
+                written += 1;
             }
             total += 1;
+            out_entries.is_empty() || written < out_entries.len()
         })
         .map_err(|_| ())?;
     Ok((total, written))
@@ -211,6 +193,7 @@ unsafe fn dispatch_fs_read(
     st: &mut kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
     sub: u8,
     r: &KrxFsReq,
+    ino: usize,
 ) -> usize {
     use ::abi::sub::fs_read;
     if sub == fs_read::LIST_DIR {
@@ -228,8 +211,14 @@ unsafe fn dispatch_fs_read(
         } else {
             &mut empty[..]
         };
-        if let Ok((total, written)) = list_krx_dir_at(st, dir_str, r.offset as usize, dst) {
-            return if r.extra != 0 { total } else { written };
+        // `extra`: 0 = entry-offset page, 1 = entry count (empty `buf`), 2 = inode-cursor page.
+        let (skip, first_ino) = if r.extra == 2 {
+            (0, r.offset as u16)
+        } else {
+            (r.offset as usize, 0)
+        };
+        if let Ok((total, written)) = list_krx_dir_at(st, dir_str, skip, first_ino, dst) {
+            return if r.extra == 1 { total } else { written };
         }
         return 0;
     }
@@ -247,21 +236,9 @@ unsafe fn dispatch_fs_read(
             st.read_file_at(path_str, r.offset as usize, dst)
                 .unwrap_or(0)
         }
-        fs_read::LOAD_CFG => {
-            let name = super::super::native_runner::active_native_app_name();
-            load_app_config(st, name, dst).unwrap_or(0)
-        }
-        fs_read::ASSET => {
-            #[cfg(feature = "krx_native")]
-            {
-                crate::runtime::native_runner::read_active_pkg_asset(st, r.offset, dst).unwrap_or(0)
-            }
-            #[cfg(not(feature = "krx_native"))]
-            {
-                let _ = dst;
-                0
-            }
-        }
+        fs_read::FILE_INO_AT => st
+            .read_ino_at(ino as u16, r.offset as usize, dst)
+            .unwrap_or(0),
         fs_read::EXTENTS => {
             #[cfg(feature = "filesystem")]
             {
@@ -326,19 +303,15 @@ unsafe fn dispatch_fs_write(
             }
             1
         }
-        fs_write::SAVE_CFG => {
-            let name = super::super::native_runner::active_native_app_name();
-            usize::from(save_app_config(st, name, src).is_err())
-        }
         _ => 1,
     }
 }
 
-pub unsafe fn op_fs_read(a0: usize, a1: usize, _a2: usize) -> usize {
+pub unsafe fn op_fs_read(a0: usize, a1: usize, a2: usize) -> usize {
     let Some(r) = (unsafe { ptr_ref(a1 as *const KrxFsReq) }) else {
         return 0;
     };
-    unsafe { dispatch_fs_read(crate::services::storage_mut(), a0 as u8, r) }
+    unsafe { dispatch_fs_read(crate::services::storage_mut(), a0 as u8, r, a2) }
 }
 
 pub unsafe fn op_fs_write(a0: usize, a1: usize, _a2: usize) -> usize {

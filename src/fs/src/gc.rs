@@ -561,10 +561,17 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
         self.commit_cur_inode(&[])
     }
 
-    fn list_dir_dyn(
+    /// Lists children of `dir_path` in inode order, starting at inode `first_ino` (`0` = all),
+    /// yielding `(name, size, perm, is_dir, ino)` until `cb` returns `false`.
+    ///
+    /// Resume a paged walk with `last_ino + 1` (one metadata pass in total), and read children
+    /// through [`KernFS::read_ino_at`] without re-resolving their paths. Non-generic on purpose:
+    /// one code path for every caller (cold directory walk, `&mut dyn FnMut`).
+    pub fn list_dir(
         &mut self,
         dir_path: &str,
-        cb: &mut dyn FnMut(&str, usize, u8, bool),
+        first_ino: u16,
+        cb: &mut dyn FnMut(&str, usize, u8, bool, u16) -> bool,
     ) -> Result<usize, FsError> {
         let dir_ino = if dir_path == "/" {
             if !self.mounted {
@@ -579,16 +586,11 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                 Err(e) => return Err(e),
             }
         };
-        let count = self.scan_meta(crate::fs::MetaQuery::ListDir(dir_ino), Some(cb))?;
+        let count = self.scan_meta(
+            crate::fs::MetaQuery::ListDir(dir_ino, first_ino),
+            Some(cb),
+        )?;
         Ok(count as usize)
-    }
-
-    pub fn list_dir<F: FnMut(&str, usize, u8, bool)>(
-        &mut self,
-        dir_path: &str,
-        mut cb: F,
-    ) -> Result<usize, FsError> {
-        self.list_dir_dyn(dir_path, &mut cb)
     }
 
     fn load_latest_superblock(&mut self) -> bool {

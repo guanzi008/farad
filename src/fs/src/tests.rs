@@ -187,7 +187,10 @@ fn test_directories_metadata_rename_and_remove() {
     assert_eq!(fs.get_permission("/user/renamed.txt").unwrap(), 0x08);
 
     let mut items = 0usize;
-    fs.list_dir("/user", |_name, _sz, _perm, _dir| items += 1)
+    fs.list_dir("/user", 0, &mut |_name, _sz, _perm, _dir, _ino| {
+        items += 1;
+        true
+    })
         .unwrap();
     assert_eq!(items, 2); // vault dir + renamed.txt
 
@@ -400,7 +403,10 @@ fn test_large_volume_1000_files_and_double_indirect_file() {
     }
 
     let mut listed = 0usize;
-    let returned = fs.list_dir("/dir", |_, _, _, _| listed += 1).unwrap();
+    let returned = fs.list_dir("/dir", 0, &mut |_, _, _, _, _| {
+        listed += 1;
+        true
+    }).unwrap();
     assert_eq!(listed, 1000);
     assert_eq!(returned, 1000);
 
@@ -429,9 +435,10 @@ fn test_list_dir_returns_exact_count_and_nested_dir() {
 
     let mut seen = 0usize;
     let count = fs
-        .list_dir("/user/splash", |_name, _sz, _perm, is_dir| {
+        .list_dir("/user/splash", 0, &mut |_name, _sz, _perm, is_dir, _ino| {
             assert!(!is_dir);
             seen += 1;
+            true
         })
         .unwrap();
     assert_eq!(count, 2);
@@ -515,11 +522,12 @@ fn test_write_at_streaming_large_files_and_gc_promotion() {
 
     // 4. Verify list_dir reports exact non-zero sizes for huge & small files.
     let mut seen_huge = 0usize;
-    fs.list_dir("/apps", |name, sz, _, is_dir| {
+    fs.list_dir("/apps", 0, &mut |name, sz, _, is_dir, _ino| {
         if name == "huge_app.pkg" {
             assert!(!is_dir);
             seen_huge = sz;
         }
+        true
     })
     .unwrap();
     assert_eq!(seen_huge, big_size);
@@ -570,6 +578,59 @@ fn test_file_extents_indirect_physical_walk() {
         let page_bytes = &raw[(phys << 8)..(phys << 8) + 256];
         let off = (lpage as usize) << 8;
         assert_eq!(page_bytes, &payload[off..off + 256]);
+    }
+}
+
+#[test]
+fn test_list_dir_ino_reads_match_path_reads() {
+    let mut flash = SmallFlash::new();
+    let mut fs = KernFS::new(&mut flash);
+    fs.format(None).unwrap();
+    fs.write_file("/apps/alpha.pkg", b"ALPHA_PAYLOAD").unwrap();
+    fs.write_file("/apps/beta.mod", b"BETA").unwrap();
+    fs.write_file("/apps/gamma.pkg", b"GAMMA_SECRET").unwrap();
+    fs.set_permission("/apps/gamma.pkg", crate::format::ATTR_ENCRYPTED).unwrap();
+
+    let mut inos = [(0u16, [0u8; 20], 0usize); 3];
+    let mut n = 0usize;
+    fs.list_dir("/apps", 0, &mut |name, _sz, _perm, _dir, ino| {
+        inos[n].0 = ino;
+        inos[n].1[..name.len()].copy_from_slice(name.as_bytes());
+        inos[n].2 = name.len();
+        n += 1;
+        true
+    })
+    .unwrap();
+    assert_eq!(n, 3);
+    // Inode-cursor resume: one entry per call walks the same children in the same order.
+    let mut cursor = 0u16;
+    for &(ino, _, _) in &inos[..n] {
+        let mut got = 0u16;
+        fs.list_dir("/apps", cursor, &mut |_, _, _, _, i| {
+            got = i;
+            false
+        })
+        .unwrap();
+        assert_eq!(got, ino);
+        cursor = got + 1;
+    }
+    assert_eq!(fs.list_dir("/apps", cursor, &mut |_, _, _, _, _| true).unwrap(), 0);
+    for &(ino, name, len) in &inos[..n] {
+        let mut path = [0u8; 32];
+        path[..6].copy_from_slice(b"/apps/");
+        path[6..6 + len].copy_from_slice(&name[..len]);
+        let p = core::str::from_utf8(&path[..6 + len]).unwrap();
+        let mut by_ino = [0u8; 16];
+        if p == "/apps/gamma.pkg" {
+            // Encrypted payloads stay sealed through the inode fast path too.
+            assert_eq!(fs.read_ino_at(ino, 0, &mut by_ino), Err(FsError::EncryptedNoKey));
+            continue;
+        }
+        let mut by_path = [0u8; 16];
+        let a = fs.read_ino_at(ino, 0, &mut by_ino).unwrap();
+        let b = fs.read_file_at(p, 0, &mut by_path).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(by_ino[..a], by_path[..b]);
     }
 }
 

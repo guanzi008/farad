@@ -399,16 +399,14 @@ abi_sub! {
     }
     fs_read {
         FILE_AT    = 0,
-        LOAD_CFG   = 1,
-        ASSET      = 2,
         LIST_DIR   = 3,
         EXTENTS    = 4,
         STATS      = 5,
+        FILE_INO_AT = 6,
     }
     fs_write {
         FILE       = 0,
         APPEND     = 1,
-        SAVE_CFG   = 2,
     }
     fs_meta {
         SIZE       = 0,

@@ -339,23 +339,22 @@ fn op_transfer_list<D: kernfs::BlockDevice>(
     let mut written = 0u8;
     let max_pos = c.max_out;
     c.pos = 3;
-    fs.list_dir(path, |name, size, _perm, is_dir| {
-        if next_cursor == 0xFFFF {
-            if idx >= start {
-                let b = name.as_bytes();
-                let nlen = b.len().min(24);
-                if c.pos + 6 + nlen > max_pos {
-                    next_cursor = idx;
-                    return;
-                }
-                c.wr_u8(is_dir as u8);
-                c.wr_u32(size as u32);
-                c.wr_u8(nlen as u8);
-                c.put(&b[..nlen]);
-                written += 1;
+    fs.list_dir(path, 0, &mut |name, size, _perm, is_dir, _ino| {
+        if idx >= start {
+            let b = name.as_bytes();
+            let nlen = b.len().min(24);
+            if c.pos + 6 + nlen > max_pos {
+                next_cursor = idx;
+                return false;
             }
-            idx += 1;
+            c.wr_u8(is_dir as u8);
+            c.wr_u32(size as u32);
+            c.wr_u8(nlen as u8);
+            c.put(&b[..nlen]);
+            written += 1;
         }
+        idx += 1;
+        true
     })
     .map_err(map_fs_err)?;
     let end_pos = c.pos;

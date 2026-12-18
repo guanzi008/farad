@@ -195,7 +195,7 @@ impl PackageCatalog {
         self.has_settings_krx = false;
 
         let mut seen = 0u16;
-        let _ = filesystem.list_dir("/apps", |name, size, _perm, is_dir| {
+        let _ = filesystem.list_dir("/apps", 0, &mut |name, size, _perm, is_dir, _ino| {
             let base = extract_filename(name);
             let b = base.as_bytes();
             if is_dir
@@ -205,20 +205,20 @@ impl PackageCatalog {
                 || b.ends_with(b".mod")
                 || utils::format::ascii_eq_ignore_case(base, "home.pkg")
             {
-                return;
+                return true;
             }
             if utils::format::ascii_eq_ignore_case(base, "vfo.pkg") {
                 self.has_vfo_krx = true;
-                return;
+                return true;
             }
             if utils::format::ascii_eq_ignore_case(base, "settings.pkg") {
                 self.has_settings_krx = true;
-                return;
+                return true;
             }
             let app_idx = seen;
             seen = seen.saturating_add(1);
             if app_idx < start || self.entries.len() >= MAX_CATALOG_PACKAGES {
-                return;
+                return true;
             }
             let dst_idx = self.entries.len();
             let entry = unsafe {
@@ -233,6 +233,7 @@ impl PackageCatalog {
             entry.path.len = utils::format::copy_trunc_utf8(&mut entry.path.buf, 6, base);
             entry.title.set(&base[..base.len().saturating_sub(4)]);
             entry.icon_id = ::abi::icon::APPS as u16;
+            true
         });
         self.total_apps = seen;
         self.scanned = true;

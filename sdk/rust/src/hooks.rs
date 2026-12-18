@@ -149,8 +149,12 @@ pub fn scan_hooks_buf(
 }
 
 /// Resumable scanner: processes at most `max_pages` directory pages (3 entries each) starting
-/// at directory offset `start_off`. Returns `(found, total, next_off, done)` so callers can spread
+/// at inode cursor `start_off` (`0` = from the beginning). Returns `(found, total, next_off, done)` so callers can spread
 /// a full `/apps` scan across UI ticks (gradual, lag-free) with zero extra buffers.
+///
+/// Package headers are read through the listing's inode number (`KrxApiTable::read_ino_at`), so a
+/// non-matching package costs only its header page reads — never a path resolution. The
+/// `/apps/<name>` path is materialized solely for matched entries.
 #[inline(never)]
 pub fn scan_hooks_step(
     api: &KrxApiTable,
@@ -164,25 +168,21 @@ pub fn scan_hooks_step(
 ) -> (usize, usize, u32, bool) {
     let mut ents = core::mem::MaybeUninit::<[KrxDirEntry; 3]>::uninit();
     let ents = unsafe { ents.assume_init_mut() };
-    let mut pbuf = core::mem::MaybeUninit::<[u8; 28]>::uninit();
-    let pbuf = unsafe { pbuf.assume_init_mut() };
     let mut found = 0usize;
     let mut total = 0usize;
     let mut dir_off = start_off;
     let mut pages = 0u8;
     let mut done = false;
 
-    loop {
-        if pages >= max_pages {
-            break;
-        }
+    while pages < max_pages {
         pages += 1;
-        let got = api.list_dir_page(b"/apps", dir_off, ents);
+        let got = api.list_dir_from(b"/apps", dir_off as u16, ents);
         if got == 0 {
             done = true;
             break;
         }
-        dir_off += got as u32;
+        dir_off = unsafe { ents.get_unchecked(got - 1) }.ino as u32 + 1;
+        done = got < ents.len();
         let mut ei = 0usize;
         while ei < got {
             let ent = unsafe { ents.get_unchecked(ei) };
@@ -194,31 +194,19 @@ pub fn scan_hooks_step(
             while nlen < 24 && byte_at(&ent.name, nlen) != 0 {
                 nlen += 1;
             }
-            if nlen < 5 {
+            // Only `.pkg` / `.mod` packages can declare KRX hooks; `/apps/` + name must fit 28 B.
+            if nlen < 5 || nlen > 22 {
                 continue;
             }
-            // Fast suffix check: only `.pkg` / `.mod` packages can declare KRX hooks.
-            let d0 = byte_at(&ent.name, nlen - 4);
             let d3 = byte_at(&ent.name, nlen - 1);
-            if d0 != b'.' || (d3 != b'g' && d3 != b'd') {
+            if byte_at(&ent.name, nlen - 4) != b'.' || (d3 != b'g' && d3 != b'd') {
                 continue;
             }
-            let has_pfx = nlen > 6
-                && byte_at(&ent.name, 0) == b'/'
-                && byte_at(&ent.name, 1) == b'a'
-                && byte_at(&ent.name, 5) == b'/';
-            let short_start = if has_pfx { 6 } else { 0 };
-            let short_len = nlen - short_start;
-            if short_len + 6 > 28 {
-                continue;
-            }
-            copy_raw(pbuf, 0, b"/apps/");
-            copy_raw(pbuf, 6, slice_at(&ent.name, short_start, short_len));
-            let path = slice_at(pbuf, 0, 6 + short_len);
+            let ino = ent.ino;
 
-            // Single 128 B chunk read covers preamble + manifest + caps + actions for most pkgs.
+            // Single chunk read covers preamble + manifest + caps + actions for most pkgs.
             let mut win_off = 0usize;
-            let mut win_len = api.read_file_at(path, 0, hbuf);
+            let mut win_len = api.read_ino_at(ino, 0, hbuf);
             if win_len < 24
                 || byte_at(hbuf, 0) != 0xC0
                 || byte_at(hbuf, 1) != 0xDE
@@ -230,14 +218,13 @@ pub fn scan_hooks_step(
             let pkg_type = byte_at(hbuf, 4);
             let hdr_len = rd_u16_le(hbuf, 8) as usize;
             let mut off = 24usize;
-            let pkg_icon = crate::icon::APPS;
             let mut act_off = 0usize;
             let mut act_end = 0usize;
 
             while off + 4 <= hdr_len {
                 if off < win_off || off + 4 > win_off + win_len {
                     win_off = off;
-                    win_len = api.read_file_at(path, win_off as u32, hbuf);
+                    win_len = api.read_ino_at(ino, win_off as u32, hbuf);
                     if win_len < 4 {
                         break;
                     }
@@ -256,14 +243,11 @@ pub fn scan_hooks_step(
                 off += slen;
             }
 
-            if act_off == 0 {
-                continue;
-            }
             let mut pos = act_off;
-            while pos + 16 <= act_end {
+            while act_off != 0 && pos + 16 <= act_end {
                 if pos < win_off || pos + 16 > win_off + win_len {
                     win_off = pos;
-                    win_len = api.read_file_at(path, win_off as u32, hbuf);
+                    win_len = api.read_ino_at(ino, win_off as u32, hbuf);
                     if win_len < 16 {
                         break;
                     }
@@ -279,8 +263,9 @@ pub fn scan_hooks_step(
                             dst as *mut KrxHookEntry as *mut u8,
                             core::mem::size_of::<KrxHookEntry>(),
                         );
-                        copy_raw(&mut dst.path, 0, path);
-                        dst.path_len = path.len() as u8;
+                        copy_raw(&mut dst.path, 0, b"/apps/");
+                        copy_raw(&mut dst.path, 6, slice_at(&ent.name, 0, nlen));
+                        dst.path_len = (6 + nlen) as u8;
                         let mut llen = 0usize;
                         while llen < 12 && byte_at(hbuf, lo + 4 + llen) != 0 {
                             unsafe {
@@ -291,7 +276,7 @@ pub fn scan_hooks_step(
                         dst.label_len = llen as u8;
                         dst.hook_id = aid;
                         dst.arg = flags;
-                        dst.icon_id = pkg_icon;
+                        dst.icon_id = crate::icon::APPS;
                         dst.pkg_type = pkg_type;
                         found += 1;
                         if stop_when_full && found >= out.len() {
@@ -302,6 +287,9 @@ pub fn scan_hooks_step(
                 }
                 pos += 16;
             }
+        }
+        if done {
+            break;
         }
     }
     (found, total, dir_off, done)

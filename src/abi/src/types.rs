@@ -1009,6 +1009,26 @@ impl KrxApiTable {
         )
     }
 
+    /// Resumable directory listing in inode order: fills `out` with children whose inode number
+    /// is `>= first_ino`. Resume with `out[n - 1].ino + 1`; a full walk is a single metadata pass.
+    #[inline(always)]
+    pub fn list_dir_from(&self, path: &[u8], first_ino: u16, out: &mut [KrxDirEntry]) -> usize {
+        let req = KrxFsReq {
+            path: path.as_ptr(),
+            buf: out.as_mut_ptr() as *mut u8,
+            offset: first_ino as u32,
+            len: out.len() as u16,
+            path_len: path.len() as u8,
+            extra: 2,
+        };
+        self.call_op(
+            Op::FsRead,
+            crate::sub::fs_read::LIST_DIR as usize,
+            &req as *const KrxFsReq as usize,
+            0,
+        )
+    }
+
     /// Return total entry count in `path` without allocating a full directory array.
     #[inline(always)]
     pub fn count_dir(&self, path: &[u8]) -> usize {
@@ -1132,6 +1152,25 @@ impl KrxApiTable {
             crate::sub::fs_read::FILE_AT as usize,
             &req as *const KrxFsReq as usize,
             0,
+        )
+    }
+
+    /// Read a file by the inode number reported in [`KrxDirEntry::ino`] (no path resolution).
+    #[inline(always)]
+    pub fn read_ino_at(&self, ino: u16, offset: u32, out: &mut [u8]) -> usize {
+        let req = KrxFsReq {
+            path: core::ptr::null(),
+            buf: out.as_mut_ptr(),
+            offset,
+            len: out.len() as u16,
+            path_len: 0,
+            extra: 0,
+        };
+        self.call_op(
+            Op::FsRead,
+            crate::sub::fs_read::FILE_INO_AT as usize,
+            &req as *const KrxFsReq as usize,
+            ino as usize,
         )
     }
 
@@ -1545,13 +1584,17 @@ pub struct KrxSymbol {
 }
 
 /// Directory listing entry record with $O(1)$ power-of-two geometry (32 bytes).
+///
+/// `ino` is the entry's KernFS inode number: pass it to [`KrxApiTable::read_ino_at`] to read the
+/// child without re-resolving its path (no per-segment metadata scan).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct KrxDirEntry {
     pub name: [u8; 24],
     pub size: u32,
     pub is_dir: u8,
-    pub reserved: [u8; 3],
+    pub _pad: u8,
+    pub ino: u16,
 }
 
 const _: () = assert!(core::mem::size_of::<KrxDirEntry>() == 32);

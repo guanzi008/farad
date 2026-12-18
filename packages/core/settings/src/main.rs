@@ -127,9 +127,9 @@ fn on_event(api: &KrxApiTable, st: &mut SharedState, ev: &KrxEvent) -> u32 {
                 }
             }
             if st.view == VIEW_CATEGORY && st.hook_win_cat != st.cat_idx {
-                // Lazy per-category unbounded hook window load (0 scan on Home!)
-                run_page(api, PAGE_HSCAN, st, 0, 0);
-                redraw = true;
+                // Gradual per-category hook discovery (0 scan on Home); repaint only when rows
+                // appear or discovery completes, never mid-scan with a partial window.
+                redraw |= run_page(api, PAGE_HOOKS, st, CMD_HOOK_SCAN, 0) != 0;
             }
             if (st.tick_ctr & 7) == 0 && api.prop_get(prop::UI_ANIMATIONS) != 0 {
                 redraw = true;

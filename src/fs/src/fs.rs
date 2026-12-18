@@ -29,7 +29,8 @@ const _: () = assert!(core::mem::size_of::<Fd>() == 8);
 pub(crate) enum MetaQuery<'a> {
     Child(u16, &'a [u8]),
     FreeSlot,
-    ListDir(u16),
+    /// `(dir_ino, first_ino)`: children of `dir_ino` with inode number `>= first_ino`.
+    ListDir(u16, u16),
     CountFiles,
     CountEncrypted,
 }
@@ -374,10 +375,14 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
     pub(crate) fn scan_meta(
         &mut self,
         query: MetaQuery<'_>,
-        mut list_cb: Option<&mut dyn FnMut(&str, usize, u8, bool)>,
+        mut list_cb: Option<&mut dyn FnMut(&str, usize, u8, bool, u16) -> bool>,
     ) -> Result<u16, FsError> {
         let mut matched: u16 = 0;
-        for g in 0..MAX_META_GROUPS {
+        let first_ino = match query {
+            MetaQuery::ListDir(_, first) => first.max(2),
+            _ => 2,
+        };
+        for g in ((first_ino as usize - 2) >> 2)..MAX_META_GROUPS {
             let mp = self.meta_pages[g];
             if mp == 0 {
                 if matches!(query, MetaQuery::FreeSlot) {
@@ -395,7 +400,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                     }
                     continue;
                 }
-                if slot_free {
+                if slot_free || slot_ino < first_ino {
                     continue;
                 }
                 Inode::read_slot_into(&self.page_buf, slot, &mut self.cur_inode);
@@ -407,16 +412,19 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                             return Ok(slot_ino);
                         }
                     }
-                    MetaQuery::ListDir(dir_ino) => {
+                    MetaQuery::ListDir(dir_ino, _) => {
                         if self.cur_inode.parent_ino == dir_ino {
                             matched += 1;
-                            if let Some(cb) = list_cb.as_deref_mut() {
-                                cb(
+                            if let Some(cb) = list_cb.as_deref_mut()
+                                && !cb(
                                     self.cur_inode.name_str(),
                                     self.cur_inode.size as usize,
                                     self.cur_inode.perm,
                                     self.cur_inode.is_dir(),
-                                );
+                                    slot_ino,
+                                )
+                            {
+                                return Ok(matched);
                             }
                         }
                     }
@@ -833,6 +841,9 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
     ) -> Result<usize, FsError> {
         if !self.mounted || (self.cur_inode.ino != ino && !self.read_inode(ino, None)?) {
             return Err(FsError::NotFound);
+        }
+        if (self.cur_inode.perm & ATTR_ENCRYPTED) != 0 {
+            return Err(FsError::EncryptedNoKey);
         }
         self.read_cur_inode_at(offset, buf)
     }

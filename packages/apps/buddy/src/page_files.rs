@@ -20,7 +20,8 @@ fn scan_dir(api: &KrxApiTable, st: &mut BuddyState) {
         name: [0; 24],
         size: 0,
         is_dir: 0,
-        reserved: [0; 3],
+        _pad: 0,
+        ino: 0,
     };
     st.file_count = 0;
     let mut off = 0u32;

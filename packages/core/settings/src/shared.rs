@@ -24,7 +24,6 @@ pub const PAGE_SYSTEM: u8 = 9;
 pub const PAGE_SUB_RENDER: u8 = 10;
 pub const PAGE_HOOKS: u8 = 11;
 pub const PAGE_RGB: u8 = 12;
-pub const PAGE_HSCAN: u8 = 13;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
@@ -155,6 +154,8 @@ pub const CH_ANIMATION: u8 = 23;
 
 // ── Page Command Opcodes ─────────────────────────────────────────────────────
 // Page 0: Category Render & Selected Item Metadata Lookup
+/// `PAGE_HOOKS`: gradual per-tick hook discovery step for `cat_idx` (returns 1 when rows changed).
+pub const CMD_HOOK_SCAN: u8 = 5;
 pub const CMD_CAT_RENDER: u8 = 0;
 pub const CMD_CAT_LOAD_SEL: u8 = 1;
 

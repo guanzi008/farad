@@ -113,16 +113,14 @@
 
 /* fs_read */
 #define SUB_FS_READ_FILE_AT        0u
-#define SUB_FS_READ_LOAD_CFG       1u
-#define SUB_FS_READ_ASSET          2u
 #define SUB_FS_READ_LIST_DIR       3u
 #define SUB_FS_READ_EXTENTS        4u
 #define SUB_FS_READ_STATS          5u
+#define SUB_FS_READ_FILE_INO_AT    6u
 
 /* fs_write */
 #define SUB_FS_WRITE_FILE          0u
 #define SUB_FS_WRITE_APPEND        1u
-#define SUB_FS_WRITE_SAVE_CFG      2u
 
 /* fs_meta */
 #define SUB_FS_META_SIZE           0u
