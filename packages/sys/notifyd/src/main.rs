@@ -27,10 +27,15 @@ use kern_sdk::{
     KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, Op, key, krx_entry, prop, sub,
 };
 
-const X: i16 = 3;
-const W: u8 = 122;
-const H_SHORT: i16 = 17;
-const H_LONG: i16 = 25;
+/// Card inset from the screen edges (the clear gutter around it is part of the halo).
+const X: i16 = 2;
+const W: u8 = 124;
+/// Inner padding on every side of the card content.
+const PAD: i16 = 4;
+/// Collapsed: `PAD + title(5) + 2 + body(5) + PAD`.
+const H_SHORT: i16 = 20;
+/// Expanded: adds a 7 px key-badge row 3 px below the body.
+const H_LONG: i16 = 30;
 const FRAME_MS: usize = 30;
 const DEFAULT_MS: u32 = 3500;
 const WAKE_ACTIVE: usize = (sub::wake::TICK | sub::wake::OVERLAY | sub::wake::OVERLAY_KEY) as usize;
@@ -181,6 +186,19 @@ fn on_key(api: &KrxApiTable, s: &mut State, k: u8, state: u32) -> u32 {
     1
 }
 
+/// Light key badge on the dark card (`[MENU] Open`), 7 px tall; returns its total width.
+#[inline(never)]
+fn key_badge(api: &KrxApiTable, x: i16, y: i16, k: &[u8], label: &[u8], draw: bool) -> i16 {
+    let kw = api.measure_text(k, FONT_TOMTHUMB) + 4;
+    let lw = api.measure_text(label, FONT_TOMTHUMB);
+    if draw {
+        api.fill_rect(x, y, kw as u8, 7, COLOR_CLEAR);
+        api.draw_text(x + 2, y + 5, k, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+        api.draw_text(x + kw + 3, y + 5, label, FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
+    }
+    kw + 3 + lw
+}
+
 #[inline(never)]
 fn render(api: &KrxApiTable, s: &State) {
     let y = s.y;
@@ -188,29 +206,33 @@ fn render(api: &KrxApiTable, s: &State) {
         return;
     }
     let top = y - if s.expanded { H_LONG } else { H_SHORT };
-    let (b, r) = (y - 1, X + W as i16 - 2);
-    // 1 px clear halo, inverted card, 2 px-radius rounded bottom corners.
-    api.fill_rect(X - 1, 0, W + 2, (y + 1) as u8, COLOR_CLEAR);
+    let (b, r) = (y - 1, X + W as i16 - 1);
+    // Clear gutter (full width + 1 px below), dark card, 3 px-radius rounded bottom corners.
+    api.fill_rect(0, 0, 128, (y + 1) as u8, COLOR_CLEAR);
     api.fill_rect(X, top, W, (y - top) as u8, COLOR_FILL);
-    api.fill_rect(X, b, 2, 1, COLOR_CLEAR);
-    api.fill_rect(r, b, 2, 1, COLOR_CLEAR);
-    api.fill_rect(X, b - 1, 1, 1, COLOR_CLEAR);
-    api.fill_rect(r + 1, b - 1, 1, 1, COLOR_CLEAR);
+    api.fill_rect(X, b, 3, 1, COLOR_CLEAR);
+    api.fill_rect(r - 2, b, 3, 1, COLOR_CLEAR);
+    api.fill_rect(X, b - 1, 1, 2, COLOR_CLEAR);
+    api.fill_rect(r, b - 1, 1, 2, COLOR_CLEAR);
+    api.fill_rect(X, b - 2, 1, 1, COLOR_CLEAR);
+    api.fill_rect(r, b - 2, 1, 1, COLOR_CLEAR);
 
     let n = &s.cur;
-    let mut tx = X + 4;
+    let mut tx = X + PAD;
     if n.icon_id != 0 {
-        api.draw_icon(X + 3, top + 2, n.icon_id, COLOR_CLEAR);
-        tx = X + 14;
+        // 8x8 icon vertically centred on the two text lines (rows 4..15).
+        api.draw_icon(X + PAD, top + 6, n.icon_id, COLOR_CLEAR);
+        tx = X + PAD + 8 + 4;
     }
-    text(api, tx, top + 7, &n.title);
-    text(api, tx, top + 14, &n.body);
+    text(api, tx, top + 8, &n.title);
+    text(api, tx, top + 15, &n.body);
     if s.expanded {
-        api.fill_rect(X + 3, top + 16, W - 6, 1, COLOR_CLEAR);
+        let by = top + 19;
         if n.flags & NOTIFY_FLAG_ACTION != 0 {
-            text(api, X + 4, top + 22, b"MENU Open");
+            key_badge(api, X + PAD, by, b"MENU", b"Open", true);
         }
-        text(api, X + 76, top + 22, b"EXIT Close");
+        let w = key_badge(api, 0, 0, b"EXIT", b"Close", false);
+        key_badge(api, r - PAD + 1 - w, by, b"EXIT", b"Close", true);
     }
 }
 

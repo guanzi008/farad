@@ -12,7 +12,8 @@ filename.
 
 The same gap exists for the *interface* half. kern's service registry is real
 and well built (`proc/service_registry.rs`, `proc/lease.rs`: `interface_id`,
-`abi_version`, `vtable_ptr`, `pinned`, `client_count`), but a package does not
+`abi_version`, `vtable_ptr`, `pinned`; clients reach a provider through the
+`SVC_RES` service call), but a package does not
 declare what interfaces it publishes or consumes — a daemon publishes itself at
 run time by calling in, so nothing can be checked before it runs, nothing can be
 topologically ordered at boot, and a missing provider is discovered by a null
