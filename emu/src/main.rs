@@ -133,19 +133,30 @@ fn json_addr(line: &str, key: &str) -> Option<u32> {
 }
 
 /// Minimal zero-dependency extractor for flat JSON string/int/bool fields.
-fn json_str<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+/// Returns the text after `"key":`, skipping occurrences of `"key"` used as a value
+/// (e.g. `{"cmd":"key","key":"exit"}`).
+fn json_field<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     let pat = format!("\"{key}\"");
-    let idx = line.find(&pat)?;
-    let rest = line[idx + pat.len()..].trim_start().strip_prefix(':')?.trim_start();
+    let mut from = 0;
+    while let Some(off) = line[from..].find(&pat) {
+        let end = from + off + pat.len();
+        if let Some(rest) = line[end..].trim_start().strip_prefix(':') {
+            return Some(rest.trim_start());
+        }
+        from = end;
+    }
+    None
+}
+
+fn json_str<'a>(line: &'a str, key: &str) -> Option<&'a str> {
+    let rest = json_field(line, key)?;
     let inner = rest.strip_prefix('"')?;
     let end = inner.find('"')?;
     Some(&inner[..end])
 }
 
 fn json_i64(line: &str, key: &str) -> Option<i64> {
-    let pat = format!("\"{key}\"");
-    let idx = line.find(&pat)?;
-    let rest = line[idx + pat.len()..].trim_start().strip_prefix(':')?.trim_start();
+    let rest = json_field(line, key)?;
     let end = rest
         .find(|c: char| !c.is_ascii_digit() && c != '-')
         .unwrap_or(rest.len());
@@ -153,9 +164,7 @@ fn json_i64(line: &str, key: &str) -> Option<i64> {
 }
 
 fn json_bool(line: &str, key: &str) -> Option<bool> {
-    let pat = format!("\"{key}\"");
-    let idx = line.find(&pat)?;
-    let rest = line[idx + pat.len()..].trim_start().strip_prefix(':')?.trim_start();
+    let rest = json_field(line, key)?;
     if rest.starts_with("true") {
         Some(true)
     } else if rest.starts_with("false") {
