@@ -14,7 +14,8 @@ use shared::*;
 
 /// Composite USB 2.0 Config Descriptor (98 B):
 /// - IAD + IF 0/1: CDC ACM (EP3 IN 0x83, EP1 IN 0x81, EP2 OUT 0x02) -> RigWire stays 100% live!
-/// - IF 2: Mass Storage Bulk-Only (EP4 IN 0x84, EP4 OUT 0x04, 64 B Bulk)
+/// - IF 2: Mass Storage Bulk-Only (EP4 IN 0x84, EP5 OUT 0x05, 64 B Bulk) on dedicated
+///   single-direction MUSB endpoints so neither FIFO is ever shared or re-programmed.
 const COMP_MSC_CFG: [u8; 98] = [
     // Config Header (9 B)
     0x09, 0x02, 98, 0x00, 0x03, 0x01, 0x05, 0xC0, 50,
@@ -36,9 +37,9 @@ const COMP_MSC_CFG: [u8; 98] = [
     0x07, 0x05, 0x02, 0x02, 64, 0x00, 0x00,
     // IF 2: MSC Bulk-Only SCSI (9 B)
     0x09, 0x04, 0x02, 0x00, 0x02, 0x08, 0x06, 0x50, 0x00,
-    // EP4 IN Bulk 64 B + EP4 OUT Bulk 64 B (14 B)
+    // EP4 IN Bulk 64 B + EP5 OUT Bulk 64 B (14 B)
     0x07, 0x05, 0x84, 0x02, 64, 0x00, 0x00,
-    0x07, 0x05, 0x04, 0x02, 64, 0x00, 0x00,
+    0x07, 0x05, 0x05, 0x02, 64, 0x00, 0x00,
 ];
 
 const INQUIRY_RESP: [u8; 36] = [
@@ -90,8 +91,6 @@ fn handle_cbw(api: &KrxApiTable, st: &mut MscState, cbw: &[u8; 64]) {
         | ((byte_at(cbw, 10) as u32) << 16)
         | ((byte_at(cbw, 11) as u32) << 24);
     let op = byte_at(cbw, 15);
-    st.cbw_cnt = st.cbw_cnt.wrapping_add(1);
-    st.last_op = op;
     st.csw_status = 0;
     st.residue = 0;
     st.rem_blocks = 0;
@@ -160,7 +159,7 @@ fn handle_cbw(api: &KrxApiTable, st: &mut MscState, cbw: &[u8; 64]) {
 fn ep_tx(api: &KrxApiTable, buf: *mut u8, len: usize) -> usize {
     let mut tries = 0u16;
     loop {
-        let n = api.usb_ep_io(4, true, buf, len);
+        let n = api.usb_ep_io(EP_IN, true, buf, len);
         if n != 0 || tries >= 400 {
             return n;
         }
@@ -190,7 +189,7 @@ fn pump_msc(api: &KrxApiTable, st: &mut MscState) -> bool {
         match st.bot_state {
             MSC_IDLE => {
                 let mut cbw = [0u8; 64];
-                let n = api.usb_ep_io(4, false, cbw.as_mut_ptr(), 64);
+                let n = api.usb_ep_io(EP_OUT, false, cbw.as_mut_ptr(), 64);
                 if n >= 31 {
                     handle_cbw(api, st, &cbw);
                     moved = true;
@@ -225,7 +224,7 @@ fn pump_msc(api: &KrxApiTable, st: &mut MscState) -> bool {
             MSC_DATA_OUT => {
                 let off = st.sec_off as usize;
                 let space = 512usize.saturating_sub(off).min(64);
-                let n = api.usb_ep_io(4, false, unsafe { st.sec_buf.as_mut_ptr().add(off) }, space);
+                let n = api.usb_ep_io(EP_OUT, false, unsafe { st.sec_buf.as_mut_ptr().add(off) }, space);
                 if n == 0 {
                     break;
                 }
@@ -286,8 +285,8 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 rep_ptr: core::ptr::null(),
                 cfg_len: 98,
                 rep_len: 0,
-                in_ep_mask: 1 << 4,
-                out_ep_mask: 1 << 4,
+                in_ep_mask: 1 << EP_IN,
+                out_ep_mask: 1 << EP_OUT,
                 _pad: [0; 2],
             };
             let _ = api.usb_attach(&st.ext);
@@ -337,10 +336,6 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             api.draw_text(64, 33, subslice(&st.fmt, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
             let p = copy_bytes(&mut st.fmt, 0, b"Files: ");
             let p = push_u16_dec(&mut st.fmt, p, st.file_count as u16, 1);
-            let p = copy_bytes(&mut st.fmt, p, b" C");
-            let p = push_u16_dec(&mut st.fmt, p, st.cbw_cnt, 1);
-            let p = copy_bytes(&mut st.fmt, p, b" op");
-            let p = push_u16_dec(&mut st.fmt, p, st.last_op as u16, 1);
             api.draw_text(64, 43, subslice(&st.fmt, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
             api.fill_rect(0, 53, 128, 11, COLOR_CLEAR);
             api.draw_text(3, 61, b"RigWire Live", FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);

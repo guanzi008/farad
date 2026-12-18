@@ -30,6 +30,11 @@ use self::cdc::CdcEngine;
 /// Maximum packet size for Full-Speed Control Endpoint (EP0)
 pub const USB_EP0_MAX_PACKET_SIZE: usize = 64;
 
+/// PY32F071 USBD exposes EP0..=EP5. CDC owns EP1..=EP3; attached class modules own the two
+/// remaining indices as dedicated single-direction bulk pipes (descriptor `0x84` / `0x05`).
+const EXT_EP_IN: u8 = 4;
+const EXT_EP_OUT: u8 = 5;
+
 const IRQ_FLAG_ACTIVITY: u8 = 1 << 0;
 const IRQ_FLAG_SUSPEND: u8 = 1 << 1;
 
@@ -869,17 +874,17 @@ impl<B: UsbBus> UsbDriver<B> {
         }
 
         if !self.ext.is_null() {
-            // Configure EP4 (64 B IN/OUT) for Composite USB class modules alongside CDC!
-            self.wr(0x0E, 4);
-            self.wr(0x15, INCSR1_CLRDT | INCSR1_FLUSHFIFO);
-            let has_out = unsafe { ((*self.ext).out_ep_mask & (1 << 4)) != 0 };
-            self.wr(0x14, if has_out { 0 } else { INCSR2_MODE });
+            // Class modules own two dedicated single-direction 64 B bulk endpoints (EP4 IN,
+            // EP5 OUT). No interrupts are enabled: the module drains them from thread mode and
+            // the PHY NAKs the host until it does.
+            self.wr(0x0E, EXT_EP_IN);
+            self.wr(0x14, INCSR2_MODE);
             self.wr(0x16, 8);
-            self.wr(0x19, OUTCSR1_CLRDT | OUTCSR1_FLUSHFIFO);
+            self.wr(0x15, INCSR1_CLRDT | INCSR1_FLUSHFIFO);
+            self.wr(0x0E, EXT_EP_OUT);
+            self.wr(0x14, 0);
             self.wr(0x1A, 8);
-            // Enable EP4 IN/OUT like the CDC endpoints (the core only services enabled EPs).
-            self.wr(0x0A, self.rd(0x0A) | (1 << 4));
-            self.wr(0x09, self.rd(0x09) | (1 << 4));
+            self.wr(0x19, OUTCSR1_CLRDT | OUTCSR1_FLUSHFIFO);
         }
     }
 
@@ -1010,46 +1015,29 @@ impl<B: UsbBus> UsbDriver<B> {
                 0
             }
             6 => {
-                // USB_EP_IO: direct hardware MUSB FIFO I/O on ep 1..=4
-                let ep = ((a0 >> 8) & 7) as u8;
+                // USB_EP_IO: module FIFO I/O; bit 12 selects IN (EP4 tx) vs OUT (EP5 rx).
+                let tx = ((a0 >> 12) & 1) != 0;
+                let ep = if tx { EXT_EP_IN } else { EXT_EP_OUT };
                 let max_n = a2.min(64);
-                if !self.configured || ep.wrapping_sub(1) > 3 || a1 == 0 || max_n == 0 {
+                if !self.configured || self.ext.is_null() || a1 == 0 || max_n == 0 {
                     return 0;
                 }
                 self.wr(0x0E, ep);
-                if ((a0 >> 12) & 1) != 0 {
-                    if (self.rd(0x19) & OUTCSR1_OUTPKTRDY) != 0 {
-                        return 0;
-                    }
-                    if (self.rd(0x14) & INCSR2_MODE) == 0 {
-                        self.wr(0x14, INCSR2_MODE);
-                    }
-                    if (self.rd(0x15) & INCSR1_INPKTRDY) == 0 {
-                        self.write_fifo(ep, unsafe {
-                            core::slice::from_raw_parts(a1 as *const u8, max_n)
-                        });
-                        self.wr(0x15, INCSR1_INPKTRDY);
-                        max_n
-                    } else {
-                        0
-                    }
-                } else {
+                if tx {
                     if (self.rd(0x15) & INCSR1_INPKTRDY) != 0 {
                         return 0;
                     }
-                    if (self.rd(0x14) & INCSR2_MODE) != 0 {
-                        self.wr(0x14, 0);
+                    self.write_fifo(ep, unsafe { core::slice::from_raw_parts(a1 as *const u8, max_n) });
+                    self.wr(0x15, INCSR1_INPKTRDY);
+                    max_n
+                } else {
+                    if (self.rd(0x19) & OUTCSR1_OUTPKTRDY) == 0 {
+                        return 0;
                     }
-                    if (self.rd(0x19) & OUTCSR1_OUTPKTRDY) != 0 {
-                        let cnt = (self.rd16(0x1C) as usize).min(max_n);
-                        self.read_fifo(ep, unsafe {
-                            core::slice::from_raw_parts_mut(a1 as *mut u8, cnt)
-                        });
-                        self.wr(0x19, 0);
-                        cnt
-                    } else {
-                        0
-                    }
+                    let cnt = (self.rd16(0x1C) as usize).min(max_n);
+                    self.read_fifo(ep, unsafe { core::slice::from_raw_parts_mut(a1 as *mut u8, cnt) });
+                    self.wr(0x19, 0);
+                    cnt
                 }
             }
             _ => 0,

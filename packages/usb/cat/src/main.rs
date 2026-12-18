@@ -1,6 +1,6 @@
 //! `usb_cat.mod` — Dual-CDC USB 2.0 (RigWire CDC + Dedicated Hamlib/Kenwood CAT & KISS TNC Port) (`0 B` Flash).
 //!
-//! Exposes a **second native USB CDC-ACM Virtual Serial Port** (`IF 2+3`, `EP4 IN 0x84` / `EP4 OUT 0x04`)
+//! Exposes a **second native USB CDC-ACM Virtual Serial Port** (`IF 2+3`, `EP4 IN 0x84` / `EP5 OUT 0x05`)
 //! while keeping Kern RigWire CDC 100% active on `IF 0+1` (`EP1/EP2/EP3`).
 //! - **CAT Mode** (Hamlib / WSJT-X / FLRig / Gpredict): `ID;`, `FA;`, `FAxxxxxxxxxxx;`, `SM0;`, `MD;`, `TX;`, `RX;`, `IF;`
 //! - **KISS TNC Mode** (APRS / Direwolf / Pat Winlink): `0xC0` FEND framed packet bridge
@@ -20,7 +20,7 @@ use kern_sdk::{
 
 /// Dual-CDC Composite USB 2.0 Config (141 B):
 /// - IAD 0 (IF 0+1): Kern RigWire CDC-ACM (EP3 INT, EP2 OUT, EP1 IN)
-/// - IAD 1 (IF 2+3): Hamlib CAT / KISS TNC CDC-ACM (EP4 OUT 0x04, EP4 IN 0x84)
+/// - IAD 1 (IF 2+3): Hamlib CAT / KISS TNC CDC-ACM (EP5 OUT 0x05, EP4 IN 0x84)
 const DUAL_CDC_CFG: [u8; 134] = [
     9, 2, 134, 0, 4, 1, 0, 0x80, 100,
     // IAD 0: RigWire CDC (IF 0..1)
@@ -42,7 +42,7 @@ const DUAL_CDC_CFG: [u8; 134] = [
     4, 0x24, 0x02, 0x02,
     5, 0x24, 0x06, 0x02, 0x03,
     9, 4, 3, 0, 2, 0x0A, 0x00, 0x00, 0,
-    7, 5, 0x04, 0x02, 64, 0, 0,
+    7, 5, 0x05, 0x02, 64, 0, 0,
     7, 5, 0x84, 0x02, 64, 0, 0,
 ];
 
@@ -174,7 +174,7 @@ fn pump_cat(api: &KrxApiTable, st: &mut CatState) -> bool {
     }
     let mut rx_u = core::mem::MaybeUninit::<[u8; 64]>::uninit();
     let rx = unsafe { rx_u.assume_init_mut() };
-    let n = api.usb_ep_io(4, false, rx.as_mut_ptr(), 64);
+    let n = api.usb_ep_io(5, false, rx.as_mut_ptr(), 64);
     if n == 0 {
         return false;
     }
@@ -269,7 +269,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 cfg_len: 134,
                 rep_len: 0,
                 in_ep_mask: 1 << 4,
-                out_ep_mask: 1 << 4,
+                out_ep_mask: 1 << 5,
                 _pad: [0; 2],
             };
             let _ = api.usb_attach(&st.ext);

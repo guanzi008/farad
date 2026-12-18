@@ -1,6 +1,6 @@
 //! `usb_webusb.mod` — Composite USB 2.0 (RigWire CDC + Vendor-Specific High-Speed Raw Bulk Pipe) (`0 B` Flash).
 //!
-//! Exposes a driverless Vendor Class (`0xFF`) Bulk IN/OUT interface (`IF 2`, `EP4 IN 0x84` + `EP4 OUT 0x04`)
+//! Exposes a driverless Vendor Class (`0xFF`) Bulk IN/OUT interface (`IF 2`, `EP4 IN 0x84` + `EP5 OUT 0x05`)
 //! for Chrome/Edge WebUSB web dashboards and `libusb`/`pyusb` high-speed live telemetry streaming
 //! (RSSI, battery mV/%, tick, properties, remote control) while keeping RigWire CDC 100% live!
 #![no_std]
@@ -17,7 +17,7 @@ use kern_sdk::{
     KrxRadioState, Op, key, krx_entry, prop, sub,
 };
 
-/// Composite USB 2.0 Config (98 B): CDC ACM (IF 0+1) + Vendor Class 0xFF Bulk IN/OUT (IF 2, EP4).
+/// Composite USB 2.0 Config (98 B): CDC ACM (IF 0+1) + Vendor Class 0xFF Bulk IN/OUT (IF 2, EP4 IN / EP5 OUT).
 const COMP_WEBUSB_CFG: [u8; 98] = [
     9, 2, 98, 0, 3, 1, 0, 0x80, 100,
     8, 11, 0, 2, 0x02, 0x02, 0x01, 0,
@@ -33,7 +33,7 @@ const COMP_WEBUSB_CFG: [u8; 98] = [
     // Interface 2: Vendor-Specific Bulk Pipe (Class 0xFF, Subclass 0x4B 'K', Proto 0x01)
     9, 4, 2, 0, 2, 0xFF, 0x4B, 0x01, 0,
     7, 5, 0x84, 0x02, 64, 0, 0,
-    7, 5, 0x04, 0x02, 64, 0, 0,
+    7, 5, 0x05, 0x02, 64, 0, 0,
 ];
 
 #[repr(C, align(4))]
@@ -88,7 +88,7 @@ fn pump_webusb(api: &KrxApiTable, st: &mut WebUsbState) -> bool {
     }
     let mut rx_u = core::mem::MaybeUninit::<[u8; 64]>::uninit();
     let rx = unsafe { rx_u.assume_init_mut() };
-    let n = api.usb_ep_io(4, false, rx.as_mut_ptr(), 64);
+    let n = api.usb_ep_io(5, false, rx.as_mut_ptr(), 64);
     let mut moved = false;
     if n >= 1 {
         st.rx_pkts = st.rx_pkts.wrapping_add(1);
@@ -168,7 +168,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 cfg_len: 98,
                 rep_len: 0,
                 in_ep_mask: 1 << 4,
-                out_ep_mask: 1 << 4,
+                out_ep_mask: 1 << 5,
                 _pad: [0; 2],
             };
             let _ = api.usb_attach(&st.ext);

@@ -1,11 +1,11 @@
 //! `usb_midi.mod` — Composite USB 2.0 (CDC RigWire + Class-Compliant USB MIDI 1.0) (`0 B` Flash).
 //!
-//! Bidirectional USB MIDI 1.0 over `EP4 IN (0x84)` + `EP4 OUT (0x04)` while keeping RigWire CDC
+//! Bidirectional USB MIDI 1.0 over `EP4 IN (0x84)` + `EP5 OUT (0x05)` while keeping RigWire CDC
 //! active on `EP1/EP2/EP3`:
 //! - Keypad `0..9`, `*`, `#`: Play MIDI notes (Ch 1..16, Octave 2..6)
 //! - Encoder: Continuous MIDI CC rotary knob (CC1 Mod / CC7 Vol / CC74 Cutoff / CC10 Pan)
 //! - `PTT`: Sustain pedal (CC64)
-//! - Incoming MIDI Note-On on `EP4 OUT`: Live RX monitor + audio pip!
+//! - Incoming MIDI Note-On on `EP5 OUT`: Live RX monitor + audio pip!
 #![no_std]
 #![no_main]
 
@@ -20,7 +20,7 @@ use kern_sdk::{
     KRX_OP_START, KrxApiTable, KrxEvent, key, krx_entry, prop,
 };
 
-/// Composite USB 2.0 Config (157 B): CDC ACM (IF 0+1) + Audio Control (IF 2) + MIDI Streaming (IF 3, EP4 IN/OUT).
+/// Composite USB 2.0 Config (157 B): CDC ACM (IF 0+1) + Audio Control (IF 2) + MIDI Streaming (IF 3, EP4 IN / EP5 OUT).
 const COMP_MIDI_CFG: [u8; 160] = [
     // Config Descriptor (160 B, 4 interfaces)
     9, 2, 160, 0, 4, 1, 0, 0x80, 100,
@@ -40,12 +40,12 @@ const COMP_MIDI_CFG: [u8; 160] = [
     // IF 2: Audio Control (0 endpoints)
     9, 4, 2, 0, 0, 0x01, 0x01, 0x00, 0,
     9, 0x24, 0x01, 0x00, 0x01, 9, 0, 1, 3,
-    // IF 3: MIDI Streaming (EP4 OUT 0x04 + EP4 IN 0x84)
+    // IF 3: MIDI Streaming (EP5 OUT 0x05 + EP4 IN 0x84)
     9, 4, 3, 0, 2, 0x01, 0x03, 0x00, 0,
     7, 0x24, 0x01, 0x00, 0x01, 37, 0,
     6, 0x24, 0x02, 0x01, 1, 0, // Embedded MIDI IN Jack
     9, 0x24, 0x03, 0x01, 2, 1, 1, 1, 0, // Embedded MIDI OUT Jack
-    9, 5, 0x04, 0x02, 64, 0, 0, 0, 0, // Bulk OUT EP4
+    9, 5, 0x05, 0x02, 64, 0, 0, 0, 0, // Bulk OUT EP5
     5, 0x25, 0x01, 1, 1,
     9, 5, 0x84, 0x02, 64, 0, 0, 0, 0, // Bulk IN EP4
     5, 0x25, 0x01, 1, 2,
@@ -106,7 +106,7 @@ fn pump_midi(api: &KrxApiTable, st: &mut MidiState) -> bool {
     }
     let mut rx_u = core::mem::MaybeUninit::<[u8; 64]>::uninit();
     let rx = unsafe { rx_u.assume_init_mut() };
-    let n = api.usb_ep_io(4, false, rx.as_mut_ptr(), 64);
+    let n = api.usb_ep_io(5, false, rx.as_mut_ptr(), 64);
     if n >= 4 {
         let mut i = 0usize;
         while i + 4 <= n {
@@ -245,7 +245,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 cfg_len: 160,
                 rep_len: 0,
                 in_ep_mask: 1 << 4,
-                out_ep_mask: 1 << 4,
+                out_ep_mask: 1 << 5,
                 _pad: [0; 2],
             };
             let _ = api.usb_attach(&st.ext);

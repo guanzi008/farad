@@ -23,6 +23,10 @@ pub const FIRST_DIR_CLUST: u16 = 2;
 pub const STATUS_CLUST: u16 = 8;
 pub const FIRST_FILE_CLUST: u16 = 9;
 
+/// Bulk-Only Transport endpoints (`0x84` IN, `0x05` OUT).
+pub const EP_IN: u8 = 4;
+pub const EP_OUT: u8 = 5;
+
 pub const MSC_IDLE: u8 = 0;
 pub const MSC_DATA_IN: u8 = 1;
 pub const MSC_DATA_OUT: u8 = 2;
@@ -47,8 +51,6 @@ pub struct MscState {
     pub sec_off: u16,
     pub tx_len: u16,
     pub rx_rem: u32,
-    pub cbw_cnt: u16,
-    pub last_op: u8,
     pub kb_read: u16,
     pub kb_written: u16,
     pub sec_buf: [u8; 512],

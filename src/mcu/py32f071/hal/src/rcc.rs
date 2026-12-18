@@ -272,6 +272,11 @@ pub fn set_usbd_enabled(enable: bool) {
             enable_syscfg();
             let iop = rcc_b.byte_add(0x34);
             iop.write_volatile(iop.read_volatile() | rcc::IOPENR_GPIOA);
+            // Release the D+ discharge clamp (see `else` branch): hand PA11/PA12 back to the PHY.
+            crate::gpio::set_pins_analog(
+                pac::gpio::GPIOA_BASE,
+                pac::gpio::PIN_11 | pac::gpio::PIN_12,
+            );
             apb1.write_volatile(apb1.read_volatile() | rcc::APB1ENR_USBD);
             let rst = rstr1.read_volatile();
             rstr1.write_volatile(rst | rcc::APBRSTR1_USBDRST);
@@ -287,10 +292,17 @@ pub fn set_usbd_enabled(enable: bool) {
             rstr1.write_volatile(rst | rcc::APBRSTR1_USBDRST);
             apb1.write_volatile(apb1.read_volatile() & !rcc::APB1ENR_USBD);
             rstr1.write_volatile(rst & !rcc::APBRSTR1_USBDRST);
-            crate::gpio::set_pins_analog(
-                pac::gpio::GPIOA_BASE,
-                pac::gpio::PIN_11 | pac::gpio::PIN_12,
-            );
+            // Electrical detach: actively discharge D+ (PA12) to GND so the host sees an
+            // SE0 disconnect immediately. Merely tri-stating the pin lets the 1.5 kΩ pull-up
+            // capacitance float and the host never notices the device left the bus, which is
+            // why class re-attach (USB Drive) previously required a physical replug. The clamp
+            // is held for the caller's non-blocking backoff and released by the enable branch.
+            let iop = rcc_b.byte_add(0x34);
+            iop.write_volatile(iop.read_volatile() | rcc::IOPENR_GPIOA);
+            crate::gpio::set_pins_analog(pac::gpio::GPIOA_BASE, pac::gpio::PIN_11);
+            let dp = crate::gpio::Pin::new(pac::gpio::GPIOA_BASE, 12);
+            dp.set_low();
+            dp.configure_output(pac::gpio::SPEED_LOW);
         }
     }
 }
@@ -301,7 +313,7 @@ pub fn enable_usbd() {
     set_usbd_enabled(true);
 }
 
-/// True PY32F071 hardware USB detach: stops CTC, resets/gates USBD, and parks `PA11`/`PA12` Hi-Z.
+/// True PY32F071 hardware USB detach: stops CTC, resets/gates USBD, and clamps D+ (`PA12`) low until the next `enable_usbd`.
 #[inline(always)]
 pub fn disable_usbd() {
     set_usbd_enabled(false);
