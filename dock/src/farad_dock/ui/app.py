@@ -531,7 +531,7 @@ class DockApp(Adw.Application):
                 icon="starred-symbolic",
             )
         )
-        self._bind_gtk_action("setup-wizard", lambda: self._open_setup_wizard(None))
+        self._bind_gtk_action("setup-wizard", lambda: self._open_setup_wizard(None), None)
 
         for name, desc, accel in APP_SHORTCUTS:
             cat, icon, fn, mut = handlers[name]
