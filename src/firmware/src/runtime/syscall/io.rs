@@ -8,7 +8,7 @@ const HW_GPIO_PINS: [py32_hal::gpio::Pin; 6] = [
     bsp::pins::FLASHLIGHT,
     bsp::pins::PTT,
     bsp::pins::AUDIO_PA,
-    bsp::pins::BACKLIGHT,
+    py32_hal::gpio::Pin::none(), // Backlight is owned by BacklightController PWM
     py32_hal::gpio::Pin::new(py32_pac::gpio::GPIOA_BASE, 11), // PA11 (USB_DM)
     py32_hal::gpio::Pin::new(py32_pac::gpio::GPIOA_BASE, 12), // PA12 (USB_DP)
 ];

@@ -217,15 +217,21 @@ pub struct Py32Soc {
     pub carrier: bool,
 
     // TIM2 / TIM3 / TIM14 (PWM backlight & timing) & IWDG watchdog
+    pub tim1_arr: u32,
+    pub tim1_ccr3: u32,
     pub tim2_cr1: u32,
     pub tim2_psc: u32,
     pub tim2_arr: u32,
+    pub tim2_ccr1: u32,
     pub tim2_cnt_base_us: u64,
     pub tim2_cnt_offset: u32,
     pub tim3_arr: u32,
     pub tim3_ccr: [u32; 4],
     pub tim14_arr: u32,
     pub tim14_ccr1: u32,
+    pub tim16_cr1: u32,
+    pub tim16_arr: u32,
+    pub tim16_ccr1: u32,
     pub iwdg_enabled: bool,
     pub iwdg_feeds: u64,
 
@@ -418,15 +424,21 @@ impl Py32Soc {
             mcu_temp_deci_c: 250,
             rssi_dbm: -120,
             carrier: false,
+            tim1_arr: 2020,
+            tim1_ccr3: 0,
             tim2_cr1: 0,
             tim2_psc: 47,
             tim2_arr: 0xFFFF_FFFF,
+            tim2_ccr1: 0,
             tim2_cnt_base_us: 0,
             tim2_cnt_offset: 0,
-            tim3_arr: 1000,
+            tim3_arr: 2020,
             tim3_ccr: [0; 4],
             tim14_arr: 1000,
             tim14_ccr1: 0,
+            tim16_cr1: 0,
+            tim16_arr: 127,
+            tim16_ccr1: 0,
             iwdg_enabled: false,
             iwdg_feeds: 0,
             crc_dr: 0xFFFF_FFFF,
@@ -1037,9 +1049,12 @@ impl Py32Soc {
 
     pub fn rgb_backlight(&self) -> (bool, bool, bool) {
         if self.is_k10pro {
-            let r = (self.gpio[1].odr & (1 << 6)) != 0;
-            let g = (self.gpio[0].odr & (1 << 15)) != 0;
-            let b = (self.gpio[1].odr & (1 << 5)) != 0;
+            let af_pb6 = ((self.gpio[1].moder >> 12) & 3) == 2;
+            let af_pa15 = ((self.gpio[0].moder >> 30) & 3) == 2;
+            let af_pb5 = ((self.gpio[1].moder >> 10) & 3) == 2;
+            let r = if af_pb6 { self.tim1_ccr3 > 0 } else { (self.gpio[1].odr & (1 << 6)) != 0 };
+            let g = if af_pa15 { self.tim2_ccr1 > 0 } else { (self.gpio[0].odr & (1 << 15)) != 0 };
+            let b = if af_pb5 { self.tim3_ccr[1] > 0 } else { (self.gpio[1].odr & (1 << 5)) != 0 };
             (r, g, b)
         } else {
             let on = self.backlight_on();
@@ -1049,11 +1064,10 @@ impl Py32Soc {
 
     pub fn backlight_on(&self) -> bool {
         if self.is_k10pro {
-            self.gpio[1].pin_out_high(6)
-                || self.gpio[0].pin_out_high(15)
-                || self.gpio[1].pin_out_high(5)
+            let (r, g, b) = self.rgb_backlight();
+            r || g || b
         } else {
-            self.gpio[5].pin_out_high(8) // PF8
+            self.gpio[5].pin_out_high(8) || ((self.tim16_cr1 & 1) != 0 && self.tim16_ccr1 > 0)
         }
     }
 
@@ -1257,8 +1271,25 @@ impl Py32Soc {
         self.battery_mv.saturating_sub(self.tx_sag_mv()).max(5400)
     }
 
-    /// Hardware PWM backlight duty cycle (`0..=100%`) derived from `TIM3`/`TIM14` or GPIO fallback.
+    /// Hardware PWM backlight duty cycle (`0..=100%`) derived from `TIM1/2/3/16/14` or GPIO fallback.
     pub fn backlight_pwm_pct(&self) -> u8 {
+        if self.is_k10pro {
+            let pct = |ccr: u32, arr: u32| -> u8 {
+                if arr > 0 && ccr > 0 {
+                    ((ccr.min(arr) * 100) / arr) as u8
+                } else {
+                    0
+                }
+            };
+            let m = pct(self.tim1_ccr3, self.tim1_arr)
+                .max(pct(self.tim2_ccr1, self.tim2_arr))
+                .max(pct(self.tim3_ccr[1], self.tim3_arr));
+            if m > 0 {
+                return m;
+            }
+        } else if (self.tim16_cr1 & 1) != 0 && self.tim16_arr > 0 && self.tim16_ccr1 > 0 {
+            return ((self.tim16_ccr1.min(self.tim16_arr) * 100) / self.tim16_arr) as u8;
+        }
         if self.tim3_arr > 0 {
             let max_ccr = self.tim3_ccr.iter().copied().max().unwrap_or(0);
             if max_ccr > 0 {
@@ -1490,12 +1521,20 @@ impl Py32Soc {
             0x4000_0024 => self.read_tim2_cnt(),
             0x4000_0028 => self.tim2_psc,
             0x4000_002C => self.tim2_arr,
+            0x4000_0034 => self.tim2_ccr1,
             // TIM3 (PWM backlight / RGB @ 0x4000_0400)
             0x4000_042C => self.tim3_arr,
             0x4000_0434 => self.tim3_ccr[0],
             0x4000_0438 => self.tim3_ccr[1],
             0x4000_043C => self.tim3_ccr[2],
             0x4000_0440 => self.tim3_ccr[3],
+            // TIM1 (RGB Red @ 0x4001_2C00)
+            0x4001_2C2C => self.tim1_arr,
+            0x4001_2C3C => self.tim1_ccr3,
+            // TIM16 (K1 PF8 PWM @ 0x4001_4400)
+            0x4001_4400 => self.tim16_cr1,
+            0x4001_442C => self.tim16_arr,
+            0x4001_4434 => self.tim16_ccr1,
             // TIM14 (PWM @ 0x4000_2000)
             0x4000_202C => self.tim14_arr,
             0x4000_2034 => self.tim14_ccr1,
@@ -1825,6 +1864,14 @@ impl Py32Soc {
             }
             0x4000_0028 => self.tim2_psc = val,
             0x4000_002C => self.tim2_arr = val,
+            0x4000_0034 => self.tim2_ccr1 = val,
+            // TIM1 (RGB Red)
+            0x4001_2C2C => self.tim1_arr = val.max(1),
+            0x4001_2C3C => self.tim1_ccr3 = val,
+            // TIM16 (K1 PF8 PWM)
+            0x4001_4400 => self.tim16_cr1 = val,
+            0x4001_442C => self.tim16_arr = val.max(1),
+            0x4001_4434 => self.tim16_ccr1 = val,
             // RTC / Backup domain
             0x4000_2800..=0x4000_287C => {
                 let idx = ((addr - 0x4000_2800) >> 2) as usize;

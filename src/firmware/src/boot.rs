@@ -46,7 +46,7 @@ pub fn run(hw: &mut crate::hardware::SystemHardware) -> py32_hal::adc::Adc {
     } else {
         // Panel stays blank until the passcode prompt or splash reveals it.
         hw.lcd.init();
-        bsp::pins::BACKLIGHT.set_low();
+        bsp::BspBacklight::force_off();
         let canvas = crate::system_canvas();
         canvas.clear();
         hw.lcd.blit(canvas);

@@ -123,7 +123,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         CMD_RGB_RENDER => render_presets(api, st),
         CMD_RGB_RENDER_CUSTOM => render_custom(api, st),
         CMD_RGB_PREVIEW => {
-            let _ = api.pref_set(prop::BACKLIGHT_COLOR, st.sel.min(PRESET_COUNT));
+            let _ = api.prop_set(prop::BACKLIGHT_COLOR, st.sel.min(PRESET_COUNT));
         }
         CMD_RGB_CONFIRM => {
             if st.view == VIEW_RGB {
@@ -131,7 +131,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     commit_color(api, st, st.sel);
                     return return_to_display_effects(api, st, 0);
                 }
-                let _ = api.pref_set(prop::BACKLIGHT_COLOR, PRESET_COUNT);
+                let _ = api.prop_set(prop::BACKLIGHT_COLOR, PRESET_COUNT);
                 st.sel = 0;
                 st.top_row = 0;
                 st.cur_y = 0;
@@ -150,12 +150,18 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 if st.editing != 0 {
                     st.editing = 0;
                 } else {
+                    let mut i = 0usize;
+                    while i < 3 {
+                        let p = unsafe { *CH_PROPS.get_unchecked(i) };
+                        let _ = api.pref_set(p, api.prop_get(p).min(7));
+                        i += 1;
+                    }
                     commit_color(api, st, PRESET_COUNT);
                     enter_presets(api, st, PRESET_COUNT, -16);
                 }
                 return 1;
             }
-            let _ = api.pref_set(
+            let _ = api.prop_set(
                 prop::BACKLIGHT_COLOR,
                 byte_at(unsafe { &st.cache.raw }, 160).min(PRESET_COUNT),
             );

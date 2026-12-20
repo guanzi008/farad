@@ -98,11 +98,35 @@ pub fn resync_adc_prescaler(sysclk_hz: u32) {
     }
 }
 
+/// Enable the TIM1 peripheral clock (APB2).
+pub fn enable_tim1() {
+    unsafe {
+        let val = rcc::RCC_APB2ENR.read_volatile();
+        rcc::RCC_APB2ENR.write_volatile(val | rcc::APB2ENR_TIM1);
+    }
+}
+
 /// Enable the TIM2 peripheral clock (APB1).
 pub fn enable_tim2() {
     unsafe {
         let val = rcc::RCC_APB1ENR.read_volatile();
         rcc::RCC_APB1ENR.write_volatile(val | rcc::APB1ENR_TIM2);
+    }
+}
+
+/// Enable the TIM3 peripheral clock (APB1).
+pub fn enable_tim3() {
+    unsafe {
+        let val = rcc::RCC_APB1ENR.read_volatile();
+        rcc::RCC_APB1ENR.write_volatile(val | rcc::APB1ENR_TIM3);
+    }
+}
+
+/// Enable the TIM16 peripheral clock (APB2).
+pub fn enable_tim16() {
+    unsafe {
+        let val = rcc::RCC_APB2ENR.read_volatile();
+        rcc::RCC_APB2ENR.write_volatile(val | rcc::APB2ENR_TIM16);
     }
 }
 
@@ -525,7 +549,6 @@ pub fn set_sysclk_index(idx: u8) {
     let hz = store_cached_clocks((clk10k as u32) * 10_000);
     resync_adc_prescaler(hz);
     crate::delay::update_systick_freq(hz);
-    crate::time::update_tim2_freq(hz);
     crate::spi::resync_clock(hz);
     crate::uart::resync_clock(hz);
     #[cfg(feature = "target_k10pro")]

@@ -259,9 +259,13 @@ impl K10ProRgbBacklight {
 
 impl BacklightOutput for K10ProRgbBacklight {
     #[inline(always)]
-    fn set_output(&mut self, enabled: bool, brightness: u8) {
-        if enabled && brightness > 0 {
-            UvK10ProBoard::set_rgb(self.active_color.scale_gamma(brightness));
+    fn set_pwm(&mut self, level: u8, rgb: [u16; 3]) {
+        if level > 0 && (rgb[0] | rgb[1] | rgb[2]) > 0 {
+            UvK10ProBoard::set_rgb(RgbColor {
+                r: (rgb[0].min(255)) as u8,
+                g: (rgb[1].min(255)) as u8,
+                b: (rgb[2].min(255)) as u8,
+            });
         } else {
             UvK10ProBoard::set_rgb(RgbColor::OFF);
         }

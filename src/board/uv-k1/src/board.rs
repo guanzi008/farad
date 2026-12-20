@@ -417,6 +417,64 @@ impl kern_platform_traits::flash::SpiFlashBus for FlashBus {
     }
 }
 
+/// K10 Pro RGB hardware PWM period (`ARR = 2020` -> `48 MHz / 2021 ≈ 23.75 kHz`,
+/// ultrasonic and non-harmonic to 12.5/25 kHz amateur radio channel rasters).
+#[cfg(feature = "target_k10pro")]
+const RGB_PWM_ARR: u32 = 2020;
+
+/// K10 Pro RGB LED electrical drive polarity (`false` = active-high into Q401–Q403 DTC114EE).
+#[cfg(feature = "target_k10pro")]
+pub const RGB_ACTIVE_LOW: bool = false;
+
+#[cfg(feature = "target_k10pro")]
+static RGB_PWM_INIT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Configure `TIM1_CH3` (PB6 Red, AF11), `TIM2_CH1` (PA15 Green, AF2), and `TIM3_CH2` (PB5 Blue, AF1)
+/// with CCR=0 before switching the pins to alternate function to guarantee zero boot glitch.
+#[cfg(feature = "target_k10pro")]
+fn ensure_k10pro_rgb_pwm_init() {
+    if RGB_PWM_INIT.load(core::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    RGB_PWM_INIT.store(true, core::sync::atomic::Ordering::Relaxed);
+    #[cfg(all(not(test), target_arch = "arm"))]
+    unsafe {
+        use py32_pac::{gpio, tim};
+        hal::rcc::enable_tim1();
+        hal::rcc::enable_tim2();
+        hal::rcc::enable_tim3();
+
+        let pol = if RGB_ACTIVE_LOW { 1u32 } else { 0u32 };
+        let init_tim = |base: u32, ccmr_off: u32, ccmr_val: u32, ccer_val: u32, is_tim1: bool| {
+            let t = tim::TimerInstance(base);
+            t.cr1().write_volatile(0);
+            t.psc().write_volatile(0);
+            t.arr().write_volatile(RGB_PWM_ARR);
+            t.ccr1().write_volatile(0);
+            t.ccr2().write_volatile(0);
+            t.ccr3().write_volatile(0);
+            ((base + ccmr_off) as *mut u32).write_volatile(ccmr_val);
+            t.ccer().write_volatile(ccer_val);
+            if is_tim1 {
+                t.bdtr().write_volatile(tim::BDTR_MOE);
+            }
+            t.egr().write_volatile(tim::EGR_UG);
+            t.cr1().write_volatile(tim::CR1_ARPE | tim::CR1_CEN);
+        };
+
+        // TIM1_CH3 (Red, PB6 AF11): CCMR2 OC3M=PWM1+PE (0x68), CC3E=bit8, CC3P=bit9
+        init_tim(tim::TIM1_BASE, 0x1C, 0x68, (1 << 8) | (pol << 9), true);
+        // TIM2_CH1 (Green, PA15 AF2): CCMR1 OC1M=PWM1+PE (0x68), CC1E=bit0, CC1P=bit1
+        init_tim(tim::TIM2_BASE, 0x18, 0x68, 1 | (pol << 1), false);
+        // TIM3_CH2 (Blue, PB5 AF1): CCMR1 OC2M=PWM1+PE (0x6800), CC2E=bit4, CC2P=bit5
+        init_tim(tim::TIM3_BASE, 0x18, 0x6800, (1 << 4) | (pol << 5), false);
+
+        board_pins::LCD_RLED.configure_af(11, gpio::SPEED_MEDIUM);
+        board_pins::LCD_GLED.configure_af(2, gpio::SPEED_MEDIUM);
+        board_pins::LCD_BLED.configure_af(1, gpio::SPEED_MEDIUM);
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct BspBacklight;
 
@@ -425,47 +483,79 @@ impl BspBacklight {
     #[inline(always)]
     pub fn force_off() {
         use kern_platform_traits::display::BacklightOutput as _;
-        Self.set_output(false, 0);
+        Self.set_pwm(0, [0, 0, 0]);
     }
 
     /// Platform-agnostic helper to force all backlight channels solidly ON.
     #[inline(always)]
     pub fn force_on() {
         use kern_platform_traits::display::BacklightOutput as _;
-        Self.set_output(true, 0b111);
+        Self.set_pwm(64, [256, 256, 256]);
     }
 }
 
 impl kern_platform_traits::display::BacklightOutput for BspBacklight {
-    #[inline(always)]
-    fn set_output(&mut self, on: bool, rgb_mask: u8) {
-        if !board_pins::HAS_RGB_BACKLIGHT {
-            let _ = rgb_mask;
-            if on {
-                board_pins::BACKLIGHT.set_high();
-            } else {
-                board_pins::BACKLIGHT.set_low();
+    #[inline(never)]
+    fn set_pwm(&mut self, level: u8, rgb: [u16; 3]) {
+        let lvl = level.min(64);
+        #[cfg(not(feature = "target_k10pro"))]
+        {
+            let _ = rgb;
+            #[cfg(all(not(test), target_arch = "arm"))]
+            unsafe {
+                use py32_pac::tim;
+                let t16 = tim::TimerInstance(tim::TIM16_BASE);
+                if lvl == 0 || lvl >= 64 {
+                    py32_pac::nvic_disable(py32_pac::interrupt::Interrupt::TIM16 as u8);
+                    t16.cr1().write_volatile(0);
+                    t16.dier().write_volatile(0);
+                    t16.sr().write_volatile(0);
+                    if lvl == 0 {
+                        board_pins::BACKLIGHT.set_low();
+                    } else {
+                        board_pins::BACKLIGHT.set_high();
+                    }
+                } else {
+                    // TIM16 IRQ-edged PWM on PF8 (~2.005 kHz non-harmonic: 48 MHz / 187 / 128).
+                    hal::rcc::enable_tim16();
+                    let was_on = (t16.cr1().read_volatile() & tim::CR1_CEN) != 0;
+                    t16.ccr1().write_volatile((lvl as u32) << 1);
+                    if !was_on {
+                        t16.psc().write_volatile(186);
+                        t16.arr().write_volatile(127);
+                        t16.egr().write_volatile(tim::EGR_UG);
+                        t16.sr().write_volatile(0);
+                        t16.dier().write_volatile(tim::DIER_UIE | tim::DIER_CC1IE);
+                        py32_pac::nvic_enable(py32_pac::interrupt::Interrupt::TIM16 as u8);
+                        t16.cr1().write_volatile(tim::CR1_ARPE | tim::CR1_CEN);
+                    }
+                }
             }
-        } else {
-            #[cfg(feature = "target_k10pro")]
+            #[cfg(any(test, not(target_arch = "arm")))]
             {
-                let mask = if on { rgb_mask } else { 0 };
-                if (mask & 0b001) != 0 {
-                    board_pins::LCD_RLED.set_high();
+                if lvl == 0 {
+                    board_pins::BACKLIGHT.set_low();
                 } else {
-                    board_pins::LCD_RLED.set_low();
-                }
-                if (mask & 0b010) != 0 {
-                    board_pins::LCD_GLED.set_high();
-                } else {
-                    board_pins::LCD_GLED.set_low();
-                }
-                if (mask & 0b100) != 0 {
-                    board_pins::LCD_BLED.set_high();
-                } else {
-                    board_pins::LCD_BLED.set_low();
+                    board_pins::BACKLIGHT.set_high();
                 }
             }
+        }
+        #[cfg(feature = "target_k10pro")]
+        {
+            ensure_k10pro_rgb_pwm_init();
+            // level in 0..=64 (2^6), rgb[i] in 0..=256 (2^8) -> >> 14 maps exact 0..=2021 (no div).
+            let scale = |ch: u16| -> u32 {
+                ((lvl as u32) * (ch.min(256) as u32) * (RGB_PWM_ARR + 1)) >> 14
+            };
+            #[cfg(all(not(test), target_arch = "arm"))]
+            unsafe {
+                use py32_pac::tim;
+                tim::TimerInstance(tim::TIM1_BASE).ccr3().write_volatile(scale(rgb[0]));
+                tim::TimerInstance(tim::TIM2_BASE).ccr1().write_volatile(scale(rgb[1]));
+                tim::TimerInstance(tim::TIM3_BASE).ccr2().write_volatile(scale(rgb[2]));
+            }
+            #[cfg(any(test, not(target_arch = "arm")))]
+            let _ = (lvl, scale(rgb[0]), scale(rgb[1]), scale(rgb[2]));
         }
     }
 }
@@ -581,9 +671,8 @@ impl Board {
         board_pins::init();
         board_pins::disable_swd();
 
-        // 3. System timing peripherals (SysTick 1ms + TIM2 1us counter)
+        // 3. System timing peripheral (SysTick 1ms + sub-ms microsecond counter)
         hal::delay::init();
-        hal::time::init();
 
         // UV-K10 Pro soft power switch (PB7): if powered on (battery inserted or reset) with
         // the rotary knob OFF, enter zero-backfeed STOP immediately before IWDG or peripherals

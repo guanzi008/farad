@@ -121,9 +121,22 @@ pub fn kern_fs()
 #[exception]
 fn SysTick() {
     hal::delay::on_systick();
-    drivers::backlight::systick_pwm_tick(&mut bsp::BspBacklight);
     #[cfg(feature = "target_k10pro")]
     crate::system::on_systick_k10pro_power_sense();
+}
+
+/// TIM16 interrupt handler (IRQ 21) for flicker-free ~2 kHz hardware-timed PF8 backlight PWM on UV-K1/K5v3.
+#[cfg(all(not(feature = "target_k10pro"), not(test), target_arch = "arm"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn TIM16() {
+    let t16 = pac::tim::TimerInstance(pac::tim::TIM16_BASE);
+    let sr = unsafe { t16.sr().read_volatile() };
+    unsafe { t16.sr().write_volatile(0) };
+    if (sr & pac::tim::SR_UIF) != 0 {
+        bsp::pins::BACKLIGHT.set_high();
+    } else if (sr & pac::tim::SR_CC1IF) != 0 {
+        bsp::pins::BACKLIGHT.set_low();
+    }
 }
 
 /// EXTI lines 4..=15 interrupt handler (deep-sleep Exit key PB15 & UART RX PA10 wake).

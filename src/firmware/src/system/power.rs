@@ -464,7 +464,6 @@ pub(super) fn handle_one_second_tick(hw: &mut SystemHardware, low_batt_warning_t
     if is_plugged
         || is_remote
         || hw.backlight.is_active()
-        || drivers::backlight::needs_software_pwm()
         || hw.audio.is_active()
         || !hw.key_scanner.is_quiescent()
     {

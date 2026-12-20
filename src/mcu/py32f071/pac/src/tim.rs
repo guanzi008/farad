@@ -81,20 +81,11 @@ impl TimerInstance {
     pub fn ccr4(&self) -> *mut u32 {
         (self.0 + 0x40) as *mut u32
     }
+    #[inline(always)]
+    pub fn bdtr(&self) -> *mut u32 {
+        (self.0 + 0x44) as *mut u32
+    }
 }
-
-// ── Legacy Register Addresses for TIM2 ─────────────────────────────────────
-
-/// Control register 1
-pub const TIM2_CR1: *mut u32 = TIM2_BASE as *mut u32;
-/// Prescaler
-pub const TIM2_PSC: *mut u32 = (TIM2_BASE + 0x28) as *mut u32;
-/// Auto-reload register
-pub const TIM2_ARR: *mut u32 = (TIM2_BASE + 0x2C) as *mut u32;
-/// Counter register
-pub const TIM2_CNT: *const u32 = (TIM2_BASE + 0x24) as *const u32;
-/// Event generation register
-pub const TIM2_EGR: *mut u32 = (TIM2_BASE + 0x14) as *mut u32;
 
 // ── CR1 Bit Definitions ────────────────────────────────────────────────────
 
@@ -102,9 +93,19 @@ pub const TIM2_EGR: *mut u32 = (TIM2_BASE + 0x14) as *mut u32;
 pub const CR1_CEN: u32 = 1 << 0;
 /// Update disable
 pub const CR1_UDIS: u32 = 1 << 1;
+/// Auto-reload preload enable
+pub const CR1_ARPE: u32 = 1 << 7;
 
 /// EGR: Update generation (force reload of prescaler/ARR)
 pub const EGR_UG: u32 = 1 << 0;
+
+/// BDTR: Main output enable (required for advanced timer TIM1 / TIM16)
+pub const BDTR_MOE: u32 = 1 << 15;
+
+// ── SR Bit Definitions ─────────────────────────────────────────────────────
+
+pub const SR_UIF: u32 = 1 << 0;
+pub const SR_CC1IF: u32 = 1 << 1;
 
 // ── DIER Bit Definitions ───────────────────────────────────────────────────
 

@@ -110,9 +110,12 @@ impl LedPattern {
     }
 }
 
-/// Board-level backlight LED output driver (monochrome or 3-bit RGB channel mask).
+/// Board-level backlight LED output driver (monochrome or 3-channel RGB hardware PWM).
+///
+/// `level` is master brightness `0..=64` (`0` = off, `64` = full).
+/// `rgb` is perceptual luminance-normalized per-channel duty `0..=256` for `(R, G, B)`.
 pub trait BacklightOutput {
-    fn set_output(&mut self, on: bool, rgb_mask: u8);
+    fn set_pwm(&mut self, level: u8, rgb: [u16; 3]);
 }
 
 /// Display pixel format for display-agnostic layout and color mapping.

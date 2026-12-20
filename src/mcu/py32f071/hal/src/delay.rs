@@ -52,10 +52,29 @@ pub fn millis() -> u32 {
     MILLIS.load(Ordering::Relaxed)
 }
 
-/// Get the current microsecond count since boot with hardware TIM2 resolution.
-#[inline(always)]
+/// Get the current microsecond count since boot using SysTick (`MILLIS` + `SYST_CVR`),
+/// leaving `TIM2` free for hardware PWM channels.
+#[inline(never)]
 pub fn micros() -> u32 {
-    crate::time::now_us()
+    #[cfg(target_arch = "arm")]
+    {
+        let ticks_us = TICKS_PER_US.load(Ordering::Relaxed).max(1);
+        let rvr = ticks_us.wrapping_mul(1_000).saturating_sub(1);
+        loop {
+            let m1 = MILLIS.load(Ordering::Relaxed);
+            let cvr = unsafe { pac::SYST_CVR.read_volatile() & 0x00FF_FFFF };
+            let m2 = MILLIS.load(Ordering::Relaxed);
+            if m1 == m2 {
+                let elapsed = rvr.saturating_sub(cvr);
+                let sub_us = crate::div::udivmod(elapsed, ticks_us).0.min(999);
+                return m1.wrapping_mul(1_000).wrapping_add(sub_us);
+            }
+        }
+    }
+    #[cfg(not(target_arch = "arm"))]
+    {
+        millis().wrapping_mul(1_000)
+    }
 }
 
 /// Blocking delay for `ms` milliseconds using hardware-synchronized SysTick.

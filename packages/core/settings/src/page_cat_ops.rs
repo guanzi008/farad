@@ -250,10 +250,11 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             let step = (st.sel_step as i16).max(1);
             let next = clamp_i16(cur + dir * step, st.sel_lo as i16, st.sel_hi as i16) as u8;
             if next != cur as u8 {
-                let _ = api.pref_set(st.sel_prop, next);
                 if st.view == VIEW_RGB_CUSTOM {
-                    let _ = api.pref_set(prop::BACKLIGHT_COLOR, 7);
-                    set_byte(st.raw_mut(), 160, 7);
+                    let _ = api.prop_set(st.sel_prop, next);
+                    let _ = api.prop_set(prop::BACKLIGHT_COLOR, 7);
+                } else {
+                    let _ = api.pref_set(st.sel_prop, next);
                 }
                 if (st.sel_prop == prop::VOLUME || st.sel_prop == prop::BEEP_GAIN) && next > 0 {
                     let hz = 760usize + (next as usize) * 55;

@@ -103,6 +103,7 @@ impl DisplayConfig {
             self.backlight_color,
             [self.backlight_r, self.backlight_g, self.backlight_b],
         );
+        backlight.refresh_hardware();
     }
 }
 

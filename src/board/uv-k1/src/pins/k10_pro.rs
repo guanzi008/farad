@@ -78,8 +78,6 @@ pub const LCD_GLED: Pin = Pin::new(gpio::GPIOA_BASE, 15);
 pub const LCD_BLED: Pin = Pin::new(gpio::GPIOB_BASE, 5);
 /// Keypad backlight LED transistor (`Q29`) shared with `SWDIO` (`PA13`).
 pub const KEY_LED: Pin = Pin::new(gpio::GPIOA_BASE, 13);
-/// Primary backlight pin alias for monochrome/legacy consumers.
-pub const BACKLIGHT: Pin = LCD_RLED;
 
 // ── Analog / Baseband ───────────────────────────────────────────────────────
 pub const VBAT_ADC: Pin = Pin::new(gpio::GPIOB_BASE, 0);
@@ -250,6 +248,18 @@ pub fn park_for_stop(uart_rx_wake: bool) -> [u32; 6] {
     }
 
     AUDIO_PA.set_low();
+    // Quench RGB hardware PWM channels before parking pins for STOP.
+    unsafe {
+        py32_pac::tim::TimerInstance(py32_pac::tim::TIM1_BASE)
+            .ccr3()
+            .write_volatile(0);
+        py32_pac::tim::TimerInstance(py32_pac::tim::TIM2_BASE)
+            .ccr1()
+            .write_volatile(0);
+        py32_pac::tim::TimerInstance(py32_pac::tim::TIM3_BASE)
+            .ccr2()
+            .write_volatile(0);
+    }
     LCD_RLED.set_low();
     LCD_GLED.set_low();
     LCD_BLED.set_low();
