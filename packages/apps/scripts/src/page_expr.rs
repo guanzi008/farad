@@ -150,6 +150,27 @@ fn lookup_builtin(st: &ScriptState, s: usize, e: usize) -> u8 {
         0xE150, // 33: dtmf
         0x4D41, // 34: read
         0xB550, // 35: write
+        0x60BA, // 36: bar
+        0xFE97, // 37: circle
+        0x572E, // 38: icon
+        0xA7BD, // 39: invert
+        0xFE49, // 40: sweep
+        0x61BE, // 41: bin
+        0x9EBD, // 42: ptt
+        0xA490, // 43: toast
+        0xAA27, // 44: title
+        0x7894, // 45: time
+        0xFB6D, // 46: wake
+        0x48DD, // 47: append
+        0x1525, // 48: exists
+        0x69BA, // 49: del
+        0x77DA, // 50: band
+        0x6288, // 51: bor
+        0xD9E0, // 52: bxor
+        0xA9EC, // 53: shl
+        0xA9F2, // 54: shr
+        0xA106, // 55: bt_tx
+        0xA0C4, // 56: bt_rx
     ];
     let h = hash_id(&st.src, s, e);
     let mut i = 0usize;

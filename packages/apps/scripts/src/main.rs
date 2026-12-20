@@ -48,9 +48,9 @@ fn step_vm_loop(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
     while guard > 0 {
         guard -= 1;
         let r = run_pg(api, st, PAGE_VM, 0);
-        if r == 2 {
+        if r >= 2 {
             dirty = 1;
-            let _ = run_pg(api, st, PAGE_BI, 0);
+            let _ = run_pg(api, st, if r == 2 { PAGE_BI } else { PAGE_BI2 }, 0);
         } else {
             return dirty | r;
         }

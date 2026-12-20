@@ -195,7 +195,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                             let (p2, p3, col) = if bi == BI_PIXEL {
                                 (1i16, 1i32, (a2 & 7) as u8)
                             } else if bi == BI_TEXT {
-                                (0i16, a2, COLOR_FILL)
+                                (0i16, a2, if argc >= 4 { (a3 & 7) as u8 } else { COLOR_FILL })
                             } else {
                                 (a2 as i16, a3, (a4 & 7) as u8)
                             };
@@ -236,7 +236,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                     BI_KEYS => push(st, api.call_op(Op::IoKey, sub::io_key::MATRIX as usize, 0, 0) as i32),
                     BI_TICK => push(st, st.tick_ctr as i32),
                     BI_ABS => push(st, st.bi_args[0].abs()),
-                    _ => return 2,
+                    _ => return if bi < 36 { 2 } else { 3 },
                 }
             }
             OP_UCALL => {

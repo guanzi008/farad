@@ -9,7 +9,7 @@ use shared::*;
 
 const STR_TAG: i32 = 0x4000_0000;
 
-const BI_PERM: [u8; BI_COUNT as usize] = [
+const BI_PERM: [u8; 36] = [
     PERM_CONSOLE, PERM_CONSOLE,
     PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX,
     PERM_INPUT, 0,
@@ -23,23 +23,6 @@ const BI_PERM: [u8; BI_COUNT as usize] = [
     PERM_AUDIO, PERM_AUDIO,
     PERM_FS, PERM_FS,
 ];
-
-#[inline(never)]
-fn build_data_path(path_buf: &mut [u8], name: &[u8]) -> usize {
-    if name.is_empty() || name.len() > 12 {
-        return 0;
-    }
-    let mut i = 0usize;
-    while i < name.len() {
-        let b = byte_at(name, i);
-        if b == b'/' || b == b'\\' || b == b'.' && i + 1 < name.len() && byte_at(name, i + 1) == b'.' {
-            return 0;
-        }
-        i += 1;
-    }
-    let p = copy_bytes(path_buf, 0, b"/user/scripts/data/");
-    copy_bytes(path_buf, p, name)
-}
 
 #[inline(never)]
 fn str_arg<'a>(pool: &'a [u8], v: i32) -> &'a [u8] {
@@ -88,7 +71,7 @@ fn val_slice<'a>(api: &KrxApiTable, pool: &'a [u8], v: i32, tmp: &'a mut [u8; 12
 fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
     let bi = st.bi_id;
     let n = (st.bi_argc as usize).min(5);
-    if bi >= BI_COUNT {
+    if bi >= 36 {
         return;
     }
     let req = unsafe { *BI_PERM.get_unchecked(bi as usize) };
@@ -210,7 +193,7 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
         }
         BI_FS_READ => {
             let name = str_arg(&st.str_pool, a0);
-            let plen = build_data_path(&mut st.path_buf, name);
+            let plen = build_flat_data_path(&mut st.path_buf, name);
             if plen > 0 {
                 let mut buf = [0u8; 16];
                 let got = api.read_file(subslice(&st.path_buf, 0, plen), &mut buf);
@@ -236,7 +219,7 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
         }
         BI_FS_WRITE => {
             let name = str_arg(&st.str_pool, a0);
-            let plen = build_data_path(&mut st.path_buf, name);
+            let plen = build_flat_data_path(&mut st.path_buf, name);
             if plen > 0 {
                 let mut tmp = [0u8; 12];
                 let data = val_slice(api, &st.str_pool, a1, &mut tmp);

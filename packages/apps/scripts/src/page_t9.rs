@@ -118,7 +118,7 @@ fn open_snip_sheet(api: &KrxApiTable) {
     api.show_sheet(
         MODAL_EDIT_SNIP,
         b"Snippets",
-        b"local\0if then\0while do\0for i=1,10\0break\0end\0print()\0gfx.clear()\0sys.wait()\0rf.rssi()\0rf.freq()\0fs.write()\0",
+        b"local\0if then\0while do\0for i=1,10\0break\0end\0print()\0gfx.bar()\0ui.toast()\0rf.sweep()\0rf.freq()\0fs.append()\0",
         0,
         false,
     );

@@ -169,7 +169,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             _ => save_selected(api, st),
         },
         10 => {
-            const SNIPS: &[u8] = b"local \0if  then\0while true do\0for i=1,10 do\0break\0end\0print()\0gfx.clear()\0sys.wait(40)\0rf.rssi()\0rf.freq()\0fs.write(\"k\",1)\0";
+            const SNIPS: &[u8] = b"local \0if  then\0while true do\0for i=1,10 do\0break\0end\0print()\0gfx.bar(4,38,120,10,50)\0ui.toast(\"Hi\",800)\0rf.sweep(145000,25000,12)\0rf.freq()\0fs.append(\"log\",rf.rssi())\0";
             let sn = kern_sdk::nth_packed_slice(SNIPS, st.edit_key.min(11));
             let (s, e) = line_bounds(st);
             let col = (st.edit_col as usize).min(e - s);

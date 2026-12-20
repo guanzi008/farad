@@ -213,7 +213,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             set_byte(&mut st.path_buf, 20, b'1' + st.count.min(8));
             let _ = api.write_file(
                 subslice(&st.path_buf, 0, p),
-                b"--@perm 23\n--@author User\ncls()\nprint(\"Hello!\")\n",
+                b"--@perm 23\n--@author User\nui.title(\"S-Meter\")\nwhile key()==0 do\n  local r=rf.rssi()\n  gfx.clear()\n  gfx.text(4,18,rf.freq())\n  gfx.text(4,30,r)\n  gfx.bar(4,38,120,10,math.clamp(r+130,0,100))\n  sys.wait(60)\nend\n",
             );
             scan_scripts(api, st);
             st.sel = st.count.saturating_sub(1);

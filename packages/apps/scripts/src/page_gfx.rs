@@ -55,9 +55,48 @@ fn replay_gfx(api: &KrxApiTable, st: &ScriptState) {
                 }
                 subslice(&tmp, p, 12)
             };
-            api.draw_text(cmd.x, cmd.y, slice, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+            api.draw_text(cmd.x, cmd.y, slice, FONT_TOMTHUMB, cmd.col, ALIGN_LEFT);
         } else if cmd.op == BI_LINE {
             api.draw_line(cmd.x, cmd.y, cmd.p2 as i16, cmd.p3 as i16, cmd.col);
+        } else if cmd.op == BI_BAR {
+            let w = cmd.p2.max(4) as u8;
+            let h = (cmd.p3 & 0xFF).clamp(4, 32) as u8;
+            let pct = ((cmd.p3 >> 8) & 0xFF).clamp(0, 100) as u32;
+            api.draw_rect(cmd.x, cmd.y, w, h, COLOR_FILL);
+            api.clear_corners(cmd.x, cmd.y, w, h);
+            let inner = (w.saturating_sub(4) as u32 * pct) / 100;
+            if inner > 0 {
+                api.fill_rect(cmd.x + 2, cmd.y + 2, inner as u8, h.saturating_sub(4), COLOR_FILL);
+            }
+        } else if cmd.op == BI_CIRCLE {
+            let mut x = cmd.p2.clamp(1, 31);
+            let mut y = 0i16;
+            let mut err = 1 - x;
+            while x >= y {
+                let pts = [
+                    (cmd.x + x, cmd.y + y), (cmd.x + y, cmd.y + x),
+                    (cmd.x - y, cmd.y + x), (cmd.x - x, cmd.y + y),
+                    (cmd.x - x, cmd.y - y), (cmd.x - y, cmd.y - x),
+                    (cmd.x + y, cmd.y - x), (cmd.x + x, cmd.y - y),
+                ];
+                let mut k = 0usize;
+                while k < 8 {
+                    let (px, py) = unsafe { *pts.get_unchecked(k) };
+                    api.fill_rect(px, py, 1, 1, cmd.col);
+                    k += 1;
+                }
+                y += 1;
+                if err < 0 {
+                    err += 2 * y + 1;
+                } else {
+                    x -= 1;
+                    err += 2 * (y - x) + 1;
+                }
+            }
+        } else if cmd.op == BI_ICON {
+            api.draw_icon(cmd.x, cmd.y, cmd.p2 as u8, cmd.col);
+        } else if cmd.op == BI_INVERT {
+            api.fill_rect(cmd.x, cmd.y, cmd.p2.max(1) as u8, cmd.p3.max(1) as u8, cmd.col);
         } else if cmd.op >= BI_PIXEL && cmd.op < BI_LINE {
             let s_op = unsafe { *DRAW_OPS.get_unchecked((cmd.op - BI_PIXEL) as usize) };
             let _ = api.call_op(

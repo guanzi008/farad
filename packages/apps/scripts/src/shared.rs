@@ -19,6 +19,7 @@ pub const PAGE_T9: u8 = 8;
 pub const PAGE_DBG: u8 = 9;
 pub const PAGE_GFX: u8 = 10;
 pub const PAGE_BLOCK: u8 = 11;
+pub const PAGE_BI2: u8 = 12;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -129,7 +130,28 @@ pub const BI_TONE: u8 = 32;
 pub const BI_DTMF: u8 = 33;
 pub const BI_FS_READ: u8 = 34;
 pub const BI_FS_WRITE: u8 = 35;
-pub const BI_COUNT: u8 = 36;
+pub const BI_BAR: u8 = 36;
+pub const BI_CIRCLE: u8 = 37;
+pub const BI_ICON: u8 = 38;
+pub const BI_INVERT: u8 = 39;
+pub const BI_SWEEP: u8 = 40;
+pub const BI_BIN: u8 = 41;
+pub const BI_PTT: u8 = 42;
+pub const BI_TOAST: u8 = 43;
+pub const BI_TITLE: u8 = 44;
+pub const BI_TIME: u8 = 45;
+pub const BI_WAKE: u8 = 46;
+pub const BI_FS_APPEND: u8 = 47;
+pub const BI_FS_EXISTS: u8 = 48;
+pub const BI_FS_DEL: u8 = 49;
+pub const BI_BAND: u8 = 50;
+pub const BI_BOR: u8 = 51;
+pub const BI_BXOR: u8 = 52;
+pub const BI_SHL: u8 = 53;
+pub const BI_SHR: u8 = 54;
+pub const BI_BT_TX: u8 = 55;
+pub const BI_BT_RX: u8 = 56;
+pub const BI_COUNT: u8 = 57;
 pub const MAX_LINE_MAP: usize = 16;
 pub const MAX_UNDO: usize = 48;
 
@@ -238,6 +260,24 @@ pub fn dither_rect(api: &KrxApiTable, x: i16, y: i16, w: i16, h: i16, progress: 
 #[inline(always)]
 pub fn win_slot(st: &ScriptState, idx: u8) -> usize {
     (idx.wrapping_sub(st.win_base) as usize) & (WIN_SCRIPTS - 1)
+}
+
+/// Build a flat, non-nested sandboxed data path `/data/<name>` (max 14-char name, no traversal).
+#[inline(never)]
+pub fn build_flat_data_path(path_buf: &mut [u8], name: &[u8]) -> usize {
+    if name.is_empty() || name.len() > 14 {
+        return 0;
+    }
+    let mut i = 0usize;
+    while i < name.len() {
+        let b = byte_at(name, i);
+        if b == b'/' || b == b'\\' || (b == b'.' && i + 1 < name.len() && byte_at(name, i + 1) == b'.') {
+            return 0;
+        }
+        i += 1;
+    }
+    let p = copy_bytes(path_buf, 0, b"/data/");
+    copy_bytes(path_buf, p, name)
 }
 
 #[inline(never)]
