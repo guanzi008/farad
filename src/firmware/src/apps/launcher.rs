@@ -1,6 +1,9 @@
 use crate::apps::{APP_ID_SETTINGS, APP_ID_VFO, Shortcut};
+#[cfg(any(test, not(feature = "krx_native")))]
 use gfx::elements::{CAPSULE_FILL_ROUND, CAPSULE_ROUND, draw_selection_capsule};
-use gfx::{Canvas, Color};
+use gfx::Canvas;
+#[cfg(any(test, not(feature = "krx_native")))]
+use gfx::Color;
 use kernel::app::{EventResult, StatusBarConfig};
 use kernel::event::{Event, KeyCode, KeyState};
 
@@ -14,15 +17,20 @@ pub enum LauncherTarget {
     Package(u16),
 }
 
+#[cfg(any(test, not(feature = "krx_native")))]
 const MAX_CUSTOM_ICONS_16: usize = 6;
 /// Encoder events closer than this many UI ticks (~50 ms each) count as one continuous spin.
+#[cfg(any(test, not(feature = "krx_native")))]
 const ENC_BURST_TICKS: u8 = 3;
+#[cfg(any(test, not(feature = "krx_native")))]
 const ENC_MAX_STREAK: u8 = 6;
 /// Upper bound of tiles moved by one encoder event (one full grid page + 2).
+#[cfg(any(test, not(feature = "krx_native")))]
 const ENC_MAX_STEPS: i32 = 8;
 
 /// Dedicated `.uninit` cache for installed packages' `16x16` `SECTION_ASSETS` icons (`192 B`),
 /// isolated from `TRANSIENT_ARENA` so dialogs, locales, and `.pkg` execution never clobber Home artwork.
+#[cfg(any(test, not(feature = "krx_native")))]
 #[unsafe(link_section = ".uninit")]
 static mut LAUNCHER_ICONS_16: [[u8; 32]; MAX_CUSTOM_ICONS_16] = [[0u8; 32]; MAX_CUSTOM_ICONS_16];
 
@@ -41,6 +49,7 @@ static BUILTIN_ICONS_8: [&[u8; 8]; 3] = [
     gfx::icons::ICON_APP_TORCH,
 ];
 
+#[cfg(any(test, not(feature = "krx_native")))]
 static BUILTIN_ICONS_16: [&[u8; 32]; 3] = [
     gfx::icons::ICON_16_RADIO,
     gfx::icons::ICON_16_SETTINGS,
@@ -73,6 +82,7 @@ impl LauncherTarget {
         }
     }
 
+    #[cfg(any(test, not(feature = "krx_native")))]
     pub fn icon_16(self, icon_slot: u8) -> &'static [u8; 32] {
         if (icon_slot as usize) < MAX_CUSTOM_ICONS_16 {
             return unsafe { &(&*core::ptr::addr_of!(LAUNCHER_ICONS_16))[icon_slot as usize] };
@@ -93,13 +103,12 @@ pub fn reload_launcher<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, 
     crate::apps::AppRegistry::launcher_mut().refresh_after_reload();
 }
 
+#[cfg(any(test, not(feature = "krx_native")))]
 static mut HOME_LEFT_BUF: [u8; 5] = [0; 5];
 
-/// Resolves the Home top-left status label:
-/// 1. `HH:MM` when the RTC clock is set/synced (`TimeSource != Unsynced`),
-/// 2. User radio tag (if customized),
-/// 3. Short device model (`UV-K1`, `UV-K5 V3`, `UV-K10 Pro`, or custom),
-/// 4. `"Home"` fallback.
+/// Resolves the Home top-left status label (used in non-KRX/test builds; on KRX hardware
+/// `/apps/home.pkg` owns the full dual-mode Home UI and ROM keeps a lean failsafe).
+#[cfg(any(test, not(feature = "krx_native")))]
 #[inline(never)]
 fn home_left_label() -> &'static str {
     if crate::services::rtc::source() != kernel::service::rtc::TimeSource::Unsynced {
@@ -127,13 +136,181 @@ fn is_torch_on() -> bool {
     crate::hardware::is_torch_on()
 }
 
-/// Unified dual-mode (`3x2` `16x16` `Grid` + kinetic `List`) resident Home Launcher (`APP_ID_LAUNCHER`).
+/// Lean failsafe resident Home Launcher when `/apps/home.pkg` is not installed on SPI Flash.
 ///
-/// Shares a single navigation, repeater, and selection state across both layouts:
-/// - `launcher_style == 0` (default): Crisp `3x2` tile grid with `16x16` icons, page pills, and `1..6` quick-launch.
-/// - `launcher_style == 1`: Smooth kinetic list with non-overlapping `[1..9]` key badges, `8x8` icons, and live VFO/Torch status.
-/// - `*`: Instant toggle between `Grid` and `List` mode.
-/// - `0`: Instant Torch toggle from Home.
+/// The full dual-mode `3x2` `16x16` Grid + List Home Launcher lives in `/apps/home.pkg` (`0 B` ROM).
+#[cfg(all(feature = "krx_native", not(test)))]
+#[repr(C)]
+pub struct LauncherApp {
+    selected_idx: u16,
+    scroll_top: u16,
+}
+
+#[cfg(all(feature = "krx_native", not(test)))]
+impl LauncherApp {
+    pub unsafe fn init_at(ptr: *mut Self) {
+        unsafe {
+            (*ptr).selected_idx = 0;
+            (*ptr).scroll_top = 0;
+        }
+    }
+
+    #[inline(always)]
+    pub fn is_animating(&self) -> bool {
+        false
+    }
+
+    #[inline(always)]
+    fn total_len(&self) -> usize {
+        2 + (catalog::get_catalog().total_apps as usize)
+            + usize::from(crate::hardware::HAS_FLASHLIGHT)
+    }
+
+    fn target_at(&self, idx: usize) -> Option<LauncherTarget> {
+        if idx == 0 {
+            return Some(LauncherTarget::App(APP_ID_VFO as u8));
+        }
+        if idx == 1 {
+            return Some(LauncherTarget::App(APP_ID_SETTINGS as u8));
+        }
+        let user_apps = catalog::get_catalog().total_apps as usize;
+        let user_rel = idx - 2;
+        if user_rel < user_apps {
+            return Some(LauncherTarget::Package(user_rel as u16));
+        }
+        if crate::hardware::HAS_FLASHLIGHT && user_rel == user_apps {
+            return Some(LauncherTarget::Shortcut(Shortcut::Flashlight));
+        }
+        None
+    }
+
+    fn sync_window(&mut self) {
+        #[cfg(feature = "filesystem")]
+        {
+            let cat = catalog::get_catalog();
+            let app_lo = self.scroll_top.saturating_sub(2);
+            let win_end = cat.win_start.saturating_add(cat.entries.len() as u16);
+            if cat.total_apps as usize > catalog::MAX_CATALOG_PACKAGES
+                && (app_lo < cat.win_start
+                    || app_lo.saturating_add(4).min(cat.total_apps) > win_end)
+            {
+                cat.begin_window(crate::services::storage_mut(), app_lo);
+            }
+            let fs = crate::services::storage_mut();
+            while cat.hydrate_one(fs) {}
+        }
+    }
+
+    fn refresh_after_reload(&mut self) {
+        let total = self.total_len();
+        if (self.selected_idx as usize) >= total {
+            self.selected_idx = total.saturating_sub(1) as u16;
+        }
+        self.sync_window();
+    }
+
+    pub fn on_start(&mut self) {
+        self.refresh_after_reload();
+    }
+
+    fn step(&mut self, delta: i32) {
+        let total = self.total_len() as i32;
+        if total == 0 {
+            return;
+        }
+        let mut next = self.selected_idx as i32 + delta;
+        while next < 0 {
+            next += total;
+        }
+        while next >= total {
+            next -= total;
+        }
+        self.selected_idx = next as u16;
+        if self.selected_idx < self.scroll_top {
+            self.scroll_top = self.selected_idx;
+        } else if self.selected_idx >= self.scroll_top + 4 {
+            self.scroll_top = self.selected_idx - 3;
+        }
+        self.sync_window();
+    }
+
+    fn execute_target(&self, target: LauncherTarget) {
+        match target {
+            LauncherTarget::App(id) => {
+                crate::services::post_event(Shortcut::LaunchApp(id).into());
+            }
+            LauncherTarget::Shortcut(sc) => {
+                crate::services::post_event(sc.into());
+            }
+            LauncherTarget::Package(idx) => {
+                if let Some(app) = catalog_entry(idx) {
+                    let _ = crate::orchestrator::launch_krx_shortcut(app.path.as_str());
+                }
+            }
+        }
+    }
+
+    pub fn on_event(&mut self, event: &Event) -> EventResult {
+        match *event {
+            Event::Encoder(d) if d != 0 => {
+                self.step(d.clamp(-4, 4) as i32);
+                EventResult::Consumed
+            }
+            Event::Key {
+                code,
+                state: KeyState::Pressed,
+            } => {
+                match code {
+                    KeyCode::Up | KeyCode::Key2 => self.step(-1),
+                    KeyCode::Down | KeyCode::Key8 => self.step(1),
+                    KeyCode::Menu | KeyCode::Key5 => {
+                        if let Some(t) = self.target_at(self.selected_idx as usize) {
+                            self.execute_target(t);
+                        }
+                    }
+                    KeyCode::Key0 if crate::hardware::HAS_FLASHLIGHT => {
+                        self.execute_target(LauncherTarget::Shortcut(Shortcut::Flashlight));
+                    }
+                    _ => return EventResult::Ignored,
+                }
+                EventResult::Consumed
+            }
+            _ => EventResult::Ignored,
+        }
+    }
+
+    pub fn on_modal_result(&mut self, _result: &kernel::app::ModalResult<'_>) -> EventResult {
+        EventResult::Ignored
+    }
+
+    pub fn render_with_status(&self, canvas: &mut Canvas, sb_cfg: &mut StatusBarConfig<'_>) {
+        let total = self.total_len();
+        let start = self.scroll_top as usize;
+        let end = (start + 4).min(total);
+        for i in start..end {
+            let Some(item) = self.target_at(i) else {
+                continue;
+            };
+            let y = 9 + ((i - start) as i16) * 13;
+            let mut spec = gfx::elements::ListRowSpec::new(2, y, 120, 13, item.title());
+            spec.icon = Some(item.icon_8());
+            if matches!(item, LauncherTarget::Shortcut(Shortcut::Flashlight)) && is_torch_on() {
+                spec.value = "ON";
+            }
+            if i == self.selected_idx as usize {
+                spec.flags = gfx::elements::ROW_SELECTED | gfx::elements::ROW_CHEVRON;
+            }
+            gfx::elements::draw_list_row(canvas, &spec);
+        }
+        sb_cfg.visible = true;
+        sb_cfg.context = ::abi::StatusBarContext::IconicHome;
+        sb_cfg.title = Some("Home");
+        sb_cfg.left_badge = None;
+    }
+}
+
+/// Unified dual-mode (`3x2` `16x16` `Grid` + kinetic `List`) Home Launcher (host test & non-KRX builds).
+#[cfg(any(test, not(feature = "krx_native")))]
 #[repr(C)]
 pub struct LauncherApp {
     is_pressed: bool,
@@ -154,6 +331,7 @@ pub struct LauncherApp {
     repeater: gfx::views::KeyRepeater,
 }
 
+#[cfg(any(test, not(feature = "krx_native")))]
 impl LauncherApp {
     pub unsafe fn init_at(ptr: *mut Self) {
         unsafe {
@@ -790,22 +968,39 @@ impl LauncherApp {
         }
     }
 
-    fn selected_is_user_pkg(&self) -> Option<u8> {
-        match self.target_at(self.selected_idx as usize)? {
-            LauncherTarget::Package(global_idx) => {
-                let cat = catalog::get_catalog();
-                let rel = global_idx.checked_sub(cat.win_start)?;
-                ((rel as usize) < cat.entries.len()).then_some(rel as u8)
-            }
-            _ => None,
+    fn selected_is_user_pkg(&self) -> Option<u16> {
+        let LauncherTarget::Package(global_idx) = self.target_at(self.selected_idx as usize)? else {
+            return None;
+        };
+        let cat = catalog::get_catalog();
+        let rel = global_idx.checked_sub(cat.win_start)? as usize;
+        let target_name = cat.entries.get(rel)?.filename();
+        #[cfg(feature = "filesystem")]
+        {
+            let mut dir_off = 0u16;
+            let mut found = None;
+            let _ = crate::services::storage_mut().list_dir("/apps", 0, &mut |name, _, _, _, _| {
+                if catalog::extract_filename(name) == target_name {
+                    found = Some(dir_off);
+                    return false;
+                }
+                dir_off = dir_off.saturating_add(1);
+                true
+            });
+            found
+        }
+        #[cfg(not(feature = "filesystem"))]
+        {
+            let _ = target_name;
+            None
         }
     }
 
     fn open_action_sheet(&mut self) {
-        if let Some(idx) = self.selected_is_user_pkg() {
+        if let Some(dir_off) = self.selected_is_user_pkg() {
             let _ = crate::orchestrator::launch_krx_shortcut_arg(
                 "/apps/pkgman.mod",
-                (idx as u32) | 0x8000_0000,
+                (dir_off as u32) | 0x8000_0000,
             );
         } else if self.target_at(self.selected_idx as usize).is_some() {
             crate::orchestrator::compositor::active_modal_mut().show_toast("Built-in OS App", 1200);
@@ -895,6 +1090,7 @@ mod tests {
 
     #[test]
     fn unbounded_launcher_supports_over_24_apps_and_multi_digit_pages() {
+        let _guard = crate::orchestrator::compositor::test_guard::UiTestGuard::lock();
         let _guard = CatalogTestGuard::lock();
         let cat = catalog::get_catalog();
         cat.entries.clear();
@@ -1146,6 +1342,7 @@ mod tests {
 
     #[test]
     fn long_press_menu_opens_action_sheet_and_exit_preserves_selection() {
+        let _guard = crate::orchestrator::compositor::test_guard::UiTestGuard::lock();
         let mut slot = core::mem::MaybeUninit::<LauncherApp>::zeroed();
         unsafe { LauncherApp::init_at(slot.as_mut_ptr()) };
         let app = unsafe { slot.assume_init_mut() };
@@ -1173,5 +1370,97 @@ mod tests {
         modal.toast.is_active = false;
         assert!(!modal.is_active());
         assert_eq!(app.selected_idx, 1);
+    }
+
+    #[test]
+    fn monkey_test_launcher_grid_list_and_sheets() {
+        let _guard = crate::orchestrator::compositor::test_guard::UiTestGuard::lock();
+        const KEYS: [KeyCode; 12] = [
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Menu,
+            KeyCode::Exit,
+            KeyCode::Star,
+            KeyCode::Key0,
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Key5,
+            KeyCode::KeyF,
+            KeyCode::Hash,
+            KeyCode::Side1,
+        ];
+
+        let mut slot = core::mem::MaybeUninit::<LauncherApp>::zeroed();
+        unsafe { LauncherApp::init_at(slot.as_mut_ptr()) };
+        let app = unsafe { slot.assume_init_mut() };
+        app.on_start();
+
+        let mut canvas = Canvas::new();
+        let mut rng: u32 = 0x1A0C_BEEF;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for step in 0..2500usize {
+            let r = next_u32();
+            match r % 14 {
+                0..=4 => {
+                    let _ = app.on_event(&Event::Tick);
+                }
+                5..=9 => {
+                    let code = KEYS[((r >> 8) as usize) % KEYS.len()];
+                    let state = match (r >> 16) % 3 {
+                        0 => KeyState::Pressed,
+                        1 => KeyState::Held,
+                        _ => KeyState::Released,
+                    };
+                    let _ = app.on_event(&Event::Key { code, state });
+                }
+                10 => {
+                    let delta = if (r & 0x100) == 0 { 1 } else { -1 };
+                    let _ = app.on_event(&Event::Encoder(delta));
+                }
+                11 => {
+                    crate::master_config().apps.launcher_style = ((r >> 8) & 1) as u8;
+                }
+                12 => {
+                    let modal = crate::orchestrator::compositor::active_modal_mut();
+                    if modal.is_active() {
+                        modal.dismiss();
+                    }
+                    let res = match (r >> 8) % 3 {
+                        0 => kernel::app::ModalResult::Dismissed(1),
+                        1 => kernel::app::ModalResult::SheetSelected {
+                            tag: 1,
+                            index: ((r >> 16) % 4) as usize,
+                        },
+                        _ => kernel::app::ModalResult::Confirmed(1),
+                    };
+                    app.on_modal_result(&res);
+                }
+                _ => {
+                    app.on_start();
+                }
+            }
+
+            let count = app.total_len();
+            if count > 0 {
+                assert!(
+                    (app.selected_idx as usize) < count,
+                    "selected_idx {} out of bounds (count={count}) at step {step}",
+                    app.selected_idx
+                );
+            }
+            if (step & 31) == 0 {
+                canvas.clear();
+                app.render(&mut canvas);
+            }
+        }
+
+        crate::orchestrator::compositor::active_modal_mut().dismiss();
+        while crate::system::dequeue_event().is_some() {}
     }
 }

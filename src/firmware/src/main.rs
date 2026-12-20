@@ -336,6 +336,13 @@ fn handoff(hw: &mut SystemHardware) {
         crate::system::enqueue_event(kernel::event::Event::Sys(
             crate::apps::Shortcut::LaunchApp(crate::apps::APP_ID_VFO as u8).into(),
         ));
+    } else {
+        #[cfg(all(feature = "filesystem", feature = "krx_native"))]
+        if hw.filesystem.file_size("/apps/home.pkg").is_ok() {
+            crate::system::enqueue_event(kernel::event::Event::Sys(
+                crate::apps::Shortcut::LaunchApp(crate::apps::APP_ID_LAUNCHER as u8).into(),
+            ));
+        }
     }
 
     // Re-paint stack watermark after boot provisioning so steady-state introspection is clean

@@ -1,0 +1,33 @@
+name = "Home"
+output = "home.pkg"
+author = "FARAD-OS"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 2560
+icon = "HOME"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "TASK_CONTROL",
+    "AUDIO_OUTPUT",
+    "RADIO_RX",
+]
+root = "main.rs"
+blocks = [
+    "page_scan.rs",
+    "page_render.rs",
+]
+
+icon_8 = """
+...##...
+..####..
+.######.
+########
+.#....#.
+.#.##.#.
+.#.##.#.
+.######.
+"""
