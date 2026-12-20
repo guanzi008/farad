@@ -301,44 +301,56 @@ fn load_krx_into_slot(
             BgManager::set_slot_ino(idx, cached_ino);
             bg_slot_idx = idx;
             (off, (slot_bytes + 7) & !7)
-        } else if !hdr_in_arena || (!is_paged && !has_svc_exports) {
+        } else {
             // Dual-ended arena: Zone A grows UP from 0, Zone B foreground apps anchor at the TOP
             // of `TRANSIENT_ARENA` so Zone A ALWAYS gets the entire contiguous free span below
-            // `fg.arena_off` regardless of launch order or whether the app is P1-paged or N1.
-            let fg_off = if !hdr_in_arena {
-                let root_end = (pay_sz
+            // `fg.arena_off` — even when a large KRX header (`SEC_ASSETS` font/icons) falls back
+            // to the arena scratch tail, provided the root payload itself clears `scratch_start`.
+            let scratch_start = if hdr_in_arena && (is_paged || has_svc_exports) {
+                crate::data::arena::TRANSIENT_ARENA_BYTES - HDR_RESERVE - SUMMARY_RESERVE
+            } else {
+                crate::data::arena::TRANSIENT_ARENA_BYTES
+            };
+            let root_end = if is_paged {
+                ((exec_copy.got_offset as usize) + 7) & !7
+            } else {
+                (pay_sz
                     .max((exec_copy.got_offset as usize).saturating_add(16))
                     + 7)
-                    & !7;
-                let extra = if is_paged {
-                    let ways = exec_copy.cache_blocks.max(1) as usize;
-                    (exec_copy.page_size as usize).saturating_mul(ways)
-                } else {
-                    0
-                };
-                let fg_need = root_end
-                    .saturating_add(extra)
-                    .saturating_add(exec_copy.min_heap_bytes as usize);
-                let top_off = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_need) & !7;
-                top_off.max(zone_a_off)
+                    & !7
+            };
+            let extra = if is_paged {
+                let ways = exec_copy.cache_blocks.max(1) as usize;
+                (exec_copy.page_size as usize).saturating_mul(ways)
+            } else {
+                0
+            };
+            let fg_need = root_end
+                .saturating_add(extra)
+                .saturating_add(exec_copy.min_heap_bytes as usize);
+            let cand_off = (crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_need) & !7)
+                .max(zone_a_off);
+            let load_len = if is_paged { root_end } else { pay_sz };
+            let fg_off = if cand_off.saturating_add(load_len) <= scratch_start {
+                cand_off
             } else {
                 zone_a_off
             };
-            (
-                fg_off,
-                crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_off),
-            )
-        } else {
-            let scratch_start =
-                crate::data::arena::TRANSIENT_ARENA_BYTES - HDR_RESERVE - SUMMARY_RESERVE;
-            (zone_a_off, scratch_start.saturating_sub(zone_a_off))
+            let cap_end = if !is_paged && hdr_in_arena && has_svc_exports {
+                scratch_start
+            } else {
+                crate::data::arena::TRANSIENT_ARENA_BYTES
+            };
+            (fg_off, cap_end.saturating_sub(fg_off))
         };
 
         if !is_paged && pay_sz > dst_cap {
             return Err(KrxLaunchError::PayloadTooLarge);
         }
 
-        let to_read = if pay_sz > 0 {
+        let to_read = if is_paged {
+            (((exec_copy.got_offset as usize) + 7) & !7).min(dst_cap)
+        } else if pay_sz > 0 {
             pay_sz.min(dst_cap)
         } else {
             dst_cap
@@ -351,7 +363,12 @@ fn load_krx_into_slot(
         ) else {
             return Err(KrxLaunchError::ReadFailed);
         };
-        let zero_end = (dst_off + dst_cap).min(arena_buf.len());
+        let scratch_guard = if !is_bg && hdr_in_arena && (is_paged || has_svc_exports) {
+            crate::data::arena::TRANSIENT_ARENA_BYTES - HDR_RESERVE - SUMMARY_RESERVE
+        } else {
+            arena_buf.len()
+        };
+        let zero_end = (dst_off + dst_cap).min(scratch_guard);
         if dst_off + payload_read < zero_end {
             arena_buf[dst_off + payload_read..zero_end].fill(0);
         }
