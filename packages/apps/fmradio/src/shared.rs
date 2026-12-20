@@ -121,6 +121,11 @@ pub struct FmState {
     pub rds_ps: [u8; 8],   // harvested 8-char RDS PS station name
     pub rds_seg: u8,       // last Group 0A/0B PS segment index (0..3)
     pub rds_seg_age: u8,   // validity countdown for pairing Block B -> Block D
+    pub rds_hits: u8,      // valid CRC-10 syndrome matches (A/B/D)
+    pub rds_noise_hi: u8,  // BK4829 REG_65 noise at +57 kHz
+    pub rds_noise_lo: u8,  // BK4829 REG_65 noise at -57 kHz
+    pub rds_last_v: u8,    // latest REG_64 baseband delta (debug)
+    pub rds_syms: u16,     // total symbols sampled in quiet windows (debug)
     pub rds_prev_s: u16,   // previous sample for differential transition recovery
     pub disp_freq_x16: i32,
     pub presets: [u16; MAX_PRESETS],

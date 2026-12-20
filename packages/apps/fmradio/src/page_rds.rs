@@ -79,6 +79,9 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     st.rds_pi = 0;
     st.rds_shift = 0;
     st.rds_seg_age = 0;
+    st.rds_syms = 0;
+    st.rds_hits = 0;
+    st.rds_last_v = 0;
     let mut i = 0usize;
     while i < 8 { st.rds_ps[i] = 0; i += 1; }
 
@@ -90,11 +93,13 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     // Probe +57 kHz vs -57 kHz sideband noise floor and lock onto the cleaner sideband
     tune_bk4829_10hz(api, fc_10hz + 5700, r30);
     delay_us(api, 1500);
-    let n_hi = rf_rd(api, REG_65) & 0x007F;
+    let n_hi = (rf_rd(api, REG_65) & 0x007F) as u8;
+    st.rds_noise_hi = n_hi;
 
     tune_bk4829_10hz(api, fc_10hz.saturating_sub(5700), r30);
     delay_us(api, 1500);
-    let n_lo = rf_rd(api, REG_65) & 0x007F;
+    let n_lo = (rf_rd(api, REG_65) & 0x007F) as u8;
+    st.rds_noise_lo = n_lo;
 
     if n_hi <= n_lo {
         tune_bk4829_10hz(api, fc_10hz + 5700, r30);
@@ -105,39 +110,49 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     st.rds_prev_s = rf_rd(api, REG_64);
 }
 
-/// Timed 1187.5 bps (`421 us` half-symbol) quiet-window RDS sideband harvester.
-/// Runs ~13.5 ms per tick (16 symbols) so UI stays responsive while harvesting PI + PS.
+/// Timed 1187.5 bps (`421 us` half-symbol) quiet-window RDS sideband harvester with
+/// ex-noise erasure gating and live debug telemetry (`rds_syms`, `rds_hits`, `rds_last_v`).
 fn sniff_burst(api: &KrxApiTable, st: &mut FmState) {
     if st.rds_on == 0 { return; }
     let dev = st.st.dev_raw & 0x0FFF;
     let dev_abs = if (dev & 0x800) != 0 { 4096 - dev } else { dev };
     if dev_abs > 180 { return; }
 
+    let noise_lim = st.rds_noise_hi.min(st.rds_noise_lo).saturating_add(18);
     let mut shift = st.rds_shift;
     let mut prev = st.rds_prev_s;
     let mut sym = 0u8;
     while sym < 16 {
-        // First half-symbol (421 us)
         delay_us(api, 400);
         let s0 = rf_rd(api, REG_64) ^ (rf_rd(api, REG_63) << 4);
-        // Second half-symbol (421 us -> 842 us = 1 / 1187.5 Hz)
         delay_us(api, 400);
         let s1 = rf_rd(api, REG_64) ^ (rf_rd(api, REG_63) << 4);
+        let n_now = (rf_rd(api, REG_65) & 0x007F) as u8;
 
-        // Differential bi-phase transition: compare mid-bit polarity shift against prior symbol
         let d0 = s0.abs_diff(prev);
         let d1 = s1.abs_diff(s0);
-        let bit = u32::from(d1 > d0);
         prev = s1;
+        st.rds_last_v = d0.max(d1).min(255) as u8;
+        sym += 1;
+
+        // Erasure gate: skip shifting when main-carrier audio bursts spike REG_65
+        if n_now > noise_lim {
+            continue;
+        }
+        st.rds_syms = st.rds_syms.wrapping_add(1);
+
+        let bit = u32::from(d1 > d0);
         shift = ((shift << 1) | bit) & 0x03FF_FFFF;
 
         let syn = rds_syndrome(shift);
         let data = ((shift >> 10) & 0xFFFF) as u16;
         if syn == 0x0FC && data != 0 && data != 0xFFFF {
             st.rds_pi = data;
+            st.rds_hits = st.rds_hits.saturating_add(1);
         } else if syn == 0x198 && (data >> 12) == 0 {
             st.rds_seg = (data & 3) as u8;
             st.rds_seg_age = 60;
+            st.rds_hits = st.rds_hits.saturating_add(1);
         } else if syn == 0x1B4 && st.rds_seg_age > 0 {
             let c0 = (data >> 8) as u8;
             let c1 = (data & 0xFF) as u8;
@@ -145,11 +160,11 @@ fn sniff_burst(api: &KrxApiTable, st: &mut FmState) {
                 let off = (st.rds_seg as usize & 3) * 2;
                 st.rds_ps[off] = c0;
                 st.rds_ps[off + 1] = c1;
+                st.rds_hits = st.rds_hits.saturating_add(1);
             }
             st.rds_seg_age = 0;
         }
         if st.rds_seg_age > 0 { st.rds_seg_age -= 1; }
-        sym += 1;
     }
     st.rds_shift = shift;
     st.rds_prev_s = prev;

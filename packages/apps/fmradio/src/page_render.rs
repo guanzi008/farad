@@ -72,9 +72,9 @@ fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
     api.draw_icon(117, 14, if st.cfg.mute != 0 { icon::NO_LISTEN } else { icon::SPEAKER }, COLOR_FILL);
 }
 
-/// Crisp 7x7 centered 5-point filled star (favorite), matching hollow star (saved), and stereo rings.
-static STAR_FULL_8X8: [u8; 8] = [0x10, 0x38, 0xFE, 0x7C, 0x7C, 0x6C, 0x44, 0x00];
-static STAR_OUTLINE_8X8: [u8; 8] = [0x10, 0x28, 0xEE, 0x44, 0x44, 0x54, 0x6C, 0x00];
+/// Balanced symmetric 7x7 5-point filled star (favorite), hollow star (saved), and stereo rings.
+static STAR_FULL_8X8: [u8; 8] = [0x10, 0x38, 0xFE, 0x7C, 0x38, 0x6C, 0x44, 0x00];
+static STAR_OUTLINE_8X8: [u8; 8] = [0x10, 0x28, 0xEE, 0x44, 0x28, 0x54, 0x44, 0x00];
 static STEREO_8X8: [u8; 8] = [0x00, 0x66, 0x99, 0x99, 0x99, 0x66, 0x00, 0x00];
 
 fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {

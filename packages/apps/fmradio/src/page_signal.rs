@@ -71,7 +71,7 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     rect(api, 83 + off_px, 37, 3, 5, COLOR_FILL);
 
     if st.rds_on != 0 {
-        let mut p = copy_bytes(&mut b, 0, if st.rds_on == 1 { b"+57k " } else { b"-57k " });
+        let mut p = copy_bytes(&mut b, 0, if st.rds_on == 1 { b"+57 " } else { b"-57 " });
         if st.rds_pi != 0 {
             p = copy_bytes(&mut b, p, b"PI:");
             b[p] = HEX[((st.rds_pi >> 12) & 0xF) as usize];
@@ -86,7 +86,13 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 while k < 8 && st.rds_ps[k] != 0 { b[p] = st.rds_ps[k]; p += 1; k += 1; }
             }
         } else {
-            p = copy_bytes(&mut b, p, if signed.abs() <= 180 { b"Quiet" } else { b"Audio" });
+            // Live debug telemetry: Symbols, CRC Hits, Voice-amp delta, +57/-57 noise floor
+            b[p] = b'S'; p += 1;
+            p = push_u16_dec(&mut b, p, st.rds_syms.min(999), 1);
+            b[p] = b' '; b[p + 1] = b'H'; p += 2;
+            p = push_u16_dec(&mut b, p, st.rds_hits as u16, 1);
+            b[p] = b' '; b[p + 1] = b'V'; p += 2;
+            p = push_u16_dec(&mut b, p, st.rds_last_v as u16, 1);
         }
         draw_key_badge(api, 2, 46, b"RDS", subslice(&b, 0, p));
     } else {
