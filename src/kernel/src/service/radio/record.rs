@@ -340,9 +340,12 @@ impl ChannelRecord {
 
     #[inline(always)]
     pub fn set_bandwidth(&mut self, bw: Bandwidth) {
-        const BW_50HZ: [u16; 3] = [500, 250, 125];
-        self.bandwidth_50hz = BW_50HZ[bw as usize];
-        self.set_flag(Self::FLAG_WIDE_FILTER, bw == Bandwidth::Wide25k);
+        const BW_50HZ: [u16; 4] = [500, 250, 125, 800];
+        self.bandwidth_50hz = BW_50HZ[(bw as usize) & 3];
+        self.set_flag(
+            Self::FLAG_WIDE_FILTER,
+            matches!(bw, Bandwidth::Wide25k | Bandwidth::WideOpen),
+        );
     }
 
     #[inline(always)]

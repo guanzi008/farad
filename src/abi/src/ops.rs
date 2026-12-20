@@ -422,6 +422,7 @@ abi_sub! {
         BURST      = 3,
         TONES_RAW  = 4,
         TONES_HZ   = 5,
+        PROFILE    = 6,
     }
     rf_vfo {
         GET_CHANNEL = 0,

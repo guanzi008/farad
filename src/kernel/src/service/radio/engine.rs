@@ -52,10 +52,11 @@ struct HwDesired {
 }
 
 /// Single-owner declarative microkernel radio engine.
+/// Hot scalars sit at offset `0..32` for single-instruction Cortex-M0+ `ldrb`/`ldrh` access;
+/// large `channels` and `chip` (540+ B BK4829 shadow cache) sit at the tail.
+#[repr(C)]
 pub struct Radio<R> {
-    chip: R,
-
-    // ── Hot 1-byte scalars ──
+    // ── Hot 1-byte scalars (offset 0..31: 1-insn Thumb-1 ldrb) ──
     pub active_vfo: VfoSlot,
     pub listening_vfo: VfoSlot,
     pub tx_slot: VfoSlot,
@@ -74,6 +75,10 @@ pub struct Radio<R> {
     pub thermal_folded: bool,
     pub thermal_lockout: bool,
     ste_muted: bool,
+    /// `0` = inactive; `1..=254` = owning `Actor::Proc(pid)`; `0xFF` = system/input actor.
+    profile_owner: u8,
+    pub tx_phase: TxPhase,
+    pub watch_mode: WatchMode,
     ste: RxSteController,
 
     // ── Hot 2/4-byte scalars ──
@@ -82,18 +87,18 @@ pub struct Radio<R> {
     tone_burst_rem_ms: u16,
     rx_gen: u16,
     last_ptt_ms: u32,
-    pub tx_phase: TxPhase,
-    pub watch_mode: WatchMode,
     pub watch: Watch,
     pub claims: ClaimTable,
     applied: HwApplied,
+    active_profile: ::abi::KrxRfProfile,
 
-    // ── Per-VFO telemetry & canonical 64 B records ──
+    // ── Per-VFO telemetry, canonical 64 B records & transceiver driver at tail ──
     pub activity: [u16; 3],
     pub rssi_avg: [i16; 3],
     pub fine_dhz: [i16; 3],
     pub mem_index: [Option<u16>; 3],
     pub channels: [ChannelRecord; 3],
+    chip: R,
 }
 
 impl<R> Radio<R> {
@@ -148,6 +153,22 @@ impl<R> Radio<R> {
             fine_dhz: [0; 3],
             mem_index: [None, Some(1), None],
             channels: [ch_a, ch_b, ch_c],
+            profile_owner: 0,
+            active_profile: ::abi::KrxRfProfile {
+                mode: 0,
+                bandwidth: 0,
+                agc: 0,
+                af_filter: 0,
+                audio_route: 0,
+                compander: 0,
+                scrambler: 0,
+                flags: 0,
+                deviation_hz: 0,
+                bfo_offset_hz: 0,
+                demod_tap: 0,
+                squelch_mode: 0,
+                reserved: 0,
+            },
         }
     }
 
@@ -299,6 +320,7 @@ impl<R> Radio<R> {
     }
 
     /// Pure TX safety gatekeeper shared between UI previews and actual key-up.
+    #[inline(never)]
     pub fn check_tx(&self, slot: VfoSlot, actor: Actor, req_tier: u8, env: &RadioEnv) -> TxRefusal {
         if self.thermal_lockout && env.mcu_temp_deci_c > 800 {
             return TxRefusal::ThermalCutoff;
@@ -438,6 +460,7 @@ impl<R> Radio<R> {
 
 impl<R: RadioService> Radio<R> {
     /// Minimal-diff hardware reconciler enforcing strict break-before-make safety.
+    #[inline(never)]
     pub fn reconcile(&mut self) {
         let desired = self.resolve();
 
@@ -461,9 +484,16 @@ impl<R: RadioService> Radio<R> {
             self.ste.reset();
             self.ste_muted = false;
             self.chip.configure_channel(&self.channels[idx]);
-            if self.fine_dhz[idx] != 0 {
+            let mut fine = self.fine_dhz[idx];
+            if self.profile_owner != 0 {
+                self.chip.apply_rf_profile(&self.active_profile);
+                if self.active_profile.bfo_offset_hz != 0 {
+                    fine = self.active_profile.bfo_offset_hz.saturating_mul(10);
+                }
+            }
+            if fine != 0 {
                 let hz = self.channels[idx].effective_rx_freq().raw();
-                self.chip.set_sub_hz_offset(hz, self.fine_dhz[idx]);
+                self.chip.set_sub_hz_offset(hz, fine);
             }
             self.applied.configured_slot = desired.slot;
             self.applied.rx_gen = self.rx_gen;
@@ -502,6 +532,12 @@ impl<R: RadioService> Radio<R> {
         self.select_vfo(next);
     }
 
+    #[inline(never)]
+    fn commit_rx(&mut self) {
+        self.bump_rx_gen();
+        self.reconcile();
+    }
+
     pub fn tune(
         &mut self,
         slot: VfoSlot,
@@ -517,8 +553,7 @@ impl<R: RadioService> Radio<R> {
         if let Some(s) = step {
             self.channels[idx].set_step_setting(s);
         }
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
     }
 
     pub fn step_freq(&mut self, slot: VfoSlot, delta_hz: i32) {
@@ -531,23 +566,20 @@ impl<R: RadioService> Radio<R> {
             .saturating_add_signed(delta_hz)
             .clamp(18_000_000, 1_300_000_000);
         self.channels[idx].rx_frequency_hz = next;
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
     }
 
     pub fn set_fine_offset(&mut self, slot: VfoSlot, offset_dhz: i16) {
         let idx = slot.index().min(2);
         self.fine_dhz[idx] = offset_dhz;
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
     }
 
     pub fn load_channel(&mut self, slot: VfoSlot, mem_idx: Option<u16>, rec: &ChannelRecord) {
         let idx = slot.index().min(2);
         self.channels[idx] = *rec;
         self.mem_index[idx] = mem_idx;
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
     }
 
     pub fn save_channel(&self, slot: VfoSlot, dst: &mut ChannelRecord) {
@@ -557,14 +589,31 @@ impl<R: RadioService> Radio<R> {
 
     pub fn set_modulation(&mut self, slot: VfoSlot, mode: ModulationMode) {
         self.channels[slot.index().min(2)].set_modulation_mode(mode);
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
+    }
+
+    /// Apply (or clear when `None`) a declarative physical RF profile that persists across tunes
+    /// until explicitly cleared or the owning process exits (`revoke_actor`).
+    #[inline(never)]
+    pub fn set_rf_profile(&mut self, actor: Actor, profile: Option<&::abi::KrxRfProfile>) {
+        if let Some(p) = profile {
+            self.active_profile = *p;
+            self.profile_owner = match actor {
+                Actor::Proc(pid) if pid != 0 => pid,
+                _ => 0xFF,
+            };
+            if (p.flags & ::abi::RF_PROF_SQUELCH_OPEN) != 0 || p.squelch_mode == 1 {
+                self.monitor = true;
+            }
+        } else {
+            self.profile_owner = 0;
+        }
+        self.commit_rx();
     }
 
     pub fn set_squelch(&mut self, slot: VfoSlot, level: u8) {
         self.channels[slot.index().min(2)].squelch_level = level.min(9);
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
     }
 
     pub fn set_power(&mut self, slot: VfoSlot, level: RfPowerLevel) {
@@ -584,8 +633,7 @@ impl<R: RadioService> Radio<R> {
             self.chip.set_tx_subaudible(tone);
         }
         if set_rx {
-            self.bump_rx_gen();
-            self.reconcile();
+            self.commit_rx();
         }
     }
 
@@ -667,6 +715,11 @@ impl<R: RadioService> Radio<R> {
 
     /// Atomically revoke every claim owned by `actor` and stop TX if it owned TX.
     pub fn revoke_actor(&mut self, actor: Actor) -> bool {
+        let had_prof = matches!(actor, Actor::Proc(pid) if pid != 0 && pid == self.profile_owner);
+        if had_prof {
+            self.profile_owner = 0;
+            self.bump_rx_gen();
+        }
         let had_tx = self
             .claims
             .winner(RfRes::TX)
@@ -674,11 +727,11 @@ impl<R: RadioService> Radio<R> {
         let removed = self.claims.revoke(actor);
         if had_tx && self.is_tx() {
             self.stop_tx_now();
-        } else if removed {
+        } else if removed || had_prof {
             self.watch.reset();
             self.reconcile();
         }
-        removed || had_tx
+        removed || had_tx || had_prof
     }
 
     // ── Unified TX Control (Single Gatekeeper, Zero Bypass) ──────────────────
@@ -750,8 +803,7 @@ impl<R: RadioService> Radio<R> {
             self.listening_vfo = self.active_vfo;
         }
         // Force full RX channel re-apply after TX.
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
     }
 
     pub fn request_tx_start(
@@ -921,8 +973,7 @@ impl<R: RadioService> Radio<R> {
             *dst = self.chip.get_rssi_dbm();
             freq = freq.saturating_add(step_hz);
         }
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
         count
     }
 
@@ -1107,8 +1158,7 @@ impl<R: RadioService> Radio<R> {
 
     pub fn wake(&mut self) {
         self.chip.wake();
-        self.bump_rx_gen();
-        self.reconcile();
+        self.commit_rx();
     }
 
     /// True when the radio needs 10 ms high-cadence polling (TX, active carrier, tone burst,
@@ -1664,5 +1714,84 @@ mod tests {
         assert_eq!(ev, RadioEvent::TxEnded);
         assert!(!r.is_tx());
         assert!(!r.chip().tx_on);
+    }
+
+    #[test]
+    fn declarative_rf_profile_persists_across_tunes_and_revokes_on_actor_exit() {
+        let mut r = Radio::new(MockChip::new());
+        let ook = ::abi::KrxRfProfile::OOK_ENVELOPE;
+        r.set_rf_profile(Actor::Proc(7), Some(&ook));
+        assert_eq!(r.profile_owner, 7);
+        assert!(r.monitor);
+        let gen_before = r.applied.rx_gen;
+
+        // Sweeping frequencies via tune() must preserve the active profile.
+        r.tune(VfoSlot::VfoA, 433_920_000, None, None);
+        assert_eq!(r.profile_owner, 7);
+        assert_ne!(r.applied.rx_gen, gen_before);
+        assert_eq!(r.active_profile.mode, ::abi::RF_MODE_AM);
+        assert_eq!(r.active_profile.bandwidth, ::abi::RF_BW_WIDE_OPEN);
+
+        // Unrelated actor exit must NOT revoke PID 7's profile.
+        assert!(!r.revoke_actor(Actor::Proc(8)));
+        assert_eq!(r.profile_owner, 7);
+
+        // Owning process exit automatically revokes the profile and reconciles back to VFO defaults.
+        let gen_pre_revoke = r.applied.rx_gen;
+        assert!(r.revoke_actor(Actor::Proc(7)));
+        assert_eq!(r.profile_owner, 0);
+        assert_ne!(r.applied.rx_gen, gen_pre_revoke);
+    }
+
+    #[test]
+    fn fuzz_orthogonal_rf_profiles_and_presets() {
+        let mut r = Radio::new(MockChip::new());
+        // Verify all zero-cost const presets apply cleanly and revoke cleanly.
+        for preset in [
+            ::abi::KrxRfProfile::OOK_ENVELOPE,
+            ::abi::KrxRfProfile::APRS_PACKET,
+            ::abi::KrxRfProfile::SPECTRUM_SWEEP,
+            ::abi::KrxRfProfile::CW,
+            ::abi::KrxRfProfile::SSB_USB,
+            ::abi::KrxRfProfile::RAW_DISCRIMINATOR,
+        ] {
+            r.set_rf_profile(Actor::Proc(3), Some(&preset));
+            assert_eq!(r.profile_owner, 3);
+            r.tune(VfoSlot::VfoA, 144_800_000, None, None);
+            assert_eq!(r.profile_owner, 3);
+            assert!(r.revoke_actor(Actor::Proc(3)));
+            assert_eq!(r.profile_owner, 0);
+        }
+
+        // Fuzz 512 arbitrary/out-of-range KrxRfProfile structs (must never panic or OOB).
+        let mut rng = 0x1357_9BDFu32;
+        let mut next = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+        for i in 0..512u32 {
+            let p = ::abi::KrxRfProfile {
+                mode: next() as u8,
+                bandwidth: next() as u8,
+                agc: next() as u8,
+                af_filter: next() as u8,
+                audio_route: next() as u8,
+                compander: next() as u8,
+                scrambler: next() as u8,
+                flags: next() as u8,
+                deviation_hz: next() as u16,
+                bfo_offset_hz: next() as i16,
+                demod_tap: next() as u8,
+                squelch_mode: next() as u8,
+                reserved: next() as u16,
+            };
+            let pid = ((i % 200) + 1) as u8;
+            r.set_rf_profile(Actor::Proc(pid), Some(&p));
+            r.tune(VfoSlot::VfoA, 433_920_000, None, None);
+            assert!(r.revoke_actor(Actor::Proc(pid)));
+            assert_eq!(r.profile_owner, 0);
+        }
     }
 }

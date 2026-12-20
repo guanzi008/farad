@@ -36,8 +36,12 @@ pub const RF_TX_DENIED: usize = 0xFF;
 
 #[inline(always)]
 fn decode_vfo_slot(slot: u8) -> Option<VfoSlot> {
-    const SLOTS: [VfoSlot; 3] = [VfoSlot::VfoA, VfoSlot::VfoB, VfoSlot::VfoC];
-    SLOTS.get(slot as usize).copied()
+    match slot {
+        0 => Some(VfoSlot::VfoA),
+        1 => Some(VfoSlot::VfoB),
+        2 => Some(VfoSlot::VfoC),
+        _ => None,
+    }
 }
 
 fn decode_subaudible(kind: u8, value: u16) -> SubaudibleTone {
@@ -58,10 +62,14 @@ fn sync_tx_irq(tx: bool) {
 }
 
 #[inline(never)]
-fn tx_guarded<F: FnOnce(Actor, &kernel::service::radio::RadioEnv) -> usize>(f: F) -> usize {
+fn tx_begin() -> (Actor, kernel::service::radio::RadioEnv) {
     let env = crate::services::radio::radio_env();
     sync_tx_irq(true);
-    let rc = f(caller_actor(), &env);
+    (caller_actor(), env)
+}
+
+#[inline(never)]
+fn tx_end(rc: usize) -> usize {
     sync_tx_irq(crate::services::radio_mut().is_tx());
     rc
 }
@@ -87,10 +95,8 @@ pub fn radio_prop_get(id: u8) -> usize {
                 drivers::bk4829::registers::REG_CHIP_ID
             } else if id == prop::AUD_MIC_LEVEL {
                 drivers::bk4829::registers::REG_AUDIO_AMP
-            } else if id <= prop::RF_NOISE {
-                REG_LUT[(id - prop::RF_GLITCH) as usize]
             } else {
-                REG_LUT[3 + (id - prop::RF_AFC) as usize]
+                REG_LUT[(id - prop::RF_GLITCH) as usize]
             };
             let raw = r.read_diag_reg(reg);
             if id == prop::RF_CTCSS_SCAN {
@@ -145,10 +151,9 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
         }
         prop::RF_TX => {
             if val != 0 {
-                tx_guarded(|actor, env| {
-                    let perm = r.request_tx_start(actor, tier::FG, TxPayload::Voice, env);
-                    if perm.is_granted() { 0 } else { (perm as usize) + 1 }
-                })
+                let (actor, env) = tx_begin();
+                let perm = r.request_tx_start(actor, tier::FG, TxPayload::Voice, &env);
+                tx_end(if perm.is_granted() { 0 } else { (perm as usize) + 1 })
             } else {
                 r.request_tx_stop();
                 sync_tx_irq(r.is_tx());
@@ -193,11 +198,14 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
     use kernel::service::radio::{Bandwidth, StepSetting};
     let r = crate::services::radio_mut();
     if a0 >= 16 {
-        let bandwidth = match a1 {
-            0 => Bandwidth::Narrow12k5,
-            1 => Bandwidth::Wide25k,
-            2 => Bandwidth::Narrow6k25,
-            _ => return 1,
+        const BW_MAP: [Bandwidth; 4] = [
+            Bandwidth::Narrow12k5,
+            Bandwidth::Wide25k,
+            Bandwidth::Narrow6k25,
+            Bandwidth::WideOpen,
+        ];
+        let Some(&bandwidth) = BW_MAP.get(a1) else {
+            return 1;
         };
         let Some(step) = StepSetting::from_request_hz(a2 as u32) else {
             return 1;
@@ -232,7 +240,8 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
                 sync_tx_irq(r.is_tx());
                 0
             } else {
-                tx_guarded(|actor, env| usize::from(!r.trigger_1750hz(actor, dur, env)))
+                let (actor, env) = tx_begin();
+                tx_end(usize::from(!r.trigger_1750hz(actor, dur, &env)))
             }
         }
         rf_tune::TONES_RAW | rf_tune::TONES_HZ => {
@@ -243,6 +252,18 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
             } else {
                 r.set_dual_tones_raw(t1, g1, t2, g2);
             }
+            0
+        }
+        rf_tune::PROFILE => {
+            let prof = if a1 == 0 {
+                None
+            } else {
+                let Some(p) = (unsafe { ptr_ref::<::abi::KrxRfProfile>(a1 as *const _) }) else {
+                    return 1;
+                };
+                Some(p)
+            };
+            r.set_rf_profile(caller_actor(), prof);
             0
         }
         _ => 1,
@@ -314,6 +335,9 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(req) = (unsafe { ptr_ref(a1 as *const KrxSweepReq) }) else {
                 return 0;
             };
+            if (req.out_rssi as usize & 1) != 0 {
+                return 0;
+            }
             let Some(bytes) =
                 (unsafe { ptr_slice_mut(req.out_rssi as *mut u8, (req.count as usize) * 2) })
             else {
@@ -329,6 +353,9 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
                 return RF_TX_DENIED;
             }
             let count = (a2 as u16).min(64) as usize;
+            if (a1 & (core::mem::align_of::<KrxSymbol>() - 1)) != 0 {
+                return 1;
+            }
             let Some(bytes) = (unsafe { ptr_slice(a1 as *const u8, count << 2) }) else {
                 return 1;
             };
@@ -361,7 +388,8 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(slice) = (unsafe { ptr_slice(a1 as *const u8, (a2 as u16) as usize) }) else {
                 return 1;
             };
-            tx_guarded(|actor, env| match r.fsk_send(actor, slice, env) {
+            let (actor, env) = tx_begin();
+            tx_end(match r.fsk_send(actor, slice, &env) {
                 Ok(()) => 0,
                 Err(perm) => (perm as usize) + 1,
             })
@@ -404,6 +432,7 @@ mod tests {
 
     #[test]
     fn tx_gate_requires_radio_tx_capability() {
+        let _bg_guard = crate::runtime::background::tests::BgTestGuard::lock();
         let slot = crate::runtime::native_runner::slot_mut();
         slot.is_loaded = true;
         slot.caps = CapabilitySet::empty().with(Cap::RadioRx);

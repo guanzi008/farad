@@ -182,12 +182,12 @@ const CACHE_UNALLOCATED: u16 = 0xFFFF;
 
 #[repr(C, align(4))]
 struct LangArenaCache {
-    glyph_cache: FontGlyphCache<8>,
-    str_cache: LangStrCache<8>,
+    glyph_cache: FontGlyphCache<4>,
+    str_cache: LangStrCache<4>,
 }
 
 const LANG_CACHE_BYTES: usize = (core::mem::size_of::<LangArenaCache>() + 7) & !7;
-const _: () = assert!(LANG_CACHE_BYTES <= 528);
+const _: () = assert!(LANG_CACHE_BYTES <= 272);
 
 impl LangArenaCache {
     fn clear(&mut self) {

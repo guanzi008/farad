@@ -1,0 +1,100 @@
+//! Shared state & constants for Farad Flagship Broadcast FM Radio (`fmradio.pkg`).
+#![allow(dead_code)]
+
+use kern_sdk::{KrxStatusBar, KrxTunerCfg, KrxTunerStatus, SVC_RF_TUNER, svc::Service};
+
+pub const TUNER: Service = Service(SVC_RF_TUNER);
+pub const MAX_PRESETS: usize = 20;
+pub const SPEC_BINS: usize = 64;
+pub const FM_PATH: &[u8] = b"/user/fm_radio.fm";
+
+pub const PAGE_RENDER: u8 = 0;
+pub const PAGE_OPS: u8 = 1;
+pub const PAGE_MENU: u8 = 2;
+pub const PAGE_VIEWS: u8 = 3;
+
+// View modes
+pub const VIEW_VERNIER: u8 = 0;
+pub const VIEW_SPECTRUM: u8 = 1;
+pub const VIEW_LIST: u8 = 2;
+
+// Modal tags
+pub const MODAL_MAIN: u8 = 1;
+pub const MODAL_STATIONS: u8 = 2;
+pub const MODAL_TUNING: u8 = 3;
+pub const MODAL_AUDIO: u8 = 4;
+pub const MODAL_SYS: u8 = 5;
+pub const MODAL_RENAME: u8 = 6;
+
+// `page_ops` opcodes
+pub const OPS_LOAD_PRESETS: u8 = 0;
+pub const OPS_SAVE_PRESETS: u8 = 1;
+pub const OPS_SCAN_STEP: u8 = 2;
+pub const OPS_SPEC_STEP: u8 = 3;
+pub const OPS_DIGIT: u8 = 4;
+pub const OPS_SORT_PRESETS: u8 = 5;
+pub const OPS_TUNE_STEP: u8 = 6; // dir in st.op_arg (1=up, 0=down)
+
+// `page_views` opcodes: 0 = render spectrum/list, 1 = update_status_bar
+pub const VIEWS_RENDER: u8 = 0;
+pub const VIEWS_UPDATE_SB: u8 = 1;
+
+// `page_menu` opcodes
+pub const MENU_OPEN_MAIN: u8 = 0;
+pub const MENU_HANDLE_MODAL: u8 = 1; // modal tag in st.op_arg, payload in st.op_arg2
+pub const MENU_RENAME_DONE: u8 = 2;
+
+// Preset flags (matches `abi::FmStationRecord`)
+pub const PF_OCCUPIED: u8 = 1 << 0;
+pub const PF_FAVORITE: u8 = 1 << 1;
+
+pub static BAND_MIN: [u16; 5] = [8750, 7600, 7600, 6400, 6400];
+pub static BAND_MAX: [u16; 5] = [10800, 10800, 9000, 7600, 10800];
+
+#[inline(always)]
+pub fn band_lim(band: u8) -> (u16, u16) {
+    let i = (band as usize).min(4);
+    (BAND_MIN[i], BAND_MAX[i])
+}
+
+#[repr(C)]
+pub struct FmState {
+    pub has_drv: u8,
+    pub poll_mode: u8,     // 0=Quiet (0 Hz I2C while listening), 1=2.5Hz, 2=5Hz
+    pub tick_div: u8,
+    pub pilot_latched: u8,
+    pub mr_mode: u8,       // 0=VFO, 1=MR preset mode
+    pub mr_idx: u8,
+    pub preset_count: u8,
+    pub audio_prof: u8,    // 0=50us, 1=75us, 2=RAW, 3=BASS+MONO
+    pub bg_listen: u8,     // 1=keep FM playing & tray icon on exit
+    pub scanning: u8,      // 1=auto-scan in progress
+    pub spec_scanning: u8, // 1=silent spectrum sweep in progress
+    pub spec_idx: u8,      // 0..64
+    pub view_mode: u8,     // VIEW_VERNIER / VIEW_SPECTRUM / VIEW_LIST
+    pub seek_sens: u8,     // 0=Normal, 1=DX, 2=Local
+    pub sleep_min: u8,     // 0=Off, 15, 30, 45, 60 (counts down every 1200 ticks @ 20Hz)
+    pub list_scroll: u8,
+    pub vu_peak: u8,
+    pub vu_hold: u8,
+    pub input_len: u8,
+    pub op_arg: u8,
+    pub op_arg2: u8,
+    pub need_tune: u8,
+    pub need_cfg: u8,
+    pub need_save: u8,
+    pub need_sort: u8,
+    pub input_digits: [u8; 5],
+    pub sleep_sub: u16,    // tick counter within current minute
+    pub freq_10khz: u16,
+    pub scan_cur: u16,
+    pub disp_freq_x16: i32,
+    pub presets: [u16; MAX_PRESETS],
+    pub preset_flags: [u8; MAX_PRESETS],
+    pub preset_rssi: [u8; MAX_PRESETS],
+    pub preset_names: [[u8; 8]; MAX_PRESETS],
+    pub spec: [u8; SPEC_BINS],
+    pub cfg: KrxTunerCfg,
+    pub st: KrxTunerStatus,
+    pub sb: KrxStatusBar,
+}

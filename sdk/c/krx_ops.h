@@ -136,6 +136,7 @@
 #define SUB_RF_TUNE_BURST          3u
 #define SUB_RF_TUNE_TONES_RAW      4u
 #define SUB_RF_TUNE_TONES_HZ       5u
+#define SUB_RF_TUNE_PROFILE        6u
 
 /* rf_vfo */
 #define SUB_RF_VFO_GET_CHANNEL     0u

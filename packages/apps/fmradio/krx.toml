@@ -1,0 +1,55 @@
+name = "FM Radio"
+output = "fmradio.pkg"
+author = "FARAD-APP"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 1
+root_max = 2048
+icon = "SIGNAL"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "SERVICE_REGISTRY",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+    "TASK_CONTROL",
+]
+src = "src"
+root = "main.rs"
+blocks = [
+    "page_render.rs",
+    "page_ops.rs",
+    "page_menu.rs",
+    "page_views.rs",
+]
+
+icon_8 = """
+...##...
+..#..#..
+.#.##.#.
+.######.
+.#.##.#.
+.######.
+.######.
+........
+"""
+
+icon_16 = """
+................
+......####......
+....##....##....
+...#..####..#...
+..#.##....##.#..
+..#.#..##..#.#..
+..############..
+..#..........#..
+..#.###..##..#..
+..#.#.#..##..#..
+..#.###......#..
+..#..........#..
+..############..
+................
+................
+................
+"""

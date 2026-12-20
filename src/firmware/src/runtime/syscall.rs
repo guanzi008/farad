@@ -85,7 +85,7 @@ fn capture_guest_bounds() -> GuestBounds {
             } else {
                 let slot = super::native_runner::slot_ref();
                 (
-                    crate::data::arena::zone_b_base_ptr() as usize,
+                    slot.arena_base(),
                     arena_base + crate::data::arena::TRANSIENT_ARENA_BYTES,
                     slot.is_loaded,
                 )
@@ -485,6 +485,7 @@ mod tests {
     #[test]
     fn fuzz_kern_call_invalid_and_null_boundary() {
         use ::abi::domain;
+        let _bg_guard = crate::runtime::background::tests::BgTestGuard::lock();
         super::super::native_runner::init_native_slot();
         for dom in 0u8..16 {
             for idx in 0u8..16 {
@@ -533,5 +534,76 @@ mod tests {
             0
         );
         assert_eq!(rem, 42);
+    }
+
+    #[test]
+    fn fuzz_guest_bounds_and_overflow_invariants() {
+        let actor_start = 0x2000_2000usize;
+        let actor_end = 0x2000_3400usize;
+        let stack_floor = 0x2000_3900usize;
+        let stack_top = 0x2000_4000usize;
+
+        // Exact edge cases: null, zero-len, wrap-around, MMIO, Flash ROM, SCS, off-by-one.
+        for &(addr, len, expect) in &[
+            (0, 1, false),
+            (actor_start, 0, false),
+            (usize::MAX, 1, false),
+            (usize::MAX - 3, 8, false),
+            (0x0800_0000, 16, false),
+            (0x4000_0000, 4, false),
+            (0x5000_0018, 4, false),
+            (0xE000_ED00, 4, false),
+            (actor_start - 1, 1, false),
+            (actor_start - 1, 2, false),
+            (actor_start, actor_end - actor_start, true),
+            (actor_start, actor_end - actor_start + 1, false),
+            (actor_end, 1, false),
+            (actor_end - 1, 2, false),
+            (stack_floor - 1, 2, false),
+            (stack_floor, stack_top - stack_floor, true),
+            (stack_floor, stack_top - stack_floor + 1, false),
+            (actor_start, stack_top - actor_start, false), // straddles forbidden gap
+        ] {
+            assert_eq!(
+                check_guest_range_bounds(
+                    addr,
+                    len,
+                    true,
+                    actor_start,
+                    actor_end,
+                    stack_floor,
+                    stack_top
+                ),
+                expect,
+                "addr={addr:#x} len={len:#x}"
+            );
+        }
+
+        // Randomized fuzzing across 2,000 arbitrary address/length combinations.
+        let mut rng = 0xCAFE_BABEu32;
+        for _ in 0..2000usize {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            let addr = 0x2000_1800usize.wrapping_add((rng as usize) & 0x3FFF);
+            let len = ((rng >> 16) as usize) & 0x1FFF;
+            let ok = check_guest_range_bounds(
+                addr,
+                len,
+                false,
+                actor_start,
+                actor_end,
+                stack_floor,
+                stack_top,
+            );
+            if ok {
+                let end = addr.checked_add(len).unwrap();
+                assert!(len > 0);
+                assert!(
+                    (addr >= actor_start && end <= actor_end)
+                        || (addr >= stack_floor && end <= stack_top)
+                );
+            }
+        }
     }
 }

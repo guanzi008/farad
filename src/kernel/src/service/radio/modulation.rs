@@ -35,20 +35,12 @@ pub enum ModulationMode {
 const MOD_NAMES: &[u8] = b"FM\0AM\0AMB\0USB\0DSB\0CW\0WFM\0PKT\0DIG\0RAW\0BYP\0";
 
 impl ModulationMode {
+    #[inline(always)]
     pub const fn from_u8(val: u8) -> Self {
-        match val {
-            0 => Self::Fm,
-            1 => Self::Am,
-            2 => Self::AmB,
-            3 => Self::Usb,
-            4 => Self::Dsb,
-            5 => Self::Cw,
-            6 => Self::Wfm,
-            7 => Self::PktFm,
-            8 => Self::Dig,
-            9 => Self::Raw,
-            10 => Self::Byp,
-            _ => Self::Fm,
+        if val <= Self::Byp as u8 {
+            unsafe { core::mem::transmute::<u8, Self>(val) }
+        } else {
+            Self::Fm
         }
     }
 
@@ -309,14 +301,16 @@ pub enum Bandwidth {
     Wide25k = 0,
     Narrow12k5 = 1,
     Narrow6k25 = 2,
+    WideOpen = 3,
 }
 
 impl Bandwidth {
+    #[inline(always)]
     pub const fn from_u8(val: u8) -> Self {
-        match val {
-            0 => Self::Wide25k,
-            2 => Self::Narrow6k25,
-            _ => Self::Narrow12k5,
+        if val <= Self::WideOpen as u8 {
+            unsafe { core::mem::transmute::<u8, Self>(val) }
+        } else {
+            Self::Narrow12k5
         }
     }
     pub const fn in_hz(self) -> u32 {
@@ -324,6 +318,7 @@ impl Bandwidth {
             Self::Wide25k => 25_000,
             Self::Narrow12k5 => 12_500,
             Self::Narrow6k25 => 6_250,
+            Self::WideOpen => 40_000,
         }
     }
 
@@ -332,6 +327,7 @@ impl Bandwidth {
             Self::Wide25k => "W",
             Self::Narrow12k5 => "N",
             Self::Narrow6k25 => "VN",
+            Self::WideOpen => "OP",
         }
     }
 }
@@ -394,4 +390,6 @@ pub trait RfModulation {
     fn set_deviation(&mut self, dev: DeviationLimit);
     fn set_compander(&mut self, compander: CompanderMode);
     fn set_scrambler(&mut self, scrambler: ScramblerMode);
+    /// Apply a declarative chip-agnostic physical RF profile override (`Op::RfTune(PROFILE)`).
+    fn apply_rf_profile(&mut self, _profile: &::abi::KrxRfProfile) {}
 }

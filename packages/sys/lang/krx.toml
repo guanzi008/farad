@@ -1,6 +1,6 @@
 name = "Language"
 output = "lang.mod"
-author = "KERN-SYS"
+author = "FARAD-SYS"
 type = "module"
 runtime = "resident"
 icon = "FONT"
@@ -12,7 +12,8 @@ caps = [
     "PREFERENCES",
     "HARDWARE_CRC",
 ]
-root = "lang.c"
+src = "src"
+root = "main.rs"
 
 [[action]]
 scope = ["HOOK"]

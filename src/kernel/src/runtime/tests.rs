@@ -993,3 +993,71 @@ fn fuzz_krx_summary_and_header_parsers() {
         let _ = KrxPreamble::read_hdr_packed(slice, off);
     }
 }
+
+#[test]
+fn fuzz_p1_window_cache_and_shadow_stack_resilience() {
+    use super::paged::{PageReturnFrame, ShadowReturnStack, StreamedWindowCache};
+
+    let mut rng = 0xA5A5_5A5Au32;
+    let mut next = || -> u32 {
+        rng ^= rng << 13;
+        rng ^= rng >> 17;
+        rng ^= rng << 5;
+        rng
+    };
+
+    // 1. Fuzz ShadowReturnStack<4, PageReturnFrame> overflow/underflow invariants.
+    let mut stk = ShadowReturnStack::<4, PageReturnFrame>::new();
+    let mut depth = 0usize;
+    for _ in 0..500usize {
+        if (next() & 1) == 0 {
+            let res = stk.push(PageReturnFrame {
+                caller_page_id: (next() & 0xFF) as u16,
+                return_offset: ((next() & 0x3FE) as u16),
+            });
+            if depth < 4 {
+                assert!(res.is_ok());
+                depth += 1;
+            } else {
+                assert!(res.is_err());
+            }
+        } else {
+            let res = stk.pop();
+            if depth > 0 {
+                assert!(res.is_ok());
+                depth -= 1;
+            } else {
+                assert!(res.is_err());
+            }
+        }
+    }
+
+    // 2. Fuzz StreamedWindowCache<4> across 1-way..4-way configs, pinned ways, and misses.
+    for ways in 1u8..=4 {
+        let mut cache = StreamedWindowCache::<4>::new();
+        cache.configure(
+            512,
+            ways,
+            (ways as usize) * 512,
+            0,
+            if ways > 1 { 0x0001 } else { 0 }, // pin page 0 when >1 way
+            64,
+            16 * 512,
+            0,
+            0,
+        );
+        assert_eq!(cache.active_slots, ways);
+        for _ in 0..200usize {
+            let pid = (next() % 16) as u16;
+            if cache.probe_hit(pid).is_none() {
+                let res = cache.alloc_way_for_miss(pid, true, |_| None);
+                let (slot_idx, desc) = res.expect("valid page_id must allocate a way");
+                assert!(slot_idx < ways as usize);
+                assert!(desc.raw_size <= 512);
+            }
+        }
+        // Out-of-bounds page_id must be rejected cleanly.
+        assert!(cache.alloc_way_for_miss(16, true, |_| None).is_err());
+        assert!(cache.alloc_way_for_miss(EMPTY_PAGE_ID, true, |_| None).is_err());
+    }
+}

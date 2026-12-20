@@ -1,0 +1,214 @@
+//! P1 v2 Block 1 (`PAGE_OPS`): `/user/fm_radio.fm` Full Preset Persistence (Names/Favorites/RSSI),
+//! Silent Auto-Scan, Silent 64-Bin Band Spectrum Sweep, Preset Sorting, and Direct Frequency Entry.
+#![no_std]
+#![no_main]
+
+mod shared;
+
+use kern_sdk::{
+    KrxApiTable, KrxTunerStatus, TUNER_OP_GET_STATUS, TUNER_OP_SCAN_STEP, krx_entry, util::udiv32,
+};
+use shared::*;
+
+fn zero_slice(b: &mut [u8]) {
+    let mut i = 0usize;
+    while i < b.len() { b[i] = 0; i += 1; }
+}
+
+#[inline(never)]
+fn tune_step(st: &mut FmState, up: bool) {
+    if (st.mr_mode != 0 || st.view_mode == VIEW_LIST) && st.preset_count > 0 {
+        let n = st.preset_count;
+        st.mr_idx = if up {
+            if st.mr_idx + 1 >= n { 0 } else { st.mr_idx + 1 }
+        } else if st.mr_idx == 0 { n - 1 } else { st.mr_idx - 1 };
+        if st.mr_idx < st.list_scroll { st.list_scroll = st.mr_idx; }
+        else if st.mr_idx >= st.list_scroll + 5 { st.list_scroll = st.mr_idx - 4; }
+        st.freq_10khz = st.presets[st.mr_idx as usize];
+    } else {
+        let (bmin, bmax) = band_lim(st.cfg.band);
+        let step = st.cfg.step_10khz as u16;
+        st.freq_10khz = if up {
+            if st.freq_10khz + step > bmax { bmin } else { st.freq_10khz + step }
+        } else if st.freq_10khz < bmin + step { bmax } else { st.freq_10khz - step };
+    }
+    st.need_tune = 1;
+}
+
+fn load_presets(api: &KrxApiTable, st: &mut FmState) {
+    st.preset_count = 0;
+    let mut rec = [0u8; 16];
+    if api.read_file_at(FM_PATH, 0, &mut rec) < 16
+        || rec[0] != b'F' || rec[1] != b'M' || rec[2] != b'B' || rec[3] != b'C'
+    {
+        return;
+    }
+    let mut idx = 0usize;
+    while idx < MAX_PRESETS {
+        if api.read_file_at(FM_PATH, (16 + (idx << 4)) as u32, &mut rec) < 16 { break; }
+        let f_khz = u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]);
+        let f_10k = udiv32(api, f_khz, 10) as u16;
+        if (rec[6] & PF_OCCUPIED) != 0 && (6400..=10800).contains(&f_10k) {
+            let n = st.preset_count as usize;
+            st.presets[n] = f_10k;
+            st.preset_flags[n] = rec[6];
+            st.preset_rssi[n] = (rec[7] as i8).saturating_add(120).max(0) as u8;
+            let mut k = 0usize;
+            while k < 8 { st.preset_names[n][k] = rec[8 + k]; k += 1; }
+            st.preset_count += 1;
+        }
+        idx += 1;
+    }
+}
+
+fn save_presets(api: &KrxApiTable, st: &FmState) {
+    let n = st.preset_count as usize;
+    let mut rec = [0u8; 16];
+    rec[0] = b'F'; rec[1] = b'M'; rec[2] = b'B'; rec[3] = b'C';
+    rec[4] = 1; rec[6] = n as u8; rec[8] = 16;
+    if !api.write_file(FM_PATH, &rec) { return; }
+    let mut i = 0usize;
+    while i < n {
+        zero_slice(&mut rec);
+        let f_khz = ((st.presets[i] as u32) * 10).to_le_bytes();
+        rec[0] = f_khz[0]; rec[1] = f_khz[1]; rec[2] = f_khz[2]; rec[3] = f_khz[3];
+        rec[6] = st.preset_flags[i] | PF_OCCUPIED;
+        rec[7] = (st.preset_rssi[i].min(120) as i8).saturating_sub(120) as u8;
+        let mut k = 0usize;
+        while k < 8 { rec[8 + k] = st.preset_names[i][k]; k += 1; }
+        let _ = api.append_file(FM_PATH, &rec);
+        i += 1;
+    }
+}
+
+fn sort_presets(st: &mut FmState) {
+    let n = st.preset_count as usize;
+    let mut i = 1usize;
+    while i < n {
+        let mut j = i;
+        while j > 0 && st.presets[j - 1] > st.presets[j] {
+            let tf = st.presets[j - 1]; st.presets[j - 1] = st.presets[j]; st.presets[j] = tf;
+            let tg = st.preset_flags[j - 1]; st.preset_flags[j - 1] = st.preset_flags[j]; st.preset_flags[j] = tg;
+            let tr = st.preset_rssi[j - 1]; st.preset_rssi[j - 1] = st.preset_rssi[j]; st.preset_rssi[j] = tr;
+            let mut k = 0usize;
+            while k < 8 {
+                let tc = st.preset_names[j - 1][k];
+                st.preset_names[j - 1][k] = st.preset_names[j][k];
+                st.preset_names[j][k] = tc;
+                k += 1;
+            }
+            j -= 1;
+        }
+        i += 1;
+    }
+}
+
+fn step_autoscan(api: &KrxApiTable, st: &mut FmState) {
+    let (_, bmax) = band_lim(st.cfg.band);
+    let step = st.cfg.step_10khz as u16;
+    let mut k = 0u8;
+    while k < 2 && st.scanning != 0 {
+        let f = st.scan_cur;
+        st.freq_10khz = f;
+        if TUNER.call(api, TUNER_OP_SCAN_STEP, f as usize as *const ()).unwrap_or(0) != 0
+            && (st.preset_count as usize) < MAX_PRESETS
+        {
+            let n = st.preset_count as usize;
+            st.presets[n] = f;
+            st.preset_flags[n] = PF_OCCUPIED;
+            let _ = TUNER.call(api, TUNER_OP_GET_STATUS, &mut st.st as *mut KrxTunerStatus as *const ());
+            st.preset_rssi[n] = st.st.rssi;
+            let mut c = 0usize;
+            while c < 8 { st.preset_names[n][c] = 0; c += 1; }
+            st.preset_count += 1;
+        }
+        if f + step > bmax || (st.preset_count as usize) >= MAX_PRESETS {
+            st.scanning = 0;
+            save_presets(api, st);
+            if st.preset_count > 0 {
+                st.mr_mode = 1;
+                st.mr_idx = 0;
+                st.freq_10khz = st.presets[0];
+            }
+            st.need_tune = 1;
+            return;
+        }
+        st.scan_cur = f + step;
+        k += 1;
+    }
+}
+
+/// Silent-muted 64-bin FM band spectrum capture (zero speaker noise during sweep).
+fn step_spectrum(api: &KrxApiTable, st: &mut FmState) {
+    let (bmin, bmax) = band_lim(st.cfg.band);
+    let span = bmax.saturating_sub(bmin) as u32;
+    let mut k = 0u8;
+    while k < 2 && st.spec_scanning != 0 {
+        let idx = st.spec_idx as usize;
+        if idx >= SPEC_BINS {
+            st.spec_scanning = 0;
+            st.need_tune = 1; // restore & unmute at st.freq_10khz
+            return;
+        }
+        let f = bmin + ((span * (idx as u32)) >> 6) as u16;
+        let _ = TUNER.call(api, TUNER_OP_SCAN_STEP, f as usize as *const ());
+        let _ = TUNER.call(api, TUNER_OP_GET_STATUS, &mut st.st as *mut KrxTunerStatus as *const ());
+        st.spec[idx] = st.st.rssi;
+        st.spec_idx += 1;
+        k += 1;
+    }
+}
+
+fn handle_digit(st: &mut FmState, d: u8) {
+    if st.mr_mode != 0 && st.preset_count > 0 {
+        st.input_digits[st.input_len as usize] = d;
+        st.input_len += 1;
+        if st.input_len >= 2 {
+            let ch = (st.input_digits[0] * 10 + st.input_digits[1]).saturating_sub(1);
+            st.input_len = 0;
+            if ch < st.preset_count {
+                st.mr_idx = ch;
+                st.freq_10khz = st.presets[ch as usize];
+                st.need_tune = 1;
+            }
+        }
+        return;
+    }
+    if st.input_len == 0 && d > 1 {
+        st.input_digits[0] = 0;
+        st.input_digits[1] = d;
+        st.input_len = 2;
+    } else if (st.input_len as usize) < 5 {
+        st.input_digits[st.input_len as usize] = d;
+        st.input_len += 1;
+    }
+    if st.input_len >= 4 {
+        let f = (st.input_digits[0] as u16) * 10000
+            + (st.input_digits[1] as u16) * 1000
+            + (st.input_digits[2] as u16) * 100
+            + (st.input_digits[3] as u16) * 10;
+        st.input_len = 0;
+        if (6400..=10800).contains(&f) {
+            st.freq_10khz = f;
+            st.need_tune = 1;
+        }
+    }
+}
+
+fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
+    if param.is_null() { return 0; }
+    let st = unsafe { &mut *(param as *mut FmState) };
+    match op as u8 {
+        OPS_LOAD_PRESETS => load_presets(api, st),
+        OPS_SAVE_PRESETS => save_presets(api, st),
+        OPS_SCAN_STEP => step_autoscan(api, st),
+        OPS_SPEC_STEP => step_spectrum(api, st),
+        OPS_DIGIT => handle_digit(st, st.op_arg),
+        OPS_SORT_PRESETS => { sort_presets(st); save_presets(api, st); }
+        OPS_TUNE_STEP => tune_step(st, st.op_arg != 0),
+        _ => {}
+    }
+    1
+}
+
+krx_entry!(entry);

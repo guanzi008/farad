@@ -182,8 +182,10 @@ impl<SCL: OutputPin + InputPin, SDA: OutputPin + InputPin> BitbangI2c<SCL, SDA> 
                     self.write_byte(b)?;
                 }
             } else if let Some(buf) = rx {
-                self.start()?;
-                self.write_byte((addr << 1) | 1)?;
+                if (addr & 0x80) == 0 {
+                    self.start()?;
+                    self.write_byte((addr << 1) | 1)?;
+                }
                 let len = buf.len();
                 for (i, dst) in buf.iter_mut().enumerate() {
                     *dst = self.read_byte(i + 1 < len)?;

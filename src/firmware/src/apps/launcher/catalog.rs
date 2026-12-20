@@ -114,13 +114,9 @@ impl CatalogAction {
 }
 
 /// In-memory sliding-window catalog of discovered dynamic packages.
+/// Hot scalars sit at offset `0..8` for 1-instruction Cortex-M0+ `ldrb`/`ldrh` access.
+#[repr(C)]
 pub struct PackageCatalog {
-    pub entries: heapless::Vec<PackageCatalogEntry, MAX_CATALOG_PACKAGES>,
-    pub actions: heapless::Vec<CatalogAction, MAX_CATALOG_ACTIONS>,
-    /// Global user-app index corresponding to `entries[0]`.
-    pub win_start: u16,
-    /// Total number of non-builtin `.pkg` user apps in `/apps/` (unbounded).
-    pub total_apps: u16,
     /// Next entry index in `entries` pending lazy KRX header hydration (`== entries.len()` when done).
     pub hydrated_len: u8,
     /// Whether `/apps/vfo.pkg` is installed (occupies Launcher slot 0).
@@ -128,6 +124,12 @@ pub struct PackageCatalog {
     /// Whether `/apps/settings.pkg` is installed (occupies Launcher slot 1).
     pub has_settings_krx: bool,
     pub scanned: bool,
+    /// Global user-app index corresponding to `entries[0]`.
+    pub win_start: u16,
+    /// Total number of non-builtin `.pkg` user apps in `/apps/` (unbounded).
+    pub total_apps: u16,
+    pub entries: heapless::Vec<PackageCatalogEntry, MAX_CATALOG_PACKAGES>,
+    pub actions: heapless::Vec<CatalogAction, MAX_CATALOG_ACTIONS>,
 }
 
 impl PackageCatalog {

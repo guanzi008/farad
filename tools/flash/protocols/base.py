@@ -183,6 +183,7 @@ class QuanshengFraming:
                 del buf[:2]
                 continue
 
+            raw_crc = struct.unpack_from("<H", buf, full_size - 4)[0]
             enc = xor16_bytes(memoryview(buf)[4 : full_size - 2])
             del buf[:full_size]
             if len(enc) < 6:
@@ -190,8 +191,9 @@ class QuanshengFraming:
 
             body = memoryview(enc)[:-2]
             rx_crc = struct.unpack_from("<H", enc, len(enc) - 2)[0]
-            # Quansheng USB-CDC / USART1 responses may send 0xFFFF placeholder CRC; otherwise verify strictly
-            if rx_crc == 0xFFFF:
+            # Quansheng bootloaders may send raw wire 0xFFFF placeholder CRC (before XOR-16)
+            # or post-XOR 0xFFFF; otherwise verify strictly against X25 / XMODEM.
+            if raw_crc == 0xFFFF or rx_crc == 0xFFFF:
                 self.last_rx_crc_strict = False
             elif rx_crc == crc16_x25(body) or rx_crc == crc16_xmodem(body):
                 self.last_rx_crc_strict = True

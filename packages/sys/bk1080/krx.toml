@@ -1,0 +1,16 @@
+name = "BK1080 FM"
+output = "bk1080.drv"
+author = "FARAD-SYS"
+type = "driver"
+runtime = "resident"
+icon = "SIGNAL"
+caps = [
+    "RAW_PERIPHERAL",
+    "RADIO_RX",
+    "AUDIO_OUTPUT",
+    "SERVICE_REGISTRY",
+    "TASK_CONTROL",
+]
+src = "src"
+root = "main.rs"
+root_max = 2048

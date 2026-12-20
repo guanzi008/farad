@@ -1141,8 +1141,9 @@ impl kern_platform_traits::audio::VoiceAdcBackend for BspVoiceAdc {
             pac::rcc::RCC_APB1ENR.write_volatile(apb1 | pac::rcc::APB1ENR_DAC);
 
             pac::dac::DAC_DHR12R1.write_volatile(2048);
-            pac::dac::DAC_CR.write_volatile(pac::dac::CR_EN1);
-            pac::dac::DAC_SWTRIGR.write_volatile(pac::dac::SWTRIGR_SWTRIG1);
+            // Disable output buffer (BOFF1=1) so the R-2R ladder provides a high-Z mid-rail
+            // bias on PA4 without fighting the AC-coupled AF/envelope signal; TEN1=0 auto-latches.
+            pac::dac::DAC_CR.write_volatile(pac::dac::CR_EN1 | pac::dac::CR_BOFF1);
 
             let mut cr2 = pac::adc::ADC_CR2.read_volatile();
             if (cr2 & pac::adc::CR2_ADON) == 0 {

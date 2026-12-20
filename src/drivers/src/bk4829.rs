@@ -46,6 +46,7 @@ pub enum FilterBw {
     Wide = 0,
     Narrow = 1,
     UltraNarrow = 2,
+    WideOpen = 3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,9 +76,9 @@ pub enum SquelchType {
 const fn build_volatile_mask() -> [u32; 4] {
     let mut m = [0u32; 4];
     const VOL: &[u8] = &[
-        0x00, 0x02, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x30, 0x32, 0x58, 0x59, 0x5E, 0x5F,
-        0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F,
-        0x7E,
+        0x00, 0x02, 0x07, 0x08, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x30, 0x32, 0x58, 0x59, 0x5E,
+        0x5F, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E,
+        0x6F, 0x7E,
     ];
     let mut i = 0;
     while i < VOL.len() {
@@ -128,6 +129,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     }
 
     /// Reads a 16-bit BK4829 register, returning the shadow cache for non-volatile registers.
+    #[inline(never)]
     pub fn read_reg(&mut self, addr: u8) -> u16 {
         if !is_volatile_reg(addr) {
             let idx = (addr >> 5) as usize;
@@ -146,6 +148,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     }
 
     /// Writes a 16-bit BK4829 register, eliding redundant bus writes for unchanged non-volatile values.
+    #[inline(never)]
     pub fn write_reg(&mut self, addr: u8, val: u16) {
         if !is_volatile_reg(addr) {
             let idx = (addr >> 5) as usize;
@@ -158,13 +161,6 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             self.shadow_valid[idx] |= bit;
         }
         self.bus.write_reg(addr, val);
-    }
-
-    #[inline(never)]
-    pub(crate) fn apply_reg_vals(&mut self, regs: &[(u8, u16)]) {
-        for &(reg, val) in regs {
-            self.write_reg(reg, val);
-        }
     }
 
     #[inline(never)]
@@ -209,11 +205,13 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     }
 
     /// Clear `clear_mask` bits and set `set_mask` bits on a register via live RMW.
+    #[inline(never)]
     pub(crate) fn update_reg_bits(&mut self, addr: u8, clear_mask: u16, set_mask: u16) {
         let val = (self.read_reg(addr) & !clear_mask) | set_mask;
         self.write_reg(addr, val);
     }
 
+    #[inline(never)]
     fn rmw_reg_bit(&mut self, addr: u8, mask: u16, set: bool) {
         self.update_reg_bits(addr, mask, if set { mask } else { 0 });
     }
@@ -510,11 +508,11 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         let r4e = 0x3800 | (th.open_glitch & 0x00FF);
         let r4f = ((th.close_noise & 0x007F) << 8) | (th.open_noise & 0x007F);
         let r78 = ((th.open_rssi & 0x00FF) << 8) | (th.close_rssi & 0x00FF);
-        self.apply_reg_vals(&[
-            (REG_SQL_GLITCH_CLOSE, r4d),
-            (REG_SQL_GLITCH_OPEN, r4e),
-            (REG_SQL_NOISE, r4f),
-            (REG_SQL_RSSI, r78),
+        self.apply_reg_vals_packed(&[
+            r3(REG_SQL_GLITCH_CLOSE, r4d),
+            r3(REG_SQL_GLITCH_OPEN, r4e),
+            r3(REG_SQL_NOISE, r4f),
+            r3(REG_SQL_RSSI, r78),
         ]);
     }
 
@@ -684,11 +682,9 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         (self.read_reg(REG_AF_AMP) & 0x7F) as u8
     }
 
-    /// Read active front-end AGC gain index (`Reg 0x7E` bits `[14:12]`).
+    /// Read live front-end AGC gain index (`Reg 0x0F` bits `[15:13]`, valid under auto-AGC on BK4829 & BK4819).
     pub fn get_agc_index(&mut self) -> i8 {
-        let reg = self.read_reg(REG_AGC_CONFIG);
-        let raw = ((reg >> 12) & 0x07) as i8;
-        if (raw & 0x04) != 0 { raw - 8 } else { raw }
+        ((self.read_reg(REG_AGC_STATE) >> 13) & 0x07) as i8
     }
 
     pub fn sleep(&mut self) {
@@ -715,14 +711,14 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.clear_interrupts();
     }
 
-    /// Program BK4829 `REG_43` RF/AF filter bandwidth preset (verified against BK4829 Registers Table).
+    #[inline(never)]
+    pub fn set_filter_bandwidth_raw(&mut self, idx: u8) {
+        const BW_REGS: [u16; 4] = [0x3028, 0x4048, 0x2058, 0x7E28];
+        self.write_reg(REG_FILTER_BW, BW_REGS[(idx as usize) & 3]);
+    }
+
     pub fn set_filter_bandwidth(&mut self, bw: FilterBw) {
-        let val = match bw {
-            FilterBw::Wide => 0x3028,        // 25 kHz: RF 3.5x2 kHz, AF Tx LPF2 3.0 kHz
-            FilterBw::Narrow => 0x4048,      // 12.5 kHz: RF 4.0 kHz, AF Tx LPF2 2.5 kHz
-            FilterBw::UltraNarrow => 0x2058, // 6.25 kHz: RF 3.0 kHz, AF Tx LPF2 2.5 kHz
-        };
-        self.write_reg(REG_FILTER_BW, val);
+        self.set_filter_bandwidth_raw(bw as u8);
     }
 
     pub fn set_deviation(&mut self, dev_hz: u32) {
@@ -1045,6 +1041,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
 // ── Kernel Facet Trait Implementations ──────────────────────────────────────
 
 impl<'a, B: Bk4829Bus> kernel::service::radio::RfChannel for Bk4829<'a, B> {
+    #[inline(never)]
     fn configure_channel(&mut self, config: &kernel::service::radio::ChannelRecord) {
         let was_rx_active = self.rx_demod_active;
         if was_rx_active {
@@ -1162,36 +1159,37 @@ static MOD_AF_MAP: [AfType; 5] = [
     AfType::Byp,
 ];
 
+impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
+    #[inline(never)]
+    fn set_if_mode(&mut self, zero_if: bool) {
+        // BK4829 real IF/NCO register is REG_1D (0xE555 = 4232 Hz IF, 0x0000 = Zero-IF).
+        self.write_reg(REG_IF_COEFF, if zero_if { 0x0000 } else { 0xE555 });
+    }
+}
+
 impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
+    #[inline(never)]
     fn set_modulation(&mut self, mode: kernel::service::radio::ModulationMode) {
-        use kernel::service::radio::ModulationMode::*;
-        let idx = match mode {
-            Am | AmB => 1,
-            Usb | Dsb | Cw => 2,
-            PktFm | Dig => 3,
-            Raw => 4,
-            Byp => 5,
-            _ => 0,
-        };
+        const MODE_IDX: [u8; 11] = [0, 1, 1, 2, 2, 2, 0, 3, 3, 4, 5];
+        let idx = MODE_IDX[(mode as usize).min(10)] as usize;
         let p = MOD_PROFILES[idx];
         let mod_set = if (p & MP_MOD_S12) != 0 { 0x1000 } else { 0 };
         self.update_reg_bits(REG_MODULATION, 0x1000, mod_set);
         if (p & MP_SKIP_IF) == 0 {
-            let is_zero_if = (p & MP_IF_ZERO) != 0;
-            self.write_reg(REG_IF_COEFF, if is_zero_if { 0 } else { 0x2AAB });
-            // Select narrow Zero-IF filter path (`REG_3C[7:6] = 3`) for SSB/DSB/CW vs standard (`2`).
-            self.update_reg_bits(0x3C, 0x00C0, if is_zero_if { 0x00C0 } else { 0x0080 });
+            self.set_if_mode((p & MP_IF_ZERO) != 0);
         }
         // Configure BK4829 hardware AM envelope demodulator vs FM discriminator
         // (`REG_31[0]`, `REG_42`, `REG_2A`, `REG_2B` verified against stock K1 firmware).
+        const AM_REGS: [[u8; 3]; 4] = [
+            r3(0x42, 0x6F5C),
+            r3(0x2A, 0x7434),
+            r3(0x2B, 0x0400),
+            r3(REG_FILTER_BW, 0x345C),
+        ];
+        const FM_REGS: [[u8; 3]; 3] = [r3(0x42, 0x6B5A), r3(0x2A, 0x6600), r3(0x2B, 0x0000)];
         let is_am = idx == 1;
         self.rmw_reg_bit(REG_MOD_CTRL, 1 << 0, is_am);
-        self.write_reg(0x42, if is_am { 0x6F5C } else { 0x6B5A });
-        self.write_reg(0x2A, if is_am { 0x7434 } else { 0x6600 });
-        self.write_reg(0x2B, if is_am { 0x0400 } else { 0x0000 });
-        if is_am {
-            self.write_reg(REG_FILTER_BW, 0x345C); // Stock BK4829 8.33 kHz AM filter + 6 dB demod gain
-        }
+        self.apply_reg_vals_packed(if is_am { &AM_REGS } else { &FM_REGS });
         let af = MOD_AF_MAP[(p & 7) as usize];
         self.active_demod_af = af;
         if self.rx_demod_active {
@@ -1206,35 +1204,81 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
                 filt_set |= 1 << 0;
             }
             self.update_reg_bits(REG_FILTERS, filt_clr, filt_set);
-            if (p & MP_AM_AGC) != 0 {
-                <Self as kernel::service::radio::RfAgc>::set_agc_mode(
-                    self,
-                    kernel::service::radio::AgcListeningMode::AmListening,
-                    false,
-                );
+            let agc = if (p & MP_AM_AGC) != 0 {
+                kernel::service::radio::AgcListeningMode::AmListening
             } else if (p & MP_IF_ZERO) != 0 {
-                <Self as kernel::service::radio::RfAgc>::set_agc_mode(
-                    self,
-                    kernel::service::radio::AgcListeningMode::Ssb,
-                    false,
-                );
+                kernel::service::radio::AgcListeningMode::Ssb
             } else {
-                <Self as kernel::service::radio::RfAgc>::set_agc_mode(
-                    self,
-                    kernel::service::radio::AgcListeningMode::Fm,
-                    false,
-                );
-            }
+                kernel::service::radio::AgcListeningMode::Fm
+            };
+            <Self as kernel::service::radio::RfAgc>::set_agc_mode(self, agc, false);
         }
     }
 
     fn set_bandwidth(&mut self, bw: kernel::service::radio::Bandwidth) {
-        let filter_bw = match bw {
-            kernel::service::radio::Bandwidth::Wide25k => FilterBw::Wide,
-            kernel::service::radio::Bandwidth::Narrow12k5 => FilterBw::Narrow,
-            kernel::service::radio::Bandwidth::Narrow6k25 => FilterBw::UltraNarrow,
-        };
-        self.set_filter_bandwidth(filter_bw);
+        self.set_filter_bandwidth_raw(bw as u8);
+    }
+
+    #[inline(never)]
+    fn apply_rf_profile(&mut self, p: &::abi::KrxRfProfile) {
+        use kernel::service::radio::{AgcListeningMode, ModulationMode};
+        if p.mode != ::abi::RF_MODE_KEEP {
+            self.set_modulation(ModulationMode::from_u8(p.mode));
+        }
+        if p.bandwidth != ::abi::RF_BW_DEFAULT {
+            self.set_filter_bandwidth_raw(p.bandwidth - 1);
+        }
+        if p.agc != ::abi::RF_AGC_DEFAULT {
+            const AGC_M: [AgcListeningMode; 3] = [
+                AgcListeningMode::Fm,
+                AgcListeningMode::AmListening,
+                AgcListeningMode::Ssb,
+            ];
+            let disable = p.agc > ::abi::RF_AGC_AUTO_SSB;
+            let m = AGC_M[(p.agc - 1).min(2) as usize];
+            <Self as kernel::service::radio::RfAgc>::set_agc_mode(self, m, disable);
+            if p.agc >= ::abi::RF_AGC_MANUAL_0 {
+                let idx = ((p.agc - ::abi::RF_AGC_MANUAL_0).min(7) as u16) << 12;
+                self.update_reg_bits(REG_AGC_CONFIG, 0x7000, idx);
+            }
+        }
+        if p.af_filter == ::abi::RF_AF_FILT_BYPASS_ALL {
+            self.write_reg(0x2B, 0x0700);
+        }
+        if (p.flags & (::abi::RF_PROF_AFC_OFF | ::abi::RF_PROF_AFC_ON)) != 0 {
+            self.rmw_reg_bit(REG_AFC, 1 << 4, (p.flags & ::abi::RF_PROF_AFC_OFF) != 0);
+        }
+        if p.bfo_offset_hz != 0 {
+            // Live Zero-IF NCO passband shift on REG_1D: f_s/8192 = 3.0994 Hz/LSB (b = 0).
+            let n = (((p.bfo_offset_hz as i32) * 21_146) >> 16) as u16 & 0x1FFF;
+            self.write_reg(REG_IF_COEFF, n);
+        } else if (p.flags & ::abi::RF_PROF_ZERO_IF) != 0 {
+            self.set_if_mode(true);
+        }
+        let mod_ctrl = ((p.compander != 0) as u16) << 3 | ((p.scrambler != 0) as u16) << 1;
+        if mod_ctrl != 0 {
+            self.update_reg_bits(REG_MOD_CTRL, 0, mod_ctrl);
+        }
+        let flt = ((p.af_filter == ::abi::RF_AF_FILT_FLAT_DATA) as u16) * 0x0101
+            | ((p.scrambler != 0) as u16);
+        if flt != 0 {
+            self.update_reg_bits(REG_FILTERS, 0, flt);
+        }
+        if p.scrambler != 0 {
+            self.write_reg(
+                REG_TONE1_FREQ,
+                0x68DCu16.wrapping_add((p.scrambler as u16) * 1032),
+            );
+        }
+        if p.deviation_hz != 0 {
+            self.update_reg_bits(REG_MODULATION, 0x0FFF, p.deviation_hz / 100);
+        }
+        if p.demod_tap != 0 || p.audio_route == ::abi::RF_ROUTE_MUTED {
+            <Self as kernel::service::RadioService>::set_af_mode_raw(
+                self,
+                p.demod_tap.saturating_sub(1),
+            );
+        }
     }
 
     fn set_deviation(&mut self, dev: kernel::service::radio::DeviationLimit) {
@@ -1379,19 +1423,19 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfFskPhy for Bk4829<'a, B> {
         let s = config.sync.bytes;
         let th = ((config.thresholds.almost_empty_words as u16) << 3)
             | (config.thresholds.almost_full_words as u16 & 0x07);
-        self.apply_reg_vals(&[
-            (REG_TONE_GAIN, 0x00E0),
-            (REG_TONE2_FREQ, fsk::build_baud_divider(config.baud_rate)),
-            (REG_FSK_CTRL, fsk::build_fsk_ctrl_from_phy(config)),
-            (REG_FSK_SYNC_0_1, ((s[0] as u16) << 8) | (s[1] as u16)),
-            (REG_FSK_SYNC_2_3, ((s[2] as u16) << 8) | (s[3] as u16)),
-            (REG_FSK_CRC, fsk::REG_FSK_CRC_TRANSPARENT),
-            (
+        self.apply_reg_vals_packed(&[
+            r3(REG_TONE_GAIN, 0x00E0),
+            r3(REG_TONE2_FREQ, fsk::build_baud_divider(config.baud_rate)),
+            r3(REG_FSK_CTRL, fsk::build_fsk_ctrl_from_phy(config)),
+            r3(REG_FSK_SYNC_0_1, ((s[0] as u16) << 8) | (s[1] as u16)),
+            r3(REG_FSK_SYNC_2_3, ((s[2] as u16) << 8) | (s[3] as u16)),
+            r3(REG_FSK_CRC, fsk::REG_FSK_CRC_TRANSPARENT),
+            r3(
                 REG_FSK_PACKET_LEN,
                 fsk::build_packet_length_reg(config.raw_length_bytes),
             ),
-            (REG_FSK_FIFO_STATUS, th),
-            (REG_FSK_FIFO_CTRL, fsk::build_fsk_fifo_ctrl_from_phy(config)),
+            r3(REG_FSK_FIFO_STATUS, th),
+            r3(REG_FSK_FIFO_CTRL, fsk::build_fsk_fifo_ctrl_from_phy(config)),
         ]);
 
         // Clear interrupt status
@@ -1524,15 +1568,15 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAudioPath for Bk4829<'a, B> {
         let tx_300 = (response.tx_300 + 4).clamp(0, 8) as usize;
         let pairs = unsafe {
             [
-                (0x75, *TBL_3K.get_unchecked(rx_3k)),
-                (0x74, *TBL_3K.get_unchecked(tx_3k)),
-                (0x54, *TBL_300_D1.get_unchecked(rx_300)),
-                (0x55, *TBL_300_D2.get_unchecked(rx_300)),
-                (0x44, *TBL_300_D1.get_unchecked(tx_300)),
-                (0x45, *TBL_300_D2.get_unchecked(tx_300)),
+                r3(0x75, *TBL_3K.get_unchecked(rx_3k)),
+                r3(0x74, *TBL_3K.get_unchecked(tx_3k)),
+                r3(0x54, *TBL_300_D1.get_unchecked(rx_300)),
+                r3(0x55, *TBL_300_D2.get_unchecked(rx_300)),
+                r3(0x44, *TBL_300_D1.get_unchecked(tx_300)),
+                r3(0x45, *TBL_300_D2.get_unchecked(tx_300)),
             ]
         };
-        self.apply_reg_vals(&pairs);
+        self.apply_reg_vals_packed(&pairs);
     }
 
     fn set_mic_gain(&mut self, gain_db: u8) {
@@ -1578,22 +1622,20 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAgc for Bk4829<'a, B> {
         self.set_agc_table(table);
     }
 
+    #[inline(never)]
     fn set_agc_mode(&mut self, mode: kernel::service::radio::AgcListeningMode, disable: bool) {
         use kernel::service::radio::AgcListeningMode;
         if !disable {
-            match mode {
-                AgcListeningMode::Fm => {
-                    self.am_tracker.reset();
-                    self.apply_reg_vals_packed(&FM_AGC_PACKED);
-                }
-                AgcListeningMode::AmListening => {
-                    self.apply_reg_vals_packed(&AM_AGC_PACKED);
-                }
-                AgcListeningMode::Ssb => {
-                    self.am_tracker.reset();
-                    self.apply_reg_vals_packed(&AM_AGC_PACKED);
-                    self.write_reg(REG_AGC_TARGET, (1 << 14) | (44 << 7) | 28);
-                }
+            if mode != AgcListeningMode::AmListening {
+                self.am_tracker.reset();
+            }
+            self.apply_reg_vals_packed(if mode == AgcListeningMode::Fm {
+                &FM_AGC_PACKED
+            } else {
+                &AM_AGC_PACKED
+            });
+            if mode == AgcListeningMode::Ssb {
+                self.write_reg(REG_AGC_TARGET, (1 << 14) | (44 << 7) | 28);
             }
         }
         self.set_agc(!disable);
@@ -2056,7 +2098,7 @@ mod tests {
         assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_TX_TONE]);
 
         // 11. Hardware AM demodulator sets REG_31[0]=1, REG_42=0x6F5C, REG_43=0x345C & 7-reg AM AGC;
-        // FM restores 7-reg FM AGC + REG_3C[7:6]=2; USB/SSB sets Zero-IF REG_3D=0 & REG_3C[7:6]=3.
+        // FM restores 7-reg FM AGC + REG_1D=0xE555; USB/SSB sets Zero-IF REG_1D=0x0000.
         assert_eq!(bk.bus.regs[0x25], 0xC1BA);
         assert_eq!(bk.bus.regs[0x3A], 0x9A7C);
         <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Am);
@@ -2068,14 +2110,22 @@ mod tests {
         assert_eq!(bk.bus.regs[0x7B], 0x8420);
         <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Usb);
         assert_eq!(bk.bus.regs[REG_IF_COEFF as usize], 0x0000);
-        assert_eq!(bk.bus.regs[0x3C] & 0x00C0, 0x00C0);
         <Bk4829<'_, MockBkBus> as RfModulation>::set_modulation(&mut bk, ModulationMode::Fm);
         assert_eq!(bk.bus.regs[REG_MOD_CTRL as usize] & 1, 0);
         assert_eq!(bk.bus.regs[0x42], 0x6B5A);
-        assert_eq!(bk.bus.regs[0x3C] & 0x00C0, 0x0080);
+        assert_eq!(bk.bus.regs[REG_IF_COEFF as usize], 0xE555);
         assert_eq!(bk.bus.regs[REG_AGC_TABLE_0 as usize], 0x0318);
         assert_eq!(bk.bus.regs[REG_AGC_TARGET as usize], 0x2AB2);
         assert_eq!(bk.bus.regs[0x7B], 0x73DC);
+
+        // 11b. Live AGC index reads REG_0F<15:13>; manual AGC profile sets REG_7E<14:12>; BFO tunes REG_1D NCO.
+        bk.bus.regs[REG_AGC_STATE as usize] = 3 << 13;
+        assert_eq!(bk.get_agc_index(), 3);
+        let mut prof = ::abi::KrxRfProfile::CW;
+        prof.agc = ::abi::RF_AGC_MANUAL_0 + 2;
+        <Bk4829<'_, MockBkBus> as RfModulation>::apply_rf_profile(&mut bk, &prof);
+        assert_eq!((bk.bus.regs[REG_AGC_CONFIG as usize] >> 12) & 0x07, 2);
+        assert_ne!(bk.bus.regs[REG_IF_COEFF as usize] & 0x1FFF, 0);
 
         // 12. Subaudible RX keeps REG_51[15]=0 for CTCSS and strictly discriminates DcsNormal vs DcsInverted.
         use kernel::service::radio::{RfSubaudible, SubaudibleTone};

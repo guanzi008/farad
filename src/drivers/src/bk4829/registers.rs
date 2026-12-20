@@ -9,6 +9,7 @@ pub const REG_DTMF_COEFF: u8 = 0x09; // DTMF / 5-Tone detection filter coefficie
 pub const REG_GPIO_IN: u8 = 0x0A; // GPIO input indicator
 pub const REG_STATUS_LIVE: u8 = 0x0B; // DTMF/FSK live status
 pub const REG_STATUS: u8 = 0x0C; // Main receiver status (bit 0 IRQ, bit 1 SQL, bit 10 CTC1, bit 11 CTC2, bits 13:12 phase shift, bits 15:14 DCS)
+pub const REG_AGC_STATE: u8 = 0x0F; // Live read-only AGC index [15:13] & gain word [9:0] (both BK4819 & BK4829)
 
 // AGC Gain Table Registers
 pub const REG_AGC_TABLE_0: u8 = 0x10;
@@ -29,7 +30,7 @@ pub const REG_POWER_CTRL: u8 = 0x37; // Bandgap, XTAL enable, RF LDO voltage (bi
 pub const REG_PLL_LOW: u8 = 0x38; // Frequency low 16 bits (in 10 Hz units)
 pub const REG_PLL_HIGH: u8 = 0x39; // Frequency high 16 bits (in 10 Hz units)
 pub const REG_XTAL_FREQ_LOW: u8 = 0x3B; // Crystal reference frequency low 16 bits (baseline 22656 for 26 MHz)
-pub const REG_IF_COEFF: u8 = 0x3D; // IF filter coefficient (0x2AAB normal, 0x0000 wide/SSB)
+pub const REG_IF_COEFF: u8 = 0x1D; // BK4829 IF/NCO register (0xE555 = 4232 Hz IF, 0x0000 = Zero-IF; 0x3D is no-op on BK4829)
 pub const REG_INT_ENABLE: u8 = 0x3F; // Interrupt Enable Mask Register
 
 // Modulation & DSP Configuration

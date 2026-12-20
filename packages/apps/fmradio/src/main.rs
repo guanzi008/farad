@@ -1,0 +1,296 @@
+//! Farad Flagship Broadcast FM Radio App (`/apps/fmradio.pkg`).
+//!
+//! P1 v2 Paged Architecture (`root <= 2048 B` + 1-way `2048 B` P1 cache + 3 blocks):
+//! - Coexists cleanly with Zone A `bk1080.drv` (`1,918 B`) inside `6,144 B` `TRANSIENT_ARENA`.
+//! - `PAGE_RENDER` stays 100% cache-pinned during tuning & dial animation (0 flash stalls).
+//! - `PAGE_OPS` handles `/user/fm_radio.fm` persistence, silent auto-scan, silent 64-bin spectrum,
+//!   preset sorting, status bar, step tuning, and direct keypad frequency entry.
+//! - `PAGE_MENU` handles categorized native Farad sub-menus & station rename.
+#![no_std]
+#![no_main]
+
+mod shared;
+
+use kern_sdk::{
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, KrxStatusBar, KrxTunerCfg, KrxTunerStatus,
+    MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE, TUNER_BAND_US_EU, TUNER_CFG_SOFT_MUTE_LOW,
+    TUNER_OP_CLOSE, TUNER_OP_GET_STATUS, TUNER_OP_OPEN, TUNER_OP_SEEK, TUNER_OP_SET_CFG,
+    TUNER_OP_TUNE, TUNER_ST_PILOT, key, krx_entry, util::call_paged,
+};
+use shared::*;
+
+static mut STATE: FmState = FmState {
+    has_drv: 0,
+    poll_mode: 0,
+    tick_div: 0,
+    pilot_latched: 0,
+    mr_mode: 0,
+    mr_idx: 0,
+    preset_count: 0,
+    audio_prof: 0,
+    bg_listen: 0,
+    scanning: 0,
+    spec_scanning: 0,
+    spec_idx: 0,
+    view_mode: VIEW_VERNIER,
+    seek_sens: 0,
+    sleep_min: 0,
+    list_scroll: 0,
+    vu_peak: 0,
+    vu_hold: 0,
+    input_len: 0,
+    op_arg: 0,
+    op_arg2: 0,
+    need_tune: 0,
+    need_cfg: 0,
+    need_save: 0,
+    need_sort: 0,
+    input_digits: [0; 5],
+    sleep_sub: 0,
+    freq_10khz: 9800,
+    scan_cur: 8750,
+    disp_freq_x16: 9800 << 4,
+    presets: [0; MAX_PRESETS],
+    preset_flags: [0; MAX_PRESETS],
+    preset_rssi: [0; MAX_PRESETS],
+    preset_names: [[0; 8]; MAX_PRESETS],
+    spec: [0; SPEC_BINS],
+    cfg: KrxTunerCfg {
+        volume: 8,
+        mute: 0,
+        band: TUNER_BAND_US_EU,
+        step_10khz: 10,
+        deemph_us: 50,
+        flags: TUNER_CFG_SOFT_MUTE_LOW,
+        soft_mute_rate: 1,
+        soft_mute_atten: 2,
+        seek_rssi_th: 10,
+        seek_snr_th: 2,
+        reserved: [0; 6],
+    },
+    st: KrxTunerStatus {
+        freq_10khz: 9800,
+        band_min_10khz: 8750,
+        band_max_10khz: 10800,
+        chip_id: 0,
+        dev_raw: 0,
+        rssi: 0,
+        snr: 0,
+        flags: 0,
+        reserved: [0; 3],
+    },
+    sb: KrxStatusBar::EMPTY,
+};
+
+#[inline(always)]
+fn st_mut() -> &'static mut FmState {
+    unsafe { &mut *core::ptr::addr_of_mut!(STATE) }
+}
+
+#[inline(never)]
+fn push_cfg(api: &KrxApiTable, st: &FmState) {
+    let _ = TUNER.call_with(api, TUNER_OP_SET_CFG, &st.cfg);
+}
+
+#[inline(never)]
+fn poll_status(api: &KrxApiTable, st: &mut FmState) {
+    if st.has_drv == 0 { return; }
+    let _ = TUNER.call(api, TUNER_OP_GET_STATUS, &mut st.st as *mut KrxTunerStatus as *const ());
+    let pilot = (st.st.flags & TUNER_ST_PILOT) != 0;
+    if pilot && st.st.snr >= 4 && st.st.rssi >= 20 { st.pilot_latched = 1; }
+    else if !pilot || st.st.snr < 2 || st.st.rssi < 16 { st.pilot_latched = 0; }
+    let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
+}
+
+#[inline(never)]
+fn tune_to(api: &KrxApiTable, st: &mut FmState, freq_10khz: u16) {
+    let (bmin, bmax) = band_lim(st.cfg.band);
+    st.freq_10khz = freq_10khz.clamp(bmin, bmax);
+    let _ = TUNER.call(api, TUNER_OP_TUNE, st.freq_10khz as usize as *const ());
+    poll_status(api, st);
+}
+
+#[inline(never)]
+fn finish_deferred(api: &KrxApiTable, st: &mut FmState) {
+    if st.need_sort != 0 {
+        st.need_sort = 0;
+        let _ = call_paged(api, PAGE_OPS, st, OPS_SORT_PRESETS);
+    } else if st.need_save != 0 {
+        st.need_save = 0;
+        let _ = call_paged(api, PAGE_OPS, st, OPS_SAVE_PRESETS);
+    }
+    if st.need_cfg != 0 {
+        st.need_cfg = 0;
+        push_cfg(api, st);
+    }
+    if st.need_tune != 0 {
+        st.need_tune = 0;
+        let f = st.freq_10khz;
+        tune_to(api, st, f);
+    } else {
+        let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
+    }
+}
+
+fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
+    let st = st_mut();
+    match op {
+        KRX_OP_START => {
+            let _ = call_paged(api, PAGE_OPS, st, OPS_LOAD_PRESETS);
+            if !TUNER.available(api) { let _ = api.launch_pkg_arg(b"/apps/bk1080.drv", 0); }
+            if TUNER.available(api) {
+                st.has_drv = 1;
+                push_cfg(api, st);
+                let _ = TUNER.call(api, TUNER_OP_OPEN, core::ptr::null());
+                poll_status(api, st);
+                if (6400..=10800).contains(&st.st.freq_10khz) {
+                    st.freq_10khz = st.st.freq_10khz;
+                } else {
+                    let f = if st.preset_count > 0 { st.presets[0] } else { st.freq_10khz };
+                    tune_to(api, st, f);
+                }
+                st.disp_freq_x16 = (st.freq_10khz as i32) << 4;
+            }
+            let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
+            1
+        }
+        KRX_OP_RENDER => {
+            let p = if st.view_mode == VIEW_VERNIER || st.has_drv == 0 { PAGE_RENDER } else { PAGE_VIEWS };
+            call_paged(api, p, st, 0)
+        }
+        KRX_OP_EXIT => {
+            if st.has_drv != 0 && st.bg_listen == 0 {
+                let _ = TUNER.call(api, TUNER_OP_CLOSE, core::ptr::null());
+            }
+            0
+        }
+        KRX_OP_EVENT if !param.is_null() => {
+            let ev = unsafe { &*(param as *const KrxEvent) };
+            if ev.kind == KRX_EV_TICK {
+                let mut dirty = false;
+                if st.scanning != 0 || st.spec_scanning != 0 {
+                    let op = if st.scanning != 0 { OPS_SCAN_STEP } else { OPS_SPEC_STEP };
+                    let _ = call_paged(api, PAGE_OPS, st, op);
+                    finish_deferred(api, st);
+                    dirty = true;
+                }
+                let diff = ((st.freq_10khz as i32) << 4) - st.disp_freq_x16;
+                if diff != 0 {
+                    st.disp_freq_x16 += if diff.abs() <= 4 { diff } else { diff >> 2 };
+                    dirty = true;
+                }
+                if st.sleep_min > 0 {
+                    st.sleep_sub += 1;
+                    if st.sleep_sub >= 1200 {
+                        st.sleep_sub = 0;
+                        st.sleep_min -= 1;
+                        if st.sleep_min == 0 {
+                            st.cfg.mute = 1;
+                            push_cfg(api, st);
+                            let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
+                        }
+                        dirty = true;
+                    }
+                }
+                if st.has_drv != 0 && st.scanning == 0 && st.spec_scanning == 0 && st.poll_mode != 0 {
+                    st.tick_div = st.tick_div.wrapping_add(1);
+                    if (st.tick_div & if st.poll_mode == 1 { 7 } else { 3 }) == 0 {
+                        poll_status(api, st);
+                        dirty = true;
+                    }
+                }
+                return u32::from(dirty);
+            }
+            if ev.kind == KRX_EV_MODAL {
+                if ev.key == MODAL_RENAME && ev.flags == MODAL_RESULT_TEXT_DONE {
+                    let _ = call_paged(api, PAGE_MENU, st, MENU_RENAME_DONE);
+                    finish_deferred(api, st);
+                    return 1;
+                }
+                if ev.flags == MODAL_RESULT_SHEET_SELECTED {
+                    st.op_arg = ev.key;
+                    st.op_arg2 = ev.payload as u8;
+                    let _ = call_paged(api, PAGE_MENU, st, MENU_HANDLE_MODAL);
+                    finish_deferred(api, st);
+                    return 1;
+                }
+                return 0;
+            }
+            if st.has_drv == 0 { return 0; }
+            if ev.kind == KRX_EV_ENCODER {
+                st.scanning = 0; st.spec_scanning = 0; st.input_len = 0;
+                st.op_arg = u8::from((ev.payload as i32) >= 0);
+                let _ = call_paged(api, PAGE_OPS, st, OPS_TUNE_STEP);
+                finish_deferred(api, st);
+                return 1;
+            }
+            if ev.kind == KRX_EV_KEY && (ev.payload == 0 || ev.payload == 2) {
+                if (st.scanning != 0 || st.spec_scanning != 0) && ev.key != key::EXIT {
+                    st.scanning = 0; st.spec_scanning = 0;
+                    let f = st.freq_10khz;
+                    tune_to(api, st, f);
+                    return 1;
+                }
+                match ev.key {
+                    key::UP | key::DOWN => {
+                        st.input_len = 0;
+                        st.op_arg = u8::from(ev.key == key::UP);
+                        let _ = call_paged(api, PAGE_OPS, st, OPS_TUNE_STEP);
+                        finish_deferred(api, st);
+                        return 1;
+                    }
+                    key::SIDE1 | key::SIDE2 => {
+                        st.cfg.volume = if ev.key == key::SIDE1 {
+                            st.cfg.volume.saturating_sub(1)
+                        } else { (st.cfg.volume + 1).min(15) };
+                        push_cfg(api, st);
+                        return 1;
+                    }
+                    key::F if ev.payload == 0 => {
+                        st.op_arg = MODAL_SYS; st.op_arg2 = 0;
+                        let _ = call_paged(api, PAGE_MENU, st, MENU_HANDLE_MODAL);
+                        finish_deferred(api, st);
+                        return 1;
+                    }
+                    key::STAR | key::HASH => {
+                        if ev.payload == 2 {
+                            st.op_arg = if ev.key == key::STAR { MODAL_STATIONS } else { MODAL_TUNING };
+                            st.op_arg2 = if ev.key == key::STAR { 5 } else { 0 };
+                            let _ = call_paged(api, PAGE_MENU, st, MENU_HANDLE_MODAL);
+                            finish_deferred(api, st);
+                        } else {
+                            let arg = usize::from(ev.key == key::HASH) | ((st.cfg.seek_rssi_th as usize) << 8);
+                            if let Some(f) = TUNER.call(api, TUNER_OP_SEEK, arg as *const ()) {
+                                if f != 0 { st.freq_10khz = f as u16; }
+                                poll_status(api, st);
+                            }
+                        }
+                        return 1;
+                    }
+                    key::MENU if ev.payload == 0 => {
+                        let _ = call_paged(api, PAGE_MENU, st, MENU_OPEN_MAIN);
+                        return 1;
+                    }
+                    key::KEY0 if ev.payload == 2 => {
+                        st.cfg.mute ^= 1;
+                        push_cfg(api, st);
+                        let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
+                        return 1;
+                    }
+                    k @ key::KEY0..=key::KEY9 if ev.payload == 0 => {
+                        st.op_arg = k - key::KEY0;
+                        let _ = call_paged(api, PAGE_OPS, st, OPS_DIGIT);
+                        finish_deferred(api, st);
+                        return 1;
+                    }
+                    _ => {}
+                }
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+
+krx_entry!(entry);
