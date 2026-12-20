@@ -17,9 +17,11 @@ pub const PAGE_VIEWS: u8 = 3;
 pub const VIEW_VERNIER: u8 = 0;
 pub const VIEW_SPECTRUM: u8 = 1;
 pub const VIEW_LIST: u8 = 2;
+pub const VIEW_SETTINGS: u8 = 3;
 
-// Modal tags (flat, zero-nesting flow!)
-pub const MODAL_MAIN: u8 = 1;
+pub const MENU_ITEMS: u8 = 16;
+
+// Modal tags (only for text rename!)
 pub const MODAL_RENAME: u8 = 2;
 
 // `page_ops` opcodes
@@ -31,16 +33,18 @@ pub const OPS_DIGIT: u8 = 4;
 pub const OPS_SORT_PRESETS: u8 = 5;
 pub const OPS_TUNE_STEP: u8 = 6; // dir in st.op_arg (1=up, 0=down)
 
-// `page_views` opcodes: 0 = render spectrum/list, 1 = update_status_bar, 2 = spec_peak_jump
+// `page_views` opcodes: 0 = render spectrum/list, 1 = update_status_bar, 2 = spec_peak_jump, 3 = standby tick
 pub const VIEWS_RENDER: u8 = 0;
 pub const VIEWS_UPDATE_SB: u8 = 1;
 pub const VIEWS_SPEC_PEAK: u8 = 2;
+pub const VIEWS_STANDBY_TICK: u8 = 3;
 
 // `page_menu` opcodes
-pub const MENU_OPEN_MAIN: u8 = 0;
-pub const MENU_HANDLE_SEL: u8 = 1; // item index in st.op_arg
+pub const MENU_RENDER: u8 = 0;
+pub const MENU_ACTIVATE: u8 = 1; // activate selected menu row (st.menu_sel)
 pub const MENU_RENAME_DONE: u8 = 2;
 pub const MENU_LIST_ACTION: u8 = 3; // 0=fav, 1=del, 2=save_cur, 3=start_scan, 4=toggle_mr, 5=cycle_view
+pub const MENU_STEP: u8 = 4;        // st.op_arg: 1=down, 0=up
 
 // Preset flags (matches `abi::FmStationRecord`)
 pub const PF_OCCUPIED: u8 = 1 << 0;
@@ -58,6 +62,7 @@ pub fn band_lim(band: u8) -> (u16, u16) {
 #[repr(C)]
 pub struct FmState {
     pub has_drv: u8,
+    pub drv_wait: u8,      // async wait ticks for bk1080.drv LaunchPendingPkg
     pub poll_mode: u8,     // 0=Quiet (0 Hz I2C while listening), 1=2.5Hz, 2=5Hz
     pub tick_div: u8,
     pub pilot_latched: u8,
@@ -69,7 +74,9 @@ pub struct FmState {
     pub scanning: u8,      // 1=auto-scan in progress
     pub spec_scanning: u8, // 1=silent spectrum sweep in progress
     pub spec_idx: u8,      // 0..64
-    pub view_mode: u8,     // VIEW_VERNIER / VIEW_SPECTRUM / VIEW_LIST
+    pub view_mode: u8,     // VIEW_VERNIER / VIEW_SPECTRUM / VIEW_LIST / VIEW_SETTINGS
+    pub menu_sel: u8,      // 0..MENU_ITEMS
+    pub menu_top: u8,      // top visible row in VIEW_SETTINGS
     pub seek_sens: u8,     // 0=Normal, 1=DX, 2=Local
     pub sleep_min: u8,     // 0=Off, 15, 30, 45, 60 (counts down every 1200 ticks @ 20Hz)
     pub list_scroll: u8,

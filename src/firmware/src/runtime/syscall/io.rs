@@ -279,6 +279,9 @@ pub unsafe fn op_io_bus(a0: usize, a1: usize, a2: usize) -> usize {
             usize::from(hw_spi_transfer(r.addr as u8, tx_slice, rx_slice).is_err())
         }
         io_bus::FLASH_RD => {
+            if !super::has_cap(::abi::Cap::RawPeripheral) {
+                return 1;
+            }
             if let Some(dst) = unsafe { ptr_slice_mut(r.rx, r.rx_len as usize) } {
                 return usize::from(
                     crate::services::storage_mut()

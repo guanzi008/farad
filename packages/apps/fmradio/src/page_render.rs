@@ -134,7 +134,7 @@ fn draw_vernier_dial(api: &KrxApiTable, st: &FmState) {
     let (min_100k, _) = div_rem_10_u16(bmin);
     let (max_100k, _) = div_rem_10_u16(bmax);
 
-    let z_sh: u8 = if st.cfg.step_10khz >= 20 { 0 } else if st.cfg.step_10khz <= 5 { 2 } else { 1 };
+    let z_sh = u8::from(st.cfg.step_10khz <= 10) + u8::from(st.cfg.step_10khz <= 5);
     let cur_10k_x16 = st.disp_freq_x16;
     let (cur_100k_u, _) = div_rem_10_u16((cur_10k_x16 >> 4).max(0) as u16);
     let cur_100k = cur_100k_u as i32;
@@ -180,16 +180,15 @@ fn draw_vernier_dial(api: &KrxApiTable, st: &FmState) {
         f += 1;
     }
 
-    rect(api, 62, Y_RAIL - 5, 5, 1, COLOR_FILL);
-    rect(api, 63, Y_RAIL - 4, 3, 1, COLOR_FILL);
-    rect(api, 64, Y_RAIL - 3, 1, 20, COLOR_FILL);
+    rect(api, 63, Y_RAIL - 4, 3, 2, COLOR_FILL);
+    rect(api, 64, Y_RAIL - 2, 1, 19, COLOR_FILL);
 }
 
 fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut FmState) };
     api.clear();
     if st.has_drv == 0 {
-        txt(api, 64, 28, b"No BK1080", ALIGN_CENTER);
+        txt(api, 64, 28, nth_packed_slice(b"No FM\0FM...\0", u8::from(st.drv_wait > 0)), ALIGN_CENTER);
     } else {
         draw_big_freq(api, st);
         draw_metrics(api, st);

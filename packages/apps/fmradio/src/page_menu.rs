@@ -1,42 +1,84 @@
-//! P1 v2 Block 2 (`PAGE_MENU`): Streamlined Live-Value FM Settings Sheet (zero nested modals!)
-//! + Direct Station Actions (Favorite, Delete, Save, Rename, Auto-Scan, View Cycle).
+//! P1 v2 Block 2 (`PAGE_MENU`): Native Farad Settings-Style `KRX_WIDGET_MENU_ITEM` UI
+//! (animated toggles, chevrons, value pills, 8x8 icons, scrollbar — zero clunky modals!).
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    KrxApiTable, TUNER_CFG_BASS_BOOST, TUNER_CFG_DEEMPH_BYPASS, TUNER_CFG_MONO, krx_entry,
-    nth_packed_slice, util::{copy_bytes, subslice},
+    COLOR_CLEAR, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxWidget, Op, TUNER_CFG_BASS_BOOST,
+    TUNER_CFG_DEEMPH_BYPASS, TUNER_CFG_MONO, icon, krx_entry, nth_packed_slice,
 };
 use shared::*;
 
+const FLAG_SELECTED: u8 = 1 << 0;
+const FLAG_CHEVRON: u8 = 1 << 1;
+const FLAG_TOGGLE: u8 = 1 << 3;
+const FLAG_TOGGLE_ON: u8 = 1 << 4;
+
+const LABELS: &[u8] = b"Stations\0Spectrum\0Save Preset\0Auto-Scan\0Standby RX\0Band\0Step\0Audio\0Force Mono\0Soft-Mute\0Seek Sens\0Meters\0Sleep\0Bg Play\0Rename\0Sort Presets\0";
+static ICONS: [u8; 16] = [
+    icon::DATABASE, icon::SCAN, icon::DATABASE, icon::SCAN,
+    icon::SIGNAL, icon::SIGNAL, icon::SIGNAL, icon::AUDIO,
+    icon::AUDIO, icon::AUDIO, icon::GEAR, icon::GEAR,
+    icon::BATTERY, icon::AUDIO, icon::EDIT, icon::GEAR,
+];
+
 #[inline(never)]
-fn push_opt(b: &mut [u8; 168], p: usize, k: &[u8], vals: &[u8], idx: u8) -> usize {
-    let p = copy_bytes(b, p, k);
-    let p = if vals.is_empty() { p } else { copy_bytes(b, p, nth_packed_slice(vals, idx)) };
-    if p < b.len() { b[p] = 0; p + 1 } else { p }
+fn draw_row(api: &KrxApiTable, y: i16, lbl: &[u8], val: &[u8], flags: u8, ic: u8, anim: u16) {
+    let desc = KrxWidget {
+        p0: lbl.as_ptr(),
+        p1: val.as_ptr(),
+        x: 2,
+        y,
+        len0: lbl.len() as u16,
+        len1: val.len() as u16,
+        extra: anim,
+        w: 120,
+        h: 13,
+        a: flags,
+        b: ic,
+        _pad: [0; 2],
+    };
+    let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const desc as usize, 0);
 }
 
-fn open_main(api: &KrxApiTable, st: &FmState) {
-    let mut b = unsafe { core::mem::MaybeUninit::<[u8; 168]>::uninit().assume_init() };
-    let mut p = 0usize;
-    p = push_opt(&mut b, p, b"Save", b"", 0);
-    p = push_opt(&mut b, p, b"Auto-Scan", b"", 0);
-    p = push_opt(&mut b, p, b"Standby: ", b"Off\0On\0", st.standby_en & 1);
-    p = push_opt(&mut b, p, b"Band: ", b"EU\0Wide\0JP\0OIRT\0Full\0", st.cfg.band.min(4));
-    let sp = u8::from(st.cfg.step_10khz >= 10) + u8::from(st.cfg.step_10khz >= 20);
-    p = push_opt(&mut b, p, b"Step: ", b"50k\0100k\0200k\0", sp);
-    p = push_opt(&mut b, p, b"Audio: ", b"50u\075u\0RAW\0Bass\0", st.audio_prof & 3);
-    p = push_opt(&mut b, p, b"Out: ", b"Stereo\0Mono\0", u8::from((st.cfg.flags & TUNER_CFG_MONO) != 0));
-    p = push_opt(&mut b, p, b"Meters: ", b"Quiet\02.5Hz\05Hz\0", st.poll_mode.min(2));
-    p = push_opt(&mut b, p, b"Seek: ", b"Norm\0DX\0Local\0", st.seek_sens.min(2));
-    p = push_opt(&mut b, p, b"Mute: ", b"16dB\014dB\012dB\010dB\0", st.cfg.soft_mute_atten & 3);
-    p = push_opt(&mut b, p, b"Sleep: ", b"Off\015m\030m\045m\060m\0", (st.sleep_min >> 4).min(4));
-    p = push_opt(&mut b, p, b"Bg Play: ", b"Off\0On\0", st.bg_listen & 1);
-    p = push_opt(&mut b, p, b"Rename", b"", 0);
-    p = push_opt(&mut b, p, b"Sort", b"", 0);
-    api.show_sheet(MODAL_MAIN, b"FM Settings", subslice(&b, 0, p), 0, false);
+fn render_menu(api: &KrxApiTable, st: &FmState) {
+    api.clear();
+    let mut row = 0u8;
+    while row < 4 {
+        let idx = st.menu_top + row;
+        if idx >= MENU_ITEMS { break; }
+        const VALS: &[u8] = b"EU\0Wide\0JP\0OIRT\0Full\050k\0100k\0200k\050u\075u\0RAW\0Bass\016dB\014dB\012dB\010dB\0Norm\0DX\0Local\0Quiet\02.5Hz\05Hz\0Off\015m\030m\045m\060m\0";
+        let mut flags = if idx == st.menu_sel { FLAG_SELECTED } else { 0 };
+        let vi: u8 = match idx {
+            0 | 1 | 14 => { flags |= FLAG_CHEVRON; 255 }
+            4 => { flags |= FLAG_TOGGLE | (u8::from(st.standby_en != 0) << 4); 255 }
+            5 => st.cfg.band.min(4),
+            6 => 5 + u8::from(st.cfg.step_10khz >= 10) + u8::from(st.cfg.step_10khz >= 20),
+            7 => 8 + (st.audio_prof & 3),
+            8 => { flags |= FLAG_TOGGLE | (u8::from((st.cfg.flags & TUNER_CFG_MONO) != 0) << 4); 255 }
+            9 => 12 + (st.cfg.soft_mute_atten & 3),
+            10 => 16 + st.seek_sens.min(2),
+            11 => 19 + st.poll_mode.min(2),
+            12 => 22 + (st.sleep_min >> 4).min(4),
+            13 => { flags |= FLAG_TOGGLE | (u8::from(st.bg_listen != 0) << 4); 255 }
+            _ => 255,
+        };
+        let val = if vi == 255 { b"" } else { nth_packed_slice(VALS, vi) };
+        draw_row(
+            api,
+            10 + (row as i16) * 13,
+            nth_packed_slice(LABELS, idx),
+            val,
+            flags,
+            ICONS[idx as usize],
+            st.tick_div as u16,
+        );
+        row += 1;
+    }
+    api.fill_rect(0, 62, 128, 2, COLOR_CLEAR);
+    api.draw_scrollbar(125, 10, 52, (st.menu_top as u16) * 13, (MENU_ITEMS as u16) * 13, 52);
 }
 
 fn save_current(st: &mut FmState) {
@@ -63,14 +105,16 @@ fn start_scan(st: &mut FmState) {
     st.scanning = 1;
 }
 
-fn handle_sel(api: &KrxApiTable, st: &mut FmState, sel: u8) {
-    match sel {
-        0 => save_current(st),
-        1 => start_scan(st),
-        2 => st.standby_en ^= 1,
-        3 => { st.cfg.band = if st.cfg.band >= 4 { 0 } else { st.cfg.band + 1 }; st.need_tune = 1; }
-        4 => { st.cfg.step_10khz = match st.cfg.step_10khz { 10 => 20, 20 => 5, _ => 10 }; st.need_cfg = 1; }
-        5 => {
+fn activate_sel(api: &KrxApiTable, st: &mut FmState) {
+    match st.menu_sel {
+        0 => { st.view_mode = VIEW_LIST; st.mr_mode = 1; }
+        1 => { st.view_mode = VIEW_SPECTRUM; st.spec_idx = 0; st.spec_scanning = 1; }
+        2 => { save_current(st); st.view_mode = VIEW_VERNIER; }
+        3 => start_scan(st),
+        4 => st.standby_en ^= 1,
+        5 => { st.cfg.band = if st.cfg.band >= 4 { 0 } else { st.cfg.band + 1 }; st.need_tune = 1; }
+        6 => { st.cfg.step_10khz = match st.cfg.step_10khz { 10 => 20, 20 => 5, _ => 10 }; st.need_cfg = 1; }
+        7 => {
             st.audio_prof = (st.audio_prof + 1) & 3;
             st.cfg.flags &= !(TUNER_CFG_BASS_BOOST | TUNER_CFG_DEEMPH_BYPASS | TUNER_CFG_MONO);
             st.cfg.deemph_us = if st.audio_prof == 1 { 75 }
@@ -78,25 +122,25 @@ fn handle_sel(api: &KrxApiTable, st: &mut FmState, sel: u8) {
                 else { if st.audio_prof == 3 { st.cfg.flags |= TUNER_CFG_BASS_BOOST | TUNER_CFG_MONO; } 50 };
             st.need_cfg = 1;
         }
-        6 => { st.cfg.flags ^= TUNER_CFG_MONO; st.need_cfg = 1; }
-        7 => st.poll_mode = if st.poll_mode >= 2 { 0 } else { st.poll_mode + 1 },
-        8 => {
+        8 => { st.cfg.flags ^= TUNER_CFG_MONO; st.need_cfg = 1; }
+        9 => { st.cfg.soft_mute_atten = (st.cfg.soft_mute_atten + 1) & 3; st.need_cfg = 1; }
+        10 => {
             st.seek_sens = if st.seek_sens >= 2 { 0 } else { st.seek_sens + 1 };
             st.cfg.seek_rssi_th = if st.seek_sens == 1 { 6 } else if st.seek_sens == 2 { 20 } else { 10 };
             st.cfg.seek_snr_th = if st.seek_sens == 1 { 1 } else if st.seek_sens == 2 { 4 } else { 2 };
             st.need_cfg = 1;
         }
-        9 => { st.cfg.soft_mute_atten = (st.cfg.soft_mute_atten + 1) & 3; st.need_cfg = 1; }
-        10 => { st.sleep_min = if st.sleep_min >= 60 { 0 } else { st.sleep_min + 15 }; st.sleep_sub = 0; }
-        11 => st.bg_listen ^= 1,
-        12 if st.preset_count > 0 => {
+        11 => st.poll_mode = if st.poll_mode >= 2 { 0 } else { st.poll_mode + 1 },
+        12 => { st.sleep_min = if st.sleep_min >= 60 { 0 } else { st.sleep_min + 15 }; st.sleep_sub = 0; }
+        13 => st.bg_listen ^= 1,
+        14 if st.preset_count > 0 => {
             let idx = (st.mr_idx as usize).min(st.preset_count as usize - 1);
             let name = &st.preset_names[idx];
             let mut nlen = 0usize;
             while nlen < 8 && name[nlen] != 0 { nlen += 1; }
             api.prompt_text(MODAL_RENAME, b"Station Name", &name[..nlen], 8);
         }
-        13 => st.need_sort = 1,
+        15 => { st.need_sort = 1; st.view_mode = VIEW_VERNIER; }
         _ => {}
     }
 }
@@ -144,8 +188,8 @@ fn list_action(st: &mut FmState, act: u8) {
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut FmState) };
     match op as u8 {
-        MENU_OPEN_MAIN => open_main(api, st),
-        MENU_HANDLE_SEL => handle_sel(api, st, st.op_arg),
+        MENU_RENDER => render_menu(api, st),
+        MENU_ACTIVATE => activate_sel(api, st),
         MENU_RENAME_DONE if st.preset_count > 0 => {
             let idx = (st.mr_idx as usize).min(st.preset_count as usize - 1);
             let mut tmp = [0u8; 8];
@@ -155,6 +199,13 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             st.need_save = 1;
         }
         MENU_LIST_ACTION => list_action(st, st.op_arg),
+        MENU_STEP => {
+            st.menu_sel = if st.op_arg != 0 {
+                if st.menu_sel + 1 >= MENU_ITEMS { 0 } else { st.menu_sel + 1 }
+            } else if st.menu_sel == 0 { MENU_ITEMS - 1 } else { st.menu_sel - 1 };
+            if st.menu_sel < st.menu_top { st.menu_top = st.menu_sel; }
+            else if st.menu_sel >= st.menu_top + 4 { st.menu_top = st.menu_sel - 3; }
+        }
         _ => {}
     }
     1

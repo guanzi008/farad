@@ -42,7 +42,7 @@
 /* Domain 0x8: IO */
 #define OP_IO_KEY          0x80u /* [Keypad] */
 #define OP_IO_SERIAL       0x81u /* [SerialComm] */
-#define OP_IO_BUS          0x82u /* [RawPeripheral] */
+#define OP_IO_BUS          0x82u /* [BusAccess] */
 
 #define KRX_OP_COUNT       22u
 

@@ -328,7 +328,7 @@ abi! {
     IO 0x8 {
         IoKey     = 0 (Val, Val, Val) [Keypad] @ op_flags::RAW_U32,
         IoSerial  = 1 (Val, Val, Val) [SerialComm],
-        IoBus     = 2 (Val, Val, Val) [RawPeripheral],
+        IoBus     = 2 (Val, Val, Val) [BusAccess],
     }
 }
 

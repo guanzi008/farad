@@ -7,7 +7,8 @@ mod shared;
 use kern_sdk::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB,
     KRX_CUSTOM_TRAY_ACTIVE, KRX_CUSTOM_TRAY_PERSIST, KRX_ICON_CUSTOM_0, KRX_STATUS_DIVIDER,
-    KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KrxApiTable, div_rem_10_u16, krx_entry,
+    KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KrxApiTable, KrxRadioState, Op, div_rem_10_u16,
+    krx_entry, prop, sub,
     util::{copy_bytes, push_u16_dec, subslice, udiv32},
 };
 use shared::*;
@@ -125,7 +126,7 @@ fn draw_list_view(api: &KrxApiTable, st: &FmState) {
         row += 1;
     }
     rect(api, 0, 55, 128, 1, COLOR_FILL);
-    txt(api, 64, 62, b"MENU:Go *:Fav #:Del F:View", COLOR_FILL, ALIGN_CENTER);
+    txt(api, 64, 62, b"MENU:Go *:Fav #:Del", COLOR_FILL, ALIGN_CENTER);
 }
 
 fn spec_peak_jump(api: &KrxApiTable, st: &mut FmState, up: bool) {
@@ -145,23 +146,45 @@ fn spec_peak_jump(api: &KrxApiTable, st: &mut FmState, up: bool) {
     }
 }
 
+fn standby_tick(api: &KrxApiTable, st: &mut FmState) -> u32 {
+    let mut rs = unsafe { core::mem::MaybeUninit::<KrxRadioState>::uninit().assume_init() };
+    let _ = api.call_op(Op::RfVfo, sub::rf_vfo::STATE as usize, &mut rs as *mut KrxRadioState as usize, 0);
+    if rs.squelch_open != 0 {
+        st.duck_hold = 40;
+        if st.ducked == 0 {
+            st.ducked = 1;
+            st.cfg.mute = 1;
+            st.need_cfg = 1;
+            let _ = api.prop_set(prop::RF_AF_MODE, 1);
+            return 1;
+        }
+    } else if st.ducked != 0 {
+        if st.duck_hold > 0 {
+            st.duck_hold -= 1;
+        } else {
+            st.ducked = 0;
+            let _ = api.prop_set(prop::RF_AF_MODE, 0);
+            st.cfg.mute = 0;
+            st.need_cfg = 1;
+            return 1;
+        }
+    }
+    0
+}
+
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut FmState) };
-    if op as u8 == VIEWS_UPDATE_SB {
-        update_status_bar(api, st);
-        return 1;
+    match op as u8 {
+        VIEWS_UPDATE_SB => { update_status_bar(api, st); 1 }
+        VIEWS_SPEC_PEAK => { spec_peak_jump(api, st, st.op_arg != 0); 1 }
+        VIEWS_STANDBY_TICK => standby_tick(api, st),
+        _ => {
+            api.clear();
+            if st.view_mode == VIEW_SPECTRUM { draw_spectrum_view(api, st); }
+            else { draw_list_view(api, st); }
+            1
+        }
     }
-    if op as u8 == VIEWS_SPEC_PEAK {
-        spec_peak_jump(api, st, st.op_arg != 0);
-        return 1;
-    }
-    api.clear();
-    if st.view_mode == VIEW_SPECTRUM {
-        draw_spectrum_view(api, st);
-    } else {
-        draw_list_view(api, st);
-    }
-    1
 }
 
 krx_entry!(entry);

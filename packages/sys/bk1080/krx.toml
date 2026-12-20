@@ -5,7 +5,7 @@ type = "driver"
 runtime = "resident"
 icon = "SIGNAL"
 caps = [
-    "RAW_PERIPHERAL",
+    "BUS_ACCESS",
     "RADIO_RX",
     "AUDIO_OUTPUT",
     "SERVICE_REGISTRY",

@@ -50,7 +50,7 @@ fn load_presets(api: &KrxApiTable, st: &mut FmState) {
         st.cfg.band = ((rec[12] >> 4) & 0x07).min(4);
         st.bg_listen = (rec[12] >> 7) & 1;
         st.audio_prof = rec[13] & 3;
-        st.cfg.step_10khz = match (rec[13] >> 2) & 3 { 0 => 5, 2 => 20, _ => 10 };
+        st.cfg.step_10khz = 5u8 << (((rec[13] >> 2) & 3).min(2));
         st.seek_sens = ((rec[13] >> 4) & 3).min(2);
         st.standby_en = (rec[13] >> 6) & 1;
         st.mr_mode = (rec[13] >> 7) & 1;
