@@ -110,7 +110,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 if st.ducked != 0 { st.cfg.mute = 0; }
                 let _ = call_paged(api, PAGE_OPS, st, OPS_SAVE_PRESETS);
                 if st.bg_listen == 0 {
-                    let _ = call_paged(api, PAGE_RDS, st, 4);
+                    let _ = call_paged(api, PAGE_RDS_CTL, st, 4);
                     let _ = TUNER.call(api, TUNER_OP_CLOSE, core::ptr::null());
                 }
             }
@@ -232,7 +232,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         } else if ev.payload == 2 {
                             run_page(api, st, PAGE_ACTIONS, 0, 6);
                         } else if st.view_mode == VIEW_SIGNAL {
-                            let _ = call_paged(api, PAGE_RDS, st, 1);
+                            let _ = call_paged(api, PAGE_RDS_CTL, st, 1);
                         } else {
                             run_page(api, st, PAGE_ACTIONS, 1, 0);
                         }
@@ -242,7 +242,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         if st.input_len > 0 {
                             st.input_len = 0;
                         } else {
-                            if st.rds_on != 0 { let _ = call_paged(api, PAGE_RDS, st, 3); }
+                            if st.rds_on != 0 { let _ = call_paged(api, PAGE_RDS_CTL, st, 3); }
                             st.hold_dir = 0;
                             st.view_mode = VIEW_VERNIER;
                         }

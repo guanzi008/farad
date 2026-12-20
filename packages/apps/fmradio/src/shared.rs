@@ -18,6 +18,7 @@ pub const PAGE_SIGNAL: u8 = 5; // Signal Lab + ±57 kHz RDS Sniffer
 pub const PAGE_ACTIONS: u8 = 6; // List & quick actions
 pub const PAGE_SPECTRUM: u8 = 7; // Dedicated 64-bin Band Spectrum Analyzer
 pub const PAGE_RDS: u8 = 8; // Dedicated ±57 kHz BK4829 sideband RDS DSP sniffer
+pub const PAGE_RDS_CTL: u8 = 9; // RDS sideband control & lifecycle manager
 
 // View modes
 pub const VIEW_VERNIER: u8 = 0;

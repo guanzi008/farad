@@ -30,6 +30,7 @@ blocks = [
     "page_actions.rs",
     "page_spectrum.rs",
     "page_rds.rs",
+    "page_rds_ctl.rs",
 ]
 
 [[asset]]
