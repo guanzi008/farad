@@ -146,15 +146,18 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     st.rds_noise_lo = n_lo;
 
     if n_hi <= n_lo {
-        tune_bk4829_10hz(api, fc_10hz + 5700, false);
+        // +57 kHz + 800 Hz slope offset so BPSK phase transitions map into FSK slicer excursions
+        tune_bk4829_10hz(api, fc_10hz + 5780, false);
         delay_us(api, 1500);
         st.rds_on = 1;
     } else {
+        tune_bk4829_10hz(api, fc_10hz.saturating_sub(5780), false);
+        delay_us(api, 1500);
         st.rds_on = 2;
     }
 
     // Configure BK4829 Hardware FSK Slicer @ exact 2375 bps (2x 1187.5 bps Manchester half-bits)
-    rf_wr(api, REG_3F, 0x3002); // Enable FSK RX sync, FIFO high, and RX done IRQs!
+    rf_wr(api, REG_3F, 0x3002); // Enable FSK RX sync, FIFO high, and RX done IRQs
     rf_wr(api, REG_72, 0x5FC9); // 2375.0 * 10.32444
     rf_wr(api, REG_5A, 0xAAAA); // 2-byte alternating Manchester sync trigger
     rf_wr(api, REG_5C, 0x0000); // Raw payload: no header, no CRC
@@ -164,47 +167,40 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     arm_fsk_rx(api);
 }
 
-/// Cross-Chip FMFB (`BK1080 REG_07 -> BK4829 REG_38/39` without VCO recal) +
-/// Hardware FSK 2375 bps FIFO drain and dual-phase Manchester + CRC-10 RDS decoder.
+/// Service BK4829 Hardware FSK 2375 bps RX FIFO on `FSK_RX_DONE` (`REG_02[13]`),
+/// unpack low-byte-first per `reg-5F.md`, and run dual-phase Manchester + CRC-10 RDS decode.
 fn poll_fsk_rds(api: &KrxApiTable, st: &mut FmState) {
     if st.rds_on == 0 { return; }
 
-    // 1. Cross-Chip FMFB: steer BK4829 LO by BK1080 FREQD (148 Hz/LSB -> ~15 * 10 Hz)
-    let raw_d = st.st.dev_raw & 0x0FFF;
-    let signed_d = if (raw_d & 0x0800) != 0 { (raw_d as i32) - 4096 } else { raw_d as i32 };
-    let base_10hz = (st.freq_10khz as i32) * 1000 + if st.rds_on == 1 { 5700 } else { -5700 };
-    let fmfb_10hz = (base_10hz + (signed_d * 15).clamp(-7500, 7500)).max(6000_000) as u32;
-    tune_bk4829_10hz(api, fmfb_10hz, false);
+    // Wait for true FSK_RX_DONE (all 8 words = 16 bytes captured, never drain early!)
+    if (rf_rd(api, REG_0C) & 1) == 0 { return; }
+    rf_wr(api, REG_02, 0x0000);
+    let irq = rf_rd(api, REG_02);
+    if (irq & 0x2000) == 0 { return; }
 
-    // 2. Service BK4829 Hardware FSK RX FIFO (check both IRQ and REG_0B RX_FIFO_NOT_EMPTY)
-    let mut ready = (rf_rd(api, REG_0B) & 0x0004) != 0;
-    if (rf_rd(api, REG_0C) & 1) != 0 {
-        rf_wr(api, REG_02, 0x0000);
-        if (rf_rd(api, REG_02) & 0x3000) != 0 {
-            ready = true;
-        }
-    }
-    if !ready { return; }
-
-    let mut words = [0u16; 8];
+    let inv = if (rf_rd(api, REG_0B) & 0x0040) != 0 { 0xFFu8 } else { 0u8 };
+    let mut bytes = [0u8; 16];
     let mut i = 0usize;
     while i < 8 {
-        words[i] = rf_rd(api, REG_5F);
+        let w = rf_rd(api, REG_5F);
+        // BK4829 REG_5F delivers low byte first on air, then high byte, each MSB-first
+        bytes[i * 2] = (w as u8) ^ inv;
+        bytes[i * 2 + 1] = ((w >> 8) as u8) ^ inv;
         i += 1;
     }
     arm_fsk_rx(api);
     st.rds_syms = st.rds_syms.wrapping_add(1);
-    st.rds_last_v = (words[0] & 0xFF) as u8;
+    st.rds_last_v = bytes[2];
 
-    // 3. Decode differential Manchester across both half-bit alignments (phase 0 & phase 1)
+    // Decode differential Manchester across both half-bit alignments (phase 0 & phase 1)
     let mut phase = 0usize;
     while phase < 2 {
         let mut shift = 0u32;
         let mut prev_sym = 0u32;
         let mut bit_idx = phase;
         while bit_idx + 1 < 128 {
-            let b0 = (words[bit_idx >> 4] >> (15 - (bit_idx & 15))) & 1;
-            let b1 = (words[(bit_idx + 1) >> 4] >> (15 - ((bit_idx + 1) & 15))) & 1;
+            let b0 = (bytes[bit_idx >> 3] >> (7 - (bit_idx & 7))) & 1;
+            let b1 = (bytes[(bit_idx + 1) >> 3] >> (7 - ((bit_idx + 1) & 7))) & 1;
             let sym = (b0 ^ b1) as u32;
             let diff_bit = sym ^ prev_sym;
             prev_sym = sym;
