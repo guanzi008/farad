@@ -18,6 +18,7 @@ pub const PAGE_BI: u8 = 7;
 pub const PAGE_T9: u8 = 8;
 pub const PAGE_DBG: u8 = 9;
 pub const PAGE_GFX: u8 = 10;
+pub const PAGE_BLOCK: u8 = 11;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -67,6 +68,9 @@ pub const OP_LOAD: u8 = 0x03;     // u8 var_slot (0..15)
 pub const OP_STORE: u8 = 0x04;    // u8 var_slot (0..15)
 pub const OP_POP: u8 = 0x05;
 pub const OP_PUSH_I32: u8 = 0x06; // i32 literal (full 32-bit for frequencies, bitmasks, etc.)
+pub const OP_PUSH_0: u8 = 0x07; // push 0 (false / nil / default)
+pub const OP_PUSH_1: u8 = 0x08; // push 1 (true / step)
+pub const OP_PUSH_U8: u8 = 0x09; // u8 literal 2..=255
 pub const OP_ADD: u8 = 0x10;
 pub const OP_SUB: u8 = 0x11;
 pub const OP_MUL: u8 = 0x12;
@@ -127,6 +131,8 @@ pub const T9_SYM: &[u8] = b" \0.,=()\"\0+-*/%\0<>~:\0[]{}#\0!@&|^\0;'$?\\\00123\
 pub const CMP_DONE: u8 = 0;
 pub const CMP_STMT: u8 = 1;
 pub const CMP_EXPR: u8 = 2;
+/// Block-closing keyword (`end`/`else`/`elseif`/`until`/`break`) pending in `PAGE_BLOCK`.
+pub const CMP_BLOCK: u8 = 3;
 
 pub const RES_NONE: u8 = 0;
 pub const RES_STORE: u8 = 1;
@@ -317,6 +323,8 @@ pub struct ScriptState {
     pub cf_a: [u16; MAX_CF],
     pub cf_b: [u16; MAX_CF],
     pub cf_c: [u8; MAX_CF],
+    /// Per-loop `break` patch chain (operand addresses linked through JMP operands; 0 = empty).
+    pub cf_brk: [u16; MAX_CF],
     pub wait_ms: u16,
     pub tick_ctr: u16,
     pub held_dir: i8,
@@ -344,4 +352,92 @@ pub struct ScriptState {
     pub icons: [u8; WIN_SCRIPTS],
     pub previews: [[u8; 8]; WIN_SCRIPTS],
     pub err_line: u8,
+}
+
+// ── Shared bytecode emitters (PAGE_COMPILE / PAGE_BLOCK / PAGE_EXPR) ──
+
+#[inline(never)]
+pub fn fail(st: &mut ScriptState, code: u8) {
+    if st.cmp_err == 0 {
+        st.cmp_err = code;
+        st.cmp_phase = CMP_DONE;
+        st.vm_state = VM_ERR;
+    }
+}
+
+#[inline(never)]
+pub fn emit(st: &mut ScriptState, b: u8) {
+    let cl = st.code_len as usize;
+    if cl < MAX_CODE {
+        set_byte(&mut st.code, cl, b);
+        st.code_len = (cl + 1) as u16;
+    } else {
+        fail(st, 1);
+    }
+}
+
+#[inline(never)]
+pub fn emit2(st: &mut ScriptState, a: u8, b: u8) {
+    emit(st, a);
+    emit(st, b);
+}
+
+#[inline(never)]
+pub fn emit_op16(st: &mut ScriptState, op: u8, v: u16) {
+    emit(st, op);
+    emit2(st, (v & 0xFF) as u8, (v >> 8) as u8);
+}
+
+#[inline(never)]
+pub fn patch_here(st: &mut ScriptState, at: u16) {
+    let a = at as usize;
+    let v = st.code_len;
+    if a + 1 < MAX_CODE {
+        set_byte(&mut st.code, a, (v & 0xFF) as u8);
+        set_byte(&mut st.code, a + 1, (v >> 8) as u8);
+    }
+}
+
+#[inline(never)]
+pub fn patch_chain(st: &mut ScriptState, mut ch: u16) {
+    while ch != 0 {
+        let a = ch as usize;
+        let next = (byte_at(&st.code, a) as u16) | ((byte_at(&st.code, a + 1) as u16) << 8);
+        patch_here(st, ch);
+        ch = next;
+    }
+}
+
+#[inline(never)]
+pub fn cf_pop(st: &mut ScriptState) -> usize {
+    if st.cf_sp == 0 {
+        fail(st, 4);
+        return MAX_CF;
+    }
+    st.cf_sp -= 1;
+    st.cf_sp as usize
+}
+
+#[inline(never)]
+pub fn need_expr(st: &mut ScriptState, resume: u8) -> u32 {
+    st.cmp_resume = resume;
+    st.cmp_phase = CMP_EXPR;
+    1
+}
+
+#[inline(never)]
+pub fn cf_push(st: &mut ScriptState, kind: u8, a: u16, b: u16, c: u8) {
+    let sp = st.cf_sp as usize;
+    if sp < MAX_CF {
+        unsafe {
+            *st.cf_kind.get_unchecked_mut(sp) = kind;
+            *st.cf_a.get_unchecked_mut(sp) = a;
+            *st.cf_b.get_unchecked_mut(sp) = b;
+            *st.cf_c.get_unchecked_mut(sp) = c;
+            *st.cf_brk.get_unchecked_mut(sp) = 0;
+        }
+        st.cf_sp = (sp + 1) as u8;
+    } else {
+        fail(st, 8);
+    }
 }

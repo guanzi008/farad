@@ -89,7 +89,11 @@ fn start_script(api: &KrxApiTable, st: &mut ScriptState) {
     let mut guard = 256u16;
     while st.cmp_err == 0 && st.cmp_phase != CMP_DONE && guard > 0 {
         guard -= 1;
-        let pg = if st.cmp_phase == CMP_STMT { PAGE_COMPILE } else { PAGE_EXPR };
+        let pg = match st.cmp_phase {
+            CMP_STMT => PAGE_COMPILE,
+            CMP_BLOCK => PAGE_BLOCK,
+            _ => PAGE_EXPR,
+        };
         let _ = run_pg(api, st, pg, 0);
     }
     let idx = win_slot(st, st.sel);

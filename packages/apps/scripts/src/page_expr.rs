@@ -56,31 +56,8 @@ fn skip_hws(st: &mut ScriptState) {
     }
 }
 
-#[inline(never)]
-fn fail(st: &mut ScriptState, code: u8) {
-    if st.cmp_err == 0 {
-        st.cmp_err = code;
-        st.cmp_phase = CMP_DONE;
-        st.vm_state = VM_ERR;
-    }
-}
 
-#[inline(never)]
-fn emit(st: &mut ScriptState, b: u8) {
-    let cl = st.code_len as usize;
-    if cl < MAX_CODE {
-        set_byte(&mut st.code, cl, b);
-        st.code_len = (cl + 1) as u16;
-    } else {
-        fail(st, 1);
-    }
-}
 
-#[inline(never)]
-fn emit2(st: &mut ScriptState, a: u8, b: u8) {
-    emit(st, a);
-    emit(st, b);
-}
 
 #[inline(never)]
 fn emit_u16(st: &mut ScriptState, v: u16) {
@@ -208,9 +185,14 @@ fn parse_primary(st: &mut ScriptState) {
                 break;
             }
         }
-        if v >= -32768 && v <= 32767 {
+        let u = v as u32;
+        if u <= 1 {
+            emit(st, OP_PUSH_0 + v as u8);
+        } else if u <= 255 {
+            emit2(st, OP_PUSH_U8, v as u8);
+        } else if u <= 32767 {
             emit(st, OP_PUSH_I16);
-            emit_u16(st, v as i16 as u16);
+            emit_u16(st, v as u16);
         } else {
             emit(st, OP_PUSH_I32);
             emit_u16(st, (v & 0xFFFF) as u16);
@@ -226,13 +208,11 @@ fn parse_primary(st: &mut ScriptState) {
             return;
         }
         if eq_s(st, s, e, b"true") {
-            emit(st, OP_PUSH_I16);
-            emit_u16(st, 1);
+            emit(st, OP_PUSH_1);
             return;
         }
         if eq_s(st, s, e, b"false") || eq_s(st, s, e, b"nil") {
-            emit(st, OP_PUSH_I16);
-            emit_u16(st, 0);
+            emit(st, OP_PUSH_0);
             return;
         }
         if peek(st) == b'.' {

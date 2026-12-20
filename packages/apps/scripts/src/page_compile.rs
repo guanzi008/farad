@@ -54,37 +54,9 @@ fn skip_ws(st: &mut ScriptState, nl: bool) {
     }
 }
 
-#[inline(never)]
-fn fail(st: &mut ScriptState, code: u8) {
-    if st.cmp_err == 0 {
-        st.cmp_err = code;
-        st.cmp_phase = CMP_DONE;
-        st.vm_state = VM_ERR;
-    }
-}
 
-#[inline(never)]
-fn emit(st: &mut ScriptState, b: u8) {
-    let cl = st.code_len as usize;
-    if cl < MAX_CODE {
-        set_byte(&mut st.code, cl, b);
-        st.code_len = (cl + 1) as u16;
-    } else {
-        fail(st, 1);
-    }
-}
 
-#[inline(never)]
-fn emit2(st: &mut ScriptState, a: u8, b: u8) {
-    emit(st, a);
-    emit(st, b);
-}
 
-#[inline(never)]
-fn emit_op16(st: &mut ScriptState, op: u8, v: u16) {
-    emit(st, op);
-    emit2(st, (v & 0xFF) as u8, (v >> 8) as u8);
-}
 
 #[inline(never)]
 fn emit_jmp0(st: &mut ScriptState, op: u8) -> u16 {
@@ -93,25 +65,7 @@ fn emit_jmp0(st: &mut ScriptState, op: u8) -> u16 {
     at
 }
 
-#[inline(never)]
-fn patch_here(st: &mut ScriptState, at: u16) {
-    let a = at as usize;
-    let v = st.code_len;
-    if a + 1 < MAX_CODE {
-        set_byte(&mut st.code, a, (v & 0xFF) as u8);
-        set_byte(&mut st.code, a + 1, (v >> 8) as u8);
-    }
-}
 
-#[inline(never)]
-fn patch_chain(st: &mut ScriptState, mut ch: u16) {
-    while ch != 0 {
-        let a = ch as usize;
-        let next = (byte_at(&st.code, a) as u16) | ((byte_at(&st.code, a + 1) as u16) << 8);
-        patch_here(st, ch);
-        ch = next;
-    }
-}
 
 #[inline(never)]
 fn eat_ch(st: &mut ScriptState, ch: u8) -> bool {
@@ -176,38 +130,8 @@ fn read_var(st: &mut ScriptState) -> u8 {
     lookup_var(st, h)
 }
 
-#[inline(never)]
-fn cf_push(st: &mut ScriptState, kind: u8, a: u16, b: u16, c: u8) {
-    let sp = st.cf_sp as usize;
-    if sp < MAX_CF {
-        unsafe {
-            *st.cf_kind.get_unchecked_mut(sp) = kind;
-            *st.cf_a.get_unchecked_mut(sp) = a;
-            *st.cf_b.get_unchecked_mut(sp) = b;
-            *st.cf_c.get_unchecked_mut(sp) = c;
-        }
-        st.cf_sp = (sp + 1) as u8;
-    } else {
-        fail(st, 8);
-    }
-}
 
-#[inline(never)]
-fn cf_pop(st: &mut ScriptState) -> usize {
-    if st.cf_sp == 0 {
-        fail(st, 4);
-        return MAX_CF;
-    }
-    st.cf_sp -= 1;
-    st.cf_sp as usize
-}
 
-#[inline(never)]
-fn need_expr(st: &mut ScriptState, resume: u8) -> u32 {
-    st.cmp_resume = resume;
-    st.cmp_phase = CMP_EXPR;
-    1
-}
 
 #[inline(never)]
 fn step_compile(st: &mut ScriptState) -> u32 {
@@ -228,7 +152,11 @@ fn step_compile(st: &mut ScriptState) -> u32 {
             let jz_at = emit_jmp0(st, OP_JZ);
             cf_push(st, CF_WHILE, st.cmp_aux, jz_at, 0);
         }
-        RES_UNTIL => emit_op16(st, OP_JZ, st.cmp_aux),
+        RES_UNTIL => {
+            st.cmp_resume = RES_UNTIL;
+            st.cmp_phase = CMP_BLOCK;
+            return 1;
+        }
         RES_FOR_START => {
             emit2(st, OP_STORE, st.cmp_slot);
             let _ = eat_ch(st, b',');
@@ -269,62 +197,11 @@ fn step_compile(st: &mut ScriptState) -> u32 {
             return 0;
         }
         match h {
-            0x6F1C => {
-                // end
-                let sp = cf_pop(st);
-                if sp >= MAX_CF {
-                    return 0;
-                }
-                let k = unsafe { *st.cf_kind.get_unchecked(sp) };
-                let a = unsafe { *st.cf_a.get_unchecked(sp) };
-                let b = unsafe { *st.cf_b.get_unchecked(sp) };
-                let c = unsafe { *st.cf_c.get_unchecked(sp) };
-                if k == CF_IF {
-                    if a != 0 {
-                        patch_here(st, a);
-                    }
-                    patch_chain(st, b);
-                } else if k == CF_WHILE || k == CF_FOR {
-                    if k == CF_FOR {
-                        emit2(st, OP_LOAD, c);
-                        emit_op16(st, OP_PUSH_I16, 1);
-                        emit(st, OP_ADD);
-                        emit2(st, OP_STORE, c);
-                    }
-                    emit_op16(st, OP_JMP, a);
-                    patch_here(st, b);
-                } else if k == CF_FUNC {
-                    emit_op16(st, OP_PUSH_I16, 0);
-                    emit(st, OP_RET);
-                    patch_here(st, a);
-                }
-            }
-            0x4C6E | 0x2DDD => {
-                // else / elseif
-                let sp = cf_pop(st);
-                if sp >= MAX_CF {
-                    return 0;
-                }
-                let jz_at = unsafe { *st.cf_a.get_unchecked(sp) };
-                let old_ch = unsafe { *st.cf_b.get_unchecked(sp) };
-                let at = st.code_len + 1;
-                emit_op16(st, OP_JMP, old_ch);
-                patch_here(st, jz_at);
-                if h == 0x4C6E {
-                    cf_push(st, CF_IF, 0, at, 0);
-                } else {
-                    st.cmp_aux = at;
-                    return need_expr(st, RES_IF);
-                }
-            }
-            0x8031 => {
-                // until
-                let sp = cf_pop(st);
-                if sp >= MAX_CF {
-                    return 0;
-                }
-                st.cmp_aux = unsafe { *st.cf_a.get_unchecked(sp) };
-                return need_expr(st, RES_UNTIL);
+            0x6F1C | 0x4C6E | 0x2DDD | 0x8031 | 0x9F4A => {
+                // end / else / elseif / until / break -> PAGE_BLOCK
+                st.cmp_aux = h;
+                st.cmp_phase = CMP_BLOCK;
+                return 1;
             }
             0xE6B0 => {
                 // local x [= expr]
@@ -332,14 +209,14 @@ fn step_compile(st: &mut ScriptState) -> u32 {
                 if eat_ch(st, b'=') {
                     return need_expr(st, RES_STORE);
                 }
-                emit_op16(st, OP_PUSH_I16, 0);
+                emit(st, OP_PUSH_0);
                 emit2(st, OP_STORE, st.cmp_slot);
             }
             0x6425 => {
                 // return
                 skip_ws(st, false);
                 if peek(st) == b'\n' || peek(st) == 0 {
-                    emit_op16(st, OP_PUSH_I16, 0);
+                    emit(st, OP_PUSH_0);
                     emit(st, OP_RET);
                 } else {
                     return need_expr(st, RES_RET);

@@ -78,6 +78,12 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                 let v = read_u16(st);
                 push(st, v as i16 as i32);
             }
+            OP_PUSH_0 | OP_PUSH_1 => push(st, (op - OP_PUSH_0) as i32),
+            OP_PUSH_U8 => {
+                let v = byte_at(&st.code, st.pc as usize);
+                st.pc += 1;
+                push(st, v as i32);
+            }
             OP_PUSH_I32 => {
                 let lo = read_u16(st) as u32;
                 let hi = read_u16(st) as u32;
