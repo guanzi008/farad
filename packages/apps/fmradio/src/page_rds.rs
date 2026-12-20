@@ -12,13 +12,14 @@ mod shared;
 use kern_sdk::{KrxApiTable, Op, krx_entry, sub};
 use shared::*;
 
-const REG_30: usize = 0x30; // VCO / RX enable
+const REG_30: usize = 0x30; // System power / VCO calibration (0xBFF1 RX)
 const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
 const REG_39: usize = 0x39; // Freq high 16 bits
-const REG_43: usize = 0x43; // RF/IF bandwidth filter
+const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
 const REG_63: usize = 0x63; // Glitch indicator
 const REG_64: usize = 0x64; // Voice amplitude out (post-demod baseband)
 const REG_65: usize = 0x65; // Ex-noise indicator
+const REG_67: usize = 0x67; // Calibrated RSSI (0.5 dB/step)
 
 #[inline(never)]
 fn rf_rd(api: &KrxApiTable, reg: usize) -> u16 {
@@ -36,12 +37,14 @@ fn delay_us(api: &KrxApiTable, us: usize) {
 }
 
 #[inline(never)]
-fn tune_bk4829_10hz(api: &KrxApiTable, f_10hz: u32, r30: u16) {
+fn tune_bk4829_10hz(api: &KrxApiTable, f_10hz: u32, recal: bool) {
     rf_wr(api, REG_38, (f_10hz & 0xFFFF) as u16);
     rf_wr(api, REG_39, (f_10hz >> 16) as u16);
-    // Fast VCO relock without full transceiver teardown
-    rf_wr(api, REG_30, r30 & !0x8000);
-    rf_wr(api, REG_30, r30 | 0x8000);
+    if recal {
+        // Full VCO tank re-calibration required when jumping from VHF/UHF down to 88-108 MHz
+        rf_wr(api, REG_30, 0x0000);
+    }
+    rf_wr(api, REG_30, 0xBFF1);
 }
 
 /// Compute 10-bit RDS CRC syndrome (`g(x) = x^10 + x^8 + x^7 + x^5 + x^4 + x^3 + 1 = 0x5B9`).
@@ -85,24 +88,24 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     let mut i = 0usize;
     while i < 8 { st.rds_ps[i] = 0; i += 1; }
 
-    // Narrow 6.25 kHz IF filter to reject ±75 kHz main FM program audio
-    rf_wr(api, REG_43, 0x5808);
-    let r30 = st.rds_saved_r30 | 0xBFF1;
+    // Exact BK4829 6.25 kHz narrow IF filter (from drivers/src/bk4829.rs BW_REGS[2])
+    rf_wr(api, REG_43, 0x2058);
     let fc_10hz = (st.freq_10khz as u32) * 1000;
 
-    // Probe +57 kHz vs -57 kHz sideband noise floor and lock onto the cleaner sideband
-    tune_bk4829_10hz(api, fc_10hz + 5700, r30);
-    delay_us(api, 1500);
+    // Full VCO re-cal down to FM band + probe +57 kHz vs -57 kHz sideband noise floor
+    tune_bk4829_10hz(api, fc_10hz + 5700, true);
+    delay_us(api, 3000);
     let n_hi = (rf_rd(api, REG_65) & 0x007F) as u8;
     st.rds_noise_hi = n_hi;
 
-    tune_bk4829_10hz(api, fc_10hz.saturating_sub(5700), r30);
-    delay_us(api, 1500);
+    tune_bk4829_10hz(api, fc_10hz.saturating_sub(5700), false);
+    delay_us(api, 2000);
     let n_lo = (rf_rd(api, REG_65) & 0x007F) as u8;
     st.rds_noise_lo = n_lo;
 
     if n_hi <= n_lo {
-        tune_bk4829_10hz(api, fc_10hz + 5700, r30);
+        tune_bk4829_10hz(api, fc_10hz + 5700, false);
+        delay_us(api, 1500);
         st.rds_on = 1;
     } else {
         st.rds_on = 2;
@@ -124,15 +127,19 @@ fn sniff_burst(api: &KrxApiTable, st: &mut FmState) {
     let mut sym = 0u8;
     while sym < 16 {
         delay_us(api, 400);
-        let s0 = rf_rd(api, REG_64) ^ (rf_rd(api, REG_63) << 4);
+        let v0 = rf_rd(api, REG_64);
+        let s0 = v0 ^ (rf_rd(api, REG_63) << 4);
         delay_us(api, 400);
-        let s1 = rf_rd(api, REG_64) ^ (rf_rd(api, REG_63) << 4);
+        let v1 = rf_rd(api, REG_64);
+        let s1 = v1 ^ (rf_rd(api, REG_63) << 4);
         let n_now = (rf_rd(api, REG_65) & 0x007F) as u8;
 
         let d0 = s0.abs_diff(prev);
         let d1 = s1.abs_diff(s0);
         prev = s1;
-        st.rds_last_v = d0.max(d1).min(255) as u8;
+        // Report raw BK4829 REG_64 delta or RSSI low byte if voice amp is flat
+        let rssi_lo = (rf_rd(api, REG_67) & 0x01FF) >> 1;
+        st.rds_last_v = d0.max(d1).max(rssi_lo).min(255) as u8;
         sym += 1;
 
         // Erasure gate: skip shifting when main-carrier audio bursts spike REG_65
