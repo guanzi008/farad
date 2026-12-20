@@ -270,7 +270,23 @@ fn load_krx_into_slot(
         } else if !hdr_in_arena || (!is_paged && !has_svc_exports) {
             // Header is in disjoint `KERNEL_IO_SCRATCH` (or already copied onto the stack),
             // unlocking the full Zone B arena without artificial scratch-tail truncation.
-            (zone_a_off, max_arena)
+            // Top-align P1 paged foreground apps so Zone A gets maximum contiguous headroom
+            // below `fg.arena_off` regardless of daemon/driver launch order.
+            let fg_off = if is_paged && !hdr_in_arena {
+                let ways = exec_copy.cache_blocks.max(1) as usize;
+                let root_end = ((exec_copy.got_offset as usize).max(pay_sz) + 7) & !7;
+                let fg_need = root_end
+                    .saturating_add((exec_copy.page_size as usize).saturating_mul(ways))
+                    .saturating_add(exec_copy.min_heap_bytes as usize);
+                let top_off = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_need) & !7;
+                top_off.max(zone_a_off)
+            } else {
+                zone_a_off
+            };
+            (
+                fg_off,
+                crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_off),
+            )
         } else {
             let scratch_start =
                 crate::data::arena::TRANSIENT_ARENA_BYTES - HDR_RESERVE - SUMMARY_RESERVE;
@@ -312,7 +328,11 @@ fn load_krx_into_slot(
         let (entry_thumb, got_base) = super::native_runner::bind_krx_payload_at(
             &super::native_runner::KrxBindArgs {
                 base_off: dst_off,
-                max_bytes: if is_bg { dst_cap } else { max_arena },
+                max_bytes: if is_bg {
+                    dst_cap
+                } else {
+                    crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(dst_off)
+                },
                 payload_len: payload_read,
                 payload_crc32,
                 link_base,

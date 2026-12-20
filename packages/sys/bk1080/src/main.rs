@@ -204,6 +204,12 @@ fn write_channel(api: &KrxApiTable, st: &mut Bk1080State, freq_10khz: u16, force
     wr_reg(api, REG_CHANNEL, chan);
     delay_ms(api, 10);
     wr_reg(api, REG_CHANNEL, chan | 0x8000);
+    let mut tries = 0u8;
+    while tries < 10 && (rd_reg(api, REG_STATUS2) & (1 << 14)) == 0 {
+        delay_ms(api, 6);
+        tries += 1;
+    }
+    wr_reg(api, REG_CHANNEL, chan); // clear TUNE to release STC latch (datasheet v2.7 p.15)
 }
 
 #[inline(never)]
