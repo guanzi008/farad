@@ -16,8 +16,8 @@ const REG_30: usize = 0x30; // System power / VCO calibration (0xBFF1 RX)
 const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
 const REG_39: usize = 0x39; // Freq high 16 bits
 const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
-const REG_64: usize = 0x64; // Voice amplitude out (post-demod baseband)
 const REG_65: usize = 0x65; // Ex-noise indicator
+const REG_6F: usize = 0x6F; // Real RX demodulated AF level readout (bits 7:0, 0..91 dB)
 
 #[inline(never)]
 fn rf_rd(api: &KrxApiTable, reg: usize) -> u16 {
@@ -108,7 +108,7 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     } else {
         st.rds_on = 2;
     }
-    st.rds_prev_s = rf_rd(api, REG_64);
+    st.rds_prev_s = rf_rd(api, REG_6F) & 0x00FF;
 }
 
 /// Timed 1187.5 bps (`421 us` half-symbol) quiet-window RDS sideband harvester with
@@ -125,16 +125,16 @@ fn sniff_burst(api: &KrxApiTable, st: &mut FmState) {
     let mut sym = 0u8;
     while sym < 16 {
         delay_us(api, 400);
-        let v0 = rf_rd(api, REG_64) & 0x7FFF;
+        let v0 = rf_rd(api, REG_6F) & 0x00FF;
         delay_us(api, 400);
-        let v1 = rf_rd(api, REG_64) & 0x7FFF;
+        let v1 = rf_rd(api, REG_6F) & 0x00FF;
         let n_now = (rf_rd(api, REG_65) & 0x007F) as u8;
 
-        // Track running DC/envelope midpoint of clean REG_64 (no REG_63 XOR scrambling!)
+        // Track running DC/envelope midpoint of real RX demodulated AF level (0..91 dB)
         let mid = (v0.wrapping_add(v1)) >> 1;
         avg = ((avg as u32 * 7 + mid as u32) >> 3) as u16;
-        // Show raw REG_64 >> 8 so user can see live post-demod baseband level directly
-        st.rds_last_v = (v1 >> 4).min(255) as u8;
+        // Display real live REG_6F AF level (0..91 dB)
+        st.rds_last_v = v1 as u8;
         sym += 1;
 
         // Erasure gate: skip shifting when main-carrier audio bursts spike REG_65
