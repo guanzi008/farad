@@ -237,7 +237,7 @@ class RadioView:
             self.s_lbl.set_text(f"{s_unit} · {rssi} dBm")
             self.s_bar.set_value(pct)
 
-            tx_ok = self.runtime.security.tx_armed and not self.runtime.security.hardened
+            tx_ok = self.runtime.security.allow_usb_tx
             self.ptt_btn.set_sensitive(tx_ok)
             self.ptt_btn.set_tooltip_text(
                 "Transmit over USB (PTT)" if tx_ok else "Enable 'Allow USB TX' on Home to unlock PTT"
