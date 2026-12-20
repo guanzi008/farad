@@ -77,9 +77,9 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, soft: i32, valid_bi
     let syn = rds_syndrome(w);
     let data = ((w >> 10) & 0xFFFF) as u16;
 
-    // 2. Real-time Block A (PI): 2x confirmation OR Block A -> Block B lock.
+    // 2. Real-time Block A (PI): require exact 26-bit Block B confirmation OR 104-bit identical repeat!
     if syn == 0x0FC && data != 0 && data != 0xFFFF {
-        if st.rds_cand_pi == data {
+        if st.rds_cand_pi == data && st.rds_seg_age == 0 {
             st.rds_pi = data;
             st.rds_hits = st.rds_hits.saturating_add(1);
         } else {
@@ -88,15 +88,19 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, soft: i32, valid_bi
         st.rds_seg_age = 26;
         return;
     }
-    // 3. Independent Block B (Group 0A/0B): harvests segment index even if Block A was clipped!
+    // 3. Block B (Group 0A/0B): confirms Block A (1 in 1,048,576 false rate) & arms Block D PS harvest!
     if syn == 0x198 && (data >> 12) == 0 {
         if st.rds_seg_age == 1 && st.rds_cand_pi != 0 {
             st.rds_pi = st.rds_cand_pi;
             st.rds_hits = st.rds_hits.saturating_add(1);
+            st.rds_seg = (data & 3) as u8;
+            st.rds_seg_age = 52;
+            return;
+        } else if st.rds_pi != 0 {
+            st.rds_seg = (data & 3) as u8;
+            st.rds_seg_age = 52;
+            return;
         }
-        st.rds_seg = (data & 3) as u8;
-        st.rds_seg_age = 52;
-        return;
     }
     // 4. Gradual 2-char PS harvesting on Block D (0-error or 1-bit FEC, 52 bits after Block B).
     if st.rds_seg_age == 1 {
@@ -118,31 +122,36 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, soft: i32, valid_bi
     }
 }
 
-/// Scan the Modulo-104 soft-decision stack in a single 130-bit sliding pass for Block A (PI).
+/// Scan the coherent Modulo-104 stack for a verified Block A (0x0FC) + Block B (0x198) pair!
+/// Requiring both Block A AND Block B 26 bits later eliminates 1/1024 false PI codes (1 in 1M).
 #[inline(never)]
 fn harvest_mod104(st: &mut FmState) {
     if st.rds_pi != 0 {
         return;
     }
-    let mut w = 0u32;
-    let mut strong = 0u8;
-    let mut step = 0usize;
-    while step < 130 {
-        let idx = if step >= 104 { step - 104 } else { step };
-        let v = mod104_get(st, idx);
-        w = ((w << 1) | u32::from(v >= 0)) & 0x03FF_FFFF;
-        if v.abs() >= 2 {
-            strong = strong.saturating_add(1);
+    let mut start = 0usize;
+    while start < 104 {
+        let mut wa = 0u32;
+        let mut wb = 0u32;
+        let mut k = 0usize;
+        while k < 26 {
+            let mut ia = start + k;
+            if ia >= 104 { ia -= 104; }
+            let mut ib = ia + 26;
+            if ib >= 104 { ib -= 104; }
+            wa = (wa << 1) | u32::from(mod104_get(st, ia) >= 0);
+            wb = (wb << 1) | u32::from(mod104_get(st, ib) >= 0);
+            k += 1;
         }
-        if step >= 25 && strong >= 16 && rds_syndrome(w) == 0x0FC {
-            let pi = ((w >> 10) & 0xFFFF) as u16;
+        if rds_syndrome(wa) == 0x0FC && rds_syndrome(wb) == 0x198 {
+            let pi = ((wa >> 10) & 0xFFFF) as u16;
             if pi != 0 && pi != 0xFFFF {
                 st.rds_pi = pi;
                 st.rds_hits = st.rds_hits.saturating_add(1);
                 return;
             }
         }
-        step += 1;
+        start += 1;
     }
 }
 
@@ -175,8 +184,17 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
     let mut shift = 0u32;
     let mut valid_bits = 0u8;
 
+    // Reset coherent Modulo-104 accumulator at the start of each uninterrupted 240 ms burst
+    // (288 contiguous symbols = 2.75 full RDS groups with ZERO phase gap!).
+    let mut k = 0usize;
+    while k < 52 {
+        st.spec[k] = 0x88;
+        k += 1;
+    }
+    st.spec[52] = 0;
+
     let mut chunk = 0u8;
-    while chunk < 16 {
+    while chunk < 48 {
         if chunk > 0 {
             let mut k = 0usize;
             while k < 12 {

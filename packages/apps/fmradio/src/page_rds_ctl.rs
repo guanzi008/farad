@@ -10,7 +10,7 @@ mod shared;
 use kern_sdk::{KrxApiTable, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
 use shared::*;
 
-const BW_NARROW_6K25: usize = 2; // Bandwidth::Narrow6k25 in Op::RfTune
+const BW_NARROW_12K5: usize = 0; // Bandwidth::Narrow12k5 (±5.5 kHz passband fits ±2.4 kHz RDS + small deviation!)
 const AF_MODE_FM: u8 = 1; // AfType::Fm (stable BK4829 FM discriminator; mode 4 is unstable on BK4829!)
 
 fn delay_us(api: &KrxApiTable, us: usize) {
@@ -79,16 +79,16 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, mode: u8) {
     set_audio_iso(api, st, true);
 
     let fc_hz = (st.freq_10khz as u32) * 10_000;
-    rf_tune_hz(api, fc_hz + 57_000, BW_NARROW_6K25);
+    rf_tune_hz(api, fc_hz + 57_000, BW_NARROW_12K5);
     delay_us(api, 3000);
     let n_hi = api.prop_get(prop::RF_NOISE) as u16;
 
-    rf_tune_hz(api, fc_hz.saturating_sub(57_000), BW_NARROW_6K25);
+    rf_tune_hz(api, fc_hz.saturating_sub(57_000), BW_NARROW_12K5);
     delay_us(api, 2000);
     let n_lo = api.prop_get(prop::RF_NOISE) as u16;
 
     if n_hi <= n_lo {
-        rf_tune_hz(api, fc_hz + 57_000, BW_NARROW_6K25);
+        rf_tune_hz(api, fc_hz + 57_000, BW_NARROW_12K5);
         delay_us(api, 1500);
         st.rds_on = 1;
     } else {
