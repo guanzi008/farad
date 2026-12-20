@@ -7,7 +7,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, KrxRfProfile, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
+use kern_sdk::{KrxApiTable, KrxRfProfile, Op, TUNER_OP_SET_CFG, TUNER_OP_TUNE, krx_entry, prop, sub};
 use shared::*;
 
 const BW_NARROW_12K5: usize = 0; // Bandwidth::Narrow12k5 (±5.5 kHz passband fits ±2.4 kHz RDS)
@@ -33,8 +33,12 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, mode: u8) {
         if st.rds_on != 0 {
             let _ = api.call_op(Op::Aud, sub::aud::CAP_STOP as usize, 0, 0);
             let _ = api.call_op(Op::RfTune, sub::rf_tune::PROFILE as usize, 0, 0);
+            let _ = api.prop_set(prop::RF_MONITOR, 0);
+            let _ = api.prop_set(prop::RF_AF_MODE, 0);
             if mode != 4 {
                 set_audio_iso(api, st, false);
+                let _ = TUNER.call(api, TUNER_OP_TUNE, st.freq_10khz as usize as *const ());
+                let _ = api.prop_set(prop::AUD_PATH, 1);
             }
         }
         if mode == 4 {

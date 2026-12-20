@@ -209,6 +209,7 @@ fn poll_stc(api: &KrxApiTable, mut tries: u8, step_ms: usize) -> u16 {
 
 #[inline(never)]
 fn write_channel(api: &KrxApiTable, st: &mut Bk1080State, freq_10khz: u16, force_mute: bool) {
+    wr_gpio(api, (st.saved_gpio & !0x000C) | 0x0004);
     let (bmin, bmax) = lim(st.cfg.band);
     let f = freq_10khz.clamp(bmin, bmax);
     st.freq_10khz = f;
@@ -258,7 +259,6 @@ extern "C" fn svc_handler(op: u32, api: *const KrxApiTable, param: *const ()) ->
             }
             let gpio = api.call_op(Op::IoBus, sub::io_bus::RF_RD as usize, BK4829_REG_GPIO, 0) as u16;
             st.saved_gpio = gpio;
-            wr_gpio(api, (gpio & !0x000C) | 0x0004);
             let _ = api.prop_set(prop::RF_AF_MODE, 0);
             let _ = api.prop_set(prop::AUD_PATH, 1);
             st.open = 1;
