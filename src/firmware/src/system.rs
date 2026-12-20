@@ -37,8 +37,67 @@ const TAG_NOTIFY_PWR: u16 = 0x5057; // "PW"
 static mut USB_NOTIFY_STAGE: u8 = 0;
 
 #[cfg(feature = "krx_native")]
+struct FwNotifySpec {
+    tag_id: u16,
+    flags: u8,
+    icon_id: u8,
+    timeout_ms: u16,
+    title_idx: u8,
+    body_idx: u8,
+}
+
+#[cfg(feature = "krx_native")]
+utils::static_bytes!(
+    static FW_NOTIFY_STRS = b"\
+USB Removed\0Disconnected\0\
+USB Plugged\0Enumerating...\0\
+USB Ready\0Host linked\0\
+Charging\0Power connected\0";
+);
+
+#[cfg(feature = "krx_native")]
+const FW_NOTIFYS: [FwNotifySpec; 4] = [
+    // 0: USB removed (stage 0)
+    FwNotifySpec {
+        tag_id: TAG_NOTIFY_USB,
+        flags: ::abi::NOTIFY_FLAG_BIG_ICON,
+        icon_id: kernel::ui::Icon::Plug as u8,
+        timeout_ms: 1800,
+        title_idx: 0,
+        body_idx: 1,
+    },
+    // 1: USB plugged (stage 1)
+    FwNotifySpec {
+        tag_id: TAG_NOTIFY_USB,
+        flags: ::abi::NOTIFY_FLAG_WAKE | ::abi::NOTIFY_FLAG_BIG_ICON,
+        icon_id: kernel::ui::Icon::Plug as u8,
+        timeout_ms: 2500,
+        title_idx: 2,
+        body_idx: 3,
+    },
+    // 2: USB ready / linked (stage 2)
+    FwNotifySpec {
+        tag_id: TAG_NOTIFY_USB,
+        flags: ::abi::NOTIFY_FLAG_WAKE | ::abi::NOTIFY_FLAG_CHIME | ::abi::NOTIFY_FLAG_BIG_ICON,
+        icon_id: kernel::ui::Icon::Plug as u8,
+        timeout_ms: 2500,
+        title_idx: 4,
+        body_idx: 5,
+    },
+    // 3: Charging connected
+    FwNotifySpec {
+        tag_id: TAG_NOTIFY_PWR,
+        flags: ::abi::NOTIFY_FLAG_WAKE,
+        icon_id: kernel::ui::Icon::Bolt as u8,
+        timeout_ms: 2200,
+        title_idx: 6,
+        body_idx: 7,
+    },
+];
+
+#[cfg(feature = "krx_native")]
 #[inline(never)]
-pub(crate) fn post_fw_notify(
+fn post_krx_notify(
     tag_id: u16,
     flags: u8,
     icon_id: u8,
@@ -67,9 +126,35 @@ pub(crate) fn post_fw_notify(
     );
 }
 
+#[cfg(feature = "krx_native")]
+pub(crate) fn post_fw_toast(msg: &str, duration_ms: u16) {
+    post_krx_notify(
+        0x5453,
+        0,
+        kernel::proc::abi::KRX_ICON_NONE,
+        if duration_ms == 0 { 1500 } else { duration_ms },
+        &[],
+        msg.as_bytes(),
+    );
+}
+
+#[cfg(feature = "krx_native")]
+#[inline(never)]
+fn post_fw_notify_id(spec_idx: u8) {
+    let s = &FW_NOTIFYS[spec_idx as usize];
+    post_krx_notify(
+        s.tag_id,
+        s.flags,
+        s.icon_id,
+        s.timeout_ms,
+        utils::format::nth_cstr(&FW_NOTIFY_STRS, s.title_idx).as_bytes(),
+        utils::format::nth_cstr(&FW_NOTIFY_STRS, s.body_idx).as_bytes(),
+    );
+}
+
 #[cfg(all(feature = "usb", feature = "krx_native"))]
 #[inline(never)]
-fn advance_usb_notify(stage: u8, title: &[u8], body: &[u8], flags: u8, timeout_ms: u16) {
+fn advance_usb_notify(stage: u8) {
     unsafe {
         let cur = &mut *core::ptr::addr_of_mut!(USB_NOTIFY_STAGE);
         if *cur == stage {
@@ -78,14 +163,7 @@ fn advance_usb_notify(stage: u8, title: &[u8], body: &[u8], flags: u8, timeout_m
         *cur = stage;
     }
     if !is_headless() {
-        post_fw_notify(
-            TAG_NOTIFY_USB,
-            flags | ::abi::NOTIFY_FLAG_BIG_ICON,
-            kernel::ui::Icon::Plug as u8,
-            timeout_ms,
-            title,
-            body,
-        );
+        post_fw_notify_id(stage);
     }
 }
 
@@ -120,18 +198,12 @@ pub(crate) fn poll_usb_and_wire(hw: &mut SystemHardware, now: u32, dirty_render:
             match usb_ev {
                 kernel::event::UsbEvent::Connected | kernel::event::UsbEvent::Resumed => {
                     if !hw.usb.is_configured() {
-                        advance_usb_notify(
-                            1,
-                            b"USB Plugged",
-                            b"Enumerating...",
-                            ::abi::NOTIFY_FLAG_WAKE,
-                            2500,
-                        );
+                        advance_usb_notify(1);
                     }
                 }
                 kernel::event::UsbEvent::Disconnected => {
                     if unsafe { *core::ptr::addr_of!(USB_NOTIFY_STAGE) } != 0 {
-                        advance_usb_notify(0, b"USB Removed", b"Disconnected", 0, 1800);
+                        advance_usb_notify(0);
                     }
                 }
                 _ => {}
@@ -139,30 +211,12 @@ pub(crate) fn poll_usb_and_wire(hw: &mut SystemHardware, now: u32, dirty_render:
             enqueue_event(Event::Usb(usb_ev));
         }
 
-        // Track USB host enumeration (SET_CONFIGURATION) and CDC DTR host handshake live.
+        // Track USB host enumeration (SET_CONFIGURATION) live.
         #[cfg(feature = "krx_native")]
-        if hw.usb.is_configured() {
-            let stage = unsafe { *core::ptr::addr_of!(USB_NOTIFY_STAGE) };
-            if stage < 2 {
-                wake_and_notify_activity(hw);
-                *dirty_render = true;
-                advance_usb_notify(
-                    2,
-                    b"USB Ready",
-                    b"Host recognized",
-                    ::abi::NOTIFY_FLAG_WAKE | ::abi::NOTIFY_FLAG_CHIME,
-                    3000,
-                );
-            } else if stage < 3 && hw.usb.is_dtr() {
-                *dirty_render = true;
-                advance_usb_notify(
-                    3,
-                    b"USB Linked",
-                    b"Host handshake OK",
-                    ::abi::NOTIFY_FLAG_WAKE,
-                    2500,
-                );
-            }
+        if hw.usb.is_configured() && unsafe { *core::ptr::addr_of!(USB_NOTIFY_STAGE) } < 2 {
+            wake_and_notify_activity(hw);
+            *dirty_render = true;
+            advance_usb_notify(2);
         }
     }
 
@@ -172,17 +226,6 @@ pub(crate) fn poll_usb_and_wire(hw: &mut SystemHardware, now: u32, dirty_render:
             break;
         };
         note_wire_activity(now);
-        #[cfg(all(feature = "usb", feature = "krx_native"))]
-        if hw.usb.is_configured() && unsafe { *core::ptr::addr_of!(USB_NOTIFY_STAGE) } < 3 {
-            *dirty_render = true;
-            advance_usb_notify(
-                3,
-                b"USB Linked",
-                b"RigWire host OK",
-                ::abi::NOTIFY_FLAG_WAKE,
-                2500,
-            );
-        }
         let is_passive_read = header.channel == kernel::wire::CH_CORE
             || (header.channel == kernel::wire::CH_CONTROL
                 && (header.op == kernel::wire::OP_HANDLE_GET
@@ -217,14 +260,7 @@ fn poll_battery_tick(hw: &mut SystemHardware, adc: &Adc, dirty_render: &mut bool
                 #[cfg(not(feature = "usb"))]
                 let usb_on = false;
                 if !usb_on {
-                    post_fw_notify(
-                        TAG_NOTIFY_PWR,
-                        ::abi::NOTIFY_FLAG_WAKE,
-                        kernel::ui::Icon::Bolt as u8,
-                        2200,
-                        b"Charging",
-                        b"Power connected",
-                    );
+                    post_fw_notify_id(3);
                 }
             }
         }

@@ -10,7 +10,7 @@ use drivers::keyboard::KeypadScanner;
 use drivers::py25q16::Py25q16FlashDriver;
 use drivers::st7565::St7565;
 #[cfg(feature = "filesystem")]
-use kernel::event::{KeyCode, KeyState};
+use kernel::event::KeyCode;
 #[cfg(feature = "filesystem")]
 use kernfs::KernFS;
 
@@ -44,9 +44,7 @@ pub fn flush_crash_log_if_pending(fs: &mut KernFS<'_, Py25q16FlashDriver<bsp::Fl
         ring[existing_len..existing_len + 128].copy_from_slice(slot_bytes);
         existing_len + 128
     } else {
-        for i in 0..(1024 - 128) {
-            ring[i] = ring[i + 128];
-        }
+        ring.copy_within(128..1024, 0);
         ring[1024 - 128..1024].copy_from_slice(slot_bytes);
         1024
     };
@@ -77,16 +75,39 @@ fn show_boot_screen(
     lcd: &mut St7565<bsp::LcdBus>,
     title_idx: u8,
     sub_idx: u8,
-    progress_percent: u8,
+    _progress_percent: u8,
     flags: u8, // bit 0: hold_prompt, bit 1: init_dialog
 ) {
     let canvas = crate::system_canvas();
-    let title = bstr(title_idx);
-    let sub = bstr(sub_idx);
-    gfx::views::dialog::draw_dialog_progress(canvas, title, sub, progress_percent);
+    canvas.clear();
+    gfx::text::draw_str_align(
+        canvas,
+        64,
+        24,
+        bstr(title_idx),
+        &gfx::fonts::mumatrix_regular::FONT,
+        gfx::Color::Fill,
+        gfx::text::Align::Center,
+    );
+    gfx::text::draw_str_align(
+        canvas,
+        64,
+        38,
+        bstr(sub_idx),
+        &gfx::fonts::tomthumb::FONT,
+        gfx::Color::Fill,
+        gfx::text::Align::Center,
+    );
     if (flags & 1) != 0 {
-        gfx::elements::draw_key_badge(canvas, 4, 55, "M", "Hold");
-        gfx::elements::draw_key_badge_right(canvas, 124, 55, "EXIT", "Safe");
+        gfx::text::draw_str_align(
+            canvas,
+            64,
+            56,
+            "Hold M: Format  EXIT: Safe",
+            &gfx::fonts::tomthumb::FONT,
+            gfx::Color::Fill,
+            gfx::text::Align::Center,
+        );
     }
     lcd.blit(canvas);
     if (flags & 2) != 0 {
@@ -161,47 +182,22 @@ fn confirm_corrupt_format(
     show_boot_screen(lcd, 0, sub_idx, 0, 3);
     wait_keys_released(key_scanner);
 
-    let mut hold_ms = 0u16;
-    let mut holding = false;
-    let mut last_ms = py32_hal::delay::millis();
-    let mut last_pct = 0u8;
-
+    let mut hold_ticks = 0u8;
     loop {
         bsp::Board::wdt_feed();
-        while let Some((code, state)) = key_scanner.scan() {
-            match (code, state) {
-                (KeyCode::Menu | KeyCode::Key5, KeyState::Pressed | KeyState::Held) => {
-                    holding = true;
+        match key_scanner.poll_matrix() {
+            Some(KeyCode::Menu | KeyCode::Key5) => {
+                hold_ticks = hold_ticks.saturating_add(1);
+                if hold_ticks >= 150 {
+                    return true;
                 }
-                (KeyCode::Menu | KeyCode::Key5, KeyState::Released) => {
-                    holding = false;
-                }
-                (KeyCode::Exit, KeyState::Pressed) => {
-                    wait_keys_released(key_scanner);
-                    bsp::set_status_led(bsp::StatusLed::Off);
-                    return false;
-                }
-                _ => {}
             }
-        }
-
-        let now = py32_hal::delay::millis();
-        let dt = now.wrapping_sub(last_ms).min(100) as u16;
-        last_ms = now;
-        if dt > 0 {
-            hold_ms = if holding {
-                hold_ms.saturating_add(dt)
-            } else {
-                hold_ms.saturating_sub(dt << 1)
-            };
-            if hold_ms >= 1500 {
-                return true;
+            Some(KeyCode::Exit) => {
+                wait_keys_released(key_scanner);
+                bsp::set_status_led(bsp::StatusLed::Off);
+                return false;
             }
-            let pct = ((hold_ms as u32 * 17) >> 8).min(100) as u8;
-            if pct != last_pct {
-                last_pct = pct;
-                show_boot_screen(lcd, 0, sub_idx, pct, 1);
-            }
+            _ => hold_ticks = 0,
         }
         py32_hal::delay::delay_ms(10);
     }

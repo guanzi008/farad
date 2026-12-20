@@ -282,11 +282,11 @@ impl Orchestrator {
     }
 
     fn tick_background_services(&mut self) -> bool {
-        #[cfg(feature = "krx_native")]
+        #[cfg(all(feature = "krx_native", not(test)))]
         {
             crate::runtime::background::BgManager::tick_system(py32_hal::delay::millis())
         }
-        #[cfg(not(feature = "krx_native"))]
+        #[cfg(not(all(feature = "krx_native", not(test))))]
         {
             false
         }
@@ -576,6 +576,7 @@ impl Orchestrator {
             return false;
         }
         let mut handled = false;
+        #[cfg(any(test, not(feature = "krx_native")))]
         if matches!(
             event,
             Event::Key {
@@ -589,6 +590,7 @@ impl Orchestrator {
                 handled = true;
             }
         }
+        #[cfg(any(test, not(feature = "krx_native")))]
         if matches!(event, Event::Tick)
             && crate::orchestrator::compositor::active_modal_mut()
                 .tick(gfx::views::repeater::tick_dt_ms())
@@ -1154,9 +1156,11 @@ impl Orchestrator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::orchestrator::compositor::test_guard::UiTestGuard;
 
     #[test]
     fn set_startup_app_updates_active_and_pcb() {
+        let _guard = UiTestGuard::lock();
         let mut orch = Orchestrator::new(crate::apps::APP_ID_LAUNCHER);
         assert_eq!(orch.active_app_id(), crate::apps::APP_ID_LAUNCHER);
 
@@ -1173,6 +1177,7 @@ mod tests {
 
     #[test]
     fn init_in_place_initializes_active_app_without_corruption() {
+        let _guard = UiTestGuard::lock();
         let mut uninit = core::mem::MaybeUninit::<Orchestrator>::uninit();
         unsafe {
             Orchestrator::init_in_place(uninit.as_mut_ptr(), crate::apps::APP_ID_SETTINGS);
@@ -1183,6 +1188,7 @@ mod tests {
 
     #[test]
     fn force_close_dismisses_modal_returns_home_and_sinks_trailing_exit() {
+        let _guard = UiTestGuard::lock();
         let mut orch = Orchestrator::new(crate::apps::APP_ID_LAUNCHER);
         orch.set_startup_app(crate::apps::APP_ID_SETTINGS);
         crate::orchestrator::compositor::active_modal_mut().show_popup(1, "Busy", "Working");
@@ -1205,6 +1211,7 @@ mod tests {
 
     #[test]
     fn reap_pid_resources_protects_core_daemons_and_cleans_user_process() {
+        let _guard = UiTestGuard::lock();
         // Shares the global process table: keep PID lifecycle assertions in this one test.
         let mut orch = Orchestrator::new(crate::apps::APP_ID_LAUNCHER);
         // Zero fake static PCBs: only the resident Home launcher is initially spawned at PID 1.
@@ -1272,6 +1279,7 @@ mod tests {
 
     #[test]
     fn krx_return_stack_preserves_nested_callers_and_nav_frames() {
+        let _guard = UiTestGuard::lock();
         clear_krx_return_stack();
         let nav_settings: [u8; 10] = [1, 4, 2, 0, 4, 1, 2, 0, 21, 5];
         let nav_power: [u8; 10] = [2, 0, 3, 1, 0, 0, 0, 0, 0, 0];
@@ -1288,5 +1296,262 @@ mod tests {
         assert_eq!(n2, &nav_settings);
 
         assert!(pop_krx_return().is_none());
+    }
+
+    #[test]
+    fn force_quit_requires_sustained_hold_and_respects_modals() {
+        let _guard = UiTestGuard::lock();
+        key_sink::clear_sunk_keys();
+        crate::orchestrator::compositor::active_modal_mut().dismiss();
+        let mut orch = Orchestrator::new(crate::apps::APP_ID_LAUNCHER);
+        orch.switch_app(crate::apps::APP_ID_SETTINGS);
+        assert_eq!(orch.active_app_id(), crate::apps::APP_ID_SETTINGS);
+
+        // Ensure default hold_delay (350ms -> 1000ms Force Quit start).
+        crate::master_config().keys.hold_delay = 1;
+
+        // 1. Hold EXIT for 850ms: Force Quit overlay must NOT appear; releasing returns normally.
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Pressed,
+        });
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        });
+        for _ in 0..17 {
+            orch.dispatch_event(Event::Tick);
+            assert!(
+                !orch.is_lock_overlay_active(),
+                "Force Quit overlay must not open before 1000ms"
+            );
+        }
+        // Release before Force Quit opens -> normal exit back to Launcher.
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Released,
+        });
+        assert_eq!(orch.active_app_id(), crate::apps::APP_ID_LAUNCHER);
+
+        // 2. Re-enter Settings, hold EXIT past 1000ms -> Force Quit opens; release early -> stays in Settings.
+        orch.switch_app(crate::apps::APP_ID_SETTINGS);
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Pressed,
+        });
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        });
+        for _ in 0..24 {
+            orch.dispatch_event(Event::Tick);
+        }
+        assert!(orch.is_lock_overlay_active());
+        assert_eq!(orch.active_app_id(), crate::apps::APP_ID_SETTINGS);
+
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Released,
+        });
+        assert_eq!(
+            orch.active_app_id(),
+            crate::apps::APP_ID_SETTINGS,
+            "Cancelling Force Quit overlay must keep the app open"
+        );
+        for _ in 0..25 {
+            orch.dispatch_event(Event::Tick);
+        }
+        assert!(!orch.is_lock_overlay_active());
+
+        // 3. Modal opens mid-hold -> aborts Force Quit cleanly even if ticks continue.
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Pressed,
+        });
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        });
+        for _ in 0..22 {
+            orch.dispatch_event(Event::Tick);
+        }
+        assert!(orch.is_lock_overlay_active());
+        crate::orchestrator::compositor::active_modal_mut().show_popup(7, "Notice", "Hold aborted");
+        orch.dispatch_event(Event::Tick);
+        assert!(!orch.is_lock_overlay_active());
+        crate::orchestrator::compositor::active_modal_mut().dismiss();
+        for _ in 0..40 {
+            orch.dispatch_event(Event::Tick);
+        }
+        assert_eq!(orch.active_app_id(), crate::apps::APP_ID_SETTINGS);
+
+        // 4. Full sustained hold (~2000ms) -> Force Quit returns to Launcher and sinks release.
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Pressed,
+        });
+        orch.dispatch_event(Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        });
+        for _ in 0..45 {
+            orch.dispatch_event(Event::Tick);
+        }
+        assert_eq!(orch.active_app_id(), crate::apps::APP_ID_LAUNCHER);
+        assert!(key_sink::filter_sunk_keys(&Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Released,
+        }));
+        key_sink::clear_sunk_keys();
+    }
+
+    #[test]
+    fn monkey_test_orchestrator_input_and_lifecycle() {
+        let _guard = UiTestGuard::lock();
+        const KEYS: [KeyCode; 14] = [
+            KeyCode::Exit,
+            KeyCode::Menu,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::KeyF,
+            KeyCode::Hash,
+            KeyCode::Key0,
+            KeyCode::Key1,
+            KeyCode::Key5,
+            KeyCode::Star,
+            KeyCode::Band,
+            KeyCode::Side1,
+            KeyCode::Side2,
+            KeyCode::Ptt,
+        ];
+
+        key_sink::clear_sunk_keys();
+        crate::orchestrator::compositor::active_modal_mut().dismiss();
+        crate::master_config().keys.hold_delay = 1;
+        crate::master_config().keys.auto_lock = 0;
+
+        let mut orch = Orchestrator::new(crate::apps::APP_ID_LAUNCHER);
+        let mut canvas = Canvas::new();
+        let mut rng: u32 = 0xC0DE_5EED;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        let mut down_mask: u32 = 0;
+
+        for step in 0..3000usize {
+            let r = next_u32();
+            match r % 20 {
+                0..=6 => {
+                    orch.dispatch_event(Event::Tick);
+                }
+                7..=13 => {
+                    let idx = ((r >> 8) as usize) % KEYS.len();
+                    let code = KEYS[idx];
+                    let bit = 1u32 << idx;
+                    let state = if (down_mask & bit) == 0 {
+                        down_mask |= bit;
+                        KeyState::Pressed
+                    } else if (r & 0x10000) != 0 {
+                        KeyState::Held
+                    } else {
+                        down_mask &= !bit;
+                        KeyState::Released
+                    };
+                    orch.dispatch_event(Event::Key { code, state });
+                }
+                14 => {
+                    let delta = if (r & 0x100) == 0 { 1 } else { -1 };
+                    orch.dispatch_event(Event::Encoder(delta));
+                }
+                15 => {
+                    // Inject occasional stray key transitions to harden against noisy input.
+                    let code = KEYS[((r >> 8) as usize) % KEYS.len()];
+                    let state = match (r >> 16) % 3 {
+                        0 => KeyState::Pressed,
+                        1 => KeyState::Held,
+                        _ => KeyState::Released,
+                    };
+                    orch.dispatch_event(Event::Key { code, state });
+                }
+                16 => {
+                    let target = match (r >> 8) % 3 {
+                        0 => crate::apps::APP_ID_LAUNCHER,
+                        1 => crate::apps::APP_ID_VFO,
+                        _ => crate::apps::APP_ID_SETTINGS,
+                    };
+                    orch.switch_app(target);
+                }
+                17 => {
+                    let modal = crate::orchestrator::compositor::active_modal_mut();
+                    if !modal.is_active() {
+                        match (r >> 8) % 3 {
+                            0 => modal.show_toast("Monkey", 300),
+                            1 => modal.show_popup(10, "Monkey", "Dialog"),
+                            _ => modal.show_confirm(11, "Confirm", "Continue?", "Yes", "No"),
+                        }
+                    } else {
+                        modal.dismiss();
+                    }
+                }
+                18 => {
+                    if (r & 0x100) != 0 {
+                        orch.force_close_active_app();
+                    } else {
+                        let _ = orch.take_sleep_requested();
+                    }
+                }
+                _ => {
+                    crate::master_config().keys.hold_delay = ((r >> 8) & 3) as u8;
+                }
+            }
+
+            // Invariants checked on every single step.
+            assert!(
+                orch.active_app_id() < crate::AppRegistry::app_count(),
+                "Invalid active_app_id at step {step}"
+            );
+            if orch.is_keypad_locked() {
+                assert!(
+                    !orch.is_f_active(),
+                    "F+ must never be active while locked (step {step})"
+                );
+            }
+            if orch.active_app_id() == crate::apps::APP_ID_LAUNCHER {
+                assert!(
+                    orch.nav_stack.is_empty(),
+                    "Launcher must never retain stale nav_stack entries (step {step})"
+                );
+            }
+            if (step & 31) == 0 {
+                canvas.clear();
+                orch.render(&mut canvas);
+            }
+        }
+
+        // Release all held keys, dismiss any modal, unlock if locked, and tick to quiescence.
+        crate::orchestrator::compositor::active_modal_mut().dismiss();
+        for (idx, &code) in KEYS.iter().enumerate() {
+            if (down_mask & (1u32 << idx)) != 0 {
+                orch.dispatch_event(Event::Key {
+                    code,
+                    state: KeyState::Released,
+                });
+            }
+        }
+        if orch.is_keypad_locked() {
+            orch.toggle_keypad_lock();
+        }
+        for _ in 0..120 {
+            orch.dispatch_event(Event::Tick);
+        }
+        assert!(
+            !orch.is_lock_overlay_animating(),
+            "Lock/hold overlay failed to settle after monkey test quiescence"
+        );
+        key_sink::clear_sunk_keys();
     }
 }

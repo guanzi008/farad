@@ -37,6 +37,41 @@ pub use syscall::*;
 /// `TRANSIENT_ARENA`, holding both the header and `KrxSummary` for every standard `.pkg`/`.dmn`/
 /// `.svc`/`.drv` package). Falls back to `TRANSIENT_ARENA`'s top scratch tail only for oversized
 /// headers when no resident `N1` foreground app is live, preventing live RAM corruption.
+#[inline(never)]
+fn read_and_summarize_krx<D: kernfs::BlockDevice>(
+    storage: &mut kernfs::KernFS<'_, D>,
+    path: &str,
+    hdr_buf: &'static mut [u8],
+    sum_bytes: &'static mut [u8],
+    require_fit: bool,
+) -> Result<
+    Option<(&'static [u8], &'static kernel::runtime::KrxSummary<'static>)>,
+    kernel::runtime::KrxLaunchError,
+> {
+    let read_len = storage
+        .read_file_at(path, 0, hdr_buf)
+        .map_err(|e| match e {
+            kernfs::FsError::NotFound => kernel::runtime::KrxLaunchError::FileNotFound,
+            _ => kernel::runtime::KrxLaunchError::ReadFailed,
+        })?;
+    if require_fit {
+        if read_len < kernel::runtime::KrxPreamble::SIZE {
+            return Ok(None);
+        }
+        let hdr_len = u16::from_le_bytes([hdr_buf[8], hdr_buf[9]]) as usize;
+        if hdr_len < kernel::runtime::KrxPreamble::SIZE || hdr_len > read_len {
+            return Ok(None);
+        }
+    }
+    let hdr: &'static [u8] = unsafe { core::slice::from_raw_parts(hdr_buf.as_ptr(), read_len) };
+    let summary_slot = unsafe {
+        &mut *(sum_bytes.as_mut_ptr()
+            as *mut core::mem::MaybeUninit<kernel::runtime::KrxSummary<'static>>)
+    };
+    let summary = kernel::runtime::KrxPreamble::summarize_into(hdr, summary_slot)?;
+    Ok(Some((hdr, summary)))
+}
+
 pub fn read_krx_summary_in_scratch<D: kernfs::BlockDevice>(
     storage: &mut kernfs::KernFS<'_, D>,
     path: &str,
@@ -57,24 +92,8 @@ pub fn read_krx_summary_in_scratch<D: kernfs::BlockDevice>(
         let disjoint_cap = staging.len().saturating_sub(SUMMARY_RESERVE);
         if disjoint_cap >= kernel::runtime::KrxPreamble::SIZE {
             let (hdr_buf, sum_bytes) = staging.split_at_mut(disjoint_cap);
-            let read_len = storage
-                .read_file_at(path, 0, hdr_buf)
-                .map_err(|e| match e {
-                    kernfs::FsError::NotFound => kernel::runtime::KrxLaunchError::FileNotFound,
-                    _ => kernel::runtime::KrxLaunchError::ReadFailed,
-                })?;
-            if read_len >= kernel::runtime::KrxPreamble::SIZE {
-                let hdr_len = u16::from_le_bytes([hdr_buf[8], hdr_buf[9]]) as usize;
-                if hdr_len >= kernel::runtime::KrxPreamble::SIZE && hdr_len <= read_len {
-                    let hdr: &'static [u8] =
-                        unsafe { core::slice::from_raw_parts(hdr_buf.as_ptr(), read_len) };
-                    let summary_slot = unsafe {
-                        &mut *(sum_bytes.as_mut_ptr()
-                            as *mut core::mem::MaybeUninit<kernel::runtime::KrxSummary<'static>>)
-                    };
-                    let summary = kernel::runtime::KrxPreamble::summarize_into(hdr, summary_slot)?;
-                    return Ok((hdr, summary));
-                }
+            if let Some(res) = read_and_summarize_krx(storage, path, hdr_buf, sum_bytes, true)? {
+                return Ok(res);
             }
         }
     }
@@ -92,19 +111,12 @@ pub fn read_krx_summary_in_scratch<D: kernfs::BlockDevice>(
     let tail = crate::data::arena::scratch_tail_bytes_mut();
     let tail_len = tail.len();
     let (pre_hdr, hdr_buf) = tail.split_at_mut(tail_len - HDR_RESERVE);
-    let summary_slot = unsafe {
-        &mut *(pre_hdr.as_mut_ptr().add(pre_hdr.len() - SUMMARY_RESERVE)
-            as *mut core::mem::MaybeUninit<kernel::runtime::KrxSummary<'static>>)
-    };
-    let read_len = storage
-        .read_file_at(path, 0, hdr_buf)
-        .map_err(|e| match e {
-            kernfs::FsError::NotFound => kernel::runtime::KrxLaunchError::FileNotFound,
-            _ => kernel::runtime::KrxLaunchError::ReadFailed,
-        })?;
-    let hdr: &'static [u8] = unsafe { core::slice::from_raw_parts(hdr_buf.as_ptr(), read_len) };
-    let summary = kernel::runtime::KrxPreamble::summarize_into(hdr, summary_slot)?;
-    Ok((hdr, summary))
+    let pre_len = pre_hdr.len();
+    let sum_bytes = &mut pre_hdr[pre_len - SUMMARY_RESERVE..];
+    match read_and_summarize_krx(storage, path, hdr_buf, sum_bytes, false)? {
+        Some(res) => Ok(res),
+        None => Err(kernel::runtime::KrxLaunchError::ReadFailed),
+    }
 }
 
 #[cfg(not(feature = "krx_native"))]

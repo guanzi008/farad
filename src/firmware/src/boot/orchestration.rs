@@ -82,15 +82,7 @@ pub fn run_boot_splash(hw: &mut SystemHardware, master_cfg: &MasterConfig) {
     hw.lcd.blit(canvas);
     hw.lcd.turn_on();
     hw.backlight.wake();
-    let start_ms = py32_hal::delay::millis();
-    while py32_hal::delay::millis().wrapping_sub(start_ms) < 500 {
-        bsp::Board::wdt_feed();
-        if let Some((code, kernel::event::KeyState::Pressed)) = hw.key_scanner.scan() {
-            crate::orchestrator::sink_key(code);
-            break;
-        }
-        py32_hal::delay::delay_ms(4);
-    }
+    py32_hal::delay::delay_ms(300);
 }
 
 #[cfg(all(feature = "filesystem", feature = "krx_native"))]

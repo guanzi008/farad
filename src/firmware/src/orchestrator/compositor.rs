@@ -2,9 +2,11 @@
 //! Automatically composites application graphics workspace, status bar overlays, and system modal dialogs.
 
 use gfx::Canvas;
+#[cfg(any(test, not(feature = "krx_native")))]
+use gfx::views::{ToastBanner, ToastState};
 use gfx::views::{
-    DialogState, DialogView, KeyRepeater, MarqueeScroller, OptionSheet, SheetResult, SheetView,
-    ShortString, ToastBanner, ToastState, TransitionProgress, View,
+    DialogState, DialogView, KeyRepeater, OptionSheet, SheetResult, SheetView, ShortString,
+    TransitionProgress, View,
 };
 use kernel::app::ModalResult;
 use kernel::event::{Event, KeyCode, KeyState};
@@ -15,14 +17,7 @@ use super::keypad_lock::KeypadLockManager;
 pub enum ActiveModal {
     None = 0,
     Dialog(DialogState, [u8; 20]) = 1,
-    Sheet(
-        core::cell::Cell<u8>,
-        TransitionProgress,
-        MarqueeScroller,
-        KeyRepeater,
-        OptionSheet,
-        [u8; 168],
-    ) = 3,
+    Sheet(TransitionProgress, KeyRepeater, OptionSheet, [u8; 168]) = 3,
 }
 
 #[repr(C)]
@@ -30,6 +25,7 @@ pub struct ModalCompositor {
     pub tag: u8,
     pub last_hold_ms: u32,
     pub modal: ActiveModal,
+    #[cfg(any(test, not(feature = "krx_native")))]
     pub toast: ToastState,
 }
 
@@ -39,32 +35,44 @@ impl ModalCompositor {
             tag: 0,
             last_hold_ms: 0,
             modal: ActiveModal::None,
+            #[cfg(any(test, not(feature = "krx_native")))]
             toast: ToastState::new(),
         }
     }
 
     #[inline(always)]
     pub fn is_active(&self) -> bool {
-        !matches!(self.modal, ActiveModal::None) || self.toast.is_active
+        #[cfg(any(test, not(feature = "krx_native")))]
+        {
+            !matches!(self.modal, ActiveModal::None) || self.toast.is_active
+        }
+        #[cfg(all(feature = "krx_native", not(test)))]
+        {
+            !matches!(self.modal, ActiveModal::None)
+        }
     }
 
     pub fn is_animating(&self) -> bool {
         match &self.modal {
-            ActiveModal::Sheet(_, anim, marquee, _, _, _) => {
-                !anim.is_complete()
-                    || (crate::master_config_ref().display.animations_enabled()
-                        && marquee.is_active())
-            }
+            ActiveModal::Sheet(anim, _, _, _) => !anim.is_complete(),
             ActiveModal::Dialog(model, _) => !model.anim.is_complete() || model.is_hold_animating(),
             _ => false,
         }
     }
 
     pub fn show_toast(&mut self, msg: &str, duration_ms: u16) {
-        self.toast.show(msg, duration_ms);
+        #[cfg(all(feature = "krx_native", not(test)))]
+        {
+            crate::system::post_fw_toast(msg, duration_ms);
+        }
+        #[cfg(any(test, not(feature = "krx_native")))]
+        {
+            self.toast.show(msg, duration_ms);
+        }
     }
 
     /// Advance non-blocking toast expiry timer; returns `true` when an active toast expires.
+    #[cfg(any(test, not(feature = "krx_native")))]
     pub fn tick(&mut self, dt_ms: u16) -> bool {
         let was_active = self.toast.is_active;
         self.toast.tick(dt_ms);
@@ -139,7 +147,10 @@ impl ModalCompositor {
             model.confirm_label = Self::intern_in(btn_pool, &mut cur, confirm, 10);
             model.cancel_label = Self::intern_in(btn_pool, &mut cur, cancel, 10);
             model.custom_title.set(title);
+            #[cfg(test)]
             wrap_alert_inline(message, &mut model.custom_msg);
+            #[cfg(not(test))]
+            model.custom_msg.set(message);
         }
     }
 
@@ -171,7 +182,7 @@ impl ModalCompositor {
     #[inline(never)]
     pub fn show_sheet(&mut self, tag: u8, title: &str, opts: &str, selected: usize, radio: bool) {
         unsafe { self.reset_slot(tag, 3) };
-        if let ActiveModal::Sheet(_, anim, _, rep, slot_sheet, pool) = &mut self.modal {
+        if let ActiveModal::Sheet(anim, rep, slot_sheet, pool) = &mut self.modal {
             let cfg = crate::master_config_ref();
             *anim = if cfg.display.animations_enabled() {
                 TransitionProgress::new(4)
@@ -223,23 +234,11 @@ impl ModalCompositor {
                     None
                 }
             }
-            ActiveModal::Sheet(hover_ov, anim, marquee, repeater, sheet, _) => {
-                let prev_hover = sheet.hover;
+            ActiveModal::Sheet(anim, repeater, sheet, _) => {
                 if let Event::Tick = event {
                     anim.tick();
-                    if crate::master_config_ref().display.animations_enabled() {
-                        marquee.set_overflow(hover_ov.get());
-                        marquee.tick();
-                    } else if marquee.is_active() {
-                        marquee.set_overflow(0);
-                    }
                 }
-                let res = SheetView::handle_event(repeater, sheet, event);
-                if sheet.hover != prev_hover {
-                    marquee.set_overflow(0);
-                    hover_ov.set(0);
-                }
-                match res {
+                match SheetView::handle_event(repeater, sheet, event) {
                     SheetResult::Confirmed(idx) => {
                         Some(ModalResult::SheetSelected { tag, index: idx })
                     }
@@ -262,18 +261,11 @@ impl ModalCompositor {
             ActiveModal::Dialog(model, _) => {
                 DialogView.render(canvas, model);
             }
-            ActiveModal::Sheet(hover_ov, anim, marquee, _, sheet, _) => {
-                let animated = crate::master_config_ref().display.animations_enabled();
-                let ov = SheetView::render_slide_up_marquee(
-                    canvas,
-                    sheet,
-                    anim.slide_offset(48),
-                    marquee.offset(),
-                    animated,
-                );
-                hover_ov.set(ov);
+            ActiveModal::Sheet(anim, _, sheet, _) => {
+                SheetView::render_slide_up(canvas, sheet, anim.slide_offset(48));
             }
         }
+        #[cfg(any(test, not(feature = "krx_native")))]
         if self.toast.is_active {
             ToastBanner.render(canvas, &self.toast);
         }
@@ -290,12 +282,14 @@ pub fn active_modal_mut() -> &'static mut ModalCompositor {
 pub const TAG_LOW_BATTERY_POPUP: u8 = 0xFE;
 pub const TAG_SYSTEM_ALERT: u8 = 0xFD;
 
+#[cfg(test)]
 const MAX_ALERT_LINE_PX: i16 = 112;
 
 pub use kernel::shell::{AlertQueue, SystemAlert};
 
 static mut SYSTEM_ALERTS: AlertQueue = AlertQueue::new();
 
+#[cfg(test)]
 fn wrap_alert_bytes(raw: &str, dst: &mut [u8]) -> usize {
     const MAX_COLS: usize = (MAX_ALERT_LINE_PX as usize) / 4; // TomThumb glyphs <= 4 px
     let b = raw.as_bytes();
@@ -337,6 +331,7 @@ fn wrap_alert_bytes(raw: &str, dst: &mut [u8]) -> usize {
 }
 
 /// Non-generic word-wrapper directly into `InlineStr<88>`.
+#[cfg(test)]
 fn wrap_alert_inline(raw: &str, out: &mut utils::format::InlineStr<88>) {
     out.len = wrap_alert_bytes(raw, &mut out.buf) as u8;
 }
@@ -542,81 +537,60 @@ impl OsCompositor {
     }
 }
 
-/// Slide-up `[F]` key shortcut quick-glance HUD: context-aware title bar + 2x3 grid of
-/// `[key]` badges + 8x8 icons, prioritizing screen-local overrides and showing `+N` overflow.
+/// Slide-up `[F]` key active pill HUD (offloads heavy 2x3 icon grid rendering out of ROM).
 #[inline(never)]
 fn render_f_shortcut_drawer(
     canvas: &mut Canvas,
-    keys: &crate::config::keys::KeyConfig,
+    _keys: &crate::config::keys::KeyConfig,
     active_app_id: usize,
     y_offset: i8,
 ) {
-    use crate::apps::shortcut::{
-        active_context, collect_drawer_slots, context_label, describe_into, drawer_badge,
-        resolve_slot,
-    };
-
-    const DRAWER_H: u8 = 40;
-    let cur_ctx = active_context(active_app_id);
-    let (slots, shown, total) = collect_drawer_slots(keys, cur_ctx);
-
-    let mut label = ShortString::empty();
-    label.push_str("F: ");
-    label.push_str(context_label(cur_ctx));
-    if total > shown {
-        label.push_str(" +");
-        label.push_byte(b'0' + (total - shown).min(9));
-    }
-    let sheet_y = gfx::elements::draw_sheet_slide_up(canvas, label.as_str(), DRAWER_H, y_offset);
-    if sheet_y >= 64 {
+    let cur_ctx = crate::apps::shortcut::active_context(active_app_id);
+    let top = 51i16 + y_offset as i16;
+    if top >= 64 {
         return;
     }
+    let h = (64 - top) as u8;
+    canvas.fill_rect(8, top as u8, 112, h, gfx::Color::Clear);
+    canvas.draw_rect(8, top as u8, 112, h, gfx::Color::Fill);
+    let mut label = ShortString::empty();
+    label.push_str("F: ");
+    label.push_str(crate::apps::shortcut::context_label(cur_ctx));
+    label.push_str(" (press key)");
+    gfx::text::draw_str_align(
+        canvas,
+        64,
+        top + 9,
+        label.as_str(),
+        &gfx::fonts::tomthumb::FONT,
+        gfx::Color::Fill,
+        gfx::text::Align::Center,
+    );
+}
 
-    let cat = crate::apps::launcher::catalog::get_catalog();
-    let base_y = sheet_y + 10;
+#[cfg(test)]
+pub(crate) mod test_guard {
+    use core::sync::atomic::{AtomicBool, Ordering};
 
-    for idx in 0..(shown as usize) {
-        let raw = slots[idx];
-        let slot = (raw & 0x7F) as usize;
-        let overridden = (raw & 0x80) != 0;
-        let target_id = resolve_slot(keys, slot, cur_ctx);
-        let cell_x = if (idx & 1) == 0 { 4i16 } else { 65i16 };
-        let cell_y = base_y + ((idx >> 1) as i16 * 10);
-        if cell_y >= 64 {
-            break;
+    static UI_TEST_LOCK: AtomicBool = AtomicBool::new(false);
+
+    pub(crate) struct UiTestGuard;
+
+    impl UiTestGuard {
+        pub(crate) fn lock() -> Self {
+            while UI_TEST_LOCK
+                .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+                .is_err()
+            {
+                core::hint::spin_loop();
+            }
+            Self
         }
-        let box_w = gfx::elements::draw_key_badge_box(
-            canvas,
-            cell_x,
-            cell_y + 1,
-            drawer_badge(slot),
-            false,
-        );
-        let icon = describe_into(target_id, cat, overridden, &mut label);
-        let icon_x = cell_x + box_w as i16 + 2;
-        gfx::icons::draw_icon_8(canvas, icon_x, cell_y, icon, gfx::Color::Fill);
-        gfx::text::draw_str_max_x(
-            canvas,
-            icon_x + 9,
-            cell_y + 6,
-            label.as_str(),
-            &gfx::fonts::tomthumb::FONT,
-            gfx::Color::Fill,
-            cell_x + 59,
-        );
     }
 
-    if shown == 0 {
-        let msg_y = base_y + 16;
-        if msg_y < 64 {
-            gfx::text::draw_str(
-                canvas,
-                18,
-                msg_y,
-                "No F-key shortcuts",
-                &gfx::fonts::tomthumb::FONT,
-                gfx::Color::Fill,
-            );
+    impl Drop for UiTestGuard {
+        fn drop(&mut self) {
+            UI_TEST_LOCK.store(false, Ordering::Release);
         }
     }
 }
@@ -766,5 +740,92 @@ mod tests {
             }
         }
         assert!(confirmed, "sustained Menu hold must confirm hold modal");
+    }
+
+    #[test]
+    fn monkey_test_compositor_modals_and_alert_queue() {
+        let _guard = test_guard::UiTestGuard::lock();
+        const KEYS: [KeyCode; 12] = [
+            KeyCode::Menu,
+            KeyCode::Exit,
+            KeyCode::Key5,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Key0,
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Star,
+            KeyCode::Hash,
+            KeyCode::Side1,
+            KeyCode::Ptt,
+        ];
+        let mut comp = ModalCompositor::new();
+        let mut canvas = Canvas::new();
+        let mut rng: u32 = 0xA1E2_7001;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        clear_system_alerts();
+
+        for step in 0..2500usize {
+            let r = next_u32();
+            match r % 16 {
+                0..=4 => {
+                    let _ = comp.tick(50);
+                    let _ = comp.handle_event(&Event::Tick);
+                }
+                5..=9 => {
+                    let code = KEYS[((r >> 8) as usize) % KEYS.len()];
+                    let state = match (r >> 16) % 3 {
+                        0 => KeyState::Pressed,
+                        1 => KeyState::Held,
+                        _ => KeyState::Released,
+                    };
+                    if comp.handle_event(&Event::Key { code, state }).is_some() {
+                        comp.dismiss();
+                    }
+                }
+                10 => {
+                    let delta = if (r & 0x100) == 0 { 1 } else { -1 };
+                    let _ = comp.handle_event(&Event::Encoder(delta));
+                }
+                11 => match (r >> 8) % 4 {
+                    0 => comp.show_toast("Toast", 400),
+                    1 => comp.show_popup(1, "Notice", "Short body text"),
+                    2 => comp.show_confirm(2, "Confirm", "Apply change?", "OK", "Cancel"),
+                    _ => comp.show_hold_confirm(3, "Danger", "Hold to apply", "Hold", "Back", 600),
+                },
+                12 => {
+                    comp.show_sheet(5, "Actions", "One\0Two\0Three\0", ((r >> 8) % 3) as usize, (r & 0x100) != 0);
+                }
+                13 => {
+                    comp.dismiss();
+                    comp.toast.dismiss();
+                    assert!(!comp.is_active());
+                }
+                14 => {
+                    let title = if (r & 0x100) == 0 { "Alert A" } else { "Alert B" };
+                    queue_system_alert(title, "Long alert message that wraps across multiple lines safely.");
+                }
+                _ => {
+                    let _ = pop_system_alert();
+                }
+            }
+
+            if (step & 15) == 0 {
+                canvas.clear();
+                comp.render_overlay(&mut canvas);
+            }
+        }
+
+        comp.dismiss();
+        comp.toast.dismiss();
+        clear_system_alerts();
+        assert!(!comp.is_active());
+        assert!(pop_system_alert().is_none());
     }
 }

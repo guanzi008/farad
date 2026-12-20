@@ -60,16 +60,7 @@ pub const fn launcher_slot(id: u8) -> Launcher {
     match id {
         icon::APP_RADIO => Launcher::Radio,
         icon::APP_SETTINGS | icon::GEAR => Launcher::Settings,
-        icon::APP_EXPLORER | icon::FOLDER | icon::FILE_FOLDER => Launcher::Folder,
         icon::APP_TORCH => Launcher::Flashlight,
-        icon::APP_DIAG => Launcher::Diagnostics,
-        icon::APP_ABOUT => Launcher::Info,
-        icon::BEACON_TOWER => Launcher::Beacon,
-        icon::UPLOAD => Launcher::Upload,
-        icon::SECURITY => Launcher::Security,
-        icon::SYSTEM => Launcher::System,
-        icon::SLEEP => Launcher::Sleep,
-        icon::MESSAGE => Launcher::Message,
         _ => Launcher::Apps,
     }
 }
@@ -141,17 +132,8 @@ pub fn draw_icon_8(canvas: &mut Canvas, x: i16, y: i16, bits: &[u8; 8], color: C
 // ── 16x16 launcher artwork ───────────────────────────────────────────────────
 pub const ICON_16_RADIO: &[u8; 32] = &ICONS_16[Launcher::Radio as usize];
 pub const ICON_16_SETTINGS: &[u8; 32] = &ICONS_16[Launcher::Settings as usize];
-pub const ICON_16_FOLDER: &[u8; 32] = &ICONS_16[Launcher::Folder as usize];
 pub const ICON_16_FLASHLIGHT: &[u8; 32] = &ICONS_16[Launcher::Flashlight as usize];
-pub const ICON_16_DIAGNOSTICS: &[u8; 32] = &ICONS_16[Launcher::Diagnostics as usize];
-pub const ICON_16_INFO: &[u8; 32] = &ICONS_16[Launcher::Info as usize];
 pub const ICON_16_APPS: &[u8; 32] = &ICONS_16[Launcher::Apps as usize];
-pub const ICON_16_BEACON: &[u8; 32] = &ICONS_16[Launcher::Beacon as usize];
-pub const ICON_16_UPLOAD: &[u8; 32] = &ICONS_16[Launcher::Upload as usize];
-pub const ICON_16_SECURITY: &[u8; 32] = &ICONS_16[Launcher::Security as usize];
-pub const ICON_16_SYSTEM: &[u8; 32] = &ICONS_16[Launcher::System as usize];
-pub const ICON_16_SLEEP: &[u8; 32] = &ICONS_16[Launcher::Sleep as usize];
-pub const ICON_16_MESSAGE: &[u8; 32] = &ICONS_16[Launcher::Message as usize];
 
 // ── Named 8x8 system glyphs (resolved by `abi::icon` identifier) ─────────────
 pub const ICON_FOLDER: &[u8; 8] = sys(icon::FOLDER);
@@ -268,9 +250,9 @@ mod tests {
 
     #[test]
     fn launcher_slots_cover_dedicated_artwork() {
-        assert_eq!(launcher_slot(icon::BEACON_TOWER), Launcher::Beacon);
+        assert_eq!(launcher_slot(icon::APP_RADIO), Launcher::Radio);
         assert_eq!(launcher_slot(icon::GEAR), Launcher::Settings);
-        assert_eq!(launcher_slot(icon::SLEEP), Launcher::Sleep);
+        assert_eq!(launcher_slot(icon::APP_TORCH), Launcher::Flashlight);
         assert_eq!(launcher_slot(icon::FILE_BIN), Launcher::Apps);
         assert_eq!(icon_16(icon::APP_RADIO), ICON_16_RADIO);
     }

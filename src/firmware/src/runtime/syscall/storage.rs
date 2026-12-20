@@ -171,17 +171,13 @@ fn fs_read_stats(
 ) -> usize {
     if dst.len() >= 16 {
         let s = st.stats();
-        let fields = [
-            s.total_sectors,
-            s.used_sectors,
-            s.free_sectors,
-            s.deleted_sectors,
-            s.active_files,
-            0,
-        ];
-        for (i, &v) in fields.iter().enumerate() {
-            dst[i * 2..i * 2 + 2].copy_from_slice(&v.to_le_bytes());
-        }
+        dst[0..2].copy_from_slice(&s.total_sectors.to_le_bytes());
+        dst[2..4].copy_from_slice(&s.used_sectors.to_le_bytes());
+        dst[4..6].copy_from_slice(&s.free_sectors.to_le_bytes());
+        dst[6..8].copy_from_slice(&s.deleted_sectors.to_le_bytes());
+        dst[8..10].copy_from_slice(&s.active_files.to_le_bytes());
+        dst[10] = 0;
+        dst[11] = 0;
         dst[12..16].copy_from_slice(&s.wear_cycles.to_le_bytes());
         return 16;
     }

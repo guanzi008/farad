@@ -107,33 +107,33 @@ fn draw_row_title(
     } else {
         s.title
     };
-    let avail = (title_max - tx).max(0);
-    let title_w = text::str_width(title_str, &MUMATRIX);
-    let overflow = (title_w - avail).clamp(0, 255) as u8;
-
-    if is_sel && s.marquee_enabled && overflow > 0 {
-        text::draw_str_clipped(
-            canvas,
-            tx,
-            title_max,
-            s.marquee_x.min(overflow as i16),
-            s.y + text_dy,
-            title_str,
-            &MUMATRIX,
-            tc,
-        );
-    } else {
-        text::draw_str_ellipsis(
-            canvas,
-            tx,
-            s.y + text_dy,
-            title_str,
-            &MUMATRIX,
-            tc,
-            title_max,
-        );
+    if is_sel && s.marquee_enabled {
+        let avail = (title_max - tx).max(0);
+        let overflow = (text::str_width(title_str, &MUMATRIX) - avail).clamp(0, 255) as u8;
+        if overflow > 0 {
+            text::draw_str_clipped(
+                canvas,
+                tx,
+                title_max,
+                s.marquee_x.min(overflow as i16),
+                s.y + text_dy,
+                title_str,
+                &MUMATRIX,
+                tc,
+            );
+            return overflow;
+        }
     }
-    overflow
+    text::draw_str_ellipsis(
+        canvas,
+        tx,
+        s.y + text_dy,
+        title_str,
+        &MUMATRIX,
+        tc,
+        title_max,
+    );
+    0
 }
 
 #[inline(never)]

@@ -287,17 +287,7 @@ impl BgManager {
                 // without adding to `SUSPENDED_INOS` because we reload immediately.
                 #[cfg(feature = "app_hibernation")]
                 Self::hibernate_slot_tail(&s);
-                if s.entry_point != 0 {
-                    let _ = Self::invoke_slot_op(
-                        idx,
-                        kernel::proc::abi::KRX_OP_EXIT,
-                        core::ptr::null(),
-                    );
-                }
-                Self::stop_pid(s.pid);
-                if s.pid.0 != 0 {
-                    crate::orchestrator::reap_pid_only(s.pid);
-                }
+                Self::evict_slot(idx, false);
             }
         }
         (out, n)
@@ -316,59 +306,44 @@ impl BgManager {
     /// Find the lowest 8-byte-aligned disjoint Zone A offset of length `aligned_len` (first-fit,
     /// reusing gaps left by unloaded driver modules without heap fragmentation).
     fn find_zone_a_gap(aligned_len: usize) -> Option<usize> {
-        Self::find_zone_a_gap_within(aligned_len, Self::zone_a_limit())
+        Self::find_zone_a_gap_within(aligned_len, Self::zone_a_limit(), 0)
     }
 
     /// Check whether evicting strictly lower-priority non-`Safety` slots (and `.lng` cache) would
     /// actually yield a contiguous gap of `aligned_len` within `zone_a_limit`, preventing pointless
     /// evictions on doomed allocations.
     fn can_fit_after_evicting_lower(aligned_len: usize, priority: Priority) -> bool {
-        let limit = Self::zone_a_limit();
-        if aligned_len > limit {
-            return false;
-        }
-        let slots = slots_ref();
-        for k in 0..=MAX_BG_SLOTS {
-            let cand = if k == 0 {
-                0
-            } else {
-                let s = &slots[k - 1];
-                if !s.active || (s.priority != Priority::Safety && (s.priority as u8) < (priority as u8)) {
-                    continue;
-                }
-                (s.end_off() + 7) & !7
-            };
-            let cand_end = cand + aligned_len;
-            if cand_end > limit {
-                continue;
-            }
-            let mut overlaps = false;
-            for other in slots {
-                if other.active
-                    && (other.priority == Priority::Safety
-                        || (other.priority as u8) >= (priority as u8))
-                    && cand < other.end_off()
-                    && cand_end > other.arena_off as usize
-                {
-                    overlaps = true;
-                    break;
-                }
-            }
-            if !overlaps {
-                return true;
-            }
-        }
-        false
+        Self::find_zone_a_gap_within(aligned_len, Self::zone_a_limit(), priority as u8).is_some()
     }
 
-    fn find_zone_a_gap_within(aligned_len: usize, zone_a_limit: usize) -> Option<usize> {
+    #[inline(never)]
+    fn find_zone_a_gap_within(
+        aligned_len: usize,
+        zone_a_limit: usize,
+        min_prio: u8,
+    ) -> Option<usize> {
         const LANG_CACHE_MAX_BYTES: usize = 272;
+        if aligned_len > zone_a_limit {
+            return None;
+        }
         let slots = slots_ref();
+        let ignore_lang = min_prio != 0;
         #[cfg(feature = "filesystem")]
-        let lang_end = (crate::services::lang::zone_a_end_bytes() + 7) & !7;
+        let lang_end = if ignore_lang {
+            0
+        } else {
+            (crate::services::lang::zone_a_end_bytes() + 7) & !7
+        };
         #[cfg(not(feature = "filesystem"))]
         let lang_end = 0usize;
         let lang_start = lang_end.saturating_sub(LANG_CACHE_MAX_BYTES) & !7;
+
+        let keep = |s: &BgSlot| {
+            s.active
+                && (min_prio == 0
+                    || s.priority == Priority::Safety
+                    || (s.priority as u8) >= min_prio)
+        };
 
         let mut best: Option<usize> = None;
         for k in 0..=(MAX_BG_SLOTS + 1) {
@@ -381,7 +356,7 @@ impl BgManager {
                 lang_end
             } else {
                 let s = &slots[k - 1];
-                if !s.active {
+                if !keep(s) {
                     continue;
                 }
                 (s.end_off() + 7) & !7
@@ -395,7 +370,7 @@ impl BgManager {
             }
             let mut overlaps = false;
             for other in slots {
-                if other.active && cand < other.end_off() && cand_end > other.arena_off as usize {
+                if keep(other) && cand < other.end_off() && cand_end > other.arena_off as usize {
                     overlaps = true;
                     break;
                 }
@@ -478,28 +453,43 @@ impl BgManager {
         }
     }
 
-    /// Suspend and reap a single lowest-priority non-`Safety` Zone A slot (used to recover
-    /// when `PROC_TABLE` is full so foreground launches never fail with `Out of RAM.`).
+    /// Pick the best evictable non-`Safety` Zone A slot whose priority is `< max_prio`
+    /// (pass `u8::MAX` to consider all non-`Safety` slots). When `prefer_high_end` is true,
+    /// prefers highest `end_off` first (to directly lower the watermark); otherwise prefers
+    /// lowest priority first, breaking ties by highest `end_off`.
     #[inline(never)]
-    pub fn reclaim_one_slot() -> bool {
+    fn pick_victim(max_prio: u8, prefer_high_end: bool) -> Option<usize> {
+        let slots = slots_ref();
         let mut victim: Option<usize> = None;
-        for (idx, s) in slots_ref().iter().enumerate() {
-            if !s.active || s.priority == Priority::Safety {
+        for (idx, s) in slots.iter().enumerate() {
+            let p = s.priority as u8;
+            if !s.active || s.priority == Priority::Safety || p >= max_prio {
                 continue;
             }
             let replace = match victim {
                 None => true,
                 Some(v) => {
-                    let cur = &slots_ref()[v];
-                    (s.priority as u8) < (cur.priority as u8)
-                        || (s.priority == cur.priority && s.end_off() > cur.end_off())
+                    let cur = &slots[v];
+                    let cp = cur.priority as u8;
+                    if prefer_high_end {
+                        s.end_off() > cur.end_off() || (s.end_off() == cur.end_off() && p < cp)
+                    } else {
+                        p < cp || (p == cp && s.end_off() > cur.end_off())
+                    }
                 }
             };
             if replace {
                 victim = Some(idx);
             }
         }
-        if let Some(idx) = victim {
+        victim
+    }
+
+    /// Suspend and reap a single lowest-priority non-`Safety` Zone A slot (used to recover
+    /// when `PROC_TABLE` is full so foreground launches never fail with `Out of RAM.`).
+    #[inline(never)]
+    pub fn reclaim_one_slot() -> bool {
+        if let Some(idx) = Self::pick_victim(u8::MAX, false) {
             Self::evict_slot(idx, true);
             true
         } else {
@@ -554,28 +544,11 @@ impl BgManager {
                 continue;
             }
             // Step 2: only evict strictly lower-priority non-Safety slots if eviction can succeed.
-            let mut victim: Option<usize> = None;
-            if Self::can_fit_after_evicting_lower(aligned_len, priority) {
-                for (i, s) in slots_ref().iter().enumerate() {
-                    if !s.active
-                        || s.priority == Priority::Safety
-                        || (s.priority as u8) >= (priority as u8)
-                    {
-                        continue;
-                    }
-                    let replace = match victim {
-                        None => true,
-                        Some(v) => {
-                            let cur = &slots_ref()[v];
-                            (s.priority as u8) < (cur.priority as u8)
-                                || (s.priority == cur.priority && s.end_off() > cur.end_off())
-                        }
-                    };
-                    if replace {
-                        victim = Some(i);
-                    }
-                }
-            }
+            let victim = if Self::can_fit_after_evicting_lower(aligned_len, priority) {
+                Self::pick_victim(priority as u8, false)
+            } else {
+                None
+            };
             if let Some(v) = victim {
                 Self::evict_slot(v, true);
                 continue;
@@ -673,18 +646,7 @@ impl BgManager {
         {
             crate::services::lang::reset_arena_cache();
         }
-        // 2. If compacting fragmented holes alone frees enough Zone B, keep ALL services alive!
-        #[cfg(feature = "filesystem")]
-        if crate::data::arena::TRANSIENT_ARENA_BYTES
-            .saturating_sub(crate::data::arena::zone_a_used_bytes())
-            < needed_zone_b
-            && crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(Self::live_bytes())
-                >= needed_zone_b
-            && Self::is_fragmented()
-        {
-            super::loader::compact_zone_a();
-        }
-        // 3. Suspend lowest-priority non-Safety slots until live bytes fit, then compact if needed.
+        // 2. Suspend lowest-priority non-Safety slots until live bytes fit, compacting holes when sufficient.
         loop {
             let used = crate::data::arena::zone_a_used_bytes();
             if crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(used) >= needed_zone_b {
@@ -706,30 +668,7 @@ impl BgManager {
             // When `pkg_ino == 0` (synthetic test slots that cannot reload), prefer highest end_off
             // so evicting directly lowers the watermark.
             let can_compact = slots_ref().iter().any(|s| s.active && s.pkg_ino != 0);
-            let mut victim: Option<usize> = None;
-            for (idx, s) in slots_ref().iter().enumerate() {
-                if !s.active || s.priority == Priority::Safety {
-                    continue;
-                }
-                let replace = match victim {
-                    None => true,
-                    Some(v) => {
-                        let cur = &slots_ref()[v];
-                        if can_compact {
-                            (s.priority as u8) < (cur.priority as u8)
-                                || (s.priority == cur.priority && s.end_off() > cur.end_off())
-                        } else {
-                            s.end_off() > cur.end_off()
-                                || (s.end_off() == cur.end_off()
-                                    && (s.priority as u8) < (cur.priority as u8))
-                        }
-                    }
-                };
-                if replace {
-                    victim = Some(idx);
-                }
-            }
-            if let Some(idx) = victim {
+            if let Some(idx) = Self::pick_victim(u8::MAX, !can_compact) {
                 Self::evict_slot(idx, true);
             } else {
                 return used;

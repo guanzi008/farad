@@ -87,11 +87,11 @@ impl kern_platform_traits::wdt::WatchdogDevice for BspWatchdog {
     }
 }
 
-#[derive(Clone, Copy, Default)]
 /// Configure `TIM1_CH3` (PB6 Red, AF11), `TIM2_CH1` (PA15 Green, AF2), and `TIM3_CH2` (PB5 Blue, AF1)
 /// with CCR=0 before switching the pins to alternate function to guarantee zero boot glitch.
 #[cfg(feature = "target_k10pro")]
 fn ensure_k10pro_rgb_pwm_init() {
+    use buses::{RGB_ACTIVE_LOW, RGB_PWM_ARR, RGB_PWM_INIT};
     if RGB_PWM_INIT.load(core::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -204,7 +204,7 @@ impl kern_platform_traits::display::BacklightOutput for BspBacklight {
             ensure_k10pro_rgb_pwm_init();
             // level in 0..=64 (2^6), rgb[i] in 0..=256 (2^8) -> >> 14 maps exact 0..=2021 (no div).
             let scale = |ch: u16| -> u32 {
-                ((lvl as u32) * (ch.min(256) as u32) * (RGB_PWM_ARR + 1)) >> 14
+                ((lvl as u32) * (ch.min(256) as u32) * (buses::RGB_PWM_ARR + 1)) >> 14
             };
             #[cfg(all(not(test), target_arch = "arm"))]
             unsafe {

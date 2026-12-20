@@ -385,7 +385,7 @@ fn zone_a_alloc_never_overwrites_loaded_foreground_zone_b() {
     // Simulate a foreground app loaded at pinned Zone B offset 256 (immune to parallel
     // host tests touching global `NATIVE_SLOT` by using `find_zone_a_gap_within` directly).
     let fg_limit = 256usize;
-    assert_eq!(BgManager::find_zone_a_gap_within(256, fg_limit), Some(0));
+    assert_eq!(BgManager::find_zone_a_gap_within(256, fg_limit, 0), Some(0));
     assert!(BgManager::alloc_slot(
         Pid(10),
         KrxExecType::Daemon,
@@ -396,7 +396,7 @@ fn zone_a_alloc_never_overwrites_loaded_foreground_zone_b() {
     )
     .is_ok());
     // Any further Zone A allocation would overlap Zone B [256..) and must be refused.
-    assert_eq!(BgManager::find_zone_a_gap_within(64, fg_limit), None);
+    assert_eq!(BgManager::find_zone_a_gap_within(64, fg_limit, 0), None);
     // Stopping the daemon frees [0..256) so Zone A can allocate below `fg_limit` again,
     // while a local `NativeExecSlot` with pinned `arena_off = 256` never shifts its base.
     let mut fg: super::super::native_runner::NativeExecSlot = unsafe { core::mem::zeroed() };
@@ -405,7 +405,7 @@ fn zone_a_alloc_never_overwrites_loaded_foreground_zone_b() {
     let pinned = fg.arena_base();
     assert!(BgManager::stop_pid(Pid(10)));
     assert_eq!(BgManager::zone_a_used_bytes(), 0);
-    assert_eq!(BgManager::find_zone_a_gap_within(64, fg_limit), Some(0));
+    assert_eq!(BgManager::find_zone_a_gap_within(64, fg_limit, 0), Some(0));
     assert_eq!(fg.arena_base(), pinned);
 
     BgManager::reset();
@@ -492,7 +492,7 @@ fn fuzz_zone_a_zone_b_fg_lifecycle_interleaving() {
             let aligned = (sz + 7) & !7;
             let limit = fg_arena_off.map_or(ZONE_A_MAX_BYTES, |o| o.min(ZONE_A_MAX_BYTES));
             let free_idx = slots_ref().iter().position(|s| !s.active);
-            if let (Some(idx), Some(off)) = (free_idx, BgManager::find_zone_a_gap_within(aligned, limit)) {
+            if let (Some(idx), Some(off)) = (free_idx, BgManager::find_zone_a_gap_within(aligned, limit, 0)) {
                 let pid = next_pid;
                 next_pid = if next_pid >= 240 { 2 } else { next_pid + 1 };
                 let s = &mut slots_mut()[idx];

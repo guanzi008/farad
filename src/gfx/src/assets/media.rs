@@ -2232,7 +2232,7 @@ mod tests {
             },
             GridTile {
                 title: "About",
-                icon_bmp: icons::ICON_16_INFO,
+                icon_bmp: icons::ICON_16_APPS,
             },
         ];
         let mut gm = GridState::new(&LAUNCHER_ITEMS, "Home");

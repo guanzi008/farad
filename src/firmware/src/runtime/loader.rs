@@ -517,12 +517,19 @@ pub fn resume_suspended_daemons() {
     spawn_apps_matching(Some(&inos));
 }
 
-/// Display a concise, actionable error popup for KRX package launch failures.
+/// Display a concise error popup for KRX package launch failures without storing a verbose
+/// help-sentence table in resident ROM.
 pub fn show_launch_error_dialog(path: &str, err: KrxLaunchError) {
+    let code = err.index();
+    let mut msg = [b'E', b'r', b'r', b' ', b'0', b'0'];
+    let (tens, ones) = utils::math::div10_u16(code as u16);
+    msg[4] = b'0' + tens as u8;
+    msg[5] = b'0' + ones as u8;
+    let msg_str = unsafe { core::str::from_utf8_unchecked(&msg) };
     crate::services::show_confirm(
         crate::orchestrator::compositor::TAG_SYSTEM_ALERT,
         crate::apps::launcher::catalog::extract_filename(path),
-        err.describe(),
+        msg_str,
         "OK",
         "",
     );

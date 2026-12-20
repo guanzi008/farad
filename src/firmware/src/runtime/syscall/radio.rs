@@ -156,8 +156,7 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
                 tx_end(if perm.is_granted() { 0 } else { (perm as usize) + 1 })
             } else {
                 r.request_tx_stop();
-                sync_tx_irq(r.is_tx());
-                0
+                tx_end(0)
             }
         }
         prop::RF_MONITOR => {
@@ -237,8 +236,7 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
             let dur = a2 as u16;
             if dur == 0 {
                 r.stop_1750hz();
-                sync_tx_irq(r.is_tx());
-                0
+                tx_end(0)
             } else {
                 let (actor, env) = tx_begin();
                 tx_end(usize::from(!r.trigger_1750hz(actor, dur, &env)))
