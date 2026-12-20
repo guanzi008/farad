@@ -208,6 +208,10 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             }
             1
         }
+        5 => {
+            api.show_confirm(MODAL_DEL, b"Delete", b"Delete this script?", b"Delete", b"Cancel", 0);
+            1
+        }
         8 => {
             let p = copy_bytes(&mut st.path_buf, 0, b"/user/scripts/script0.lua");
             set_byte(&mut st.path_buf, 20, b'1' + st.count.min(8));

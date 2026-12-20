@@ -61,7 +61,7 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
     if st.vm_state != VM_RUNNING || st.wait_ms > 0 {
         return 0;
     }
-    let mut budget = 640u16;
+    let mut budget = 1280u16;
     let clen = st.code_len as usize;
     while budget > 0 && st.vm_state == VM_RUNNING && st.wait_ms == 0 {
         budget -= 1;

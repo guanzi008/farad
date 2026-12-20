@@ -14,18 +14,18 @@ use shared::*;
 /// Standard Lua 5.x / Luau descriptive error messages (word-wrapped across 2 lines).
 const ERR_MSGS: &[u8] = b"\
 runtime error\0\
-bytecode limit (224B)\0\
-too many locals (>16)\0\
+bytecode limit (640B)\0\
+too many locals (>24)\0\
 attempt to call a nil value\0\
 unexpected symbol near token\0\
 'end' expected to close block\0\
 ')' expected to close call\0\
-too many functions (>6)\0\
+too many functions (>12)\0\
 block nesting limit exceeded\0\
-stack overflow (max 20)\0\
+stack overflow (max 32)\0\
 attempt to divide by zero\0\
 sandbox permission denied\0\
-call stack overflow (max 6)\0\
+call stack overflow (max 12)\0\
 unfinished string literal\0";
 
 const ERR_TAGS: &[u8] = b"SYNTAX\0LIMIT\0SANDBOX\0RUNTIME\0";

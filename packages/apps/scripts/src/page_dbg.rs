@@ -10,11 +10,53 @@ use kern_sdk::{
 };
 use shared::*;
 
-fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
+fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
-    let st = unsafe { &*(arg as *const ScriptState) };
+    let st = unsafe { &mut *(arg as *mut ScriptState) };
+    if cmd == 1 {
+        st.tick_ctr = st.tick_ctr.wrapping_add(1);
+        let dt = (st.ev_payload as u16).max(16);
+        if st.held_dir != 0 && st.view != VIEW_RUN {
+            let dt8 = (dt as u8).min(60);
+            if st.repeat_ms > dt8 {
+                st.repeat_ms -= dt8;
+            } else {
+                st.repeat_ms = if api.prop_get(kern_sdk::prop::FAST_SCROLL) != 0 { 45 } else { 95 };
+                return ctrl_chain(PAGE_CTRL, 2, 0);
+            }
+        }
+        if st.view == VIEW_LIST {
+            if st.scanned < 2 {
+                st.scanned += 1;
+                if st.scanned == 2 {
+                    return ctrl_chain(PAGE_SCAN, 0, CTRL_ALSO_SYNC);
+                }
+            }
+            let diff = st.target_y - st.cur_y;
+            if diff != 0 {
+                st.cur_y += if diff > 0 { (diff + 3) >> 2 } else { (diff - 3) >> 2 };
+                return 1;
+            }
+            return 0;
+        }
+        if st.view == VIEW_EDIT {
+            return ctrl_chain(PAGE_T9, 9, 0);
+        }
+        if st.view == VIEW_RUN && st.vm_state == VM_RUNNING {
+            if st.wait_key != 0 {
+                return 0;
+            }
+            if st.wait_ms > dt {
+                st.wait_ms -= dt;
+                return 0;
+            }
+            st.wait_ms = 0;
+            return CTRL_STEP_VM;
+        }
+        return 0;
+    }
     const VM_STATES: &[u8] = b"Ready\0Running\0Done\0Error\0";
     if st.con_count == 0 {
         api.draw_text(

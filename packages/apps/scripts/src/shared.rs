@@ -23,6 +23,19 @@ pub const PAGE_BI2: u8 = 12;
 pub const PAGE_TOOLBOX: u8 = 13;
 pub const PAGE_BI3: u8 = 14;
 pub const PAGE_ERR: u8 = 15;
+pub const PAGE_CTRL: u8 = 16;
+
+/// Tail-chain return encoding from `PAGE_CTRL` to `main.rs` (zero nested `call_paged`).
+pub const CTRL_START: u32 = 2;
+pub const CTRL_STEP_VM: u32 = 3;
+pub const CTRL_CHAIN_BIT: u32 = 1 << 12;
+pub const CTRL_ALSO_START: u32 = 1 << 13;
+pub const CTRL_ALSO_SYNC: u32 = 1 << 14;
+
+#[inline(always)]
+pub const fn ctrl_chain(pg: u8, cmd: u8, flags: u32) -> u32 {
+    CTRL_CHAIN_BIT | flags | ((pg as u32) << 4) | ((cmd as u32) & 0x0F)
+}
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -36,15 +49,16 @@ pub const MODAL_NEW_NAME: u8 = 73;
 
 /// Sliding viewport window of cached script metadata (unbounded total count up to 255).
 pub const WIN_SCRIPTS: usize = 8;
-pub const MAX_SRC: usize = 256;
-pub const MAX_CODE: usize = 224;
-pub const MAX_STRS: usize = 80;
-pub const MAX_VARS: usize = 16;
-pub const MAX_FUNCS: usize = 6;
-pub const MAX_CALL_DEPTH: usize = 6;
-pub const MAX_STACK: usize = 20;
+pub const MAX_SRC: usize = 768;
+pub const MAX_CODE: usize = 640;
+pub const MAX_STRS: usize = 192;
+pub const MAX_VARS: usize = 24;
+pub const MAX_FUNCS: usize = 12;
+pub const MAX_CALL_DEPTH: usize = 12;
+pub const MAX_STACK: usize = 32;
 pub const MAX_CON_LINES: usize = 6;
 pub const CON_COLS: usize = 24;
+pub const MAX_ARR: usize = 32;
 
 // Sandbox permission bits
 pub const PERM_CONSOLE: u8 = 1 << 0;
@@ -187,8 +201,14 @@ pub const BI_BL_MAX: u8 = 86;
 pub const BI_VOL: u8 = 87;
 pub const BI_MIC: u8 = 88;
 pub const BI_CAPS: u8 = 89;
-pub const BI_COUNT: u8 = 90;
-pub const MAX_LINE_MAP: usize = 16;
+pub const BI_TGET: u8 = 90;
+pub const BI_TSET: u8 = 91;
+pub const BI_TPUSH: u8 = 92;
+pub const BI_TPOP: u8 = 93;
+pub const BI_TLEN: u8 = 94;
+pub const BI_TCLR: u8 = 95;
+pub const BI_COUNT: u8 = 96;
+pub const MAX_LINE_MAP: usize = 32;
 pub const MAX_UNDO: usize = 48;
 
 pub const MODAL_EDIT_ACT: u8 = 74;
@@ -251,7 +271,7 @@ pub fn line_for_pc(st: &ScriptState, pc: u16) -> u8 {
     let mut i = n;
     while i > 0 {
         i -= 1;
-        if (unsafe { *st.line_pcs.get_unchecked(i) } as u16) <= pc {
+        if unsafe { *st.line_pcs.get_unchecked(i) } <= pc {
             return unsafe { *st.line_nums.get_unchecked(i) };
         }
     }
@@ -260,8 +280,8 @@ pub fn line_for_pc(st: &ScriptState, pc: u16) -> u8 {
 pub const RES_FOR_STEP: u8 = 9;
 pub const RES_COMPOUND: u8 = 10;
 
-pub const MAX_CF: usize = 6;
-pub const MAX_GFX_CMDS: usize = 10;
+pub const MAX_CF: usize = 8;
+pub const MAX_GFX_CMDS: usize = 24;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -428,6 +448,8 @@ pub struct ScriptState {
     pub cf_a: [u16; MAX_CF],
     pub cf_b: [u16; MAX_CF],
     pub cf_c: [u8; MAX_CF],
+    /// Optional `for` step variable slot per control-flow frame (`0` = default step `+1`).
+    pub cf_step: [u8; MAX_CF],
     /// Per-loop `break` patch chain (operand addresses linked through JMP operands; 0 = empty).
     pub cf_brk: [u16; MAX_CF],
     pub wait_ms: u16,
@@ -460,8 +482,15 @@ pub struct ScriptState {
     pub undo_len: u8,
     pub undo_dirty: u8,
     pub line_map_len: u8,
-    pub line_pcs: [u8; MAX_LINE_MAP],
+    pub line_pcs: [u16; MAX_LINE_MAP],
     pub line_nums: [u8; MAX_LINE_MAP],
+    /// Dynamic 32-element Lua array/table (`tbl.tget`/`tset`/`tpush`/`tpop`/`tlen`/`tclr`).
+    pub arr_len: u8,
+    pub ev_kind: u8,
+    pub ev_key: u8,
+    pub ev_flags: u8,
+    pub ev_payload: u32,
+    pub arr: [i32; MAX_ARR],
 }
 
 // ── Shared bytecode emitters (PAGE_COMPILE / PAGE_BLOCK / PAGE_EXPR) ──
@@ -544,6 +573,7 @@ pub fn cf_push(st: &mut ScriptState, kind: u8, a: u16, b: u16, c: u8) {
             *st.cf_a.get_unchecked_mut(sp) = a;
             *st.cf_b.get_unchecked_mut(sp) = b;
             *st.cf_c.get_unchecked_mut(sp) = c;
+            *st.cf_step.get_unchecked_mut(sp) = 0;
             *st.cf_brk.get_unchecked_mut(sp) = 0;
         }
         st.cf_sp = (sp + 1) as u8;

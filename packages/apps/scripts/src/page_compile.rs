@@ -134,6 +134,20 @@ fn read_var(st: &mut ScriptState) -> u8 {
 
 
 #[inline(never)]
+fn finish_for(st: &mut ScriptState, ivar: u8, lim: u8, step_v: u8) {
+    skip_kw(st, 0x7798); // do
+    let top = st.code_len;
+    emit2(st, OP_LOAD, ivar);
+    emit2(st, OP_LOAD, lim);
+    emit(st, OP_LE);
+    let jz_at = emit_jmp0(st, OP_JZ);
+    cf_push(st, CF_FOR, top, jz_at, ivar);
+    if step_v != 0 && st.cf_sp > 0 {
+        unsafe { *st.cf_step.get_unchecked_mut((st.cf_sp - 1) as usize) = step_v };
+    }
+}
+
+#[inline(never)]
 fn step_compile(st: &mut ScriptState) -> u32 {
     // 1) Finish pending action from PAGE_EXPR return
     let res = st.cmp_resume;
@@ -174,26 +188,13 @@ fn step_compile(st: &mut ScriptState) -> u32 {
                 st.cmp_aux = lim as u16;
                 return need_expr(st, RES_FOR_STEP);
             }
-            skip_kw(st, 0x7798); // do
-            let top = st.code_len;
-            emit2(st, OP_LOAD, ivar);
-            emit2(st, OP_LOAD, lim);
-            emit(st, OP_LE);
-            let jz_at = emit_jmp0(st, OP_JZ);
-            cf_push(st, CF_FOR, top, jz_at, ivar & 0x0F);
+            finish_for(st, ivar, lim, 0);
         }
         RES_FOR_STEP => {
             let ivar = st.cmp_slot;
-            let lim = st.cmp_aux as u8;
             let step_v = lookup_var(st, 0xE000 | (ivar as u16));
             emit2(st, OP_STORE, step_v);
-            skip_kw(st, 0x7798); // do
-            let top = st.code_len;
-            emit2(st, OP_LOAD, ivar);
-            emit2(st, OP_LOAD, lim);
-            emit(st, OP_LE);
-            let jz_at = emit_jmp0(st, OP_JZ);
-            cf_push(st, CF_FOR, top, jz_at, (ivar & 0x0F) | (step_v << 4));
+            finish_for(st, ivar, st.cmp_aux as u8, step_v);
         }
         _ => {}
     }
@@ -212,13 +213,10 @@ fn step_compile(st: &mut ScriptState) -> u32 {
             return 1;
         }
         let save = st.cmp_pos;
-        if st.code_len == 0 {
-            st.line_map_len = 0;
-        }
         let n = st.line_map_len as usize;
-        if n < MAX_LINE_MAP && (n == 0 || (unsafe { *st.line_pcs.get_unchecked(n - 1) } as u16) != st.code_len) {
+        if n < MAX_LINE_MAP && (n == 0 || unsafe { *st.line_pcs.get_unchecked(n - 1) } != st.code_len) {
             unsafe {
-                *st.line_pcs.get_unchecked_mut(n) = st.code_len as u8;
+                *st.line_pcs.get_unchecked_mut(n) = st.code_len;
                 *st.line_nums.get_unchecked_mut(n) = line_at_pos(st, save);
             }
             st.line_map_len = (n + 1) as u8;

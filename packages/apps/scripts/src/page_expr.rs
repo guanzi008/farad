@@ -9,12 +9,12 @@ use shared::*;
 
 #[inline(always)]
 fn is_alpha(c: u8) -> bool {
-    (c >= b'a' && c <= b'z') || (c >= b'A' && c <= b'Z') || c == b'_'
+    (c | 32).wrapping_sub(b'a') < 26 || c == b'_'
 }
 
 #[inline(always)]
 fn is_alnum(c: u8) -> bool {
-    is_alpha(c) || (c >= b'0' && c <= b'9')
+    is_alpha(c) || c.wrapping_sub(b'0') < 10
 }
 
 #[inline(never)]
@@ -72,21 +72,6 @@ fn read_id(st: &mut ScriptState) -> (usize, usize) {
         st.cmp_pos += 1;
     }
     (s, st.cmp_pos as usize)
-}
-
-#[inline(never)]
-fn eq_s(st: &ScriptState, s: usize, e: usize, kw: &[u8]) -> bool {
-    if e - s != kw.len() {
-        return false;
-    }
-    let mut i = 0usize;
-    while i < kw.len() {
-        if byte_at(&st.src, s + i) != byte_at(kw, i) {
-            return false;
-        }
-        i += 1;
-    }
-    true
 }
 
 #[inline(never)]
@@ -204,6 +189,12 @@ fn lookup_builtin(st: &ScriptState, s: usize, e: usize) -> u8 {
         0xB796, // 87: vol
         0x907E, // 88: mic
         0x048C, // 89: caps
+        0x6F19, // 90: tget
+        0xA225, // 91: tset
+        0x85F9, // 92: tpush
+        0x96A8, // 93: tpop
+        0x8458, // 94: tlen
+        0x5EFA, // 95: tclr
     ];
     let h = hash_id(&st.src, s, e);
     let mut i = 0usize;
@@ -287,16 +278,20 @@ fn parse_primary(st: &mut ScriptState) {
     }
     if is_alpha(c) {
         let (mut s, mut e) = read_id(st);
-        if eq_s(st, s, e, b"not") {
+        let kw_h = hash_id(&st.src, s, e);
+        if kw_h == 0x9596 {
+            // not
             parse_primary(st);
             emit(st, OP_NOT);
             return;
         }
-        if eq_s(st, s, e, b"true") {
+        if kw_h == 0x9FE5 {
+            // true
             emit(st, OP_PUSH_1);
             return;
         }
-        if eq_s(st, s, e, b"false") || eq_s(st, s, e, b"nil") {
+        if kw_h == 0xCEF0 || kw_h == 0x94C8 {
+            // false / nil
             emit(st, OP_PUSH_0);
             return;
         }
@@ -411,10 +406,13 @@ fn parse_expr(st: &mut ScriptState) {
         skip_hws(st);
         let save = st.cmp_pos;
         let (s, e) = read_id(st);
-        if eq_s(st, s, e, b"and") {
+        let lh = hash_id(&st.src, s, e);
+        if lh == 0x5E18 {
+            // and
             parse_cmp(st);
             emit(st, OP_AND);
-        } else if eq_s(st, s, e, b"or") {
+        } else if lh == 0x7906 {
+            // or
             parse_cmp(st);
             emit(st, OP_OR);
         } else {

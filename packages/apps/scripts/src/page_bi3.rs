@@ -93,7 +93,7 @@ fn exec_bi3(api: &KrxApiTable, st: &mut ScriptState) {
     if bi < 57 || bi >= BI_COUNT {
         return;
     }
-    if (bi >= BI_VFO) && (st.active_perms & PERM_SYS) == 0 {
+    if bi >= BI_VFO && bi <= BI_CAPS && (st.active_perms & PERM_SYS) == 0 {
         st.cmp_err = ERR_PERM;
         st.err_line = line_for_pc(st, st.pc.saturating_sub(1));
         st.gfx_mode = 0;
@@ -206,6 +206,49 @@ fn exec_bi3(api: &KrxApiTable, st: &mut ScriptState) {
             } else {
                 0
             }
+        }
+        BI_TGET => {
+            let i = a0 as usize;
+            if a0 >= 0 && i < MAX_ARR {
+                unsafe { *st.arr.get_unchecked(i) }
+            } else {
+                0
+            }
+        }
+        BI_TSET => {
+            let i = a0 as usize;
+            if a0 >= 0 && i < MAX_ARR {
+                unsafe { *st.arr.get_unchecked_mut(i) = a1 };
+                if (i as u8) >= st.arr_len {
+                    st.arr_len = (i + 1) as u8;
+                }
+                1
+            } else {
+                0
+            }
+        }
+        BI_TPUSH => {
+            let n = st.arr_len as usize;
+            if n < MAX_ARR {
+                unsafe { *st.arr.get_unchecked_mut(n) = a0 };
+                st.arr_len = (n + 1) as u8;
+                st.arr_len as i32
+            } else {
+                0
+            }
+        }
+        BI_TPOP => {
+            if st.arr_len > 0 {
+                st.arr_len -= 1;
+                unsafe { *st.arr.get_unchecked(st.arr_len as usize) }
+            } else {
+                0
+            }
+        }
+        BI_TLEN => st.arr_len as i32,
+        BI_TCLR => {
+            st.arr_len = 0;
+            0
         }
         _ => 0,
     };

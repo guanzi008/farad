@@ -35,6 +35,7 @@ blocks = [
     "page_toolbox.rs",
     "page_bi3.rs",
     "page_err.rs",
+    "page_ctrl.rs",
 ]
 
 [[action]]

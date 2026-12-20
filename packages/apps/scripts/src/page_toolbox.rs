@@ -26,13 +26,13 @@ break\0\x02\
 rf.freq()\x01\0\
 rf.rssi()\x01\0\
 rf.tune(\x01)\0\
-rf.sweep(\x01,25000,12)\0\
+rf.sweep(\x01,25000,8)\0\
 rf.bin(\x01)\0\
 rf.sql()\x01\0\
 rf.dtmf(\x01,80)\0\x02\
 gfx.clear()\x01\0\
 gfx.text(4,18,\x01)\0\
-gfx.bar(4,38,120,9,\x01)\0\
+gfx.bar(4,38,99,9,\x01)\0\
 gfx.fill(\x01,10,24,14,1)\0\
 gfx.circle(64,32,\x01,1)\0\
 ui.toast(\"\x01\",800)\0\
@@ -43,15 +43,14 @@ sys.tone(\x01,80)\0\
 key()\x01\0\
 waitkey()\x01\0\
 sys.bt_tx(\"\x01\")\0\x02\
-math.clamp(\x01,0,100)\0\
+math.clamp(\x01,0,99)\0\
 math.min(\x01,0)\0\
 math.max(\x01,0)\0\
 math.rand(\x01)\0\
-bit.band(\x01,255)\0\x02\
+bit.band(\x01,15)\0\x02\
 fs.read(\"\x01\")\0\
 fs.write(\"\x01\",0)\0\
 fs.append(\"\x01\",0)\0\
-fs.exists(\"\x01\")\0\
 fs.del(\"\x01\")\0\x02\
 -- S-Meter\nwhile key()==0 do\n  gfx.clear()\n  gfx.bar(4,36,120,9,rf.rssi()+130)\n  sys.wait(60)\nend\x01\0\
 -- Sweep\nrf.sweep(\x01,25000,8)\nfor i=0,7 do\n  gfx.fill(4+i*14,20,9,rf.bin(i)+130,1)\nend\0\
