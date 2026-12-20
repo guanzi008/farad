@@ -354,6 +354,7 @@ mod tests {
 
     #[test]
     fn extent_streamer_coalesces_contiguous_and_sparse_runs() {
+        let _bg_guard = crate::runtime::background::tests::BgTestGuard::lock();
         assert_eq!(coalesce_phys_run(&[10, 11, 12, 13, 20, 21]), (10, 4));
         assert_eq!(coalesce_phys_run(&[20, 21, 5]), (20, 2));
         assert_eq!(coalesce_phys_run(&[0, 0, 0, 7]), (0, 3));
