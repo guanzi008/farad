@@ -1,6 +1,13 @@
-//! P1 v2 Block 8 (`PAGE_RDS`): Zero-Gap Continuous 64-Symbol (54 ms) 9,500 Hz `PA4` PCM Capture
-//! with 8-Sample Overlap Carry, 8-Phase Manchester Clock Lock, 4-Slot PI Confirmation, and
-//! Live Block B/D 8-Char PS Station Name Decoder (`g(x) = 0x5B9`).
+//! P1 v2 Block 8 (`PAGE_RDS`): Architectural Microkernel-ABI ±57 kHz Sideband RDS Sniffer.
+//!
+//! Uses only canonical Farad microkernel services (`Op::RfTune`, `prop::RF_MONITOR`,
+//! `prop::RF_AF_MODE`, `prop::RF_NOISE`, `prop::AUD_PATH`, `Op::Aud::CAP_*`).
+//!
+//! Demodulator: zero-gap 12-chunk (768-sample) `PA4` PCM stream with 16-sample overlap carry,
+//! unified transition detector (`|x[p] - x[p-1]|`), adaptive midpoint-tracking Manchester PLL
+//! (`6.75..9.25` samples/symbol — immune to ADC sample-rate drift), exact EN 50067 CRC-10
+//! (`g(x) = 0x5B9`, offsets `A=0x0FC`, `B=0x198`, `D=0x1B4`), and strict 26-bit
+//! `Block A -> Block B -> Block D` group sync for PI + 8-char PS station name decoding.
 #![no_std]
 #![no_main]
 
@@ -9,24 +16,8 @@ mod shared;
 use kern_sdk::{KrxApiTable, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
 use shared::*;
 
-const REG_30: usize = 0x30; // System power / VCO calibration (0xBFF1 RX)
-const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
-const REG_39: usize = 0x39; // Freq high 16 bits
-const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
-const REG_47: usize = 0x47; // AF output select (0x6940 = raw +4dB FM discriminator!)
-const REG_48: usize = 0x48; // RX AF gain (0x33AF = full gain into PA4 while speaker PA is off)
-const REG_50: usize = 0x50; // AF mute (0x3B18 = unmuted, 0xBB18 = muted)
-const REG_65: usize = 0x65; // Ex-noise indicator
-
-#[inline(never)]
-fn rf_rd(api: &KrxApiTable, reg: usize) -> u16 {
-    api.call_op(Op::IoBus, sub::io_bus::RF_RD as usize, reg, 0) as u16
-}
-
-#[inline(never)]
-fn rf_wr(api: &KrxApiTable, reg: usize, val: u16) {
-    let _ = api.call_op(Op::IoBus, sub::io_bus::RF_WR as usize, reg, val as usize);
-}
+const BW_NARROW_6K25: usize = 2; // Bandwidth::Narrow6k25 in Op::RfTune
+const AF_MODE_BASEBAND1: u8 = 4; // AfType::Baseband1 (unfiltered discriminator)
 
 #[inline(never)]
 fn delay_us(api: &KrxApiTable, us: usize) {
@@ -34,24 +25,21 @@ fn delay_us(api: &KrxApiTable, us: usize) {
 }
 
 #[inline(never)]
-fn tune_bk4829_10hz(api: &KrxApiTable, f_10hz: u32, recal: bool) {
-    rf_wr(api, REG_38, (f_10hz & 0xFFFF) as u16);
-    rf_wr(api, REG_39, (f_10hz >> 16) as u16);
-    if recal {
-        rf_wr(api, REG_30, 0x0000);
-        rf_wr(api, REG_30, 0xBFF1);
-    }
+fn rf_tune_hz(api: &KrxApiTable, freq_hz: u32, bw_idx: usize) {
+    let _ = api.call_op(Op::RfTune, freq_hz as usize, bw_idx, 1000);
 }
 
-/// Compute 10-bit RDS CRC syndrome (`g(x) = x^10 + x^8 + x^7 + x^5 + x^4 + x^3 + 1 = 0x5B9`).
+/// Exact EN 50067 RDS CRC-10 remainder (`word26 mod g(x)`, `g(x) = 0x5B9`).
+/// Matches raw offset words directly: A=0x0FC, B=0x198, C=0x168, D=0x1B4.
+#[inline(never)]
 fn rds_syndrome(word26: u32) -> u16 {
     let mut reg = 0u16;
     let mut i = 26u8;
     while i > 0 {
         i -= 1;
         let bit = ((word26 >> i) & 1) as u16;
-        let fb = ((reg >> 9) & 1) ^ bit;
-        reg = (reg << 1) & 0x3FF;
+        let fb = (reg >> 9) & 1;
+        reg = ((reg << 1) | bit) & 0x3FF;
         if fb != 0 {
             reg ^= 0x1B9;
         }
@@ -59,71 +47,114 @@ fn rds_syndrome(word26: u32) -> u16 {
     reg
 }
 
+/// Match syndrome with exact 0-error or 1-bit error correction (for Block B / D once locked).
+#[inline(never)]
+fn rds_check_1bit(word26: u32, target_syn: u16) -> Option<u16> {
+    let diff = rds_syndrome(word26) ^ target_syn;
+    if diff == 0 {
+        return Some(((word26 >> 10) & 0xFFFF) as u16);
+    }
+    // Check if `diff` equals the syndrome of a single bit error at bit `k` (0..26).
+    let mut syn_k = 1u16;
+    let mut k = 0u8;
+    while k < 26 {
+        if syn_k == diff {
+            let fixed = word26 ^ (1u32 << k);
+            return Some(((fixed >> 10) & 0xFFFF) as u16);
+        }
+        let fb = (syn_k >> 9) & 1;
+        syn_k = (syn_k << 1) & 0x3FF;
+        if fb != 0 {
+            syn_k ^= 0x1B9;
+        }
+        k += 1;
+    }
+    None
+}
+
 #[inline(always)]
 fn is_ps_char(c: u8) -> bool {
     c >= 0x20 && c <= 0x7A
 }
 
+#[inline(never)]
 fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, valid_bits: u8) {
     *shift = ((*shift << 1) | (bit & 1)) & 0x03FF_FFFF;
-    if valid_bits < 26 { return; }
-    let syn = rds_syndrome(*shift);
-    let data = ((*shift >> 10) & 0xFFFF) as u16;
+    if valid_bits < 26 {
+        return;
+    }
+    let w = *shift;
+    let syn = rds_syndrome(w);
+    let data = ((w >> 10) & 0xFFFF) as u16;
     if syn == 0x0FC && data != 0 && data != 0xFFFF {
-        // Candidate Block A (PI): arm exact 26-bit countdown for Block B confirmation!
+        // Exact 0-error Block A (PI): arm 26-bit countdown to Block B (no decrement on this bit).
         st.rds_cand_pi = data;
         st.rds_seg_age = 26;
-    } else if syn == 0x198 && st.rds_seg_age == 1 && st.rds_cand_pi != 0 {
-        // Exact 26-bit Block A -> Block B group sync locked! (0 false positives on audio/noise!)
-        st.rds_pi = st.rds_cand_pi;
-        st.rds_hits = st.rds_hits.saturating_add(1);
-        if (data >> 12) == 0 {
-            st.rds_seg = (data & 3) as u8;
-            st.rds_seg_age = 53; // Block D arrives exactly 52 bits after Block B
-            return;
-        }
-    } else if syn == 0x1B4 && st.rds_seg_age == 1 && st.rds_pi != 0 {
-        // Exact 52-bit Block B -> Block D PS character pair!
-        let c0 = (data >> 8) as u8;
-        let c1 = (data & 0xFF) as u8;
-        if is_ps_char(c0) && is_ps_char(c1) {
-            let off = (st.rds_seg as usize & 3) * 2;
-            st.rds_ps[off] = c0;
-            st.rds_ps[off + 1] = c1;
-            st.rds_hits = st.rds_hits.saturating_add(1);
+        return;
+    }
+    if st.rds_seg_age == 1 {
+        if st.rds_cand_pi != 0 {
+            if let Some(b_data) = rds_check_1bit(w, 0x198) {
+                st.rds_pi = st.rds_cand_pi;
+                st.rds_cand_pi = 0;
+                st.rds_hits = st.rds_hits.saturating_add(1);
+                if (b_data >> 12) == 0 {
+                    st.rds_seg = (b_data & 3) as u8;
+                    st.rds_seg_age = 52; // Exact 52 bits from Block B to Block D
+                    return;
+                }
+                st.rds_seg_age = 0;
+                return;
+            }
+        } else if st.rds_pi != 0 {
+            if let Some(d_data) = rds_check_1bit(w, 0x1B4) {
+                let c0 = (d_data >> 8) as u8;
+                let c1 = (d_data & 0xFF) as u8;
+                if is_ps_char(c0) && is_ps_char(c1) {
+                    let off = (st.rds_seg as usize & 3) * 2;
+                    st.rds_ps[off] = c0;
+                    st.rds_ps[off + 1] = c1;
+                    st.rds_hits = st.rds_hits.saturating_add(1);
+                }
+                st.rds_seg_age = 0;
+                return;
+            }
         }
     }
-    if st.rds_seg_age > 0 { st.rds_seg_age -= 1; }
+    if st.rds_seg_age > 0 {
+        st.rds_seg_age -= 1;
+    }
 }
 
 #[inline(never)]
 fn set_audio_iso(api: &KrxApiTable, st: &mut FmState, iso: bool) {
-    let _ = api.prop_set(prop::AUD_PATH, u8::from(!iso));
     st.cfg.mute = u8::from(iso);
     let _ = TUNER.call_with(api, TUNER_OP_SET_CFG, &st.cfg);
+    let _ = api.prop_set(prop::AUD_PATH, u8::from(!iso));
 }
 
+#[inline(never)]
 fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     if st.rds_on != 0 || force_off {
         if st.rds_on != 0 {
             let _ = api.call_op(Op::Aud, sub::aud::CAP_STOP as usize, 0, 0);
-            rf_wr(api, REG_50, 0xBB18);
-            rf_wr(api, REG_47, 0x0000);
-            rf_wr(api, REG_48, 0x338F);
-            rf_wr(api, REG_43, st.rds_saved_r43);
-            rf_wr(api, REG_38, st.rds_saved_r38);
-            rf_wr(api, REG_39, st.rds_saved_r39);
-            rf_wr(api, REG_30, 0x0000);
-            rf_wr(api, REG_30, st.rds_saved_r30);
+            let _ = api.prop_set(prop::RF_MONITOR, 0);
+            let saved_hz = (st.rds_saved_r38 as u32) | ((st.rds_saved_r39 as u32) << 16);
+            if saved_hz != 0 {
+                rf_tune_hz(api, saved_hz, st.rds_saved_r43 as usize);
+            }
             set_audio_iso(api, st, false);
         }
         st.rds_on = 0;
         return;
     }
-    st.rds_saved_r38 = rf_rd(api, REG_38);
-    st.rds_saved_r39 = rf_rd(api, REG_39);
-    st.rds_saved_r43 = rf_rd(api, REG_43);
-    st.rds_saved_r30 = rf_rd(api, REG_30);
+
+    let saved_hz = api.call_op(Op::SysProp, prop::RF_FREQ as usize, 0, 0) as u32;
+    let saved_bw_hz = api.call_op(Op::SysProp, prop::RF_BANDWIDTH as usize, 0, 0);
+    st.rds_saved_r38 = (saved_hz & 0xFFFF) as u16;
+    st.rds_saved_r39 = (saved_hz >> 16) as u16;
+    st.rds_saved_r43 = if saved_bw_hz >= 25_000 { 1 } else if saved_bw_hz <= 6_250 { 2 } else { 0 };
+
     st.rds_pi = 0;
     st.rds_cand_pi = 0;
     st.rds_shift = 0;
@@ -131,117 +162,161 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     st.rds_syms = 0;
     st.rds_hits = 0;
     st.rds_last_v = 0;
-    st.rds_prev_s = 0;
+    st.rds_prev_s = 128; // Initial symbol period Q4 = 8.0 samples/symbol
     let mut i = 0usize;
-    while i < 8 { st.rds_ps[i] = 0; i += 1; }
+    while i < 8 {
+        st.rds_ps[i] = 0;
+        i += 1;
+    }
 
-    // Isolate PA4 audio bus: silence speaker PA + mute BK1080 so BK4829 +57kHz discriminator
-    // gets +40 dB cleaner SNR on PA4 with zero speaker hiss/ticking!
     set_audio_iso(api, st, true);
 
-    rf_wr(api, REG_43, 0x2058); // 6.25 kHz narrowband IF
-    rf_wr(api, REG_48, 0x33AF); // Full RX AF gain into PA4 (speaker PA is muted!)
-    rf_wr(api, REG_47, 0x6940); // AF_SELECT=9: raw +4dB FM discriminator (pre-HPF/deemph)!
-    rf_wr(api, REG_50, 0x3B18); // Clear REG_50[15] AF_MUTE so BK4829 drives PA4!
-    let fc_10hz = (st.freq_10khz as u32) * 1000;
-
-    tune_bk4829_10hz(api, fc_10hz + 5700, true);
+    let fc_hz = (st.freq_10khz as u32) * 10_000;
+    rf_tune_hz(api, fc_hz + 57_000, BW_NARROW_6K25);
     delay_us(api, 3000);
-    let n_hi = rf_rd(api, REG_65) & 0x007F;
+    let n_hi = api.prop_get(prop::RF_NOISE) as u16;
 
-    tune_bk4829_10hz(api, fc_10hz.saturating_sub(5700), false);
+    rf_tune_hz(api, fc_hz.saturating_sub(57_000), BW_NARROW_6K25);
     delay_us(api, 2000);
-    let n_lo = rf_rd(api, REG_65) & 0x007F;
+    let n_lo = api.prop_get(prop::RF_NOISE) as u16;
 
     if n_hi <= n_lo {
-        tune_bk4829_10hz(api, fc_10hz + 5700, false);
+        rf_tune_hz(api, fc_hz + 57_000, BW_NARROW_6K25);
         delay_us(api, 1500);
         st.rds_on = 1;
     } else {
         st.rds_on = 2;
     }
 
-    let _ = api.call_op(Op::Aud, sub::aud::CAP_START as usize, 9500, 0);
+    let _ = api.prop_set(prop::RF_MONITOR, 1);
+    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_BASEBAND1);
+    let _ = api.prop_set(prop::AUD_PATH, 0);
+    // Request 10,500 Hz nominal so period_us + ADC conversion lands right near ~9,500 Hz (8 sps).
+    let _ = api.call_op(Op::Aud, sub::aud::CAP_START as usize, 10500, 0);
+}
+
+#[inline(always)]
+fn edge(buf: &[i16; 80], p: usize) -> i32 {
+    if p < 1 || p >= 80 {
+        0
+    } else {
+        ((buf[p] as i32) - (buf[p - 1] as i32)).abs()
+    }
+}
+
+#[inline(always)]
+fn peak3(buf: &[i16; 80], p: usize) -> (i32, i32, i32, i32) {
+    let l = edge(buf, p.saturating_sub(1));
+    let c = edge(buf, p);
+    let r = edge(buf, p + 1);
+    let m = if l >= c && l >= r { l } else if r >= c { r } else { c };
+    (l, c, r, m)
 }
 
 #[inline(never)]
-fn manchester_diff(buf: &[i16; 72], b: usize) -> i32 {
-    ((buf[b] as i32) + (buf[b + 1] as i32) + (buf[b + 2] as i32) + (buf[b + 3] as i32))
-        - ((buf[b + 4] as i32) + (buf[b + 5] as i32) + (buf[b + 6] as i32) + (buf[b + 7] as i32))
-}
-
-/// Zero-gap continuous 8-chunk (512-sample = 53.9 ms = 64 contiguous RDS symbols!) PA4 capture.
-/// Uses an 8-sample overlap carry (`buf[0..8]` + `buf[8..72]`) so ZERO bits are ever dropped
-/// across chunk boundaries, allowing full 78-bit Block B -> Block D PS pairs to decode intact!
 fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
-    if st.rds_on == 0 { return; }
+    if st.rds_on == 0 {
+        return;
+    }
 
-    let dev = st.st.dev_raw & 0x0FFF;
-    let dev_abs = if (dev & 0x800) != 0 { 4096 - dev } else { dev };
-    if dev_abs > 500 { return; }
+    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_BASEBAND1);
+    let _ = api.prop_set(prop::AUD_PATH, 0);
 
-    let mut buf = [0i16; 72];
-    let mut phase = (st.rds_prev_s as usize) & 7;
+    let mut buf = [0i16; 80]; // 16-sample overlap carry + 64 new samples
+    let mut period_q4 = (st.rds_prev_s as i32).clamp(108, 148);
+    let mut pos_q4 = 0i32;
     let mut best_p2p = 0i32;
     let mut shift = 0u32;
-    let mut prev_pol = 0u32;
     let mut valid_bits = 0u8;
 
     let mut chunk = 0u8;
     while chunk < 12 {
-        // Carry last 8 samples from previous chunk into buf[0..8] for bit-exact continuity!
         if chunk > 0 {
             let mut k = 0usize;
-            while k < 8 { buf[k] = buf[64 + k]; k += 1; }
-        }
-        let n = api.call_op(Op::Aud, sub::aud::CAP_READ as usize, buf[8..72].as_mut_ptr() as usize, 64);
-        if n < 64 { break; }
-
-        let mut i = 71usize;
-        while i >= 8 {
-            let d = buf[i].saturating_sub(buf[i - 1]);
-            buf[i] = d;
-            if chunk == 0 {
-                let a = (d as i32).abs();
-                if a > best_p2p { best_p2p = a; }
+            while k < 16 {
+                buf[k] = buf[64 + k];
+                k += 1;
             }
-            i -= 1;
+            pos_q4 -= 64 << 4;
+            if pos_q4 < (2 << 4) {
+                pos_q4 = 2 << 4;
+            }
+        }
+        let n = api.call_op(
+            Op::Aud,
+            sub::aud::CAP_READ as usize,
+            buf[16..80].as_mut_ptr() as usize,
+            64,
+        );
+        if n < 64 {
+            break;
         }
 
         if chunk == 0 {
-            let mut best_e = -1i32;
+            let mut i = 17usize;
+            while i < 80 {
+                let a = edge(&buf, i);
+                if a > best_p2p {
+                    best_p2p = a;
+                }
+                i += 1;
+            }
+            // Coarse midpoint lock over chunk 0: midpoint transitions occur on 100% of symbols.
+            let mut best_sc = -1i32;
+            let mut best_ph = 18usize;
+            let sps = (period_q4 >> 4) as usize;
             let mut ph = 0usize;
-            while ph < 8 {
-                let mut e = 0i32;
+            while ph < sps {
+                let mut mn = 0x7FFF_FFFFi32;
+                let mut tot = 0i32;
                 let mut s = 0usize;
                 while s < 7 {
-                    e += manchester_diff(&buf, 8 + ph + s * 8).abs();
+                    let m = 16 + ((((ph << 4) as i32) + (s as i32) * period_q4) >> 4) as usize;
+                    let (_, _, _, em) = peak3(&buf, m);
+                    if em < mn {
+                        mn = em;
+                    }
+                    tot += em;
                     s += 1;
                 }
-                if e > best_e { best_e = e; phase = ph; }
+                let sc = (mn << 2) + (tot >> 3);
+                if sc > best_sc {
+                    best_sc = sc;
+                    best_ph = 16 + ph;
+                }
                 ph += 1;
             }
-            st.rds_prev_s = phase as u16;
+            pos_q4 = (best_ph as i32) << 4;
         }
 
-        // Chunk 0 starts at 8 + phase (7 symbols); chunks 1..7 start at phase (8 exact contiguous symbols!)
-        let start = if chunk == 0 { 8 + phase } else { phase };
-        let count = if chunk == 0 { 7usize } else { 8usize };
-        let mut s = 0usize;
-        while s < count {
-            let pol = u32::from(manchester_diff(&buf, start + s * 8) >= 0);
-            if valid_bits > 0 {
-                let bit = pol ^ prev_pol;
-                st.rds_syms = st.rds_syms.wrapping_add(1);
-                feed_rds_bit(st, &mut shift, bit, valid_bits);
+        // Advance adaptive midpoint-tracking Manchester PLL across the chunk.
+        while (pos_q4 >> 4) + 12 < 80 {
+            let m = (pos_q4 >> 4) as usize;
+            let b = m + (((period_q4 + 16) >> 5) as usize);
+            let (el, ec, er, em) = peak3(&buf, m);
+            let (_, _, _, eb) = peak3(&buf, b);
+            if el > ec && el >= er {
+                pos_q4 -= 6;
+                if period_q4 > 108 {
+                    period_q4 -= 1;
+                }
+            } else if er > ec && er > el {
+                pos_q4 += 6;
+                if period_q4 < 148 {
+                    period_q4 += 1;
+                }
             }
-            prev_pol = pol;
+            let bit = u32::from(eb < (em >> 1));
+            st.rds_syms = st.rds_syms.wrapping_add(1);
             valid_bits = valid_bits.saturating_add(1);
-            s += 1;
+            feed_rds_bit(st, &mut shift, bit, valid_bits);
+            pos_q4 += period_q4;
         }
         chunk += 1;
     }
-    st.rds_last_v = (best_p2p >> 6).clamp(0, 255) as u8;
+
+    st.rds_prev_s = period_q4 as u16;
+    st.rds_last_v = (best_p2p >> 5).clamp(0, 255) as u8;
 }
 
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
