@@ -1,20 +1,38 @@
-//! P1 v2 Block 4 (`PAGE_CTRL`): Driver bind with descriptive errors, sleep timer tick,
-//! band-scaled animated auto-scan card, and live BK1080 Signal Lab / Discriminator Scope.
+//! P1 v2 Block 4 (`PAGE_CTRL`): Driver bind + KRX `SEC_ASSETS` Matoz font locator,
+//! sleep timer tick, animated live-waterfall Automatic Scanner, and BK1080 Signal Lab.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
-    TUNER_ST_AFC_RAIL, TUNER_ST_PILOT, TUNER_ST_STEREO, TUNER_OP_OPEN, TUNER_OP_SET_CFG,
-    div_rem_10_u16, krx_entry, nth_packed_slice,
+    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
+    TUNER_OP_OPEN, TUNER_OP_SET_CFG, div_rem_10_u16, icon, krx_entry, nth_packed_slice,
     util::{copy_bytes, push_u16_dec, subslice, udiv32},
 };
 use shared::*;
 
+fn locate_font_asset(api: &KrxApiTable, st: &mut FmState) {
+    let mut buf = [0u8; 64];
+    let mut base = 0u32;
+    while base < 768 {
+        let n = api.read_file_at(PKG_PATH, base, &mut buf);
+        if n < 4 { break; }
+        let mut i = 0usize;
+        while i + 3 < n {
+            if buf[i] == 16 && buf[i + 1] == 11 && buf[i + 2] == 12 && buf[i + 3] == 240 {
+                st.font_off = (base as usize + i + 4) as u16;
+                return;
+            }
+            i += 1;
+        }
+        base += 60;
+    }
+}
+
 fn bind_driver(api: &KrxApiTable, st: &mut FmState) {
     st.drv_wait = 0;
+    locate_font_asset(api, st);
     let err: u8 = if !TUNER.available(api) {
         0
     } else {
@@ -38,9 +56,7 @@ fn bind_driver(api: &KrxApiTable, st: &mut FmState) {
 }
 
 fn sleep_tick(st: &mut FmState) -> u32 {
-    if st.sleep_min == 0 {
-        return 0;
-    }
+    if st.sleep_min == 0 { return 0; }
     st.sleep_sub += 1;
     if st.sleep_sub >= 1200 {
         st.sleep_sub = 0;
@@ -75,86 +91,73 @@ fn fmt_freq(b: &mut [u8], f: u16) -> usize {
     copy_bytes(b, p + 3, b" MHz")
 }
 
-fn draw_autoscan(api: &KrxApiTable, st: &FmState) {
+/// Animated live-waterfall Automatic Scanner: builds real-time band spectrum as beam sweeps,
+/// drops lock markers above discovered stations, and shows live count + last locked station.
+fn draw_autoscan(api: &KrxApiTable, st: &mut FmState) {
     api.clear();
     let (bmin, bmax) = band_lim(st.cfg.band);
     let span = bmax.saturating_sub(bmin).max(1) as u32;
-    let mut b = [0u8; 18];
+    let mut b = [0u8; 20];
+
+    // Animated radar/search icon + header
+    let bob = ((st.tick_div >> 2) & 1) as i16;
+    api.draw_icon(3, 11 + bob, icon::SEARCH, COLOR_FILL);
+    txt(api, 13, 18, b"Scanning", COLOR_FILL, ALIGN_LEFT);
     let p = fmt_freq(&mut b, st.scan_cur);
-    txt(api, 64, 21, subslice(&b, 0, p), COLOR_FILL, ALIGN_CENTER);
+    txt(api, 125, 18, subslice(&b, 0, p), COLOR_FILL, ALIGN_RIGHT);
 
-    rect(api, 6, 31, 116, 1, COLOR_FILL);
-    rect(api, 6, 40, 116, 1, COLOR_FILL);
-    rect(api, 6, 31, 1, 10, COLOR_FILL);
-    rect(api, 121, 31, 1, 10, COLOR_FILL);
-
-    let prog = udiv32(api, (st.scan_cur.saturating_sub(bmin) as u32) * 114, span).min(114) as u8;
-    if prog > 0 {
-        rect(api, 7, 33, prog, 6, COLOR_FILL);
+    // Live band spectrum baseline (X=4..124, Y=24..46)
+    rect(api, 4, 46, 120, 1, COLOR_FILL);
+    let cur_bin = udiv32(api, (st.scan_cur.saturating_sub(bmin) as u32) << 6, span).min(63) as usize;
+    st.spec[cur_bin] = st.st.rssi;
+    let mut bi = 0usize;
+    while bi <= cur_bin && bi < SPEC_BINS {
+        let h = ((st.spec[bi] as u16 * 20) >> 6).min(20) as u8;
+        if h > 0 {
+            let bx = 4 + ((bi as i16 * 120) >> 6);
+            rect(api, bx, 46 - h as i16, 1, h, COLOR_FILL);
+        }
+        bi += 1;
     }
+
+    // Sweeping vertical radar beam with subtle wake
+    let beam_x = 4 + udiv32(api, (st.scan_cur.saturating_sub(bmin) as u32) * 119, span).min(119) as i16;
+    rect(api, beam_x, 24, 2, 22, COLOR_FILL);
+    if beam_x > 6 {
+        rect(api, beam_x - 2, 26 + ((st.tick_div & 1) as i16), 1, 18, COLOR_FILL);
+    }
+
+    // Locked station diamond markers along top of band
     let mut i = 0usize;
     while i < st.preset_count as usize {
-        let px = udiv32(api, (st.presets[i].saturating_sub(bmin) as u32) * 114, span).min(113) as i16;
-        rect(api, 7 + px, 27, 1, 3, COLOR_FILL);
+        let px = 4 + udiv32(api, (st.presets[i].saturating_sub(bmin) as u32) * 119, span).min(118) as i16;
+        rect(api, px, 21, 3, 1, COLOR_FILL);
+        rect(api, px + 1, 20, 1, 3, COLOR_FILL);
         i += 1;
     }
 
+    // Band limits & centered Found badge
     let (mn, _) = div_rem_10_u16(bmin);
     let (mn_m, _) = div_rem_10_u16(mn);
     let (mx, _) = div_rem_10_u16(bmax);
     let (mx_m, _) = div_rem_10_u16(mx);
     let l1 = push_u16_dec(&mut b, 0, mn_m, 1);
-    txt(api, 6, 50, subslice(&b, 0, l1), COLOR_FILL, ALIGN_LEFT);
+    txt(api, 4, 54, subslice(&b, 0, l1), COLOR_FILL, ALIGN_LEFT);
     let l2 = push_u16_dec(&mut b, 0, mx_m, 1);
-    txt(api, 122, 50, subslice(&b, 0, l2), COLOR_FILL, ALIGN_RIGHT);
+    txt(api, 124, 54, subslice(&b, 0, l2), COLOR_FILL, ALIGN_RIGHT);
 
-    let p = copy_bytes(&mut b, 0, b"SCAN ");
-    let p = push_u16_dec(&mut b, p, st.preset_count as u16, 1);
-    let p = copy_bytes(&mut b, p, b"/20");
-    txt(api, 64, 50, subslice(&b, 0, p), COLOR_FILL, ALIGN_CENTER);
-    txt(api, 64, 61, b"EXIT: Stop & Save", COLOR_FILL, ALIGN_CENTER);
-}
+    let p = push_u16_dec(&mut b, 0, st.preset_count as u16, 1);
+    let p = copy_bytes(&mut b, p, b" Found");
+    txt(api, 64, 54, subslice(&b, 0, p), COLOR_FILL, ALIGN_CENTER);
 
-/// Live BK1080 Signal Lab: RSSI bar, SNR bar, Carrier Discriminator (`FREQD`), Pilot/Stereo/AFC.
-fn draw_signal_lab(api: &KrxApiTable, st: &FmState) {
-    api.clear();
-    let mut b = [0u8; 20];
-    let p = fmt_freq(&mut b, st.freq_10khz);
-    txt(api, 3, 17, subslice(&b, 0, p), COLOR_FILL, ALIGN_LEFT);
-
-    let fl = st.st.flags;
-    let ti = if (fl & TUNER_ST_AFC_RAIL) != 0 { 0 }
-        else if (fl & TUNER_ST_STEREO) != 0 { 1 }
-        else if (fl & TUNER_ST_PILOT) != 0 { 2 }
-        else { 3 };
-    rect(api, 97, 11, 28, 7, COLOR_FILL);
-    txt(api, 124, 17, nth_packed_slice(b"RAIL\0STEREO\0PILOT\0MONO\0", ti), COLOR_CLEAR, ALIGN_RIGHT);
-
-    let rssi = st.st.rssi.min(75);
-    let p = copy_bytes(&mut b, 0, b"RSSI ");
-    let p = push_u16_dec(&mut b, p, rssi as u16, 2);
-    txt(api, 3, 27, subslice(&b, 0, p), COLOR_FILL, ALIGN_LEFT);
-    let rw = (((rssi as u32) * 273) >> 8).min(80) as u8;
-    rect(api, 44, 26, 80, 1, COLOR_FILL);
-    if rw > 0 { rect(api, 44, 22, rw, 4, COLOR_FILL); }
-
-    let snr = st.st.snr.min(15);
-    let p = copy_bytes(&mut b, 0, b"SNR  ");
-    let p = push_u16_dec(&mut b, p, snr as u16, 2);
-    txt(api, 3, 37, subslice(&b, 0, p), COLOR_FILL, ALIGN_LEFT);
-    let sw = ((snr as u16) * 5 + (snr as u16 >> 2)).min(80) as u8;
-    rect(api, 44, 36, 80, 1, COLOR_FILL);
-    if sw > 0 { rect(api, 44, 32, sw, 4, COLOR_FILL); }
-
-    let raw = st.st.dev_raw & 0x0FFF;
-    let signed = if (raw & 0x0800) != 0 { (raw as i16) - 4096 } else { raw as i16 };
-    let off_px = (signed >> 3).clamp(-40, 40);
-    txt(api, 3, 48, b"AFC", COLOR_FILL, ALIGN_LEFT);
-    rect(api, 44, 46, 81, 1, COLOR_FILL);
-    rect(api, 84, 42, 1, 9, COLOR_FILL);
-    rect(api, 83 + off_px, 43, 3, 7, COLOR_FILL);
-
-    txt(api, 64, 61, b"F:View  EXIT:Back", COLOR_FILL, ALIGN_CENTER);
+    // Bottom ticker: last locked station or stop hint
+    if st.preset_count > 0 {
+        let p = copy_bytes(&mut b, 0, b"Last ");
+        let p = p + fmt_freq(&mut b[p..], st.presets[st.preset_count as usize - 1]);
+        txt(api, 64, 62, subslice(&b, 0, p), COLOR_FILL, ALIGN_CENTER);
+    } else {
+        txt(api, 64, 62, b"Press EXIT to Stop", COLOR_FILL, ALIGN_CENTER);
+    }
 }
 
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
@@ -163,7 +166,6 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         CTRL_BIND => { bind_driver(api, st); 1 }
         CTRL_SLEEP_TICK => sleep_tick(st),
         CTRL_RENDER_SCAN => { draw_autoscan(api, st); 1 }
-        CTRL_RENDER_SIGNAL => { draw_signal_lab(api, st); 1 }
         _ => 0,
     }
 }

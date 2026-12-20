@@ -1,7 +1,7 @@
-//! P1 v2 Block 0 (`PAGE_RENDER`): Flagship FM Radio Vernier Tuner Home Screen.
-//! Uses DeltaFW/F4HWN slashed-zero `10x14` digits (true visual centering), balanced flanking
-//! mode/volume badges, live discriminator/preset strip, peak-hold VU + SNR/RSSI meters,
-//! and smooth spring-animated Vernier dial.
+//! P1 v2 Block 0 (`PAGE_RENDER`): Icon-First Flagship FM Radio Vernier Tuner Home Screen.
+//! Streams exact DeltaFW Matoz `11x12` big digits directly from KRX `SEC_ASSETS` (0 B font data
+//! in code window, 0 B persistent RAM), with true visual centering, crisp Farad 8x8 icons,
+//! human-readable labels, peak-hold VU + signal bars, and spring-animated Vernier dial.
 #![no_std]
 #![no_main]
 
@@ -9,26 +9,10 @@ mod shared;
 
 use kern_sdk::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
-    TUNER_ST_STEREO, div_rem_10_u16, krx_entry, nth_packed_slice,
+    TUNER_ST_STEREO, div_rem_10_u16, icon, krx_entry, nth_packed_slice,
     util::subslice,
 };
 use shared::*;
-
-/// Sleek DeltaFW/F4HWN slashed-zero `10x14` compact digits (`10 cols x 2 pages`, 200 B).
-/// Source: `inspo/deltafw/src/ui/font.c:238-250`.
-#[rustfmt::skip]
-static DIGITS_DELTA: [[u8; 20]; 10] = [
-    [0xF8,0xFC,0x06,0x86,0xC6,0xE6,0xF6,0x76,0xFC,0xF8, 0x1F,0x3F,0x77,0x67,0x63,0x61,0x60,0x70,0x3F,0x1F],
-    [0x00,0x00,0x18,0x1C,0xFE,0xFE,0x00,0x00,0x00,0x00, 0x00,0x00,0x60,0x60,0x7F,0x7F,0x60,0x60,0x00,0x00],
-    [0x18,0x1C,0x86,0x86,0x86,0x86,0x86,0xC6,0xFC,0x78, 0x7E,0x7F,0x63,0x61,0x61,0x61,0x61,0x61,0x60,0x60],
-    [0x18,0x1C,0x06,0x06,0x86,0x86,0x86,0xC6,0xFC,0x78, 0x18,0x38,0x70,0x60,0x61,0x61,0x61,0x73,0x3F,0x1E],
-    [0x80,0xC0,0xE0,0x70,0x38,0x1C,0xFE,0xFE,0x00,0x00, 0x07,0x07,0x06,0x06,0x06,0x06,0x7F,0x7F,0x06,0x06],
-    [0x7E,0x7E,0x66,0x66,0x66,0x66,0x66,0xE6,0xC6,0x86, 0x18,0x38,0x70,0x60,0x60,0x60,0x60,0x70,0x3F,0x1F],
-    [0xF8,0xFC,0x86,0x86,0x86,0x86,0x86,0x86,0x1C,0x18, 0x1F,0x3F,0x71,0x61,0x61,0x61,0x61,0x73,0x3F,0x1E],
-    [0x06,0x06,0x06,0x06,0x06,0x86,0xC6,0xE6,0x7E,0x3E, 0x00,0x00,0x00,0x00,0x7F,0x7F,0x01,0x00,0x00,0x00],
-    [0x78,0xFC,0xC6,0x86,0x86,0x86,0x86,0xC6,0xFC,0x78, 0x1E,0x3F,0x73,0x61,0x61,0x61,0x61,0x73,0x3F,0x1E],
-    [0x78,0xFC,0xC6,0x86,0x86,0x86,0x86,0x86,0xFC,0xF8, 0x18,0x38,0x71,0x61,0x61,0x61,0x61,0x71,0x3F,0x1F],
-];
 
 #[inline(never)]
 fn rect(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8, c: u8) {
@@ -38,26 +22,6 @@ fn rect(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8, c: u8) {
 #[inline(never)]
 fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], align: i16) {
     api.draw_text(x, y, s, FONT_TOMTHUMB, COLOR_FILL, align);
-}
-
-/// Draw one 10x14 DeltaFW digit from column-major 2-page data using vertical run-length fills.
-fn draw_digit(api: &KrxApiTable, x0: i16, y0: i16, g: &[u8; 20]) {
-    let mut cx = 0usize;
-    while cx < 10 {
-        let mut bits = (((g[cx] as u16) | ((g[10 + cx] as u16) << 8)) >> 1) & 0x3FFF;
-        let mut r = 0u8;
-        while bits != 0 {
-            if (bits & 1) != 0 {
-                let start = r;
-                while (bits & 1) != 0 { bits >>= 1; r += 1; }
-                rect(api, x0 + cx as i16, y0 + start as i16, 1, r - start, COLOR_FILL);
-            } else {
-                bits >>= 1;
-                r += 1;
-            }
-        }
-        cx += 1;
-    }
 }
 
 fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
@@ -70,71 +34,92 @@ fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
             i += 1;
         }
         buf[i] = b'_';
-        txt(api, 64, 22, subslice(&buf, 0, i + 1), ALIGN_CENTER);
+        txt(api, 64, 21, subslice(&buf, 0, i + 1), ALIGN_CENTER);
         return;
     }
+
     let (q1, d0) = div_rem_10_u16(st.freq_10khz);
     let (q2, d1) = div_rem_10_u16(q1);
     let (q3, d2) = div_rem_10_u16(q2);
     let (d4, d3) = div_rem_10_u16(q3);
     let digs = [d4 as u8, d3, d2, d1, d0];
     let start_i = usize::from(d4 == 0);
-    // True visual centering of the hero digits themselves (4 digs = 47px, 5 digs = 58px)!
-    let dig_w = ((5 - start_i) as i16) * 11 + 3;
+
+    // Exact visual centering of the DeltaFW Matoz 11x12 hero digits (4 digs = 51px, 5 digs = 63px)
+    let dig_w = ((5 - start_i) as i16) * 12 + 3;
     let mut x = (128 - dig_w) >> 1;
+    let mut glyph = [0u8; 24];
     let mut idx = start_i;
     while idx < 5 {
         if idx == 3 {
-            rect(api, x, y + 12, 2, 2, COLOR_FILL);
+            rect(api, x, y + 10, 2, 2, COLOR_FILL);
             x += 4;
         }
-        draw_digit(api, x, y, &DIGITS_DELTA[digs[idx] as usize]);
-        x += 11;
+        if st.font_off != 0
+            && api.read_file_at(PKG_PATH, st.font_off as u32 + (digs[idx] as u32) * 24, &mut glyph) == 24
+        {
+            api.draw_bitmap(x, y, 11, 12, &glyph);
+        }
+        x += 12;
         idx += 1;
     }
-    txt(api, x + 2, y + 14, b"MHz", ALIGN_LEFT);
+    txt(api, x + 2, y + 12, b"MHz", ALIGN_LEFT);
 
-    // Balanced flanking left badge: ST (underlined when stereo) or MO
+    // Icon-first flanking indicators (zero cryptic abbreviations!)
     let is_st = (st.st.flags & TUNER_ST_STEREO) != 0;
-    txt(api, 3, 18, nth_packed_slice(b"MO\0ST\0", u8::from(is_st)), ALIGN_LEFT);
-    rect(api, 3, 19, u8::from(is_st) << 3, 1, COLOR_FILL);
-
-    // Balanced flanking right badge: Sleep timer (Z##) or Volume (V##)
-    let mut lb = unsafe { core::mem::MaybeUninit::<[u8; 4]>::uninit().assume_init() };
-    let (tag, val) = if st.sleep_min > 0 {
-        (b'Z', st.sleep_min as u16)
+    api.draw_icon(3, 13, if is_st { icon::HEADPHONES } else { icon::SPEAKER }, COLOR_FILL);
+    let vol_ic = if st.cfg.mute != 0 || st.cfg.volume == 0 {
+        icon::VOLUME_MUTE
+    } else if st.cfg.volume < 8 {
+        icon::VOLUME_LOW
     } else {
-        (b'V', if st.cfg.mute != 0 { 0 } else { st.cfg.volume as u16 })
+        icon::VOLUME_HIGH
     };
-    let (vq, vr) = div_rem_10_u16(val);
-    lb[0] = tag; lb[1] = b'0' + vq as u8; lb[2] = b'0' + vr;
-    txt(api, 125, 18, subslice(&lb, 0, 3), ALIGN_RIGHT);
+    api.draw_icon(117, 13, vol_ic, COLOR_FILL);
 }
 
 fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
-    let mut lb = unsafe { core::mem::MaybeUninit::<[u8; 10]>::uninit().assume_init() };
+    let mut lb = unsafe { core::mem::MaybeUninit::<[u8; 12]>::uninit().assume_init() };
     let mut p = 0usize;
+    let mut fav = false;
     let mut pi = 0usize;
     while pi < st.preset_count as usize {
         if st.presets[pi] == st.freq_10khz && st.preset_names[pi][0] != 0 {
+            fav = (st.preset_flags[pi] & PF_FAVORITE) != 0;
             let name = &st.preset_names[pi];
             while p < 8 && name[p] != 0 { lb[p] = name[p]; p += 1; }
             break;
         }
         pi += 1;
     }
-    if p == 0 {
+    if p > 0 {
+        api.draw_icon(2, 26, if fav { icon::STAR } else { icon::BOOKMARK }, COLOR_FILL);
+        txt(api, 12, 33, subslice(&lb, 0, p), ALIGN_LEFT);
+    } else {
+        api.draw_icon(2, 26, icon::SIGNAL, COLOR_FILL);
         let (rq, rr) = div_rem_10_u16(st.st.rssi as u16);
-        let (sq, sr) = div_rem_10_u16(st.st.snr as u16);
-        lb[0] = b'0' + rq as u8; lb[1] = b'0' + rr; lb[2] = b' ';
-        lb[3] = b'0' + sq as u8; lb[4] = b'0' + sr;
-        p = 5;
+        lb[0] = b'0' + rq as u8;
+        lb[1] = b'0' + rr;
+        lb[2] = b' ';
+        lb[3] = b'd';
+        lb[4] = b'B';
+        txt(api, 12, 33, subslice(&lb, 0, 5), ALIGN_LEFT);
     }
-    txt(api, 3, 33, subslice(&lb, 0, p), ALIGN_LEFT);
 
-    txt(api, 125, 33, nth_packed_slice(b"50u\075u\0RAW\0MON\0", st.audio_prof & 3), ALIGN_RIGHT);
+    // Right status: Sleep timer with clock icon, Muted, Stereo, or Mono (clear English!)
+    if st.sleep_min > 0 {
+        let (zq, zr) = div_rem_10_u16(st.sleep_min as u16);
+        lb[0] = b'0' + zq as u8; lb[1] = b'0' + zr; lb[2] = b'm';
+        api.draw_icon(102, 26, icon::CLOCK, COLOR_FILL);
+        txt(api, 125, 33, subslice(&lb, 0, 3), ALIGN_RIGHT);
+    } else {
+        let idx = if st.cfg.mute != 0 { 0 }
+            else if (st.st.flags & TUNER_ST_STEREO) != 0 { 1 }
+            else { 2 };
+        txt(api, 125, 33, nth_packed_slice(b"Muted\0Stereo\0Mono\0", idx), ALIGN_RIGHT);
+    }
 
-    // Left: 12-seg modulation VU bar (X=3..73, Y=36..41)
+    // Left: 12-seg animated peak-hold modulation VU meter (X=3..73, Y=36..41)
     let dev_abs = if (st.st.dev_raw & 0x800) != 0 {
         4096u16.saturating_sub(st.st.dev_raw)
     } else {
@@ -152,7 +137,7 @@ fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
         i += 1;
     }
 
-    // Right: paired compact SNR (top) & RSSI (bottom) micro-bars (X=81..125)
+    // Right: paired compact SNR (top) & RSSI (bottom) bars (X=81..125)
     let snr_w = ((st.st.snr as u8).min(15) * 3).min(44);
     let rssi_w = (((st.st.rssi as u32).min(64) * 44) >> 6) as u8;
     rect(api, 125 - snr_w as i16, 36, snr_w, 2, COLOR_FILL);

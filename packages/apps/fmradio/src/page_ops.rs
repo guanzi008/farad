@@ -134,13 +134,12 @@ fn step_autoscan(api: &KrxApiTable, st: &mut FmState) {
     while k < 2 && st.scanning != 0 {
         let f = st.scan_cur;
         st.freq_10khz = f;
-        if TUNER.call(api, TUNER_OP_SCAN_STEP, f as usize as *const ()).unwrap_or(0) != 0
-            && (st.preset_count as usize) < MAX_PRESETS
-        {
+        let hit = TUNER.call(api, TUNER_OP_SCAN_STEP, f as usize as *const ()).unwrap_or(0) != 0;
+        let _ = TUNER.call(api, TUNER_OP_GET_STATUS, &mut st.st as *mut KrxTunerStatus as *const ());
+        if hit && (st.preset_count as usize) < MAX_PRESETS {
             let n = st.preset_count as usize;
             st.presets[n] = f;
             st.preset_flags[n] = PF_OCCUPIED;
-            let _ = TUNER.call(api, TUNER_OP_GET_STATUS, &mut st.st as *mut KrxTunerStatus as *const ());
             st.preset_rssi[n] = st.st.rssi;
             let mut c = 0usize;
             while c < 8 { st.preset_names[n][c] = 0; c += 1; }

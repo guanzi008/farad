@@ -7,12 +7,14 @@ pub const TUNER: Service = Service(SVC_RF_TUNER);
 pub const MAX_PRESETS: usize = 20;
 pub const SPEC_BINS: usize = 64;
 pub const FM_PATH: &[u8] = b"/user/fm_radio.fm";
+pub const PKG_PATH: &[u8] = b"/apps/fmradio.pkg";
 
 pub const PAGE_RENDER: u8 = 0;
 pub const PAGE_OPS: u8 = 1;
 pub const PAGE_MENU: u8 = 2;
 pub const PAGE_VIEWS: u8 = 3;
 pub const PAGE_CTRL: u8 = 4;
+pub const PAGE_SIGNAL: u8 = 5;
 
 // View modes
 pub const VIEW_VERNIER: u8 = 0;
@@ -52,7 +54,6 @@ pub const MENU_STEP: u8 = 4;        // st.op_arg: 1=down, 0=up
 pub const CTRL_BIND: u8 = 0;
 pub const CTRL_SLEEP_TICK: u8 = 1;
 pub const CTRL_RENDER_SCAN: u8 = 2;
-pub const CTRL_RENDER_SIGNAL: u8 = 3;
 
 // Preset flags (matches `abi::FmStationRecord`)
 pub const PF_OCCUPIED: u8 = 1 << 0;
@@ -104,6 +105,7 @@ pub struct FmState {
     pub hold_dwell: u8,    // pause ticks when smart manual tune lands on a station
     pub input_digits: [u8; 5],
     pub sleep_sub: u16,    // tick counter within current minute
+    pub font_off: u16,     // byte offset of streamed Matoz 11x12 digit atlas in fmradio.pkg
     pub freq_10khz: u16,
     pub scan_cur: u16,
     pub disp_freq_x16: i32,

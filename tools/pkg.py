@@ -303,6 +303,15 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
         art = _find_icon(key)
         if art is not None:
             builder.add_icon_ascii(asset_id, w, h, art)
+    for asset in m.get("asset", []):
+        a_path = os.path.join(pkg_dir, asset["file"])
+        with open(a_path, "rb") as af:
+            builder.add_raw_asset(
+                int(asset["kind"]),
+                int(asset.get("width", 0)),
+                int(asset.get("height", 0)),
+                af.read(),
+            )
 
     image = builder.build()
     try:

@@ -336,6 +336,14 @@ class KrxPackageBuilder:
         self.assets.extend(bits)
         align4(self.assets)
 
+    def add_raw_asset(self, kind: int, width: int, height: int, data: bytes):
+        """Pack a raw binary media blob (<= 255 B, e.g. streamed font atlas) into `SEC_ASSETS (0x0004)`."""
+        if len(data) > 255:
+            raise SystemExit(f"ERROR: SEC_ASSETS blob kind={kind} exceeds 255 B ({len(data)} B)")
+        self.assets.extend(struct.pack("<BBBB", kind & 0xFF, width & 0xFF, height & 0xFF, len(data) & 0xFF))
+        self.assets.extend(data)
+        align4(self.assets)
+
     def set_payload(self, payload_data: bytes):
         self.payload = bytearray(payload_data)
 

@@ -24,7 +24,14 @@ blocks = [
     "page_menu.rs",
     "page_views.rs",
     "page_ctrl.rs",
+    "page_signal.rs",
 ]
+
+[[asset]]
+kind = 16
+width = 11
+height = 12
+file = "assets/matoz_11x12.bin"
 
 icon_8 = """
 ...##...

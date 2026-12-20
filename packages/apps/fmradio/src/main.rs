@@ -56,6 +56,7 @@ static mut STATE: FmState = FmState {
     hold_dwell: 0,
     input_digits: [0; 5],
     sleep_sub: 0,
+    font_off: 0,
     freq_10khz: 9800,
     scan_cur: 8750,
     disp_freq_x16: 9800 << 4,
@@ -173,7 +174,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             } else if st.scanning != 0 {
                 (PAGE_CTRL, CTRL_RENDER_SCAN)
             } else if st.view_mode == VIEW_SIGNAL {
-                (PAGE_CTRL, CTRL_RENDER_SIGNAL)
+                (PAGE_SIGNAL, 0)
             } else if st.view_mode == VIEW_VERNIER || st.has_drv == 0 {
                 (PAGE_RENDER, 0)
             } else {
@@ -262,7 +263,6 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 if ev.payload == 1 {
                     if ev.key == key::UP || ev.key == key::DOWN {
                         st.hold_dir = 0;
-                        st.hold_dwell = 0;
                         return 1;
                     }
                     let consumed = ev.key == key::EXIT && st.op_arg2 != 0;
