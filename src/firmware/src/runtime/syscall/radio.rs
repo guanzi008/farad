@@ -35,6 +35,11 @@ fn caller_actor() -> Actor {
 pub const RF_TX_DENIED: usize = 0xFF;
 
 #[inline(always)]
+fn has_tx_cap() -> bool {
+    super::has_cap(::abi::Cap::RadioTx)
+}
+
+#[inline(always)]
 fn decode_vfo_slot(slot: u8) -> Option<VfoSlot> {
     match slot {
         0 => Some(VfoSlot::VfoA),
@@ -214,7 +219,7 @@ pub unsafe fn op_rf_tune(a0: usize, a1: usize, a2: usize) -> usize {
         return 0;
     }
     let sub = a0 as u8;
-    if sub == rf_tune::BURST && (a2 as u16) != 0 && !super::has_cap(::abi::Cap::RadioTx) {
+    if sub == rf_tune::BURST && (a2 as u16) != 0 && !has_tx_cap() {
         return RF_TX_DENIED;
     }
     match sub {
@@ -324,7 +329,7 @@ pub unsafe fn op_rf_vfo(a0: usize, a1: usize, a2: usize) -> usize {
 pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::rf_bulk;
     let sub = a0 as u8;
-    if sub == rf_bulk::FSK_SEND && !super::has_cap(::abi::Cap::RadioTx) {
+    if sub == rf_bulk::FSK_SEND && !has_tx_cap() {
         return RF_TX_DENIED;
     }
     let r = crate::services::radio_mut();
@@ -347,10 +352,13 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             r.sweep_rssi(req.start_hz, req.step_hz, slice)
         }
         rf_bulk::SYMBOLS => {
-            if !super::has_cap(::abi::Cap::RadioTx) || !r.is_tx() {
+            if !has_tx_cap() || !r.is_tx() {
                 return RF_TX_DENIED;
             }
             let count = (a2 as u16).min(64) as usize;
+            if count == 0 {
+                return 0;
+            }
             if (a1 & (core::mem::align_of::<KrxSymbol>() - 1)) != 0 {
                 return 1;
             }
