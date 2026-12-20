@@ -672,9 +672,15 @@ fn handle_resource_set(
                 Ok(())
             }
             FACET_INPUT_TEXT => {
-                for &b in c.inp.iter().take(32) {
-                    if (0x20..=0x7E).contains(&b) {
-                        crate::system::enqueue_event(Event::Char(b as char));
+                let slice = &c.inp[..c.inp.len().min(32)];
+                let valid = match core::str::from_utf8(slice) {
+                    Ok(s) => s,
+                    Err(e) => core::str::from_utf8(&slice[..e.valid_up_to()]).unwrap_or(""),
+                };
+                for ch in valid.chars() {
+                    let cp = ch as u32;
+                    if cp >= 0x20 || matches!(ch, '\x08' | '\x7f' | '\n' | '\r' | '\x1b' | '\t') {
+                        crate::system::enqueue_event(Event::Char(ch));
                     }
                 }
                 Ok(())

@@ -47,6 +47,8 @@ pub(crate) struct NativeExecSlot {
     pub(crate) current_page: u16,
     pub(crate) code_size: u16,
     pub(crate) pkg_ino: u16,
+    /// Pinned Zone B starting offset in `TRANSIENT_ARENA` captured at load time (immune to Zone A drift).
+    pub(crate) arena_off: u16,
     // ── Hot 4-byte / 8-byte scalars (offset 16..40: 1-insn ldr) ─────────────
     pub(crate) file_size: u32,
     pub(crate) entry_point: usize,
@@ -79,10 +81,19 @@ impl NativeExecSlot {
         self.pkg_path.set(path);
     }
 
+    #[inline(never)]
+    pub(crate) fn arena_base(&self) -> usize {
+        crate::data::arena::arena_base_ptr() as usize + self.arena_off as usize
+    }
+
     #[cfg(test)]
     pub(crate) fn query_region(&self, rk: RegionKind) -> Option<MemoryRegionDescriptor> {
-        let zone_a_off = crate::data::arena::zone_a_used_bytes();
-        let load_base = crate::data::arena::zone_b_base_ptr() as u32;
+        let zone_a_off = if self.is_loaded {
+            self.arena_off as usize
+        } else {
+            crate::data::arena::zone_a_used_bytes()
+        };
+        let load_base = (crate::data::arena::arena_base_ptr() as usize + zone_a_off) as u32;
         let max_arena = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(zone_a_off) as u32;
         let code_size = self.code_size as u32;
         match rk {
@@ -366,8 +377,9 @@ fn stream_paged_way(
     desc: &StreamedPageDesc,
 ) -> Option<u16> {
     let raw_len = (desc.raw_size as usize).min(page_size);
-    let zone_a_off = crate::data::arena::zone_a_used_bytes();
-    let file_size = slot_ref().file_size as usize;
+    let slot = slot_ref();
+    let zone_a_off = slot.arena_off as usize;
+    let file_size = slot.file_size as usize;
     if raw_len == 0
         || (file_size > 0 && (desc.flash_offset as usize).saturating_add(raw_len) > file_size)
         || zone_a_off
@@ -377,7 +389,7 @@ fn stream_paged_way(
     {
         return None;
     }
-    let slot_vma = crate::data::arena::zone_b_base_ptr() as usize + slot_byte_off;
+    let slot_vma = slot.arena_base() + slot_byte_off;
     let slot_slice = unsafe { core::slice::from_raw_parts_mut(slot_vma as *mut u8, page_size) };
     let is_lzss = (desc.flags & BLOCK_FLAG_LZSS) != 0;
     let read_start = if is_lzss { page_size - raw_len } else { 0 };
@@ -478,7 +490,7 @@ pub fn krx_page_fault(page_id: u16, func_offset: u16) -> usize {
     let slot_byte_off = slot.window.cache.slot_byte_offset(slot_idx);
     slot.current_page = page_id;
     slot.current_slot = slot_idx as u8;
-    let slot_vma = crate::data::arena::zone_b_base_ptr() as usize + slot_byte_off;
+    let slot_vma = slot.arena_base() + slot_byte_off;
     (slot_vma + (func_offset as usize)) | 1
 }
 
@@ -517,7 +529,7 @@ pub fn krx_call_vfp(raw_vfp: u32, return_offset: u16) -> usize {
     if !vfp.is_virtual() {
         let addr = (raw_vfp as usize) & !1;
         let slot = slot_ref();
-        let base = crate::data::arena::zone_b_base_ptr() as usize;
+        let base = slot.arena_base();
         let end = base.saturating_add(slot.code_size as usize);
         if !slot.is_loaded || addr < base || addr >= end {
             return 0;
@@ -825,6 +837,7 @@ pub unsafe fn native_on_event(ev: &Event) -> EventResult {
             sys_ev.command,
             sys_ev.arg as u32,
         ),
+        Event::Char(ch) => (kernel::proc::abi::KRX_EV_CHAR, 0, 0, *ch as u32),
         _ => return EventResult::Ignored,
     };
     dispatch_krx_event(kind, key, flags, payload)

@@ -23,13 +23,27 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, APP_NAME, ASSETS_DIR
 from ..core.events import Event
+from ..core.i18n import set_language, tr
 from ..core.options import DockOptions
 from ..core.registry import ActionSpec, PageSpec
 from ..device.keys import APP_SHORTCUTS
 from ..device.link import REBOOT_BOOTLOADER, REBOOT_FIRMWARE, REBOOT_MODES, REBOOT_RECOVERY
 from ..system.icons import make_radio_image, register_icon_theme_paths
 from .runtime import DockRuntime
-from .views import AppsView, BackupsView, CaptureView, FilesView, FirmwareView, HardwareView, OverviewView, TerminalView
+from .views import (
+    AppsView,
+    BackupsView,
+    CaptureView,
+    FilesView,
+    FirmwareView,
+    HardwareView,
+    LanguagesView,
+    OverviewView,
+    RadioSettingsView,
+    RadioView,
+    ScriptsView,
+    TerminalView,
+)
 from .widgets.command_palette import CommandPaletteDialog
 from .widgets.dialogs import show_about_dialog, show_preferences_dialog, show_shortcuts_dialog
 from .widgets.handset_stage import HandsetStage
@@ -64,6 +78,7 @@ class DockApp(Adw.Application):
 
         display = Gdk.Display.get_default()
         register_icon_theme_paths(display)
+        set_language(str(self.runtime.config.get("ui.language", "auto")))
         self._apply_color_scheme(str(self.runtime.config.get("ui.color_scheme", "dark")))
 
         css = Gtk.CssProvider()
@@ -111,11 +126,36 @@ class DockApp(Adw.Application):
             on_toast=self._toast,
             on_confirm=self._confirm,
         )
+        self.radio_view = RadioView(
+            self.win,
+            self.runtime,
+            on_toast=self._toast,
+            on_open_tab=self._open_tab,
+        )
+        self.radio_settings_view = RadioSettingsView(
+            self.win,
+            self.runtime,
+            on_toast=self._toast,
+            on_open_tab=self._open_tab,
+        )
+        self.scripts_view = ScriptsView(
+            self.win,
+            self.runtime,
+            on_toast=self._toast,
+            on_confirm=self._confirm,
+        )
+        self.languages_view = LanguagesView(
+            self.win,
+            self.runtime,
+            on_toast=self._toast,
+            on_edit_file=self._open_local_in_editor,
+        )
         self.files_view = FilesView(
             self.win,
             self.runtime,
             on_toast=self._toast,
             on_confirm=self._confirm,
+            on_edit_remote=self._open_remote_in_editor,
         )
         self.firmware_view = FirmwareView(
             self.win,
@@ -153,16 +193,20 @@ class DockApp(Adw.Application):
         # Handset stage always mirrors the live radio; clip scrubbing/playback lives in the Capture preview.
         self.stage.on_rec_event = self.capture_view.capture_event
 
-        # --- Register Core Declarative Pages ---
+        # --- Register Core Declarative Pages (organized into clean GNOME HIG domains) ---
         for spec in (
-            PageSpec("overview", "Home", "go-home-symbolic", "Workspace", lambda: self.overview_view.widget, order=10, subtitle="Device status, identity & security"),
-            PageSpec("hardware", "Hardware", "preferences-other-symbolic", "Workspace", lambda: self.hardware_view.widget, order=20, subtitle="SWD probe, USB power & raw UART"),
-            PageSpec("files", "Files", "folder-symbolic", "Workspace", lambda: self.files_view.widget, order=30, subtitle="KernFS browser, hex viewer & WebDAV"),
-            PageSpec("firmware", "Flasher", "application-x-firmware-symbolic", "Workspace", lambda: self.firmware_view.widget, order=40, subtitle="Firmware & bootloader flashing"),
-            PageSpec("apps", "Apps", "application-x-executable-symbolic", "Workspace", lambda: self.apps_view.widget, order=45, subtitle="Install & build .pkg packages"),
-            PageSpec("backups", "Backups", "drive-harddisk-symbolic", "Workspace", lambda: self.backups_view.widget, order=48, subtitle="Snapshots & calibration backups"),
-            PageSpec("terminal", "Terminal", "utilities-terminal-symbolic", "Tools", lambda: self.terminal_view.widget, order=50, subtitle="Shell & RigWire console"),
-            PageSpec("capture", "Capture", "camera-photo-symbolic", "Tools", lambda: self.capture_view.widget, order=60, subtitle="Snapshots & GIF recorder"),
+            PageSpec("overview", "Home", "go-home-symbolic", "Radio & Control", lambda: self.overview_view.widget, order=5, subtitle="Device status, identity & security"),
+            PageSpec("radio", "Radio", "network-wireless-symbolic", "Radio & Control", lambda: self.radio_view.widget, order=10, subtitle="Live VFO A/B tuning, S-Meter, squelch & PTT"),
+            PageSpec("radio-settings", "Settings", "preferences-system-symbolic", "Radio & Control", lambda: self.radio_settings_view.widget, order=15, subtitle="All 6 /pref/*.cfg domains (Display, Audio, Keys, System, Battery, Apps)"),
+            PageSpec("scripts", "Scripts", "text-x-script-symbolic", "Content & Code", lambda: self.scripts_view.widget, order=25, subtitle="Lua code editor with syntax highlighting & /user/scripts sync"),
+            PageSpec("files", "Files", "folder-symbolic", "Content & Code", lambda: self.files_view.widget, order=30, subtitle="KernFS browser, code editor, hex viewer & WebDAV"),
+            PageSpec("languages", "Languages", "preferences-desktop-locale-symbolic", "Content & Code", lambda: self.languages_view.widget, order=35, subtitle="Compile & install /user/lang/*.lng packs & bitmap fonts"),
+            PageSpec("apps", "Apps", "application-x-executable-symbolic", "Content & Code", lambda: self.apps_view.widget, order=38, subtitle="Install, launch & build .pkg / .mod packages"),
+            PageSpec("firmware", "Flasher", "application-x-firmware-symbolic", "Device & Hardware", lambda: self.firmware_view.widget, order=40, subtitle="Firmware & bootloader flashing"),
+            PageSpec("backups", "Backups", "drive-harddisk-symbolic", "Device & Hardware", lambda: self.backups_view.widget, order=45, subtitle="Snapshots & calibration backups"),
+            PageSpec("hardware", "Hardware", "preferences-other-symbolic", "Device & Hardware", lambda: self.hardware_view.widget, order=48, subtitle="SWD probe, USB power & raw UART"),
+            PageSpec("terminal", "Terminal", "utilities-terminal-symbolic", "Tools & Bridges", lambda: self.terminal_view.widget, order=50, subtitle="Shell & RigWire console"),
+            PageSpec("capture", "Capture", "camera-photo-symbolic", "Tools & Bridges", lambda: self.capture_view.widget, order=55, subtitle="Snapshots & GIF recorder"),
         ):
             self.runtime.pages.register(spec)
 
@@ -419,7 +463,7 @@ class DockApp(Adw.Application):
             self._page_widgets[page_id] = widget
 
         tab = self.tab_view.append_pinned(widget) if (pinned or page_id == "overview") else self.tab_view.append(widget)
-        tab.set_title(spec.title)
+        tab.set_title(tr(spec.title))
         tab.set_icon(Gio.ThemedIcon.new(spec.icon))
         self._open_tabs[page_id] = tab
         self._tab_to_id[tab] = page_id
@@ -484,6 +528,8 @@ class DockApp(Adw.Application):
         extra_actions: list[tuple[str, str, str, str, Callable[[], None], bool]] = [
             ("connect-emu", "Connect Hardware Emulator", "Radio", "computer-symbolic", lambda: self.runtime.connect_or_start_emulator_async(), True),
             ("disconnect", "Disconnect Radio", "Radio", "media-eject-symbolic", lambda: self.runtime.link.disconnect(), True),
+            ("paste-radio", "Paste Clipboard to Radio (UTF-8)", "Radio", "edit-paste-symbolic", self.keyboard.paste_clipboard_to_radio, True),
+            ("sync-clock", "Synchronize Radio Clock (RTC)", "Radio", "preferences-system-time-symbolic", self._sync_clock_action, True),
             ("mount-drive", "Mount / Unmount Radio Drive", "Files", "drive-harddisk-symbolic", self._toggle_mount_from_palette, True),
             ("reboot", "Restart Radio", "Hardware", "system-reboot-symbolic", lambda: self._confirm_reboot(REBOOT_FIRMWARE), True),
             ("reboot-recovery", "Restart into Safe Recovery", "Hardware", "applications-engineering-symbolic", lambda: self._confirm_reboot(REBOOT_RECOVERY), True),
@@ -692,22 +738,39 @@ class DockApp(Adw.Application):
         self.switcher_popover.set_child(root)
 
     def _rebuild_new_tab_popover(self) -> None:
+        sections: list[tuple[str, list[Any]]] = []
+        by_sec: dict[str, list[Any]] = {}
+        for spec in self.runtime.pages.ordered():
+            if spec.id == "overview":
+                continue
+            sec = spec.section or "Tools"
+            if sec not in by_sec:
+                by_sec[sec] = []
+                sections.append((sec, by_sec[sec]))
+            by_sec[sec].append(spec)
+
         for pop in (self.new_tab_popover, self.phone_new_tab_popover):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
-            lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-            lb.add_css_class("navigation-sidebar")
-            for spec in self.runtime.pages.ordered():
-                if spec.id == "overview":
-                    continue
-                r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_top=4, margin_bottom=4, margin_start=6, margin_end=8)
-                r.append(Gtk.Image.new_from_icon_name(spec.icon))
-                r.append(Gtk.Label(label=spec.title, xalign=0, hexpand=True))
-                row = Gtk.ListBoxRow(child=r)
-                row._page_id = spec.id  # type: ignore[attr-defined]
-                lb.append(row)
-            lb.connect("row-activated", lambda _lb, row, p=pop: (p.popdown(), self._open_tab(row._page_id)))
-            box.append(lb)
-            pop.set_child(box)
+            for idx, (sec, specs) in enumerate(sections):
+                hdr = Gtk.Label(label=tr(sec), xalign=0, margin_start=8, margin_top=(6 if idx > 0 else 2), margin_bottom=2)
+                hdr.add_css_class("caption-heading")
+                hdr.add_css_class("dim-label")
+                box.append(hdr)
+                lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+                lb.add_css_class("navigation-sidebar")
+                for spec in specs:
+                    r = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8, margin_top=3, margin_bottom=3, margin_start=6, margin_end=8)
+                    r.append(Gtk.Image.new_from_icon_name(spec.icon))
+                    r.append(Gtk.Label(label=tr(spec.title), xalign=0, hexpand=True))
+                    row = Gtk.ListBoxRow(child=r)
+                    row._page_id = spec.id  # type: ignore[attr-defined]
+                    lb.append(row)
+                lb.connect("row-activated", lambda _lb, row, p=pop: (p.popdown(), self._open_tab(row._page_id)))
+                box.append(lb)
+            sc = Gtk.ScrolledWindow(propagate_natural_height=True, max_content_height=460)
+            sc.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            sc.set_child(box)
+            pop.set_child(sc)
 
     def _set_handset_visible(self, visible: bool) -> None:
         self._handset_visible = visible
@@ -921,9 +984,40 @@ class DockApp(Adw.Application):
         elif ext in (".pkg", ".mod") or path.name.lower() == "krx.toml" or (path.is_dir() and (path / "krx.toml").is_file()):
             self._open_tab("apps")
             self.apps_view.load_package_path(path)
+        elif ext in (".lua", ".luau"):
+            self._open_local_in_editor(path)
         else:
             self._open_tab("files")
             self.files_view.upload_local_file(path)
+
+    def _open_remote_in_editor(self, remote_path: str) -> None:
+        self._open_tab("scripts")
+        self.scripts_view.open_remote_file(remote_path)
+
+    def _open_local_in_editor(self, local_path: Path) -> None:
+        self._open_tab("scripts")
+        self.scripts_view.open_local_file(local_path)
+
+    def _sync_clock_action(self) -> None:
+        import threading as _threading
+
+        def _w() -> None:
+            try:
+                self.runtime.link.sync_clock()
+                GLib.idle_add(self._toast, "Radio RTC synchronized to host clock")
+            except Exception as exc:
+                GLib.idle_add(self._toast, f"Clock sync failed: {exc}")
+
+        _threading.Thread(target=_w, daemon=True, name="farad-dock-rtc").start()
+
+    def _on_language_changed(self, _lang: str) -> None:
+        for pid, tab in self._open_tabs.items():
+            spec = self.runtime.pages.get(pid)
+            if spec is not None:
+                tab.set_title(tr(spec.title))
+        self.overview_view.rebuild_tools()
+        self._rebuild_new_tab_popover()
+        self._refresh_chrome()
 
     def _confirm_reboot(self, mode: int) -> None:
         lk = self.runtime.link
@@ -978,7 +1072,13 @@ class DockApp(Adw.Application):
         dlg.search.grab_focus()
 
     def _show_preferences(self) -> None:
-        show_preferences_dialog(self.win, self.runtime, on_toast=self._toast, on_scheme=self._apply_color_scheme)
+        show_preferences_dialog(
+            self.win,
+            self.runtime,
+            on_toast=self._toast,
+            on_scheme=self._apply_color_scheme,
+            on_language=self._on_language_changed,
+        )
 
     def _apply_color_scheme(self, scheme: str) -> None:
         sm = Adw.StyleManager.get_default()

@@ -10,7 +10,7 @@ mod shared;
 
 use kern_sdk::textinput::{FLAG_DIGITS_ONLY, HANDOFF_RES};
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_EV_CHAR, KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
     KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_SHEET_SELECTED, key,
     krx_entry, prop,
 };
@@ -62,6 +62,7 @@ fn delete_selection(st: &mut TextState) -> bool {
     true
 }
 
+#[inline(never)]
 fn insert_char(st: &mut TextState, ch: u8) {
     let _ = delete_selection(st);
     if (st.len as usize) >= (st.max_len as usize) || (st.len as usize) >= MAX_TEXT {
@@ -79,6 +80,23 @@ fn insert_char(st: &mut TextState, ch: u8) {
     st.cursor = (pos + 1) as u8;
 }
 
+fn insert_cp_utf8(st: &mut TextState, cp: u32) {
+    let n = if cp < 0x80 { 1 } else if cp < 0x800 { 2 } else if cp < 0x10000 { 3 } else { return };
+    if (st.len as usize) + n > (st.max_len as usize).min(MAX_TEXT) {
+        return;
+    }
+    if n == 1 {
+        insert_char(st, cp as u8);
+    } else if n == 2 {
+        insert_char(st, 0xC0 | ((cp >> 6) as u8));
+        insert_char(st, 0x80 | ((cp & 0x3F) as u8));
+    } else {
+        insert_char(st, 0xE0 | ((cp >> 12) as u8));
+        insert_char(st, 0x80 | (((cp >> 6) & 0x3F) as u8));
+        insert_char(st, 0x80 | ((cp & 0x3F) as u8));
+    }
+}
+
 fn backspace(st: &mut TextState) {
     commit_tap(st);
     if delete_selection(st) {
@@ -87,15 +105,19 @@ fn backspace(st: &mut TextState) {
     if st.cursor == 0 || st.len == 0 {
         return;
     }
-    let pos = (st.cursor as usize) - 1;
-    let mut i = pos;
-    while i + 1 < st.len as usize {
-        let next = byte_at(&st.buf, i + 1);
+    let mut start = (st.cursor as usize) - 1;
+    while start > 0 && (byte_at(&st.buf, start) & 0xC0) == 0x80 {
+        start -= 1;
+    }
+    let shift = (st.cursor as usize) - start;
+    let mut i = start;
+    while i + shift < st.len as usize {
+        let next = byte_at(&st.buf, i + shift);
         set_byte(&mut st.buf, i, next);
         i += 1;
     }
-    st.len -= 1;
-    st.cursor -= 1;
+    st.len -= shift as u8;
+    st.cursor = start as u8;
 }
 
 fn apply_case(st: &TextState, ch: u8, pos: usize) -> u8 {
@@ -256,17 +278,47 @@ fn on_event(api: &KrxApiTable, st: &mut TextState, ev: &KrxEvent) -> u32 {
             }
             1
         }
+        KRX_EV_CHAR => {
+            let digits_only = (st.req_flags & FLAG_DIGITS_ONLY) != 0;
+            let cp = ev.payload;
+            commit_tap(st);
+            match cp {
+                0x08 | 0x7F => {
+                    backspace(st);
+                    let _ = call_paged(api, PAGE_DICT, st, 0);
+                    1
+                }
+                0x0D | 0x0A => {
+                    if st.multiline != 0 && !digits_only && cp == 0x0A {
+                        insert_char(st, b'\n');
+                        st.sug_len = 0;
+                        1
+                    } else {
+                        finish_session(api, st, true)
+                    }
+                }
+                0x1B => finish_session(api, st, false),
+                c if c >= 0x20 => {
+                    if !digits_only || (b'0' as u32..=b'9' as u32).contains(&c) {
+                        insert_cp_utf8(st, c);
+                        let _ = call_paged(api, PAGE_DICT, st, 0);
+                    }
+                    1
+                }
+                _ => 0,
+            }
+        }
         KRX_EV_KEY => {
             let digits_only = (st.req_flags & FLAG_DIGITS_ONLY) != 0;
             if ev.payload == key::STATE_HELD {
                 match ev.key {
                     key::EXIT => {
-                        if st.exit_pressed != 0 && st.exit_hold_ms >= 350 {
+                        if st.exit_pressed != 0 && st.exit_hold_ms >= 200 {
                             st.exit_pressed = 0;
                             st.exit_hold_ms = 0;
                             return finish_session(api, st, false);
                         }
-                        return 1;
+                        return 0;
                     }
                     key::SIDE1 if !digits_only => {
                         commit_tap(st);

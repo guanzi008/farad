@@ -136,8 +136,8 @@ class EmulatorStudioPlugin:
             "Emulator",
             "applications-engineering-symbolic",
             self._build_page,
-            section="Extensions",
-            order=170,
+            section="Device & Hardware",
+            order=49,
             subtitle="Live CPU debugger, virtual RF air & silicon inspector",
         )
         ctx.register_action(

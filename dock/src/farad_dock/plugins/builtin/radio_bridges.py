@@ -63,7 +63,8 @@ class RadioBridgesPlugin:
             "Integrations",
             "network-server-symbolic",
             self._build_page,
-            order=46,
+            section="Tools & Bridges",
+            order=58,
             subtitle="KISS TNC, Hamlib rigctld, HTTP API, WebDAV, TCP Console & OpenOCD GDB",
         )
 

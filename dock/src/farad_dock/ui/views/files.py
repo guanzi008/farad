@@ -17,6 +17,7 @@ import kernfs_mount
 
 from ...system.desktop import open_path_in_os
 from ..runtime import DockRuntime
+from ..widgets.code_editor import is_text_editable, show_code_editor_dialog
 from ..widgets.hex_view import show_remote_hex_viewer_dialog
 from ..widgets.util import file_icon_name, fmt_size
 
@@ -39,11 +40,13 @@ class FilesView:
         *,
         on_toast: Callable[[str], None],
         on_confirm: Callable[[str, str, str, Callable[[], None]], None],
+        on_edit_remote: Callable[[str], None] | None = None,
     ) -> None:
         self.win = win
         self.runtime = runtime
         self._on_toast = on_toast
         self._on_confirm = on_confirm
+        self._on_edit_remote = on_edit_remote
         self.current_dir = "/"
         self._cached_entries: list[dict[str, Any]] = []
         self._place_rows: dict[str, Gtk.ListBoxRow] = {}
@@ -296,7 +299,51 @@ class FilesView:
         fpath = getattr(row, "_file_path", None)
         fname = getattr(row, "_file_name", None)
         if fpath and fname:
-            self._on_hex_view(fpath, fname)
+            if is_text_editable(fname):
+                self._on_code_edit(fpath, fname)
+            else:
+                self._on_hex_view(fpath, fname)
+
+    def _on_code_edit(self, fpath: str, fname: str) -> None:
+        if self._on_edit_remote is not None and fpath.startswith("/user/scripts/"):
+            self._on_edit_remote(fpath)
+            return
+        lk = self.runtime.link
+        if not (lk.connected and lk.fs_backend is not None):
+            return
+        be = lk.fs_backend
+        ro = self.runtime.security.policy.read_only or fpath.startswith("/sys/")
+
+        def _worker() -> None:
+            try:
+                raw = be.read(fpath)
+                text = raw.decode("utf-8", errors="replace")
+            except Exception as exc:
+                GLib.idle_add(self._on_toast, f"Open {fname} failed: {exc}")
+                return
+
+            def _save_back(new_text: str) -> None:
+                def _sw() -> None:
+                    try:
+                        be.write(fpath, new_text.encode("utf-8"))
+                        GLib.idle_add(self._on_toast, f"Saved {fpath}")
+                        GLib.idle_add(self.browse, self.current_dir)
+                    except Exception as exc:
+                        GLib.idle_add(self._on_toast, f"Save failed: {exc}")
+
+                threading.Thread(target=_sw, daemon=True).start()
+
+            GLib.idle_add(
+                show_code_editor_dialog,
+                self.win,
+                fpath,
+                fname,
+                text,
+                read_only=ro,
+                on_save=None if ro else _save_back,
+            )
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _render_filtered(self) -> None:
         c = self.file_list.get_first_child()
@@ -374,6 +421,12 @@ class FilesView:
                 chev.add_css_class("dim-label")
                 line.append(chev)
             else:
+                if is_text_editable(name):
+                    ed = Gtk.Button(icon_name="document-edit-symbolic", tooltip_text=f"Edit {name} in Code Editor", valign=Gtk.Align.CENTER)
+                    ed.add_css_class("flat")
+                    ed.connect("clicked", lambda _b, p=full, n=name: self._on_code_edit(p, n))
+                    line.append(ed)
+
                 hv = Gtk.Button(icon_name="farad-hex-symbolic", tooltip_text=f"Inspect Hex ({name})", valign=Gtk.Align.CENTER)
                 hv.add_css_class("flat")
                 hv.connect("clicked", lambda _b, p=full, n=name: self._on_hex_view(p, n))

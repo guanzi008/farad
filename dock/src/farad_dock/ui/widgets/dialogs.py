@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from ... import APP_NAME, WORKSPACE_PLUGINS_DIR, __version__
 from ...audio import list_audio_devices
+from ...core.i18n import available_languages, set_language, tr
 from ...device.keys import APP_SHORTCUTS, DOCK_ACTIONS, KEY_BINDINGS
 from ...plugins.manager import user_plugins_dir
 from ...render.handset.catalog import MODELS
@@ -25,8 +26,15 @@ from ...system.desktop import (
 from ..runtime import DockRuntime
 
 
-def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callable[[str], None], on_scheme: Callable[[str], None]) -> None:
-    dlg = Adw.PreferencesDialog(title="Preferences")
+def show_preferences_dialog(
+    win: Any,
+    runtime: DockRuntime,
+    *,
+    on_toast: Callable[[str], None],
+    on_scheme: Callable[[str], None],
+    on_language: Callable[[str], None] | None = None,
+) -> None:
+    dlg = Adw.PreferencesDialog(title=tr("Preferences"))
 
     # =========================================================================
     # Page 1: Dock & Handset (Streamlined GNOME HIG: Appearance + Display)
@@ -75,6 +83,24 @@ def show_preferences_dialog(win: Any, runtime: DockRuntime, *, on_toast: Callabl
     scheme_row.set_selected(schemes.index(cur_sc) if cur_sc in schemes else 0)
     scheme_row.connect("notify::selected", lambda r, _p: (runtime.config.set("ui.color_scheme", schemes[r.get_selected()]), on_scheme(schemes[r.get_selected()])))
     grp_app.add(scheme_row)
+
+    langs = available_languages()
+    lang_codes = [c for c, _, _ in langs]
+    lang_labels = [f"{native} ({eng})" if c != "auto" and native != eng else native for c, native, eng in langs]
+    lang_row = Adw.ComboRow(title=tr("Interface Language"), model=Gtk.StringList.new(lang_labels))
+    cur_lang = str(runtime.config.get("ui.language", "auto"))
+    lang_row.set_selected(lang_codes.index(cur_lang) if cur_lang in lang_codes else 0)
+
+    def _on_lang_selected(r: Adw.ComboRow, _p: Any) -> None:
+        code = lang_codes[r.get_selected()]
+        runtime.config.set("ui.language", code)
+        eff = set_language(code)
+        if on_language is not None:
+            on_language(eff)
+        on_toast(f"Language set to {lang_labels[r.get_selected()]}")
+
+    lang_row.connect("notify::selected", _on_lang_selected)
+    grp_app.add(lang_row)
 
     model_row = Adw.ActionRow(title="Handset Model", activatable=True)
     model_swatch_box = Gtk.Box(valign=Gtk.Align.CENTER)

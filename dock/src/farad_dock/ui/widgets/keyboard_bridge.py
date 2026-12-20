@@ -45,7 +45,13 @@ class KeyboardBridge:
         self._type_progress: Any = None
         self._scroll_accum: float = 0.0
 
+        # Native GTK Input Method context for dead keys (é, ü, ñ), Compose & CJK/Cyrillic IME
+        self._im = Gtk.IMMulticontext()
+        self._im.connect("commit", self._on_im_commit)
+        self._im_committed = False
+
         kc = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        kc.set_im_context(self._im)
         kc.connect("key-pressed", self._on_key_pressed)
         kc.connect("key-released", self._on_key_released)
         win.add_controller(kc)
@@ -108,14 +114,63 @@ class KeyboardBridge:
             self.stage.alt_hints = on
             self.stage.area.queue_draw()
 
+    def _on_im_commit(self, _im: Any, text: str) -> None:
+        """Receive composed Unicode text (dead keys, accents, CJK/IME) from Gtk.IMMulticontext."""
+        if not text:
+            return
+        lk = self.runtime.link
+        if not (self.enabled and lk.connected and lk.link_mode == "rigwire"):
+            return
+        if self._text_focused() or self.win.get_visible_dialog() is not None:
+            return
+        self._im_committed = True
+        lk.send_text(text)
+
+    def paste_clipboard_to_radio(self) -> None:
+        """Read UTF-8 text from the OS clipboard and inject it directly over RigWire."""
+        lk = self.runtime.link
+        if not (lk.connected and lk.link_mode == "rigwire"):
+            self._on_toast("Connect a RigWire radio first")
+            return
+        clip = self.win.get_clipboard()
+
+        def _done(_cb: Any, res: Any) -> None:
+            try:
+                text = clip.read_text_finish(res)
+            except Exception:
+                text = None
+            if not text:
+                self._on_toast("Clipboard is empty")
+                return
+            cleaned = text.replace("\r\n", "\n").replace("\r", "\n")[:120]
+            lk.send_text(cleaned)
+            preview = cleaned.replace("\n", "↵")
+            if len(preview) > 28:
+                preview = preview[:27] + "…"
+            self._on_toast(f"Pasted “{preview}”")
+
+        clip.read_text_async(None, _done)
+
     def _on_key_pressed(self, _c: Any, keyval: int, keycode: int, state: Any) -> bool:
         if keyval in (Gdk.KEY_Alt_L, Gdk.KEY_Alt_R) and not self._text_focused():
             self._set_alt_hints(True)
             return False
+        # Ctrl+V pastes clipboard UTF-8 text straight to the radio when not in a local text entry
+        if (
+            self.enabled
+            and bool(state & Gdk.ModifierType.CONTROL_MASK)
+            and keyval in (Gdk.KEY_v, Gdk.KEY_V)
+            and not self._text_focused()
+            and self.win.get_visible_dialog() is None
+            and self.runtime.link.connected
+            and self.runtime.link.link_mode == "rigwire"
+        ):
+            self.paste_clipboard_to_radio()
+            return True
         if not self.enabled or self._passthrough(state):
             return False
         if self.live_typing:
-            return self._on_live_typing_key(keyval)
+            return self._on_live_typing_key(keyval, state)
         name, base = self._key_names(keyval, keycode)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
 
@@ -131,16 +186,24 @@ class KeyboardBridge:
                 self.stage.press_key(action)
             return True
 
-        # Unified direct character input: letters, space, punctuation & BackSpace work
-        # directly inside TextInput via FACET_INPUT_TEXT without switching modes!
+        # Unified direct Unicode & control-key input via FACET_INPUT_TEXT
         lk = self.runtime.link
         if lk.connected and lk.link_mode == "rigwire":
             if keyval == Gdk.KEY_BackSpace:
                 lk.send_text("\x08")
                 return True
-            ch = chr(Gdk.keyval_to_unicode(keyval) or 0)
-            if ch.isprintable():
-                lk.send_text(ch)
+            if keyval in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
+                lk.send_text("\x7f")
+                return True
+            if keyval == Gdk.KEY_Tab:
+                lk.send_text("\t")
+                return True
+            if self._im_committed:
+                self._im_committed = False
+                return True
+            cp = Gdk.keyval_to_unicode(keyval) or 0
+            if cp >= 0x20:
+                lk.send_text(chr(cp))
                 return True
         return False
 
@@ -156,7 +219,7 @@ class KeyboardBridge:
             if cand and cand in self.stage.pressed_keys and cand not in self.stage.long_pressing:
                 self.stage.release_key(cand)
 
-    def _on_live_typing_key(self, keyval: int) -> bool:
+    def _on_live_typing_key(self, keyval: int, state: Any = 0) -> bool:
         lk = self.runtime.link
         if keyval == Gdk.KEY_Escape:
             self.set_live_typing(False)
@@ -167,13 +230,23 @@ class KeyboardBridge:
         if keyval == Gdk.KEY_BackSpace:
             lk.send_text("\x08")
             return True
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
-            lk.send_text("\n")
+        if keyval in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete):
+            lk.send_text("\x7f")
             return True
-        ch = chr(Gdk.keyval_to_unicode(keyval) or 0)
-        if not ch.isprintable():
+        if keyval == Gdk.KEY_Tab:
+            lk.send_text("\t")
+            return True
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter):
+            # Shift+Enter inserts a literal newline in multiline fields; Enter confirms
+            lk.send_text("\n" if (state & Gdk.ModifierType.SHIFT_MASK) else "\r")
+            return True
+        if self._im_committed:
+            self._im_committed = False
+            return True
+        cp = Gdk.keyval_to_unicode(keyval) or 0
+        if cp < 0x20:
             return False
-        lk.send_text(ch)
+        lk.send_text(chr(cp))
         return True
 
     def _enqueue_taps(self, seq: list[tuple[str, str, int]]) -> None:
@@ -281,12 +354,13 @@ class KeyboardBridge:
         if not (lk.connected and lk.link_mode == "rigwire"):
             self._on_toast("Connect a RigWire radio to type on it")
             return
-        dlg = Adw.Dialog(title="Type on Radio", content_width=420)
+        max_bytes = 120
+        dlg = Adw.Dialog(title="Type on Radio (Unicode)", content_width=460)
         tb = Adw.ToolbarView()
         tb.add_top_bar(Adw.HeaderBar())
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=6, margin_bottom=18, margin_start=18, margin_end=18)
         hint = Gtk.Label(
-            label="Open a text field on the radio (channel name, contact…), then send directly over RigWire.",
+            label="Open a text field on the radio, then send UTF-8 text (Latin, Cyrillic, Greek, CJK & symbols) directly over RigWire.",
             wrap=True,
             xalign=0,
         )
@@ -295,15 +369,16 @@ class KeyboardBridge:
 
         lst = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
         lst.add_css_class("boxed-list")
-        entry = Adw.EntryRow(title="Text")
-        entry.set_max_length(T9_MAX_LEN)
+        entry = Adw.EntryRow(title="UTF-8 Text")
+        entry.set_max_length(max_bytes)
         lst.append(entry)
-        confirm = Adw.SwitchRow(title="Submit on Send", subtitle="Confirm the field immediately after sending text", active=True)
+        confirm = Adw.SwitchRow(title="Submit on Send", subtitle="Confirm the field immediately (Enter) after sending text", active=True)
         lst.append(confirm)
         body.append(lst)
 
         info = Gtk.Label(xalign=0, wrap=True)
         info.add_css_class("caption")
+        info.add_css_class("dim-label")
         info.add_css_class("numeric")
         body.append(info)
 
@@ -311,20 +386,28 @@ class KeyboardBridge:
         send.add_css_class("suggested-action")
         send.add_css_class("pill")
         body.append(send)
+
         tb.set_content(body)
         dlg.set_child(tb)
 
         def _preview(*_a: Any) -> None:
             text = entry.get_text()
-            info.set_text(f"{len(text)} / {T9_MAX_LEN} characters · direct RigWire text" if text else f"Up to {T9_MAX_LEN} characters")
-            send.set_sensitive(bool(text))
+            n_bytes = len(text.encode("utf-8"))
+            too_long = n_bytes > max_bytes
+            info.set_text(
+                f"{len(text)} chars · {n_bytes} / {max_bytes} UTF-8 bytes"
+                + (" (exceeds field limit)" if too_long else " · direct RigWire UTF-8")
+                if text
+                else f"Up to {max_bytes} UTF-8 bytes · Ctrl+V also pastes straight to radio"
+            )
+            send.set_sensitive(bool(text) and not too_long)
 
         def _send(*_a: Any) -> None:
             text = entry.get_text()
-            if not text:
+            if not text or len(text.encode("utf-8")) > max_bytes:
                 return
             self.stage.release_all_keys()
-            payload = text + ("\n" if confirm.get_active() else "")
+            payload = text + ("\r" if confirm.get_active() else "")
             lk.send_text(payload)
             self._on_toast(f"Sent “{text}”")
             dlg.close()

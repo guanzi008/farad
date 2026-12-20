@@ -1299,10 +1299,20 @@ class RigWireClient:
         self.handle_set(DOMAIN_INPUT, INPUT_INSTANCE_KEYPAD, FACET_INPUT_KEY, payload)
 
     def inject_text(self, text: str):
-        """Inject direct UTF-8 characters / control keys (BS, Enter, Esc) via FACET_INPUT_TEXT."""
-        raw = text.encode("utf-8")
-        for i in range(0, len(raw), 32):
-            self.handle_set(DOMAIN_INPUT, INPUT_INSTANCE_KEYPAD, FACET_INPUT_TEXT, raw[i : i + 32])
+        """Inject direct UTF-8 characters / control keys (BS, Enter, Esc) via FACET_INPUT_TEXT.
+
+        Chunks strictly on UTF-8 character boundaries (<= 32 bytes per packet) so multi-byte
+        Unicode characters (accents, Cyrillic, Greek, CJK, symbols, emoji) are never split.
+        """
+        chunk = bytearray()
+        for ch in text:
+            b = ch.encode("utf-8")
+            if chunk and len(chunk) + len(b) > 32:
+                self.handle_set(DOMAIN_INPUT, INPUT_INSTANCE_KEYPAD, FACET_INPUT_TEXT, bytes(chunk))
+                chunk.clear()
+            chunk.extend(b)
+        if chunk:
+            self.handle_set(DOMAIN_INPUT, INPUT_INSTANCE_KEYPAD, FACET_INPUT_TEXT, bytes(chunk))
 
     def inject_encoder(self, delta: int):
         """Inject rotary encoder step delta (-127..127) via FACET_INPUT_ENCODER."""

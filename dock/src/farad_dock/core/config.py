@@ -43,6 +43,7 @@ CONFIG_SCHEMA: tuple[ConfigSpec, ...] = (
     ConfigSpec("ui.show_handset", "bool", True, "Show Handset Stage", "Display interactive 3D radio dock pane"),
     ConfigSpec("ui.mini_mode", "bool", False, "Compact Mini-Dock", "Minimal floating handset mode"),
     ConfigSpec("ui.color_scheme", "str", "dark", "Color Scheme", "Preferred theme", choices=("system", "dark", "light")),
+    ConfigSpec("ui.language", "str", "auto", "Interface Language", "Dock UI language or 'auto' (follow OS locale)"),
     ConfigSpec("ui.keyboard_bridge", "bool", True, "Keyboard Control", "Drive radio keypad from PC keyboard"),
     # OS Integration
     ConfigSpec("os.tray_enabled", "bool", True, "System Tray Icon", "Show live radio status icon in the desktop tray"),

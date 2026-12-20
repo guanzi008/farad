@@ -83,6 +83,7 @@ pub const KRX_EV_USB: u8 = 5;
 pub const KRX_EV_POWER: u8 = 6;
 pub const KRX_EV_MODAL: u8 = 7;
 pub const KRX_EV_IPC: u8 = 8;
+pub const KRX_EV_CHAR: u8 = 9;
 pub const KRX_IPC_ACTION_FLAG: u8 = 0xAC;
 
 /// Low byte of `Topic::RADIO` (`1 << 1`).
@@ -173,6 +174,20 @@ impl KrxEvent {
     #[inline(always)]
     pub const fn is_ipc(&self) -> bool {
         self.kind == KRX_EV_IPC
+    }
+
+    #[inline(always)]
+    pub const fn is_char(&self) -> bool {
+        self.kind == KRX_EV_CHAR
+    }
+
+    #[inline(always)]
+    pub const fn char_value(&self) -> Option<char> {
+        if self.kind == KRX_EV_CHAR {
+            char::from_u32(self.payload)
+        } else {
+            None
+        }
     }
 }
 
@@ -1773,6 +1788,174 @@ pub struct KrxRadioState {
     pub rssi_dbm: i16,
 }
 
+pub const RF_MODE_FM: u8 = 0;
+pub const RF_MODE_AM: u8 = 1;
+pub const RF_MODE_AM_B: u8 = 2;
+pub const RF_MODE_USB: u8 = 3;
+pub const RF_MODE_DSB: u8 = 4;
+pub const RF_MODE_CW: u8 = 5;
+pub const RF_MODE_WFM: u8 = 6;
+pub const RF_MODE_PKT_FM: u8 = 7;
+pub const RF_MODE_DIG: u8 = 8;
+pub const RF_MODE_RAW: u8 = 9;
+pub const RF_MODE_BYP: u8 = 10;
+pub const RF_MODE_KEEP: u8 = 0xFF;
+
+pub const RF_BW_DEFAULT: u8 = 0;
+pub const RF_BW_WIDE_25K: u8 = 1;
+pub const RF_BW_NARROW_12K5: u8 = 2;
+pub const RF_BW_NARROW_6K25: u8 = 3;
+pub const RF_BW_WIDE_OPEN: u8 = 4;
+
+pub const RF_AGC_DEFAULT: u8 = 0;
+pub const RF_AGC_AUTO_FM: u8 = 1;
+pub const RF_AGC_AUTO_AM: u8 = 2;
+pub const RF_AGC_AUTO_SSB: u8 = 3;
+pub const RF_AGC_DISABLED: u8 = 4;
+pub const RF_AGC_MANUAL_0: u8 = 5;
+pub const RF_AGC_MANUAL_4: u8 = 9;
+
+pub const RF_AF_FILT_DEFAULT: u8 = 0;
+pub const RF_AF_FILT_VOICE: u8 = 1;
+pub const RF_AF_FILT_FLAT_DATA: u8 = 2;
+pub const RF_AF_FILT_BYPASS_ALL: u8 = 3;
+pub const RF_AF_FILT_DEEMPH_50US: u8 = 4;
+pub const RF_AF_FILT_DEEMPH_75US: u8 = 5;
+
+pub const RF_ROUTE_DEFAULT: u8 = 0;
+pub const RF_ROUTE_SPEAKER: u8 = 1;
+pub const RF_ROUTE_BASEBAND: u8 = 2;
+pub const RF_ROUTE_DISCRIMINATOR: u8 = 3;
+pub const RF_ROUTE_MUTED: u8 = 4;
+
+pub const RF_PROF_AFC_OFF: u8 = 1 << 0;
+pub const RF_PROF_AFC_ON: u8 = 1 << 1;
+pub const RF_PROF_SQUELCH_OPEN: u8 = 1 << 2;
+pub const RF_PROF_ZERO_IF: u8 = 1 << 3;
+pub const RF_PROF_MONO: u8 = 1 << 4;
+pub const RF_PROF_SOFT_MUTE_LOW: u8 = 1 << 5;
+
+/// Declarative, chip-agnostic physical RF frontend profile (`16 B`, $2^4$ aligned).
+///
+/// Composes orthogonal physical axes (demodulator, IF bandwidth, AGC, AF filter, audio routing,
+/// dynamics, AFC/Zero-IF/BFO) without inventing ad-hoc app-specific modes.
+/// Applied via `Op::RfTune(rf_tune::PROFILE, &profile, 0)` (or `0` to restore channel defaults).
+/// Persists across `tune()` / `reconcile()` calls until cleared or the owning app exits.
+/// Zero-initialized fields keep the active mode/channel defaults.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KrxRfProfile {
+    /// Physical demod/mod scheme (`RF_MODE_*`, or `RF_MODE_KEEP = 0xFF`).
+    pub mode: u8,
+    /// IF channel filter bandwidth (`RF_BW_*`).
+    pub bandwidth: u8,
+    /// AGC policy (`RF_AGC_*`: Auto / Disabled / Manual gain index 0..=4).
+    pub agc: u8,
+    /// AF filter shaping (`RF_AF_FILT_*`: Voice / FlatData / BypassAll / DeEmph).
+    pub af_filter: u8,
+    /// Audio baseband routing (`RF_ROUTE_*`: Speaker / Baseband / Discriminator / Muted).
+    pub audio_route: u8,
+    /// Compander (`0=Default, 1=Tx, 2=Rx, 3=Both`).
+    pub compander: u8,
+    /// Voice frequency-inversion scrambler (`0=Off, 1..=8=Preset`).
+    pub scrambler: u8,
+    /// Behavioral bitflags (`RF_PROF_*`).
+    pub flags: u8,
+    /// TX FM deviation limit in Hz (`0=Default`, e.g. 1050, 2500, 4500, 5000).
+    pub deviation_hz: u16,
+    /// BFO / sub-Hz XTAL pitch offset in Hz (`0=None`, e.g. +700 CW, ±1500 SSB).
+    pub bfo_offset_hz: i16,
+    /// Explicit demodulator output tap override (`0=Auto`, `1..=10 = AfType + 1`).
+    pub demod_tap: u8,
+    /// Squelch override (`0=Default, 1=ForceOpen, 2=Carrier, 3=RssiOnly`).
+    pub squelch_mode: u8,
+    /// Reserved for future physical extensions (must be 0).
+    pub reserved: u16,
+}
+
+impl KrxRfProfile {
+    pub const EMPTY: Self = Self {
+        mode: RF_MODE_KEEP,
+        bandwidth: RF_BW_DEFAULT,
+        agc: RF_AGC_DEFAULT,
+        af_filter: RF_AF_FILT_DEFAULT,
+        audio_route: RF_ROUTE_DEFAULT,
+        compander: 0,
+        scrambler: 0,
+        flags: 0,
+        deviation_hz: 0,
+        bfo_offset_hz: 0,
+        demod_tap: 0,
+        squelch_mode: 0,
+        reserved: 0,
+    };
+
+    /// Zero-cost preset: 433 MHz OOK/ASK envelope capture (AM + WideOpen IF + AGC off + AF bypass + AFC off).
+    pub const OOK_ENVELOPE: Self = Self {
+        mode: RF_MODE_AM,
+        bandwidth: RF_BW_WIDE_OPEN,
+        agc: RF_AGC_DISABLED,
+        af_filter: RF_AF_FILT_BYPASS_ALL,
+        audio_route: RF_ROUTE_BASEBAND,
+        flags: RF_PROF_AFC_OFF | RF_PROF_SQUELCH_OPEN,
+        ..Self::EMPTY
+    };
+
+    /// Zero-cost preset: APRS / Direwolf / SSTV flat-response packet FM.
+    pub const APRS_PACKET: Self = Self {
+        mode: RF_MODE_PKT_FM,
+        bandwidth: RF_BW_NARROW_12K5,
+        agc: RF_AGC_AUTO_FM,
+        af_filter: RF_AF_FILT_FLAT_DATA,
+        audio_route: RF_ROUTE_BASEBAND,
+        flags: RF_PROF_AFC_OFF,
+        deviation_hz: 3000,
+        ..Self::EMPTY
+    };
+
+    /// Zero-cost preset: calibrated spectrum / bandscope sweep (fixed manual gain, muted audio, AFC off).
+    pub const SPECTRUM_SWEEP: Self = Self {
+        mode: RF_MODE_FM,
+        bandwidth: RF_BW_NARROW_12K5,
+        agc: RF_AGC_MANUAL_0 + 2,
+        audio_route: RF_ROUTE_MUTED,
+        flags: RF_PROF_AFC_OFF,
+        ..Self::EMPTY
+    };
+
+    /// Zero-cost preset: CW reception (Zero-IF 6.25 kHz, SSB AGC, +700 Hz BFO).
+    pub const CW: Self = Self {
+        mode: RF_MODE_CW,
+        bandwidth: RF_BW_NARROW_6K25,
+        agc: RF_AGC_AUTO_SSB,
+        flags: RF_PROF_AFC_OFF | RF_PROF_ZERO_IF,
+        bfo_offset_hz: 700,
+        ..Self::EMPTY
+    };
+
+    /// Zero-cost preset: USB SSB reception (Zero-IF 6.25 kHz, SSB AGC, +1500 Hz BFO).
+    pub const SSB_USB: Self = Self {
+        mode: RF_MODE_USB,
+        bandwidth: RF_BW_NARROW_6K25,
+        agc: RF_AGC_AUTO_SSB,
+        flags: RF_PROF_AFC_OFF | RF_PROF_ZERO_IF,
+        bfo_offset_hz: 1500,
+        ..Self::EMPTY
+    };
+
+    /// Zero-cost preset: raw discriminator tap (POCSAG, DMR/M17/TPMS baseband decoders).
+    pub const RAW_DISCRIMINATOR: Self = Self {
+        mode: RF_MODE_RAW,
+        bandwidth: RF_BW_WIDE_25K,
+        af_filter: RF_AF_FILT_BYPASS_ALL,
+        audio_route: RF_ROUTE_DISCRIMINATOR,
+        flags: RF_PROF_AFC_OFF,
+        ..Self::EMPTY
+    };
+}
+
+const _: () = assert!(core::mem::size_of::<KrxRfProfile>() == 16);
+
 pub const KRX_SYS_INFO_FLAG_HAS_CERT: u16 = 1 << 0;
 pub const KRX_SYS_INFO_FLAG_RDP_PROTECTED: u16 = 1 << 1;
 pub const KRX_SYS_INFO_FLAG_CALIB_VALID: u16 = 1 << 2;
@@ -1786,6 +1969,73 @@ pub const KRX_SYS_INFO_FLAG_HAS_BLUETOOTH: u16 = 1 << 8;
 
 /// Well-known `ServiceRegistry` ID for the Zone A push-notification daemon (`notifyd.dmn`).
 pub const SVC_NOTIFY: u16 = 0x4E54; // "NT"
+/// Well-known `ServiceRegistry` ID for external RF tuner / coprocessor drivers
+/// (`bk1080.drv`, `si4732.drv`, `rda5807.drv`, `sx1278.drv`).
+pub const SVC_RF_TUNER: u16 = 0x5246; // "RF"
+/// `KrxBusReq.addr` bit 7 flag: suppress I2C repeated-START + read-address byte (BK1080 single-START framing).
+pub const I2C_FLAG_NO_RESTART: u32 = 1 << 7;
+
+pub const TUNER_OP_OPEN: u32 = 1;
+pub const TUNER_OP_CLOSE: u32 = 2;
+pub const TUNER_OP_TUNE: u32 = 3;
+pub const TUNER_OP_SEEK: u32 = 4;
+pub const TUNER_OP_SET_CFG: u32 = 5;
+pub const TUNER_OP_GET_STATUS: u32 = 6;
+/// Silent-muted scan probe: tunes `param as u16` (10 kHz) with audio muted and returns `1` if a
+/// valid broadcast station is locked (`AFCRL=0`, SNR/RSSI above threshold, S-curve centered).
+pub const TUNER_OP_SCAN_STEP: u32 = 7;
+
+pub const TUNER_BAND_US_EU: u8 = 0; // 87.5 - 108.0 MHz
+pub const TUNER_BAND_WIDE: u8 = 1; // 76.0 - 108.0 MHz
+pub const TUNER_BAND_JP: u8 = 2; // 76.0 - 90.0 MHz
+pub const TUNER_BAND_OIRT: u8 = 3; // 64.0 - 76.0 MHz
+pub const TUNER_BAND_FULL: u8 = 4; // 64.0 - 108.0 MHz (virtual seam at 76 MHz)
+
+pub const TUNER_CFG_MONO: u8 = 1 << 0;
+pub const TUNER_CFG_SOFT_MUTE_LOW: u8 = 1 << 1;
+pub const TUNER_CFG_BASS_BOOST: u8 = 1 << 2;
+pub const TUNER_CFG_DEEMPH_BYPASS: u8 = 1 << 3;
+
+pub const TUNER_ST_READY: u8 = 1 << 0;
+pub const TUNER_ST_PILOT: u8 = 1 << 1;
+pub const TUNER_ST_STEREO: u8 = 1 << 2;
+pub const TUNER_ST_SEEK_FAIL: u8 = 1 << 3;
+pub const TUNER_ST_AFC_RAIL: u8 = 1 << 4;
+
+/// Orthogonal `16 B` ($2^4$) external RF tuner configuration (`SVC_RF_TUNER` `TUNER_OP_SET_CFG`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KrxTunerCfg {
+    pub volume: u8,          // 0..=15
+    pub mute: u8,            // 0=unmuted, 1=muted
+    pub band: u8,            // TUNER_BAND_*
+    pub step_10khz: u8,      // 5 (50 kHz), 10 (100 kHz), 20 (200 kHz)
+    pub deemph_us: u8,       // 50 (EU) or 75 (US)
+    pub flags: u8,           // TUNER_CFG_*
+    pub soft_mute_rate: u8,  // 0..=3 (Fastest..Slowest)
+    pub soft_mute_atten: u8, // 0..=3 (16/14/12/10 dB)
+    pub seek_rssi_th: u8,    // Seek RSSI threshold (0..=127, default 10)
+    pub seek_snr_th: u8,     // Seek SNR threshold (0..=15, default 2)
+    pub reserved: [u8; 6],
+}
+
+/// Orthogonal `16 B` ($2^4$) external RF tuner telemetry (`SVC_RF_TUNER` `TUNER_OP_GET_STATUS`).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KrxTunerStatus {
+    pub freq_10khz: u16,
+    pub band_min_10khz: u16,
+    pub band_max_10khz: u16,
+    pub chip_id: u16,
+    pub dev_raw: u16, // Instantaneous FM deviation (BK1080 REG_07<11:0>)
+    pub rssi: u8,
+    pub snr: u8,
+    pub flags: u8, // TUNER_ST_*
+    pub reserved: [u8; 3],
+}
+
+const _: () = assert!(core::mem::size_of::<KrxTunerCfg>() == 16);
+const _: () = assert!(core::mem::size_of::<KrxTunerStatus>() == 16);
 /// Universal service-call convention (`Op::ProcCtl(SVC_RES)` / `KrxApiTable::call_service`):
 /// op `0` is answered by every provider with its interface version (availability probe).
 pub const SVC_OP_PROBE: u32 = 0;

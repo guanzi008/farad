@@ -900,6 +900,70 @@ class DockLink:
             self._cmd_q.put(("vfo", None))
             self._wake_ev.set()
 
+    def set_vfo(self, vfo_idx: int) -> None:
+        idx = 0 if int(vfo_idx) == 0 else 1
+        self.radio_state["active_vfo"] = idx
+        if self.connected and self.link_mode == "rigwire":
+            self._cmd_q.put(("vfo_idx", idx))
+            self._wake_ev.set()
+            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+
+    def set_fine_offset_dhz(self, offset_dhz: int) -> None:
+        val = max(-5000, min(5000, int(offset_dhz)))
+        self.radio_state["fine_offset_dhz"] = val
+        if self.connected and self.link_mode == "rigwire":
+            self._cmd_q.put(("fine_offset", val))
+            self._wake_ev.set()
+            self.events.emit("link.telemetry", self.status_snapshot(), source="link")
+
+    def set_ptt(self, active: bool) -> None:
+        on = bool(active)
+        if on:
+            self.security.check_tx_allowed()
+            self.security.note_tx_activity()
+        if self.connected and self.link_mode == "rigwire":
+            self._cmd_q.put(("ptt", on))
+            self._wake_ev.set()
+
+    def sync_clock(self) -> dict[str, Any]:
+        """Synchronize the radio RTC clock to host UTC time over RigWire."""
+        if not self.connected or self.link_mode != "rigwire" or self.client is None:
+            raise RuntimeError("Connect a RigWire radio first")
+        with self.lock:
+            cli = self.client
+            if cli is None:
+                raise RuntimeError("Radio link closed")
+            res = cli.sync_clock(rounds=3)
+            self._emit_log("Synchronized radio RTC clock")
+            return res if isinstance(res, dict) else {"ok": True}
+
+    def get_config_domain(self, domain_idx: int) -> bytes:
+        """Read raw `/pref/*.cfg` domain struct bytes (0..5) via `DOMAIN_CONFIG`."""
+        if not self.connected or self.link_mode != "rigwire" or self.client is None:
+            raise RuntimeError("Connect a RigWire radio first")
+        if not (0 <= int(domain_idx) <= 5):
+            raise ValueError(f"Invalid config domain {domain_idx}")
+        with self.lock:
+            cli = self.client
+            if cli is None:
+                raise RuntimeError("Radio link closed")
+            return bytes(cli.handle_get(rigwire.DOMAIN_CONFIG, int(domain_idx), 0))
+
+    def set_config_domain(self, domain_idx: int, raw: bytes) -> None:
+        """Write raw `/pref/*.cfg` domain struct bytes (0..5) via `DOMAIN_CONFIG`."""
+        if self.policy.read_only:
+            raise PermissionError("Safe Mode / Read-Only blocks modifying radio settings")
+        if not self.connected or self.link_mode != "rigwire" or self.client is None:
+            raise RuntimeError("Connect a RigWire radio first")
+        if not (0 <= int(domain_idx) <= 5):
+            raise ValueError(f"Invalid config domain {domain_idx}")
+        with self.lock:
+            cli = self.client
+            if cli is None:
+                raise RuntimeError("Radio link closed")
+            cli.handle_set(rigwire.DOMAIN_CONFIG, int(domain_idx), 0, bytes(raw))
+            self._emit_log(f"Updated radio config domain {domain_idx}")
+
     def get_app_lifecycle(self) -> dict[str, int]:
         """Query active app ID and registered app count over RigWire `DOMAIN_APP`."""
         if not self.connected or self.link_mode != "rigwire" or self.client is None:
@@ -1275,6 +1339,12 @@ class DockLink:
                         self.headless = self.client.set_headless(payload)
                     elif kind == "vfo":
                         self.client.toggle_vfo()
+                    elif kind == "vfo_idx":
+                        self.client.set_vfo(payload)
+                    elif kind == "fine_offset":
+                        self.client.set_fine_offset_dhz(payload)
+                    elif kind == "ptt":
+                        self.client.set_ptt(payload)
                     elif kind == "freq":
                         self.client.set_frequency(payload)
                     elif kind == "mod":

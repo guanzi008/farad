@@ -131,8 +131,9 @@ class TableInspectorPlugin:
             "Tables",
             "document-properties-symbolic",
             self._build_page,
-            order=35,
-            subtitle="Inspect KernFS binary storage tables & export CSV",
+            section="Radio & Control",
+            order=18,
+            subtitle="Channels, contacts, zones, bandplans & CHIRP CSV",
         )
 
     def deactivate(self) -> None:

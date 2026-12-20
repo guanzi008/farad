@@ -11,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from ...core.i18n import tr
 from ...device.hardware import discover_swd_probes
 from ...device.link import REBOOT_BOOTLOADER, REBOOT_FIRMWARE, REBOOT_RECOVERY
 from ...render.handset.catalog import radio_model
@@ -180,7 +181,7 @@ class OverviewView:
         self.bl_group.add(self.bl_hint_row)
         page.add(self.bl_group)
 
-        # Native Libadwaita Tools list (clean ActionRows with icon, title, subtitle & chevron)
+        # Single flat Tools launcher group on Home (categorized full list lives in '+' New Tab popover)
         self.tools_grp = Adw.PreferencesGroup(title="Tools")
         self._tool_rows: list[Gtk.Widget] = []
         page.add(self.tools_grp)
@@ -261,7 +262,7 @@ class OverviewView:
             if spec.id == "overview":
                 continue
             row = Adw.ActionRow(
-                title=GLib.markup_escape_text(spec.title),
+                title=GLib.markup_escape_text(tr(spec.title)),
                 subtitle=GLib.markup_escape_text(spec.subtitle or ""),
                 activatable=True,
             )

@@ -9,7 +9,11 @@ from .extensions import ExtensionsView
 from .files import FilesView
 from .firmware import FirmwareView
 from .hardware import HardwareView
+from .languages import LanguagesView
 from .overview import OverviewView
+from .radio import RadioView
+from .radio_settings import RadioSettingsView
+from .scripts import ScriptsView
 from .terminal import TerminalView
 
 __all__ = [
@@ -20,6 +24,10 @@ __all__ = [
     "FilesView",
     "FirmwareView",
     "HardwareView",
+    "LanguagesView",
     "OverviewView",
+    "RadioSettingsView",
+    "RadioView",
+    "ScriptsView",
     "TerminalView",
 ]

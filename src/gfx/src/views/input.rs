@@ -528,7 +528,6 @@ impl View<TextPromptState> for TextPromptView {
             return true;
         }
 
-        #[cfg(not(target_arch = "arm"))]
         if let Event::Char(ch) = *event {
             match ch {
                 '\x08' | '\x7f' => {
@@ -781,5 +780,83 @@ mod tests {
         assert_eq!(model.buffer.as_str(), "А");
         assert!(view.on_event(&mut model, &p2));
         assert_eq!(model.buffer.as_str(), "Б");
+    }
+
+    #[test]
+    fn monkey_test_text_prompt_view_multitap_cursor_and_render() {
+        const KEYS: [KeyCode; 16] = [
+            KeyCode::Key0,
+            KeyCode::Key1,
+            KeyCode::Key2,
+            KeyCode::Key3,
+            KeyCode::Key4,
+            KeyCode::Key5,
+            KeyCode::Key6,
+            KeyCode::Key7,
+            KeyCode::Key8,
+            KeyCode::Key9,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Star,
+            KeyCode::Hash,
+            KeyCode::Exit,
+            KeyCode::Menu,
+        ];
+        let mut model = TextPromptState::new(16);
+        model.locale_keymap.active = true;
+        model.locale_keymap.set_label("АБВ");
+        model.locale_keymap.set_key(2, "АБВГ");
+        let mut view = TextPromptView;
+        let mut canvas = Canvas::new();
+        let mut rng: u32 = 0x7E97_1490;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for step in 0..2500usize {
+            let r = next_u32();
+            match r % 12 {
+                0..=3 => {
+                    let _ = view.on_event(&mut model, &Event::Tick);
+                }
+                4..=9 => {
+                    let code = KEYS[((r >> 8) as usize) % KEYS.len()];
+                    let state = match (r >> 16) % 3 {
+                        0 => KeyState::Pressed,
+                        1 => KeyState::Held,
+                        _ => KeyState::Released,
+                    };
+                    let _ = view.on_event(&mut model, &Event::Key { code, state });
+                }
+                10 => {
+                    let delta = if (r & 0x100) == 0 { 1 } else { -1 };
+                    let _ = view.on_event(&mut model, &Event::Encoder(delta));
+                }
+                _ => {
+                    model = TextPromptState::new(if (r & 0x100) == 0 { 16 } else { 8 });
+                    model.digits_only = (r & 0x200) != 0;
+                }
+            }
+
+            assert!(
+                utf8_char_count(&model.buffer) <= model.max_len,
+                "buffer exceeded max_len at step {step}"
+            );
+            assert!(
+                usize::from(model.cursor_from_end) <= utf8_char_count(&model.buffer),
+                "cursor_from_end out of bounds at step {step}"
+            );
+            if model.is_done || model.is_canceled {
+                model.is_done = false;
+                model.is_canceled = false;
+            }
+            if (step & 31) == 0 {
+                canvas.clear();
+                view.render(&mut canvas, &model);
+            }
+        }
     }
 }

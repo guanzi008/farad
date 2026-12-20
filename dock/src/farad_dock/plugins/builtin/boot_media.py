@@ -74,8 +74,8 @@ class BootMediaPlugin:
             "Boot & Audio",
             "preferences-desktop-theme-symbolic",
             self._build_page,
-            section="Workspace",
-            order=47,
+            section="Content & Code",
+            order=32,
             subtitle="Boot splash editor, jingles, roger beeps & RigWire provisioning",
         )
         ctx.register_action(

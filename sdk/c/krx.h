@@ -288,6 +288,129 @@ typedef struct {
     i16 rssi_dbm;
 } KrxRadioState;
 
+#define RF_MODE_FM           0u
+#define RF_MODE_AM           1u
+#define RF_MODE_AM_B         2u
+#define RF_MODE_USB          3u
+#define RF_MODE_DSB          4u
+#define RF_MODE_CW           5u
+#define RF_MODE_WFM          6u
+#define RF_MODE_PKT_FM       7u
+#define RF_MODE_DIG          8u
+#define RF_MODE_RAW          9u
+#define RF_MODE_BYP          10u
+#define RF_MODE_KEEP         0xFFu
+
+#define RF_BW_DEFAULT        0u
+#define RF_BW_WIDE_25K       1u
+#define RF_BW_NARROW_12K5    2u
+#define RF_BW_NARROW_6K25    3u
+#define RF_BW_WIDE_OPEN      4u
+
+#define RF_AGC_DEFAULT       0u
+#define RF_AGC_AUTO_FM       1u
+#define RF_AGC_AUTO_AM       2u
+#define RF_AGC_AUTO_SSB      3u
+#define RF_AGC_DISABLED      4u
+#define RF_AGC_MANUAL_0      5u
+#define RF_AGC_MANUAL_4      9u
+
+#define RF_AF_FILT_DEFAULT    0u
+#define RF_AF_FILT_VOICE      1u
+#define RF_AF_FILT_FLAT_DATA  2u
+#define RF_AF_FILT_BYPASS_ALL 3u
+#define RF_AF_FILT_DEEMPH_50  4u
+#define RF_AF_FILT_DEEMPH_75  5u
+
+#define RF_ROUTE_DEFAULT       0u
+#define RF_ROUTE_SPEAKER       1u
+#define RF_ROUTE_BASEBAND      2u
+#define RF_ROUTE_DISCRIMINATOR 3u
+#define RF_ROUTE_MUTED         4u
+
+#define RF_PROF_AFC_OFF       (1u << 0)
+#define RF_PROF_AFC_ON        (1u << 1)
+#define RF_PROF_SQUELCH_OPEN  (1u << 2)
+#define RF_PROF_ZERO_IF       (1u << 3)
+#define RF_PROF_MONO          (1u << 4)
+#define RF_PROF_SOFT_MUTE_LOW (1u << 5)
+
+typedef struct {
+    u8  mode;
+    u8  bandwidth;
+    u8  agc;
+    u8  af_filter;
+    u8  audio_route;
+    u8  compander;
+    u8  scrambler;
+    u8  flags;
+    u16 deviation_hz;
+    i16 bfo_offset_hz;
+    u8  demod_tap;
+    u8  squelch_mode;
+    u16 reserved;
+} KrxRfProfile;
+
+_Static_assert(sizeof(KrxRfProfile) == 16, "KrxRfProfile must be 16 bytes");
+
+/* External RF tuner / coprocessor driver service (`bk1080.drv`, `si4732.drv`, etc.) */
+#define SVC_RF_TUNER            0x5246u /* "RF" */
+#define I2C_FLAG_NO_RESTART     (1u << 7)
+
+#define TUNER_OP_OPEN           1u
+#define TUNER_OP_CLOSE          2u
+#define TUNER_OP_TUNE           3u
+#define TUNER_OP_SEEK           4u
+#define TUNER_OP_SET_CFG        5u
+#define TUNER_OP_GET_STATUS     6u
+#define TUNER_OP_SCAN_STEP      7u
+
+#define TUNER_BAND_US_EU        0u /* 87.5 - 108.0 MHz */
+#define TUNER_BAND_WIDE         1u /* 76.0 - 108.0 MHz */
+#define TUNER_BAND_JP           2u /* 76.0 - 90.0 MHz */
+#define TUNER_BAND_OIRT         3u /* 64.0 - 76.0 MHz */
+#define TUNER_BAND_FULL         4u /* 64.0 - 108.0 MHz */
+
+#define TUNER_CFG_MONO          (1u << 0)
+#define TUNER_CFG_SOFT_MUTE_LOW (1u << 1)
+#define TUNER_CFG_BASS_BOOST    (1u << 2)
+#define TUNER_CFG_DEEMPH_BYPASS (1u << 3)
+
+#define TUNER_ST_READY          (1u << 0)
+#define TUNER_ST_PILOT          (1u << 1)
+#define TUNER_ST_STEREO         (1u << 2)
+#define TUNER_ST_SEEK_FAIL      (1u << 3)
+#define TUNER_ST_AFC_RAIL       (1u << 4)
+
+typedef struct {
+    u8  volume;
+    u8  mute;
+    u8  band;
+    u8  step_10khz;
+    u8  deemph_us;
+    u8  flags;
+    u8  soft_mute_rate;
+    u8  soft_mute_atten;
+    u8  seek_rssi_th;
+    u8  seek_snr_th;
+    u8  reserved[6];
+} KrxTunerCfg;
+
+typedef struct {
+    u16 freq_10khz;
+    u16 band_min_10khz;
+    u16 band_max_10khz;
+    u16 chip_id;
+    u16 dev_raw;
+    u8  rssi;
+    u8  snr;
+    u8  flags;
+    u8  reserved[3];
+} KrxTunerStatus;
+
+_Static_assert(sizeof(KrxTunerCfg) == 16, "KrxTunerCfg must be 16 bytes");
+_Static_assert(sizeof(KrxTunerStatus) == 16, "KrxTunerStatus must be 16 bytes");
+
 #define KRX_SYS_INFO_FLAG_HAS_CERT       (1u << 0)
 #define KRX_SYS_INFO_FLAG_RDP_PROTECTED  (1u << 1)
 #define KRX_SYS_INFO_FLAG_CALIB_VALID    (1u << 2)
@@ -379,6 +502,7 @@ _Static_assert(sizeof(KrxIpcMessage) == 32, "KrxIpcMessage must be 32 bytes");
 #define KRX_EV_POWER        6u
 #define KRX_EV_MODAL        7u
 #define KRX_EV_IPC          8u
+#define KRX_EV_CHAR         9u
 #define KRX_IPC_ACTION_FLAG 0xACu
 
 typedef enum {
