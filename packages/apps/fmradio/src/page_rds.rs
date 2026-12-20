@@ -6,15 +6,16 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, Op, krx_entry, sub};
+use kern_sdk::{KrxApiTable, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
 use shared::*;
 
+const REG_2B: usize = 0x2B; // AF filter disables (0xC300 = DEEMPH_DIS + LPF3K_DIS, +7.8 dB @ 2.5 kHz)
 const REG_30: usize = 0x30; // System power / VCO calibration (0xBFF1 RX)
 const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
 const REG_39: usize = 0x39; // Freq high 16 bits
 const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
 const REG_47: usize = 0x47; // AF output select (0x6140 = FM demod AF out)
-const REG_48: usize = 0x48; // RX AF gain (attenuate so BK4829 hiss stays quiet in speaker)
+const REG_48: usize = 0x48; // RX AF gain (0x33AF = full gain into PA4 while speaker PA is off)
 const REG_65: usize = 0x65; // Ex-noise indicator
 
 #[inline(never)]
@@ -95,17 +96,26 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, valid_bits: u8) {
     if st.rds_seg_age > 0 { st.rds_seg_age -= 1; }
 }
 
+#[inline(never)]
+fn set_audio_iso(api: &KrxApiTable, st: &mut FmState, iso: bool) {
+    let _ = api.prop_set(prop::AUD_PATH, u8::from(!iso));
+    st.cfg.mute = u8::from(iso);
+    let _ = TUNER.call_with(api, TUNER_OP_SET_CFG, &st.cfg);
+}
+
 fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     if st.rds_on != 0 || force_off {
         if st.rds_on != 0 {
             let _ = api.call_op(Op::Aud, sub::aud::CAP_STOP as usize, 0, 0);
             rf_wr(api, REG_47, 0x0000);
+            rf_wr(api, REG_2B, 0xC000);
             rf_wr(api, REG_48, 0x338F);
             rf_wr(api, REG_43, st.rds_saved_r43);
             rf_wr(api, REG_38, st.rds_saved_r38);
             rf_wr(api, REG_39, st.rds_saved_r39);
             rf_wr(api, REG_30, 0x0000);
             rf_wr(api, REG_30, st.rds_saved_r30);
+            set_audio_iso(api, st, false);
         }
         st.rds_on = 0;
         return;
@@ -125,20 +135,23 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     let mut i = 0usize;
     while i < 8 { st.rds_ps[i] = 0; i += 1; }
 
-    rf_wr(api, REG_43, 0x2058);
-    rf_wr(api, REG_48, 0x3024); // low AF gain so BK4829 sideband stays quiet in speaker
-    rf_wr(api, REG_47, 0x6140);
+    // Isolate PA4 audio bus: silence speaker PA + mute BK1080 so BK4829 +57kHz discriminator
+    // gets +40 dB cleaner SNR on PA4 with zero speaker hiss/ticking!
+    set_audio_iso(api, st, true);
+
+    rf_wr(api, REG_43, 0x2058); // 6.25 kHz narrowband IF
+    rf_wr(api, REG_2B, 0xC300); // DEEMPH_DIS + LPF3K_DIS (+7.8 dB @ 2.5 kHz, 300 Hz HPF still ON)
+    rf_wr(api, REG_48, 0x33AF); // Full RX AF gain into PA4 (speaker PA is muted!)
+    rf_wr(api, REG_47, 0x6140); // FM discriminator AF out
     let fc_10hz = (st.freq_10khz as u32) * 1000;
 
     tune_bk4829_10hz(api, fc_10hz + 5700, true);
     delay_us(api, 3000);
-    let n_hi = (rf_rd(api, REG_65) & 0x007F) as u8;
-    st.rds_noise_hi = n_hi;
+    let n_hi = rf_rd(api, REG_65) & 0x007F;
 
     tune_bk4829_10hz(api, fc_10hz.saturating_sub(5700), false);
     delay_us(api, 2000);
-    let n_lo = (rf_rd(api, REG_65) & 0x007F) as u8;
-    st.rds_noise_lo = n_lo;
+    let n_lo = rf_rd(api, REG_65) & 0x007F;
 
     if n_hi <= n_lo {
         tune_bk4829_10hz(api, fc_10hz + 5700, false);
@@ -165,7 +178,7 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
 
     let dev = st.st.dev_raw & 0x0FFF;
     let dev_abs = if (dev & 0x800) != 0 { 4096 - dev } else { dev };
-    if dev_abs > 320 { return; }
+    if dev_abs > 500 { return; }
 
     let mut buf = [0i16; 72];
     let mut phase = (st.rds_prev_s as usize) & 7;
@@ -175,7 +188,7 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
     let mut valid_bits = 0u8;
 
     let mut chunk = 0u8;
-    while chunk < 8 {
+    while chunk < 12 {
         // Carry last 8 samples from previous chunk into buf[0..8] for bit-exact continuity!
         if chunk > 0 {
             let mut k = 0usize;
@@ -184,25 +197,18 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
         let n = api.call_op(Op::Aud, sub::aud::CAP_READ as usize, buf[8..72].as_mut_ptr() as usize, 64);
         if n < 64 { break; }
 
-        // 1-tap first-difference HPF kills low-frequency BK1080 bass/speech (<500 Hz) while
-        // boosting 1187.5/2375 Hz RDS Manchester transitions!
         let mut i = 71usize;
         while i >= 8 {
-            buf[i] = buf[i].saturating_sub(buf[i - 1]);
+            let d = buf[i].saturating_sub(buf[i - 1]);
+            buf[i] = d;
+            if chunk == 0 {
+                let a = (d as i32).abs();
+                if a > best_p2p { best_p2p = a; }
+            }
             i -= 1;
         }
 
         if chunk == 0 {
-            let mut mn = buf[8];
-            let mut mx = buf[8];
-            let mut i = 9usize;
-            while i < 72 {
-                if buf[i] < mn { mn = buf[i]; }
-                if buf[i] > mx { mx = buf[i]; }
-                i += 1;
-            }
-            best_p2p = (mx as i32 - mn as i32) >> 7;
-
             let mut best_e = -1i32;
             let mut ph = 0usize;
             while ph < 8 {
@@ -235,7 +241,7 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
         }
         chunk += 1;
     }
-    st.rds_last_v = best_p2p.clamp(0, 255) as u8;
+    st.rds_last_v = (best_p2p >> 6).clamp(0, 255) as u8;
 }
 
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
