@@ -14,6 +14,11 @@ for p in (REPO_ROOT / "dock" / "src", REPO_ROOT / "tools"):
     if s not in sys.path:
         sys.path.insert(0, s)
 
+from farad_dock.device.model_profiles import (  # noqa: E402
+    MODEL_PROFILES,
+    firmware_matches_model,
+    model_profile,
+)
 from farad_dock.device.onboarding import (  # noqa: E402
     GOAL_CONFIGURE,
     GOAL_INSTALL_FARAD,
@@ -211,6 +216,39 @@ class TestOnboardingWizard(unittest.TestCase):
 
         res_unk = probe_radio_state(None, "")
         self.assertEqual(res_unk.state, STATE_UNKNOWN)
+
+    def test_model_profiles_quirks_and_firmware_matching(self) -> None:
+        self.assertIn("k1", MODEL_PROFILES)
+        self.assertIn("k5v3", MODEL_PROFILES)
+        self.assertIn("k10-pro", MODEL_PROFILES)
+
+        k1 = model_profile("k1-orange")
+        self.assertEqual(k1.family_id, "k1")
+        self.assertTrue(k1.has_torch)
+        self.assertFalse(k1.has_rgb_backlight)
+
+        k5 = model_profile("k5-99-red")
+        self.assertEqual(k5.family_id, "k5v3")
+        self.assertEqual(k5.nav_layout, 1)
+
+        k10 = model_profile("k10-pro-green")
+        self.assertEqual(k10.family_id, "k10-pro")
+        self.assertFalse(k10.has_torch)
+        self.assertTrue(k10.has_rgb_backlight)
+        self.assertTrue(k10.has_si4732)
+        self.assertIn("NO top flashlight", k10.bootloader_steps)
+
+        # Firmware cross-flash guard
+        ok_k1, _ = firmware_matches_model("k1", {"targets": ["uv-k1"]})
+        self.assertTrue(ok_k1)
+        bad_cross, warn = firmware_matches_model("k10-pro", {"targets": ["uv-k1"]})
+        self.assertFalse(bad_cross)
+        self.assertIn("Target mismatch", warn)
+        bad_cross2, warn2 = firmware_matches_model("k1", {"targets": ["uv-k10pro"]})
+        self.assertFalse(bad_cross2)
+        self.assertIn("Target mismatch", warn2)
+        ok_raw, _ = firmware_matches_model("k10-pro", {"targets": ["raw"]})
+        self.assertTrue(ok_raw)
 
     def test_run_setup_pipeline_applies_rtc_settings_language_and_apps(self) -> None:
         link = _MockLink(mode="rigwire")

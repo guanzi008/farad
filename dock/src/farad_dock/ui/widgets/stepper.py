@@ -12,15 +12,25 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
 
+def _lerp(a: float, b: float, t: float) -> float:
+    return a + (b - a) * t
+
+
+def _lerp_rgb(c1: tuple[float, float, float], c2: tuple[float, float, float], t: float) -> tuple[float, float, float]:
+    t = max(0.0, min(1.0, t))
+    return (_lerp(c1[0], c2[0], t), _lerp(c1[1], c2[1], t), _lerp(c1[2], c2[2], t))
+
+
 class StepIndicator(Gtk.DrawingArea):
-    """Animated numbered round-dot stepper with connecting progress track line.
+    """Animated filled numbered-circle stepper with smooth connecting progress line.
 
     Features:
-      - 60 fps ease-out interpolation for the connecting progress line and active halo
-      - Subtle breathing pulse on the active step circle
-      - Green completed dots with crisp vector checkmarks
-      - Clickable completed dots to jump back smoothly
-      - Adapts natively to Libadwaita Light & Dark themes
+      - Solid opaque-backed filled circles so the connecting line never bleeds through
+      - Per-step animated color crossfade (upcoming -> Adwaita accent -> emerald green)
+      - Subtle pop scale + animated checkmark stroke draw-in when a step completes
+      - Soft breathing halo pulse on the active step circle
+      - Pointer hover feedback & click-to-jump-back on completed steps
+      - Zero deprecated `get_style_context()` calls; adapts cleanly to Light & Dark themes
     """
 
     def __init__(
@@ -40,9 +50,17 @@ class StepIndicator(Gtk.DrawingArea):
         self._anim_pos: float = 0.0
         self._pulse_phase: float = 0.0
         self._last_frame_us: int = 0
+        self._hover_idx: int = -1
         self._dot_centers: list[tuple[float, float]] = []
+        # Per-step animation floats: (done_t, active_t, check_t, pop_t)
+        self._step_done: list[float] = [0.0] * len(self._steps)
+        self._step_active: list[float] = [1.0 if i == 0 else 0.0 for i in range(len(self._steps))]
+        self._step_check: list[float] = [0.0] * len(self._steps)
+        self._step_pop: list[float] = [0.0] * len(self._steps)
+        self._shimmer_t: float = 0.0
+        self._busy_install: bool = False
 
-        self.set_content_height(66)
+        self.set_content_height(70)
         self.set_hexpand(True)
         self.set_draw_func(self._on_draw)
 
@@ -50,32 +68,55 @@ class StepIndicator(Gtk.DrawingArea):
         click.connect("released", self._on_click)
         self.add_controller(click)
 
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
         self._tick_id = self.add_tick_callback(self._on_tick)
 
     @property
     def current_step(self) -> int:
         return self._current
 
+    def set_busy(self, busy: bool) -> None:
+        self._busy_install = bool(busy)
+        self.queue_draw()
+
     def set_steps(self, steps: list[str]) -> None:
         self._steps = list(steps)
-        self._current = min(self._current, max(0, len(self._steps) - 1))
+        n = len(self._steps)
+        self._current = min(self._current, max(0, n - 1))
         self._max_reached = min(self._max_reached, self._current)
         self._anim_pos = float(self._current)
+        self._step_done = [1.0 if (self._completed_all or i < self._current) else 0.0 for i in range(n)]
+        self._step_active = [1.0 if (not self._completed_all and i == self._current) else 0.0 for i in range(n)]
+        self._step_check = [1.0 if (self._completed_all or i < self._current) else 0.0 for i in range(n)]
+        self._step_pop = [0.0] * n
         self.queue_draw()
 
     def set_step(self, index: int, *, completed_all: bool = False) -> None:
+        prev = self._current
         idx = max(0, min(len(self._steps) - 1, int(index)))
         self._current = idx
         if idx > self._max_reached:
             self._max_reached = idx
         self._completed_all = bool(completed_all)
+        if idx != prev and 0 <= idx < len(self._step_pop):
+            self._step_pop[idx] = 1.0
+        if idx > prev and 0 <= prev < len(self._step_pop):
+            self._step_pop[prev] = 0.8
         self.queue_draw()
 
     def set_completed_all(self, done: bool = True) -> None:
+        was_done = self._completed_all
         self._completed_all = done
         if done:
+            self._busy_install = False
             self._current = len(self._steps) - 1
             self._max_reached = len(self._steps) - 1
+            if not was_done and self._step_pop:
+                self._step_pop[-1] = 1.0
         self.queue_draw()
 
     def _on_tick(self, _widget: Gtk.Widget, frame_clock: Gdk.FrameClock) -> bool:
@@ -86,30 +127,56 @@ class StepIndicator(Gtk.DrawingArea):
         target = float(self._current)
         diff = target - self._anim_pos
         if abs(diff) > 0.001:
-            self._anim_pos += diff * min(1.0, dt * 11.0)
+            self._anim_pos += diff * min(1.0, dt * 10.5)
         else:
             self._anim_pos = target
 
-        self._pulse_phase = (self._pulse_phase + dt * 2.8) % (math.tau)
+        self._pulse_phase = (self._pulse_phase + dt * 3.0) % math.tau
+        self._shimmer_t = (self._shimmer_t + dt * 1.4) % 1.0
+
+        for i in range(len(self._steps)):
+            tgt_done = 1.0 if (self._completed_all or i < self._current) else 0.0
+            tgt_act = 1.0 if (not self._completed_all and i == self._current) else 0.0
+            self._step_done[i] += (tgt_done - self._step_done[i]) * min(1.0, dt * 12.0)
+            self._step_active[i] += (tgt_act - self._step_active[i]) * min(1.0, dt * 12.0)
+            # Checkmark draws slightly after dot turns green
+            if tgt_done > 0.5 and self._step_done[i] > 0.35:
+                self._step_check[i] = min(1.0, self._step_check[i] + dt * 6.5)
+            elif tgt_done < 0.5:
+                self._step_check[i] = max(0.0, self._step_check[i] - dt * 9.0)
+            if self._step_pop[i] > 0.001:
+                self._step_pop[i] *= max(0.0, 1.0 - dt * 8.0)
+            else:
+                self._step_pop[i] = 0.0
+
         self.queue_draw()
         return True
 
-    def _on_click(self, _gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
-        if not self._on_step_clicked or self._completed_all:
-            return
+    def _hit_completed(self, x: float, y: float) -> int:
+        if not self._on_step_clicked or self._completed_all or self._busy_install:
+            return -1
         for idx, (cx, cy) in enumerate(self._dot_centers):
-            if idx < self._current and math.hypot(x - cx, y - cy) <= 20.0:
-                self._on_step_clicked(idx)
-                return
+            if idx < self._current and math.hypot(x - cx, y - cy) <= 21.0:
+                return idx
+        return -1
 
-    def _lookup_rgba(self, name: str, fallback: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
-        try:
-            ok, col = self.get_style_context().lookup_color(name)
-            if ok:
-                return (col.red, col.green, col.blue, col.alpha)
-        except Exception:
-            pass
-        return fallback
+    def _on_motion(self, _ctrl: Gtk.EventControllerMotion, x: float, y: float) -> None:
+        hit = self._hit_completed(x, y)
+        if hit != self._hover_idx:
+            self._hover_idx = hit
+            self.set_cursor_from_name("pointer" if hit >= 0 else None)
+            self.queue_draw()
+
+    def _on_leave(self, _ctrl: Gtk.EventControllerMotion) -> None:
+        if self._hover_idx != -1:
+            self._hover_idx = -1
+            self.set_cursor_from_name(None)
+            self.queue_draw()
+
+    def _on_click(self, _gesture: Gtk.GestureClick, _n: int, x: float, y: float) -> None:
+        hit = self._hit_completed(x, y)
+        if hit >= 0 and self._on_step_clicked:
+            self._on_step_clicked(hit)
 
     def _on_draw(self, _area: Gtk.DrawingArea, cr, width: int, height: int) -> None:
         n = len(self._steps)
@@ -118,12 +185,18 @@ class StepIndicator(Gtk.DrawingArea):
 
         fg = self.get_color()
         fg_r, fg_g, fg_b = fg.red, fg.green, fg.blue
-        accent = self._lookup_rgba("accent_bg_color", (0.21, 0.52, 0.89, 1.0))
-        success = self._lookup_rgba("success_color", (0.18, 0.76, 0.49, 1.0))
+        is_dark = (0.299 * fg_r + 0.587 * fg_g + 0.114 * fg_b) > 0.5
 
-        margin_x = max(38.0, min(68.0, width / float(n * 2)))
-        cy = 24.0
-        radius = 12.5
+        # Native Libadwaita palette (no deprecated style_context calls)
+        accent = (0.21, 0.52, 0.89)
+        success = (0.18, 0.72, 0.45) if is_dark else (0.15, 0.64, 0.41)
+        idle_fill = (0.22, 0.22, 0.24) if is_dark else (0.86, 0.86, 0.89)
+        idle_ring = (0.38, 0.38, 0.42) if is_dark else (0.68, 0.68, 0.73)
+        track_bg = (fg_r, fg_g, fg_b)
+
+        margin_x = max(36.0, min(64.0, width / float(n * 2)))
+        cy = 25.0
+        base_r = 13.0
         span = max(1.0, float(width) - 2.0 * margin_x)
         step_dx = span / float(max(1, n - 1)) if n > 1 else 0.0
 
@@ -133,91 +206,106 @@ class StepIndicator(Gtk.DrawingArea):
         # 1. Background track line
         if n > 1:
             x0, x1 = centers[0][0], centers[-1][0]
-            cr.set_line_width(3.0)
             cr.set_line_cap(1)  # ROUND
-            cr.set_source_rgba(fg_r, fg_g, fg_b, 0.13)
+            cr.set_line_width(3.4)
+            cr.set_source_rgba(track_bg[0], track_bg[1], track_bg[2], 0.14)
             cr.move_to(x0, cy)
             cr.line_to(x1, cy)
             cr.stroke()
 
-            # 2. Animated filled progress line
+            # 2. Animated filled progress line (accent -> emerald when complete)
             fill_x = margin_x + self._anim_pos * step_dx
             if fill_x > x0 + 0.5:
-                if self._completed_all:
-                    cr.set_source_rgba(success[0], success[1], success[2], 0.92)
-                else:
-                    cr.set_source_rgba(accent[0], accent[1], accent[2], 0.92)
-                cr.set_line_width(3.2)
+                line_col = success if self._completed_all else accent
+                cr.set_line_width(3.6)
+                cr.set_source_rgba(line_col[0], line_col[1], line_col[2], 0.96)
                 cr.move_to(x0, cy)
                 cr.line_to(fill_x, cy)
                 cr.stroke()
 
-        # 3. Draw each numbered dot & label
+                # Subtle travelling sheen while actively installing
+                if self._busy_install and not self._completed_all:
+                    sx = x0 + self._shimmer_t * (fill_x - x0)
+                    cr.set_line_width(4.2)
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.35)
+                    cr.move_to(max(x0, sx - 16.0), cy)
+                    cr.line_to(min(fill_x, sx + 16.0), cy)
+                    cr.stroke()
+
+        # 3. Draw each filled circle, border, glyph & label
         for i, (cx, cy_i) in enumerate(centers):
-            is_done = self._completed_all or i < self._current
-            is_active = (not self._completed_all) and (i == self._current)
+            dt_done = self._step_done[i]
+            dt_act = self._step_active[i]
+            dt_chk = self._step_check[i]
+            pop = self._step_pop[i]
+            is_hover = (i == self._hover_idx)
+
+            r = base_r + pop * 2.4 + (1.2 if is_hover else 0.0)
 
             # Soft breathing halo on active step
-            if is_active:
+            if dt_act > 0.05:
                 pulse = 0.5 + 0.5 * math.sin(self._pulse_phase)
-                halo_r = radius + 4.5 + 2.8 * pulse
-                cr.set_source_rgba(accent[0], accent[1], accent[2], 0.14 + 0.10 * (1.0 - pulse))
+                halo_r = r + 4.0 + 3.2 * pulse
+                cr.set_source_rgba(accent[0], accent[1], accent[2], dt_act * (0.14 + 0.10 * (1.0 - pulse)))
                 cr.arc(cx, cy_i, halo_r, 0, math.tau)
                 cr.fill()
 
-            # Circle fill
-            if is_done:
-                cr.set_source_rgba(success[0], success[1], success[2], 1.0)
-                cr.arc(cx, cy_i, radius, 0, math.tau)
-                cr.fill()
-            elif is_active:
-                cr.set_source_rgba(accent[0], accent[1], accent[2], 1.0)
-                cr.arc(cx, cy_i, radius, 0, math.tau)
-                cr.fill()
-            else:
-                # Subtle surface-matched dot with crisp border
-                cr.set_source_rgba(fg_r, fg_g, fg_b, 0.08)
-                cr.arc(cx, cy_i, radius, 0, math.tau)
-                cr.fill()
-                cr.set_source_rgba(fg_r, fg_g, fg_b, 0.25)
-                cr.set_line_width(1.5)
-                cr.arc(cx, cy_i, radius - 0.75, 0, math.tau)
+            # Compute smoothly morphed circle fill color (opaque so track never bleeds through!)
+            fill_rgb = _lerp_rgb(idle_fill, accent, dt_act)
+            fill_rgb = _lerp_rgb(fill_rgb, success, dt_done)
+
+            cr.set_source_rgba(fill_rgb[0], fill_rgb[1], fill_rgb[2], 1.0)
+            cr.arc(cx, cy_i, r, 0, math.tau)
+            cr.fill()
+
+            # Crisp ring border for upcoming steps (fades away once active/done)
+            ring_alpha = max(0.0, 1.0 - max(dt_act, dt_done))
+            if ring_alpha > 0.02:
+                cr.set_source_rgba(idle_ring[0], idle_ring[1], idle_ring[2], ring_alpha * 0.85)
+                cr.set_line_width(1.6)
+                cr.arc(cx, cy_i, r - 0.8, 0, math.tau)
                 cr.stroke()
 
-            # Inner glyph: checkmark for done, number for active/upcoming
-            if is_done:
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
-                cr.set_line_width(2.1)
+            # Inner glyph: animated checkmark stroke for done, bold number otherwise
+            if dt_done > 0.35:
+                cr.set_source_rgba(1.0, 1.0, 1.0, min(1.0, dt_chk * 1.15))
+                cr.set_line_width(2.2)
                 cr.set_line_cap(1)
                 cr.set_line_join(1)
-                cr.move_to(cx - 4.6, cy_i + 0.4)
-                cr.line_to(cx - 1.3, cy_i + 3.8)
-                cr.line_to(cx + 5.0, cy_i - 3.6)
+                p0 = (cx - 4.7, cy_i + 0.4)
+                p1 = (cx - 1.3, cy_i + 3.8)
+                p2 = (cx + 5.0, cy_i - 3.6)
+                t = max(0.0, min(1.0, dt_chk))
+                if t <= 0.45:
+                    s = t / 0.45
+                    cr.move_to(*p0)
+                    cr.line_to(_lerp(p0[0], p1[0], s), _lerp(p0[1], p1[1], s))
+                else:
+                    s = (t - 0.45) / 0.55
+                    cr.move_to(*p0)
+                    cr.line_to(*p1)
+                    cr.line_to(_lerp(p1[0], p2[0], s), _lerp(p1[1], p2[1], s))
                 cr.stroke()
             else:
                 num_txt = str(i + 1)
                 cr.select_font_face("Sans", 0, 1)  # NORMAL, BOLD
-                cr.set_font_size(11.0)
+                cr.set_font_size(11.5)
                 ext = cr.text_extents(num_txt)
-                if is_active:
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.98)
-                else:
-                    cr.set_source_rgba(fg_r, fg_g, fg_b, 0.58)
+                # White on active filled circle, crisp foreground on upcoming
+                txt_rgb = _lerp_rgb((fg_r, fg_g, fg_b), (1.0, 1.0, 1.0), dt_act)
+                txt_a = _lerp(0.68, 0.99, dt_act)
+                cr.set_source_rgba(txt_rgb[0], txt_rgb[1], txt_rgb[2], txt_a)
                 cr.move_to(cx - (ext.width / 2.0 + ext.x_bearing), cy_i - (ext.height / 2.0 + ext.y_bearing))
                 cr.show_text(num_txt)
 
-            # Label underneath dot
+            # Label underneath circle
             lbl = self._steps[i]
-            cr.select_font_face("Sans", 0, 1 if is_active else 0)
+            cr.select_font_face("Sans", 0, 1 if dt_act > 0.5 else 0)
             cr.set_font_size(10.5)
             ext = cr.text_extents(lbl)
-            if is_active:
-                cr.set_source_rgba(fg_r, fg_g, fg_b, 0.96)
-            elif is_done:
-                cr.set_source_rgba(fg_r, fg_g, fg_b, 0.76)
-            else:
-                cr.set_source_rgba(fg_r, fg_g, fg_b, 0.44)
-            cr.move_to(cx - (ext.width / 2.0 + ext.x_bearing), cy_i + radius + 16.5)
+            lbl_a = 0.96 if dt_act > 0.5 else (0.80 if dt_done > 0.5 else 0.48)
+            cr.set_source_rgba(fg_r, fg_g, fg_b, lbl_a)
+            cr.move_to(cx - (ext.width / 2.0 + ext.x_bearing), cy_i + base_r + 18.0)
             cr.show_text(lbl)
 
 
@@ -227,8 +315,8 @@ class ShellPreviewCanvas(Gtk.DrawingArea):
     def __init__(self, style: str = "grid") -> None:
         super().__init__()
         self._style = style  # "grid" | "list"
-        self.set_content_width(128)
-        self.set_content_height(64)
+        self.set_content_width(136)
+        self.set_content_height(68)
         self.set_draw_func(self._on_draw)
 
     def _on_draw(self, _area: Gtk.DrawingArea, cr, width: int, height: int) -> None:
@@ -236,14 +324,14 @@ class ShellPreviewCanvas(Gtk.DrawingArea):
         r, g, b = fg.red, fg.green, fg.blue
 
         # Rounded LCD bezel
-        rad = 7.0
+        rad = 8.0
         cr.new_sub_path()
         cr.arc(width - rad, rad, rad, -math.pi / 2, 0)
         cr.arc(width - rad, height - rad, rad, 0, math.pi / 2)
         cr.arc(rad, height - rad, rad, math.pi / 2, math.pi)
         cr.arc(rad, rad, rad, math.pi, 3 * math.pi / 2)
         cr.close_path()
-        cr.set_source_rgba(r, g, b, 0.08)
+        cr.set_source_rgba(r, g, b, 0.07)
         cr.fill_preserve()
         cr.set_source_rgba(r, g, b, 0.22)
         cr.set_line_width(1.2)
@@ -251,44 +339,37 @@ class ShellPreviewCanvas(Gtk.DrawingArea):
 
         # Status bar line at top
         cr.set_source_rgba(r, g, b, 0.55)
-        cr.rectangle(8, 7, 14, 3)
-        cr.rectangle(width - 22, 7, 14, 3)
+        cr.rectangle(8, 7, 16, 3.2)
+        cr.rectangle(width - 24, 7, 16, 3.2)
         cr.fill()
         cr.set_source_rgba(r, g, b, 0.16)
         cr.set_line_width(1.0)
-        cr.move_to(6, 13.5)
-        cr.line_to(width - 6, 13.5)
+        cr.move_to(6, 14.0)
+        cr.line_to(width - 6, 14.0)
         cr.stroke()
 
         if self._style == "grid":
-            # 3x2 icon grid with first tile highlighted
             cols, rows = 3, 2
-            pad_x, pad_y = 12.0, 18.0
+            pad_x, pad_y = 12.0, 19.0
             cell_w = (width - 2 * pad_x) / cols
-            cell_h = (height - pad_y - 6.0) / rows
+            cell_h = (height - pad_y - 7.0) / rows
             for row in range(rows):
                 for col in range(cols):
                     x = pad_x + col * cell_w + 4
                     y = pad_y + row * cell_h + 2
                     tw, th = cell_w - 8, cell_h - 5
-                    if row == 0 and col == 0:
-                        cr.set_source_rgba(r, g, b, 0.85)
-                        cr.rectangle(x, y, tw, th)
-                        cr.fill()
-                    else:
-                        cr.set_source_rgba(r, g, b, 0.24)
-                        cr.rectangle(x, y, tw, th)
-                        cr.fill()
+                    cr.set_source_rgba(r, g, b, 0.88 if (row == 0 and col == 0) else 0.24)
+                    cr.rectangle(x, y, tw, th)
+                    cr.fill()
         else:
-            # Kinetic 3-row list with inverted selection bar on row 1
             for idx in range(3):
-                y = 18.0 + idx * 14.0
+                y = 19.0 + idx * 14.5
                 if idx == 0:
-                    cr.set_source_rgba(r, g, b, 0.82)
-                    cr.rectangle(8, y, width - 16, 11)
+                    cr.set_source_rgba(r, g, b, 0.84)
+                    cr.rectangle(8, y, width - 16, 11.5)
                     cr.fill()
                 else:
-                    cr.set_source_rgba(r, g, b, 0.38)
-                    cr.rectangle(11, y + 3, 6, 5)
-                    cr.rectangle(22, y + 3.5, width - 48 - idx * 8, 4)
+                    cr.set_source_rgba(r, g, b, 0.36)
+                    cr.rectangle(11, y + 3, 6.5, 5.5)
+                    cr.rectangle(22, y + 3.5, width - 50 - idx * 8, 4.2)
                     cr.fill()

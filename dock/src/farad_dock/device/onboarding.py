@@ -46,6 +46,7 @@ from .lang_packs import (
     discover_local_lang_catalogs,
 )
 from .link import REBOOT_BOOTLOADER
+from .model_profiles import firmware_matches_model, model_profile
 from .packages import discover_workspace_packages
 from .radio_config import (
     CONFIG_DOMAINS,
@@ -427,7 +428,8 @@ def find_firmware_for_model(model_id: str, repo_root: Path | None = None) -> tup
     candidates = discover_local_firmware(root)
     if not candidates:
         return None
-    want_k10 = "k10" in model_id.lower()
+    prof = model_profile(model_id)
+    want_k10 = prof.family_id == "k10-pro"
     best: tuple[int, Path, dict[str, Any]] | None = None
     for path in candidates:
         try:
@@ -435,6 +437,9 @@ def find_firmware_for_model(model_id: str, repo_root: Path | None = None) -> tup
         except Exception:
             continue
         if not info.get("vector_ok", True):
+            continue
+        compat, _warn = firmware_matches_model(model_id, info)
+        if not compat:
             continue
         targets = [str(t).lower() for t in info.get("targets", ())]
         name_low = path.name.lower()
@@ -472,6 +477,7 @@ class SetupPlan:
     startup_app: int = 0      # 0 = Home Launcher, 1 = Radio (VFO)
     ui_animations: int = 3    # 0..3
     backlight_mode: int = 2   # 10s
+    backlight_color: int = 0  # UV-K10 Pro RGB PWM preset (0=Amber..6=Violet)
     key_beep: int = 1         # Tone
     roger_beep: bool = False
     boot_jingle: int = 1      # Chime
@@ -553,11 +559,15 @@ def _wait_for_rigwire_reconnect(
 
 def _apply_first_settings(link: Any, plan: SetupPlan) -> None:
     """Patch `/pref/{display,audio,keys,system,apps}.cfg` cleanly without clobbering unrelated fields."""
+    prof = model_profile(plan.model_id)
+    display_updates: dict[str, Any] = {
+        "backlight_mode": plan.backlight_mode,
+        "ui_animations": plan.ui_animations,
+    }
+    if prof.has_rgb_backlight:
+        display_updates["backlight_color"] = plan.backlight_color
     domain_updates: dict[int, dict[str, Any]] = {
-        0: {  # display
-            "backlight_mode": plan.backlight_mode,
-            "ui_animations": plan.ui_animations,
-        },
+        0: display_updates,
         1: {  # audio
             "key_beep": plan.key_beep,
             "roger_beep": 1 if plan.roger_beep else 0,

@@ -30,6 +30,7 @@ from ...device.firmware import (
 )
 from ...device.lang_packs import discover_local_lang_catalogs
 from ...device.link import REBOOT_BOOTLOADER
+from ...device.model_profiles import firmware_matches_model, model_profile
 from ...device.onboarding import (
     GOAL_CONFIGURE,
     GOAL_INSTALL_FARAD,
@@ -254,6 +255,11 @@ class RadioSetupWizard:
         self.detect_badge = Gtk.Label(label="Scanning", halign=Gtk.Align.START, margin_top=4)
         self.detect_badge.add_css_class("status-pill")
         txt.append(self.detect_badge)
+
+        self.detect_quirks_lbl = Gtk.Label(label="", xalign=0, wrap=True, visible=False, margin_top=2)
+        self.detect_quirks_lbl.add_css_class("caption")
+        self.detect_quirks_lbl.add_css_class("dim-label")
+        txt.append(self.detect_quirks_lbl)
         hero.append(txt)
 
         self.detect_spinner = Adw.Spinner(visible=False, valign=Gtk.Align.CENTER)
@@ -559,6 +565,16 @@ class RadioSetupWizard:
         self.bl_row.connect("notify::selected", lambda r, _p: setattr(self._plan, "backlight_mode", int(r.get_selected())))
         grp_feel.add(self.bl_row)
 
+        self.rgb_color_row = Adw.ComboRow(
+            title="RGB Backlight Color",
+            subtitle="UV-K10 Pro hardware PWM color preset",
+            model=Gtk.StringList.new(["Amber", "Ice Cyan", "Emerald", "Cobalt", "Night Red", "Daylight", "Violet"]),
+            selected=0,
+            visible=False,
+        )
+        self.rgb_color_row.connect("notify::selected", lambda r, _p: setattr(self._plan, "backlight_color", int(r.get_selected())))
+        grp_feel.add(self.rgb_color_row)
+
         self.beep_row = Adw.ComboRow(
             title="Keypad Sound",
             model=Gtk.StringList.new(["Silent", "Soft Tone", "Click", "Double Pip"]),
@@ -845,10 +861,19 @@ class RadioSetupWizard:
         if self._closed:
             return False
         self._probe = res
+        prof = model_profile(res.model_id)
         self._plan.port = res.port
         self._plan.model_id = res.model_id
-        self._plan.nav_layout = 1 if "k5" in res.model_id.lower() else 0
+        self._plan.nav_layout = prof.nav_layout
+        self._plan.backlight_color = prof.default_backlight_color
+        self.rgb_color_row.set_visible(prof.has_rgb_backlight)
         self.detect_spinner.set_visible(False)
+
+        if res.state != STATE_UNKNOWN and prof.quirk_notes:
+            self.detect_quirks_lbl.set_text(" · ".join(prof.quirk_notes))
+            self.detect_quirks_lbl.set_visible(True)
+        else:
+            self.detect_quirks_lbl.set_visible(False)
 
         self._stop_bl_poll()
         clear_container(self.guide_box)
@@ -916,13 +941,11 @@ class RadioSetupWizard:
         return False
 
     def _populate_factory_bootloader_guide(self) -> None:
+        prof = model_profile(self._plan.model_id)
         self.guide_grp.set_title("Bootloader Entry (After Calibration Backup)")
         self.guide_grp.set_visible(True)
         lbl = Gtk.Label(
-            label=(
-                "Tip: Click Continue to back up your original calibration first! "
-                "When ready to flash: turn radio OFF, hold PTT, and turn it ON (flashlight stays lit)."
-            ),
+            label=f"Tip: Back up your original calibration first! When ready to flash:\n{prof.bootloader_steps}",
             xalign=0,
             wrap=True,
         )
@@ -1239,6 +1262,13 @@ class RadioSetupWizard:
     def _on_firmware_selected(self, path: str, info: dict[str, Any], for_factory: bool) -> bool:
         if self._closed:
             return False
+        compat, warn_msg = firmware_matches_model(self._plan.model_id, info)
+        if not compat:
+            self._on_toast(warn_msg)
+            target_row = self.factory_fw_row if for_factory else self.fw_row
+            target_row.set_title(GLib.markup_escape_text(Path(path).name))
+            target_row.set_subtitle(GLib.markup_escape_text(f"⚠ {warn_msg}"))
+            return False
         name = GLib.markup_escape_text(Path(path).name)
         summary = GLib.markup_escape_text(str(info.get("summary") or fmt_size(int(info.get("size", 0)))))
         if for_factory:
@@ -1401,6 +1431,7 @@ class RadioSetupWizard:
         self._completed = False
         self._cancel_ev.clear()
         self.dialog.set_can_close(False)
+        self.stepper.set_busy(True)
         self.install_stack.set_visible_child_name("progress")
         self.prog_bar.set_fraction(0.0)
         self.prog_speed.set_text("")
@@ -1480,6 +1511,7 @@ class RadioSetupWizard:
         self._running = False
         self._completed = True
         self.dialog.set_can_close(True)
+        self.stepper.set_busy(False)
         self.stepper.set_completed_all(True)
 
         is_restore = summary.get("goal") == GOAL_RESTORE_FACTORY
@@ -1519,6 +1551,7 @@ class RadioSetupWizard:
             return False
         self._running = False
         self.dialog.set_can_close(True)
+        self.stepper.set_busy(False)
         self.prog_headline.set_text("Setup paused")
         self.prog_sub.set_text(message)
         self.back_btn.set_visible(True)
