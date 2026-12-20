@@ -77,7 +77,7 @@ pub fn live_prop_set(id: u8, val: usize) -> usize {
         }
         prop::FLASHLIGHT => {
             if !bsp::pins::HAS_FLASHLIGHT {
-                return ::abi::Status::Unsupported as usize;
+                return ::abi::Status::Unsupported.to_raw();
             }
             let high = if val >= 2 {
                 !bsp::pins::FLASHLIGHT.is_high()
