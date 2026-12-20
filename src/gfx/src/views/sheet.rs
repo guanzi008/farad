@@ -386,4 +386,62 @@ mod tests {
         SheetView::render(&mut canvas, &icon_sheet);
         assert!(canvas.buffer.iter().flatten().any(|&b| b != 0));
     }
+
+    #[test]
+    fn monkey_test_option_sheet_navigation_and_render() {
+        const KEYS: [KeyCode; 10] = [
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Key2,
+            KeyCode::Key4,
+            KeyCode::Key6,
+            KeyCode::Key8,
+            KeyCode::Menu,
+            KeyCode::Key5,
+            KeyCode::Exit,
+            KeyCode::Key0,
+        ];
+        let mut sheet = OptionSheet::new(
+            "Options",
+            SheetOptions::Packed("Alpha\0Beta\0Gamma\0Delta\0Epsilon\0"),
+            0,
+        );
+        let mut rep = KeyRepeater::new(4, 2);
+        let mut canvas = Canvas::new();
+        let mut rng: u32 = 0x54EE_7001;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for step in 0..2000usize {
+            let r = next_u32();
+            match r % 10 {
+                0..=3 => {
+                    let _ = SheetView::handle_event(&mut rep, &mut sheet, &Event::Tick);
+                }
+                4..=8 => {
+                    let code = KEYS[((r >> 8) as usize) % KEYS.len()];
+                    let state = match (r >> 16) % 3 {
+                        0 => KeyState::Pressed,
+                        1 => KeyState::Held,
+                        _ => KeyState::Released,
+                    };
+                    let _ =
+                        SheetView::handle_event(&mut rep, &mut sheet, &Event::Key { code, state });
+                }
+                _ => {
+                    let delta = if (r & 0x100) == 0 { 1 } else { -1 };
+                    let _ = SheetView::handle_event(&mut rep, &mut sheet, &Event::Encoder(delta));
+                }
+            }
+            assert!(sheet.hover < 5, "sheet hover out of bounds at step {step}");
+            if (step & 31) == 0 {
+                canvas.clear();
+                SheetView::render(&mut canvas, &sheet);
+            }
+        }
+    }
 }

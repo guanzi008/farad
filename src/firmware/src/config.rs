@@ -929,4 +929,65 @@ mod tests {
         assert_ne!(cfg.sanitize() & DIRTY_BATTERY, 0);
         assert_eq!(cfg.battery.battery_type, 0);
     }
+
+    #[test]
+    fn monkey_test_config_prop_bus_controls_and_sanitize() {
+        let mut cfg = MasterConfig::DEFAULT;
+        cfg.seal_all();
+        let mut rng: u32 = 0xCF60_1234;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for step in 0..3000usize {
+            let r = next_u32();
+            let prop_id = (r & 0xFF) as u8;
+            let val = ((r >> 8) & 0xFF) as u8;
+            match (r >> 16) % 8 {
+                0..=2 => {
+                    if cfg.prop_set(prop_id, val) {
+                        assert_eq!(
+                            cfg.prop_get(prop_id),
+                            val,
+                            "accepted prop_set({prop_id:#x}, {val}) must read back identically (step {step})"
+                        );
+                    }
+                }
+                3..=4 => {
+                    if cfg.control_set(prop_id, val) {
+                        assert_eq!(cfg.prop_get(prop_id), val);
+                    }
+                }
+                5 => {
+                    cfg.swap_controls();
+                }
+                6 => {
+                    cfg.release_controls();
+                    assert_eq!(cfg.controls, [[0; 2]; ::abi::prop::CONTROL_SLOTS]);
+                }
+                _ => {
+                    let _ = cfg.sanitize();
+                    cfg.seal_all();
+                    for idx in 0..CONFIG_METAS.len() {
+                        assert!(
+                            is_raw_valid(cfg.config_bytes(idx), CONFIG_METAS[idx].version),
+                            "config block {idx} must have valid CRC after sanitize+seal_all"
+                        );
+                    }
+                }
+            }
+        }
+
+        cfg.release_controls();
+        let _ = cfg.sanitize();
+        cfg.seal_all();
+        // After sanitize, hold_delay must always be within 0..=3.
+        assert!(cfg.keys.hold_delay <= 3);
+        for idx in 0..CONFIG_METAS.len() {
+            assert!(is_raw_valid(cfg.config_bytes(idx), CONFIG_METAS[idx].version));
+        }
+    }
 }

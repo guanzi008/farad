@@ -43,7 +43,7 @@ static HOLD_SPECS: [HoldSpec; 4] = [
     },
     HoldSpec {
         icon: Icon::Keypad,
-        required_ms: 500,
+        required_ms: 1000,
     },
     HoldSpec {
         icon: Icon::Lock,
@@ -289,7 +289,11 @@ impl KeypadLockManager {
             if self.held_code.is_some() && !self.is_long_press_triggered {
                 self.delay_elapsed_ms = self.delay_elapsed_ms.saturating_add(dt);
 
-                if self.hold_kind == HoldKind::Sleep && (!can_sleep || crate::system::is_headless())
+                if (self.is_locked
+                    && matches!(self.hold_kind, HoldKind::Sleep | HoldKind::CloseApp))
+                    || (self.hold_kind == HoldKind::Sleep
+                        && (!can_sleep || crate::system::is_headless()))
+                    || (self.hold_kind == HoldKind::CloseApp && can_sleep)
                 {
                     self.release_active_hold();
                 } else if !self.hold_ui_open {
@@ -394,14 +398,20 @@ impl KeypadLockManager {
                             if can_sleep && crate::system::is_headless() {
                                 return false;
                             }
-                            (
-                                base_hold_delay_ms.saturating_add(80).max(450),
-                                if can_sleep {
-                                    HoldKind::Sleep
-                                } else {
-                                    HoldKind::CloseApp
-                                },
-                            )
+                            if can_sleep {
+                                (
+                                    base_hold_delay_ms.saturating_add(200).clamp(550, 950),
+                                    HoldKind::Sleep,
+                                )
+                            } else {
+                                // Leave wide headroom above app-level hold-EXIT actions (editors,
+                                // text input, dialogs) so Force Quit only appears on a deliberate,
+                                // sustained hold.
+                                (
+                                    base_hold_delay_ms.saturating_add(650).clamp(1000, 1400),
+                                    HoldKind::CloseApp,
+                                )
+                            }
                         };
                         self.begin_hold(*code, threshold, kind);
                         if is_hash_f && !self.is_locked {
@@ -413,7 +423,9 @@ impl KeypadLockManager {
                         }
                     }
                     KeyState::Held => {
-                        self.held_confirmed = true;
+                        if self.held_code == Some(*code) {
+                            self.held_confirmed = true;
+                        }
                         // Exit Held reaches the app until the close/sleep sheet is showing, so
                         // editors can use hold-EXIT locally (see `Orchestrator::filter_active_app`).
                         if is_hash_f || (self.held_code == Some(KeyCode::Exit) && self.hold_ui_open)
@@ -592,12 +604,12 @@ mod tests {
         };
         mgr.handle_event(&held, 400, 3000, 0, true);
 
-        // 350ms (< 480ms)
-        tick_n(&mut mgr, 7, true);
+        // 500ms (< 600ms sleep threshold for 400ms base hold delay)
+        tick_n(&mut mgr, 10, true);
         assert!(!mgr.is_animating());
 
-        // Past threshold -> sheet opens
-        tick_n(&mut mgr, 4, true);
+        // Past 600ms threshold -> sheet opens
+        tick_n(&mut mgr, 3, true);
         assert!(mgr.is_animating());
         assert!(mgr.hold_ui_open);
         assert!(!mgr.sleep_requested);
@@ -647,8 +659,8 @@ mod tests {
         };
         mgr.handle_event(&held, 400, 3000, 0, true);
 
-        // Open sheet + fill ~70% of 1000ms sleep bar
-        tick_n(&mut mgr, 24, true);
+        // Open sheet (600ms = 12 ticks) + fill ~65% of 1000ms sleep bar (13 ticks)
+        tick_n(&mut mgr, 25, true);
         assert!(mgr.hold_ui_open);
         assert!(mgr.hold.elapsed_ms > 500);
         assert!(!mgr.sleep_requested);
@@ -728,7 +740,18 @@ mod tests {
         assert!(!mgr.handle_event(&held, 400, 3000, 0, false));
         assert!(!mgr.force_close_requested);
 
-        tick_n(&mut mgr, 30, false);
+        // 900ms (< 1050ms Force Quit threshold for 400ms base): sheet must NOT appear yet.
+        tick_n(&mut mgr, 18, false);
+        assert!(!mgr.hold_ui_open);
+        assert!(!mgr.force_close_requested);
+
+        // Past 1050ms threshold -> sheet opens, still not force-closed.
+        tick_n(&mut mgr, 4, false);
+        assert!(mgr.hold_ui_open);
+        assert!(!mgr.force_close_requested);
+
+        // Complete 1000ms Force Quit bar -> force_close_requested fires.
+        tick_n(&mut mgr, 22, false);
         assert!(mgr.force_close_requested);
         assert!(!mgr.sleep_requested);
     }
@@ -746,13 +769,13 @@ mod tests {
             state: KeyState::Held,
         };
         mgr.handle_event(&held, 400, 3000, 0, false);
-        tick_n(&mut mgr, 12, false);
+        tick_n(&mut mgr, 22, false);
         assert!(mgr.hold_ui_open);
 
         // A modal grabbed focus: the hold is dropped and its release is never seen.
         assert_eq!(mgr.abort_hold(), Some(KeyCode::Exit));
         assert_eq!(mgr.abort_hold(), None);
-        tick_n(&mut mgr, 40, false);
+        tick_n(&mut mgr, 50, false);
         assert!(!mgr.force_close_requested);
         assert!(!mgr.hold_ui_open);
         assert_eq!(mgr.held_code, None);
@@ -887,5 +910,276 @@ mod tests {
         assert!(!intercepted);
         assert_eq!(mgr.toast, LockToast::None);
         assert!(!mgr.is_overlay_active());
+    }
+
+    #[test]
+    fn test_force_quit_stays_hidden_for_app_exit_hold_window_across_presets() {
+        for &base_ms in &[250u16, 350, 500, 750] {
+            let mut mgr = KeypadLockManager::new();
+            let pressed = Event::Key {
+                code: KeyCode::Exit,
+                state: KeyState::Pressed,
+            };
+            let held = Event::Key {
+                code: KeyCode::Exit,
+                state: KeyState::Held,
+            };
+            let released = Event::Key {
+                code: KeyCode::Exit,
+                state: KeyState::Released,
+            };
+
+            assert!(!mgr.handle_event(&pressed, base_ms, 3000, 0, false));
+            assert!(!mgr.handle_event(&held, base_ms, 3000, 0, false));
+
+            // Wait up to 900ms (or base_ms + 600ms): Force Quit must NOT open yet, leaving wide
+            // headroom for app-level hold-EXIT actions (cancel edit, clear buffer, etc.).
+            let safe_ticks = (base_ms.saturating_add(600).max(950) / 50) as usize;
+            for _ in 0..safe_ticks {
+                mgr.handle_event(&Event::Tick, base_ms, 3000, 0, false);
+                assert!(
+                    !mgr.hold_ui_open,
+                    "Force Quit opened too early for base_ms={base_ms}"
+                );
+                assert!(!mgr.force_close_requested);
+            }
+
+            // Releasing EXIT before the Force Quit sheet opens must NOT be swallowed, so normal
+            // back/exit navigation still receives KeyState::Released.
+            assert!(
+                !mgr.handle_event(&released, base_ms, 3000, 0, false),
+                "Normal EXIT release was swallowed before Force Quit opened (base_ms={base_ms})"
+            );
+            assert!(!mgr.force_close_requested);
+            assert!(!mgr.hold_ui_open);
+        }
+    }
+
+    #[test]
+    fn test_force_quit_early_release_rewinds_and_swallows_release() {
+        let mut mgr = KeypadLockManager::new();
+        let pressed = Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Pressed,
+        };
+        let held = Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        };
+        let released = Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Released,
+        };
+
+        mgr.handle_event(&pressed, 350, 3000, 0, false);
+        mgr.handle_event(&held, 350, 3000, 0, false);
+
+        // Open sheet (1000ms = 20 ticks) + fill 500ms (10 ticks) of the 1000ms bar.
+        for _ in 0..30 {
+            mgr.handle_event(&Event::Tick, 350, 3000, 0, false);
+        }
+        assert!(mgr.hold_ui_open);
+        assert!(!mgr.force_close_requested);
+
+        // Releasing after Force Quit sheet opened must consume Released (avoid accidental back)
+        // and springily rewind without force-closing.
+        assert!(mgr.handle_event(&released, 350, 3000, 0, false));
+        assert!(!mgr.force_close_requested);
+        for _ in 0..20 {
+            mgr.handle_event(&Event::Tick, 350, 3000, 0, false);
+        }
+        assert!(!mgr.hold_ui_open);
+        assert!(!mgr.is_animating());
+        assert!(!mgr.force_close_requested);
+    }
+
+    #[test]
+    fn test_stray_held_without_pressed_does_not_confirm_or_open() {
+        let mut mgr = KeypadLockManager::new();
+        let held = Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        };
+        assert!(!mgr.handle_event(&held, 350, 3000, 0, false));
+        assert!(!mgr.held_confirmed);
+        assert_eq!(mgr.held_code, None);
+        tick_n(&mut mgr, 60, false);
+        assert!(!mgr.hold_ui_open);
+        assert!(!mgr.force_close_requested);
+    }
+
+    #[test]
+    fn test_can_sleep_flip_aborts_stale_close_app_hold() {
+        let mut mgr = KeypadLockManager::new();
+        mgr.handle_event(
+            &Event::Key {
+                code: KeyCode::Exit,
+                state: KeyState::Pressed,
+            },
+            350,
+            3000,
+            0,
+            false,
+        );
+        mgr.handle_event(
+            &Event::Key {
+                code: KeyCode::Exit,
+                state: KeyState::Held,
+            },
+            350,
+            3000,
+            0,
+            false,
+        );
+        // Simulate returning to Home mid-hold (`can_sleep` flips false -> true).
+        tick_n(&mut mgr, 45, true);
+        assert!(!mgr.force_close_requested);
+        assert!(!mgr.sleep_requested);
+        assert!(!mgr.hold_ui_open);
+    }
+
+    #[test]
+    fn monkey_test_keypad_lock_invariants() {
+        const KEYS: [KeyCode; 12] = [
+            KeyCode::Exit,
+            KeyCode::KeyF,
+            KeyCode::Hash,
+            KeyCode::Menu,
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Ptt,
+            KeyCode::Side1,
+            KeyCode::Side2,
+            KeyCode::Key0,
+            KeyCode::Key5,
+            KeyCode::Star,
+        ];
+        const PRESETS: [u16; 4] = [250, 350, 500, 750];
+
+        for seed_idx in 0..4u32 {
+            let mut rng: u32 = 0xFA2A_D001u32 ^ 0x9E37_79B9u32.wrapping_mul(seed_idx + 1);
+            let mut next_u32 = || -> u32 {
+                rng ^= rng << 13;
+                rng ^= rng >> 17;
+                rng ^= rng << 5;
+                rng
+            };
+            let mut mgr = KeypadLockManager::new();
+            let mut can_sleep = false;
+            let mut canvas = Canvas::new();
+
+            for step in 0..2000usize {
+                let r = next_u32();
+                let base_ms = PRESETS[(r as usize) & 3];
+                let auto_lock = if (r & 0x100) != 0 { 1500 } else { 0 };
+                if (r & 0x1F) == 0 {
+                    can_sleep = !can_sleep;
+                }
+
+                let was_locked = mgr.is_locked;
+                let was_sleep = mgr.sleep_requested;
+                let was_close = mgr.force_close_requested;
+
+                match (r >> 8) % 16 {
+                    0..=5 => {
+                        mgr.handle_event(&Event::Tick, base_ms, 3000, auto_lock, can_sleep);
+                    }
+                    6..=11 => {
+                        let code = KEYS[((r >> 16) as usize) % KEYS.len()];
+                        let state = match (r >> 24) % 3 {
+                            0 => KeyState::Pressed,
+                            1 => KeyState::Held,
+                            _ => KeyState::Released,
+                        };
+                        mgr.handle_event(
+                            &Event::Key { code, state },
+                            base_ms,
+                            3000,
+                            auto_lock,
+                            can_sleep,
+                        );
+                    }
+                    12 => {
+                        let delta = if (r & 1) == 0 { 1 } else { -1 };
+                        mgr.handle_event(
+                            &Event::Encoder(delta),
+                            base_ms,
+                            3000,
+                            auto_lock,
+                            can_sleep,
+                        );
+                    }
+                    13 => {
+                        let _ = mgr.abort_hold();
+                        assert_eq!(mgr.held_code, None);
+                        assert!(!mgr.hold_ui_open);
+                        assert!(!mgr.hold.active);
+                    }
+                    14 => {
+                        mgr.toggle_lock();
+                    }
+                    _ => {
+                        mgr.reset_hold_tracking();
+                    }
+                }
+
+                // Core state invariants on every single step.
+                assert!(mgr.hold.percent() <= 100);
+                if mgr.is_locked {
+                    assert!(!mgr.is_f_active, "F+ must never stay active while locked");
+                }
+                if was_locked && mgr.is_locked {
+                    assert_eq!(
+                        mgr.force_close_requested, was_close,
+                        "Locked keypad must never trigger Force Quit (step {step})"
+                    );
+                    assert_eq!(
+                        mgr.sleep_requested, was_sleep,
+                        "Locked keypad must never trigger Sleep (step {step})"
+                    );
+                }
+                if !can_sleep {
+                    assert_eq!(
+                        mgr.sleep_requested, was_sleep,
+                        "Sleep must never trigger when can_sleep=false (step {step})"
+                    );
+                }
+                if mgr.held_code.is_none() {
+                    assert!(!mgr.held_confirmed);
+                    assert_eq!(mgr.delay_elapsed_ms, 0);
+                }
+                assert!(
+                    !(mgr.sleep_requested && mgr.force_close_requested),
+                    "Sleep and Force Quit must never fire simultaneously"
+                );
+                mgr.sleep_requested = false;
+                mgr.force_close_requested = false;
+
+                if (step & 31) == 0 {
+                    canvas.clear();
+                    mgr.render_overlay(&mut canvas);
+                }
+            }
+
+            // Quiescence check: releasing keys and ticking must always settle cleanly.
+            for &k in &[KeyCode::Exit, KeyCode::KeyF, KeyCode::Hash] {
+                mgr.handle_event(
+                    &Event::Key {
+                        code: k,
+                        state: KeyState::Released,
+                    },
+                    350,
+                    3000,
+                    0,
+                    can_sleep,
+                );
+            }
+            for _ in 0..120 {
+                mgr.handle_event(&Event::Tick, 350, 3000, 0, can_sleep);
+            }
+            assert!(!mgr.hold_ui_open, "Hold UI failed to settle after quiescence");
+            assert_eq!(mgr.held_code, None);
+            assert!(!mgr.is_animating(), "Animations failed to settle after quiescence");
+        }
     }
 }

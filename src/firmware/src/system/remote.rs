@@ -228,4 +228,43 @@ mod tests {
         // Wraparound.
         assert!(tx_link_lost(true, true, u32::MAX - 1_000, 4_000));
     }
+
+    #[test]
+    fn monkey_test_remote_sleep_and_tx_failsafe() {
+        let mut rng: u32 = 0x2E30_7E01;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for _ in 0..3000 {
+            let r1 = next_u32();
+            let r2 = next_u32();
+            let headless = (r1 & 1) != 0;
+            let plugged = (r1 & 2) != 0;
+            let session_id = if (r1 & 4) != 0 { r2 } else { 0 };
+            let last_rx = r1.wrapping_mul(17);
+            let now = last_rx.wrapping_add(r2 % 60_000);
+
+            let reason = sleep_block_reason(headless, plugged, session_id, last_rx, now);
+            assert_eq!(
+                should_inhibit_deep_sleep(headless, plugged, session_id, last_rx, now),
+                reason != SleepBlock::None
+            );
+            if headless {
+                assert_eq!(reason, SleepBlock::Headless);
+            } else if plugged {
+                assert_eq!(reason, SleepBlock::Usb);
+            }
+
+            let wire_tx = (r1 & 8) != 0;
+            let is_tx = (r1 & 16) != 0;
+            let lost = tx_link_lost(wire_tx, is_tx, last_rx, now);
+            if !wire_tx || !is_tx {
+                assert!(!lost);
+            }
+        }
+    }
 }

@@ -342,4 +342,60 @@ mod tests {
             assert!(!scanner.is_key_down(code));
         }
     }
+
+    #[test]
+    fn monkey_test_keyboard_scanner_bounce_chords_and_quiescence() {
+        let mut scanner = KeypadScanner::new(MockMatrix);
+        let mut rng: u32 = 0x4E7B_0A2D;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        let valid_mask: u32 = (1u32 << ALL_KEYS.len()) - 1;
+        let mut raw_mask: u32 = 0;
+
+        for step in 0..4000usize {
+            let r = next_u32();
+            if (r & 0x3F) == 0 {
+                let presets = [250u16, 350, 500, 750];
+                scanner.configure(presets[((r >> 6) as usize) & 3]);
+            }
+            // Simulate realistic press/release/bounce/chord transitions.
+            if (r & 3) == 0 {
+                let bit = 1u32 << (((r >> 8) as usize) % ALL_KEYS.len());
+                raw_mask ^= bit;
+            } else if (r & 0x1F) == 1 {
+                raw_mask = (r >> 8) & valid_mask;
+            }
+            let dt = (((r >> 24) % 30) + 1) as u16;
+            scanner.scan_mask_with_dt(raw_mask, dt);
+
+            while let Some((code, state)) = scanner.pop_event() {
+                match state {
+                    KeyState::Pressed | KeyState::Held => {
+                        assert!(
+                            scanner.is_key_down(code) || (scanner.active_mask() & !valid_mask) == 0,
+                            "unexpected active mask at step {step}"
+                        );
+                    }
+                    KeyState::Released => {}
+                }
+            }
+            assert_eq!(scanner.active_mask() & !valid_mask, 0);
+        }
+
+        // Releasing all keys and draining must ALWAYS return to quiescent.
+        for _ in 0..8 {
+            scanner.scan_mask_with_dt(0, 5);
+            while scanner.pop_event().is_some() {}
+        }
+        assert!(
+            scanner.is_quiescent(),
+            "KeypadScanner failed to reach quiescent state after all keys released"
+        );
+        assert_eq!(scanner.active_mask(), 0);
+    }
 }

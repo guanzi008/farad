@@ -285,4 +285,54 @@ mod tests {
         HEADLESS_WAKE_RENDER.store(false, Ordering::Release);
         assert!(!HEADLESS_WAKE_RENDER.load(Ordering::Acquire));
     }
+
+    #[test]
+    fn monkey_test_headless_escape_and_audio_ring() {
+        let mut accum: u16 = 0;
+        let mut continuous_ms: u32 = 0;
+        let mut rng: u32 = 0x4EAD_1E55;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+        let mut scratch = [0u8; 64];
+        let _ = drain_headless_notes(&mut scratch);
+
+        for step in 0..3000usize {
+            let r = next_u32();
+            let chord_held = (r & 0xF) < 11;
+            let dt = (((r >> 8) % 250) + 1) as u16;
+            if chord_held {
+                continuous_ms = continuous_ms.saturating_add(dt as u32);
+            } else {
+                continuous_ms = 0;
+            }
+            let fired = step_physical_escape(&mut accum, dt, chord_held);
+            if fired {
+                assert!(
+                    chord_held && continuous_ms >= ESCAPE_HOLD_MS as u32,
+                    "escape chord fired prematurely at step {step} (continuous={continuous_ms}ms)"
+                );
+                assert_eq!(accum, 0);
+                continuous_ms = 0;
+            } else {
+                assert!(accum < ESCAPE_HOLD_MS);
+            }
+
+            if (r & 0x30) == 0 {
+                let note = [drivers::audio::ToneNote::new(
+                    ((r >> 16) as u16).max(200),
+                    ((r >> 24) as u16).max(5),
+                )];
+                push_headless_notes(&note);
+            } else if (r & 0x30) == 0x10 {
+                let n = drain_headless_notes(&mut scratch);
+                assert!(n <= scratch.len());
+                assert_eq!(n % 4, 0);
+            }
+        }
+        let _ = drain_headless_notes(&mut scratch);
+    }
 }

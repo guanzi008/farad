@@ -530,13 +530,13 @@ mod tests {
             self.last_freq = freq_hz;
         }
         fn mute_tone_note(&mut self) {
-            self.muted += 1;
+            self.muted = self.muted.saturating_add(1);
         }
         fn prepare_tone_teardown(&mut self) {
-            self.prepared += 1;
+            self.prepared = self.prepared.saturating_add(1);
         }
         fn finish_tone_teardown(&mut self, rx_pwr: u16) {
-            self.finished += 1;
+            self.finished = self.finished.saturating_add(1);
             self.restored_pwr = rx_pwr;
         }
     }
@@ -635,5 +635,54 @@ mod tests {
         assert!(!seq.is_active());
         assert_eq!(hw.finished, 1);
         assert_eq!(hw.restored_pwr, 0x3FF1);
+    }
+
+    #[test]
+    fn monkey_test_tone_sequencer_preemption_and_drain() {
+        const PRIOS: [AudioPriority; 4] = [
+            AudioPriority::RxVoice,
+            AudioPriority::UiTone,
+            AudioPriority::TxRoger,
+            AudioPriority::EmergencyAlert,
+        ];
+        let mut seq = ToneSequencer::new();
+        let mut hw = MockToneHw::new(false);
+        let mut now: u32 = 100;
+        let mut rng: u32 = 0x704E_5E00;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for _ in 0..2500 {
+            let r = next_u32();
+            now = now.wrapping_add(((r & 0x3F) + 1) as u32);
+            match (r >> 8) % 8 {
+                0..=3 => {
+                    seq.tick(&mut hw, now);
+                }
+                4..=6 => {
+                    let prio = PRIOS[((r >> 16) as usize) % PRIOS.len()];
+                    let notes = [
+                        ToneNote::new(400 + ((r >> 12) as u16 % 1600), 15 + ((r >> 20) as u16 % 40)),
+                        ToneNote::new(600 + ((r >> 14) as u16 % 1400), 10 + ((r >> 22) as u16 % 30)),
+                    ];
+                    seq.enqueue_at(&mut hw, prio, &notes, now);
+                }
+                _ => {
+                    seq.abort(&mut hw);
+                    assert!(!seq.is_active());
+                }
+            }
+        }
+
+        // Advancing time without new enqueues must always drain cleanly to idle.
+        for _ in 0..200 {
+            now = now.wrapping_add(25);
+            seq.tick(&mut hw, now);
+        }
+        assert!(!seq.is_active(), "ToneSequencer failed to drain to idle");
     }
 }

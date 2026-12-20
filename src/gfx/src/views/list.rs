@@ -758,4 +758,106 @@ mod tests {
         }
         assert_eq!(model.selected_idx, 2);
     }
+
+    #[test]
+    fn monkey_test_list_view_navigation_editing_and_render() {
+        const KEYS: [KeyCode; 11] = [
+            KeyCode::Up,
+            KeyCode::Down,
+            KeyCode::Key2,
+            KeyCode::Key4,
+            KeyCode::Key6,
+            KeyCode::Key8,
+            KeyCode::Menu,
+            KeyCode::Key5,
+            KeyCode::Exit,
+            KeyCode::Star,
+            KeyCode::Hash,
+        ];
+        let mut view = ListView::new();
+        let mut items = [
+            ListItem::new("Long Menu Label That Marquees", ListItemKind::Submenu),
+            ListItem::new("Toggle", ListItemKind::Toggle(false)),
+            ListItem::new(
+                "Range",
+                ListItemKind::Range {
+                    val: 5,
+                    min: 0,
+                    max: 10,
+                    step: 1,
+                    unit: "%",
+                },
+            ),
+            ListItem::new("Static", ListItemKind::Label),
+            ListItem::new("Value", ListItemKind::Value(ShortString::from_str("OK"))),
+        ];
+        let mut selected_idx = 0usize;
+        let mut is_editing = false;
+        let mut is_pressed = false;
+        let mut nav_layout = 0u8;
+        let mut canvas = Canvas::new();
+        let mut rng: u32 = 0x1157_BEEF;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for step in 0..2000usize {
+            let r = next_u32();
+            if (r & 0x3F) == 0 {
+                nav_layout ^= 1;
+            }
+            let mut model = ListModelMut {
+                items: &mut items,
+                selected_idx,
+                nav_layout,
+                is_editing,
+                is_pressed,
+            };
+            match r % 10 {
+                0..=3 => {
+                    let _ = view.on_event(&mut model, &Event::Tick);
+                }
+                4..=8 => {
+                    let code = KEYS[((r >> 8) as usize) % KEYS.len()];
+                    let state = match (r >> 16) % 3 {
+                        0 => KeyState::Pressed,
+                        1 => KeyState::Held,
+                        _ => KeyState::Released,
+                    };
+                    let _ = view.on_event(&mut model, &Event::Key { code, state });
+                }
+                _ => {
+                    let delta = if (r & 0x100) == 0 { 1 } else { -1 };
+                    let _ = view.on_event(&mut model, &Event::Encoder(delta));
+                }
+            }
+            selected_idx = model.selected_idx;
+            is_editing = model.is_editing;
+            is_pressed = model.is_pressed;
+            assert!(
+                selected_idx < items.len(),
+                "selected_idx out of bounds at step {step}"
+            );
+            if let ListItemKind::Range { val, min, max, .. } = items[2].kind {
+                assert!(val >= min && val <= max, "range value out of bounds at step {step}");
+            }
+            if (step & 31) == 0 {
+                canvas.clear();
+                view.render(
+                    &mut canvas,
+                    &ListModel {
+                        title: "Monkey",
+                        items: &items,
+                        selected_idx,
+                        icons: None,
+                        is_editing,
+                        is_pressed,
+                    },
+                );
+            }
+        }
+    }
 }
