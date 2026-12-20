@@ -129,11 +129,31 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         7 => match st.edit_key {
             0 => {
-                // Insert Line with auto-indent matching current line's leading spaces
+                // Smart auto-indent: match current line's indent, +2 spaces after block openers
                 let (s, e) = line_bounds(st);
                 let mut ind = 0usize;
-                while s + ind < e && ind < 8 && byte_at(&st.src, s + ind) == b' ' {
+                while s + ind < e && ind < 6 && byte_at(&st.src, s + ind) == b' ' {
                     ind += 1;
+                }
+                // Trim trailing spaces to check for `do`, `then`, `else`, `repeat`
+                let mut te = e;
+                while te > s && byte_at(&st.src, te - 1) == b' ' {
+                    te -= 1;
+                }
+                let opens = (te >= s + 2
+                    && byte_at(&st.src, te - 2) == b'd'
+                    && byte_at(&st.src, te - 1) == b'o')
+                    || (te >= s + 4
+                        && byte_at(&st.src, te - 4) == b't'
+                        && byte_at(&st.src, te - 1) == b'n')
+                    || (te >= s + 4
+                        && byte_at(&st.src, te - 4) == b'e'
+                        && byte_at(&st.src, te - 1) == b'e')
+                    || (te >= s + 6
+                        && byte_at(&st.src, te - 6) == b'r'
+                        && byte_at(&st.src, te - 1) == b't');
+                if opens && ind + 2 <= 8 {
+                    ind += 2;
                 }
                 let mut ins = [0u8; 12];
                 fill_bytes(&mut ins, b' ');
@@ -168,17 +188,6 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             }
             _ => save_selected(api, st),
         },
-        10 => {
-            const SNIPS: &[u8] = b"local \0if  then\0while true do\0for i=1,10 do\0break\0end\0print()\0gfx.bar(4,38,120,10,50)\0ui.toast(\"Hi\",800)\0rf.sweep(145000,25000,12)\0rf.freq()\0fs.append(\"log\",rf.rssi())\0";
-            let sn = kern_sdk::nth_packed_slice(SNIPS, st.edit_key.min(11));
-            let (s, e) = line_bounds(st);
-            let col = (st.edit_col as usize).min(e - s);
-            splice_src(st, s + col, s + col, sn);
-            st.edit_col = (col + sn.len()).min(60) as u8;
-            st.edit_sub = 1;
-            st.tap_key = 0;
-            st.tap_ms = 0;
-        }
         _ => return 0,
     }
     1

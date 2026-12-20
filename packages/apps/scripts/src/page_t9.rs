@@ -114,11 +114,13 @@ fn open_edit_sheet(api: &KrxApiTable) {
 }
 
 #[inline(never)]
-fn open_snip_sheet(api: &KrxApiTable) {
+fn open_snip_sheet(api: &KrxApiTable, st: &mut ScriptState) {
+    // Clear toolbox submenu state (high nibble of edit_t9_mode) and open root folder sheet.
+    st.edit_t9_mode &= 3;
     api.show_sheet(
         MODAL_EDIT_SNIP,
-        b"Snippets",
-        b"local\0if then\0while do\0for i=1,10\0break\0end\0print()\0gfx.bar()\0ui.toast()\0rf.sweep()\0rf.freq()\0fs.append()\0",
+        b"Toolbox",
+        b"Flow & Loops\0Radio & RF\0Graphics & UI\0System & IO\0Math & Bits\0Files (/data/)\0Templates\0",
         0,
         false,
     );
@@ -232,7 +234,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 if k == key::F {
                     st.tap_key = 0;
                     st.tap_ms = 0;
-                    open_snip_sheet(api);
+                    open_snip_sheet(api, st);
                     return 1;
                 }
                 if k == key::MENU {
@@ -279,7 +281,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 return 1;
             }
             if k == key::F {
-                open_snip_sheet(api);
+                open_snip_sheet(api, st);
                 return 1;
             }
             let d: i16 = match k {

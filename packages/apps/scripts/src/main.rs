@@ -232,7 +232,8 @@ fn on_event(api: &KrxApiTable, st: &mut ScriptState, ev: &KrxEvent) -> u32 {
         {
             let pick = ev.payload as u8;
             st.edit_key = pick;
-            let _ = run_pg(api, st, PAGE_EDIT, if ev.key == MODAL_EDIT_SNIP { 10 } else { 7 });
+            let pg = if ev.key == MODAL_EDIT_SNIP { PAGE_TOOLBOX } else { PAGE_EDIT };
+            let _ = run_pg(api, st, pg, 7);
             if ev.key == MODAL_EDIT_ACT && pick == 2 {
                 start_script(api, st);
             }

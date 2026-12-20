@@ -20,6 +20,7 @@ pub const PAGE_DBG: u8 = 9;
 pub const PAGE_GFX: u8 = 10;
 pub const PAGE_BLOCK: u8 = 11;
 pub const PAGE_BI2: u8 = 12;
+pub const PAGE_TOOLBOX: u8 = 13;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
