@@ -89,8 +89,9 @@ fn lean_localize_hook<'a>(key: &str, prefer_short: bool, out: &'a mut [u8]) -> O
     }
 }
 
-/// Bind `/sys/lang.active`, the flat `LNG1` table materialized by `/apps/lang.mod`
-/// (which owns pack discovery, BPE expansion, and the `system.cfg` selection).
+/// Bind the active flat `LNG1` language pack: prefers `sys.lang_path_str()` directly when it is
+/// already an uncompressed `LNG1` table (e.g. pushed by Farad Dock into `/user/lang/<code>.lng`),
+/// falling back to `/sys/lang.active` materialized by `/apps/lang.mod` from BPE-compressed packs.
 #[inline(never)]
 pub fn reload_os<D: kernfs::BlockDevice>(
     storage: &mut kernfs::KernFS<'_, D>,
@@ -102,17 +103,24 @@ pub fn reload_os<D: kernfs::BlockDevice>(
     }
     let mut b = [0u8; 16];
     let mut hook: Option<gfx::text::LocalizeHookFn> = None;
-    if sys.lang_active != 0
-        && let Ok(ino) = storage.lookup_ino(ACTIVE_LANG_PATH)
-        && storage.read_ino_at(ino, 0, &mut b).unwrap_or(0) == 16
-        && u32::from_be_bytes([b[0], b[1], b[2], b[3]]) == FILE_ID_LANG_PACK
-        && (b[13] & LANG_PACK_FLAG_BPE) == 0
-    {
-        unsafe {
-            LANG_INO = ino;
-            LANG_COUNT = u16::from_le_bytes([b[6], b[7]]);
+    if sys.lang_active != 0 {
+        let user_path = sys.lang_path_str();
+        let candidates = [user_path, ACTIVE_LANG_PATH];
+        for path in candidates {
+            if !path.is_empty()
+                && let Ok(ino) = storage.lookup_ino(path)
+                && storage.read_ino_at(ino, 0, &mut b).unwrap_or(0) == 16
+                && u32::from_be_bytes([b[0], b[1], b[2], b[3]]) == FILE_ID_LANG_PACK
+                && (b[13] & LANG_PACK_FLAG_BPE) == 0
+            {
+                unsafe {
+                    LANG_INO = ino;
+                    LANG_COUNT = u16::from_le_bytes([b[6], b[7]]);
+                }
+                hook = Some(lean_localize_hook);
+                break;
+            }
         }
-        hook = Some(lean_localize_hook);
     }
     gfx::text::set_localize_hook(hook);
 }

@@ -359,30 +359,24 @@ class LanguagesView:
             try:
                 with tempfile.TemporaryDirectory() as td:
                     out_lng = Path(td) / f"{code}.lng"
-                    out_flat = Path(td) / f"{code}.flat.lng"
-                    compile_toml_to_lng(toml_path, out_lng, no_bpe=False)
-                    compile_toml_to_lng(toml_path, out_flat, no_bpe=True)
+                    # Emit flat uncompressed LNG1 so both lean firmware (`lang_lean.rs`) and full `i18n`
+                    # load `/user/lang/<code>.lng` directly with zero `/sys/` writes!
+                    compile_toml_to_lng(toml_path, out_lng, no_bpe=True)
                     data = out_lng.read_bytes()
-                    flat_data = out_flat.read_bytes()
-                # Ensure target directories exist on fresh KernFS images
-                for d in ("/user", REMOTE_LANG_DIR, REMOTE_FONT_DIR, "/sys"):
+                for d in ("/user", REMOTE_LANG_DIR, REMOTE_FONT_DIR):
                     try:
                         lk.fs_backend.mkdir(d)
                     except Exception:
                         pass
-                # 1. Install compact BPE pack in /user/lang/<code>.lng (for lang.mod & full i18n)
+                # 1. Push flat LNG1 pack to /user/lang/<code>.lng (never touches protected /sys/)
                 lk.push_curated(remote_path, data, kind="lang", label=f"{code}.lng")
-                # 2. Materialize flat uncompressed LNG1 to /sys/lang.active (for lean default firmware!)
-                with lk.lock:
-                    if lk.client is not None:
-                        lk.client.push_bytes(flat_data, REMOTE_ACTIVE_LANG, quiet=True)
-                # 3. Install all required companion fonts from the bitmask if missing
+                # 2. Install all required companion fonts from the bitmask if missing
                 for fnt in fonts:
                     if fnt not in self._installed_fonts:
                         local_fnt = FONT_ASSETS_DIR / fnt
                         if local_fnt.is_file():
                             lk.push_curated(f"{REMOTE_FONT_DIR}/{fnt}", local_fnt.read_bytes(), kind="font", label=fnt)
-                # 4. Activate live in SystemConfig (domain 3) -> triggers HW_DIRTY_SYSTEM -> reload_os()
+                # 3. Activate live in SystemConfig (domain 3) -> triggers HW_DIRTY_SYSTEM -> reload_os()
                 raw_sys = bytearray(lk.get_config_domain(_SYS_DOMAIN_IDX))
                 if len(raw_sys) >= _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH:
                     raw_sys[_SYS_OFF_LANG_ACTIVE] = 1
@@ -447,10 +441,6 @@ class LanguagesView:
                     raw_sys[_SYS_OFF_LANG_ACTIVE] = 0
                     raw_sys[_SYS_OFF_LANG_PATH : _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH] = bytes(_SYS_LEN_LANG_PATH)
                     lk.set_config_domain(_SYS_DOMAIN_IDX, bytes(raw_sys))
-                try:
-                    lk.fs_backend.rm(REMOTE_ACTIVE_LANG)
-                except Exception:
-                    pass
                 GLib.idle_add(self._on_toast, "Switched radio language to built-in English")
                 GLib.idle_add(self.refresh)
             except Exception as exc:
