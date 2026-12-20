@@ -4,17 +4,22 @@
 //! `op_sys_prop` (`0x00..=0xFE`) serves as the single scalar state/telemetry/control bus
 //! shared across KRX packages (`kern_call`) and RigWire (`services::wire`).
 
+mod ipc;
+mod prop;
+
+pub use ipc::{op_ipc, restore_ipc_nav, take_ipc_nav_slice};
+pub use prop::{live_prop_get, live_prop_set, op_sys_prop};
+
 #[cfg(feature = "passcode")]
 use super::slice_or_empty;
-use super::{parse_str, ptr_ref, ptr_ref_mut, ptr_slice, ptr_slice_mut};
-use kernel::ipc::{IpcChannel, KrxIpcMessage};
+use super::{parse_str, ptr_ref_mut, ptr_slice, ptr_slice_mut};
+use kernel::ipc::IpcChannel;
 use kernel::proc::abi::{
-    KRX_ABI_VERSION, KRX_QS1_INVALID, KRX_QS1_UNVERIFIED, KRX_SYS_INFO_FLAG_CALIB_VALID,
+    KRX_QS1_INVALID, KRX_QS1_UNVERIFIED, KRX_SYS_INFO_FLAG_CALIB_VALID,
     KRX_SYS_INFO_FLAG_HAS_CERT, KRX_SYS_INFO_FLAG_HAS_FLASHLIGHT, KRX_SYS_INFO_FLAG_RDP_PROTECTED,
     KrxProcInfo, KrxSysInfo,
 };
 pub use kernel::proc::service_registry::ServiceRegistry;
-use kernel::service::PowerService;
 
 pub static mut SERVICE_REGISTRY: ServiceRegistry<6> = ServiceRegistry::new();
 pub static mut KERNEL_IPC_CHANNEL: IpcChannel<2> = IpcChannel::new();
@@ -77,7 +82,7 @@ pub fn active_caller_pid() -> u8 {
     }
 }
 
-fn post_sys_event(target: u8, command: u8, arg: u16) {
+pub(super) fn post_sys_event(target: u8, command: u8, arg: u16) {
     crate::system::enqueue_event(kernel::event::Event::Sys(kernel::ipc::SysEvent {
         target,
         command,
@@ -91,7 +96,7 @@ pub(crate) fn post_shortcut(sc: crate::apps::Shortcut) {
     post_sys_event(ev.target, ev.command, ev.arg);
 }
 
-fn active_slot_scan(target: u8) -> (u8, Option<&'static kernel::proc::Pcb>) {
+pub(super) fn active_slot_scan(target: u8) -> (u8, Option<&'static kernel::proc::Pcb>) {
     let mut count = 0u8;
     for slot in crate::orchestrator::proc_table().slots.iter() {
         if !matches!(
@@ -314,173 +319,6 @@ unsafe fn dispatch_sys_sec(sub: u8, a1: usize, a2: usize) -> usize {
     }
 }
 
-// ── Unified Property & Live Telemetry/Control Bus (`0x00..=0xFE`) ─────────────
-
-fn required_live_cap(id: u8) -> Option<::abi::Cap> {
-    use ::abi::{Cap, prop};
-    match id {
-        prop::KEY_F_ACTIVE | prop::KEY_LOCKED => Some(Cap::Keypad),
-        prop::AUD_PATH..=prop::AUD_CAPTURING => Some(Cap::AudioOutput),
-        prop::MODAL_STATE..=prop::TRAY_ICON => Some(Cap::DisplayDirect),
-        prop::RF_FREQ..=0xFE => Some(Cap::RadioRx),
-        _ => None,
-    }
-}
-
-/// Read any live scalar (`0xC0..=0xFE`) without redundant per-domain boilerplate.
-#[inline(never)]
-pub fn live_prop_get(id: u8) -> usize {
-    use ::abi::prop;
-    let p = crate::services::power();
-    match id {
-        prop::OS_VERSION => KRX_ABI_VERSION as usize,
-        prop::TICKS_MS => py32_hal::delay::millis() as usize,
-        prop::CPU_HZ => py32_hal::rcc::sysclk_hz() as usize,
-        prop::STACK_FREE => kernel::sys::SystemDiagnostics::stack_margin_bytes() as u16 as usize,
-        prop::RAND32 => crate::services::trng::next_u32() as usize,
-        prop::BATT_MV => p.battery_voltage_mv() as usize,
-        prop::BATT_PCT => p.battery_percentage() as usize,
-        prop::BATT_MA => p.battery_current_ma() as usize,
-        prop::BATT_TYPE => p.battery_type() as usize,
-        prop::BATT_ADC => p.raw_battery_adc() as usize,
-        prop::MCU_TEMP => p.mcu_temperature_deci_c() as u16 as usize,
-        prop::CHARGING => usize::from(p.is_charging),
-        prop::BATT_LOW => usize::from(p.is_low()),
-        prop::BATT_CRIT => usize::from(p.is_critical()),
-        prop::FLASHLIGHT => {
-            if bsp::pins::HAS_FLASHLIGHT {
-                bsp::pins::FLASHLIGHT.is_high() as usize
-            } else {
-                0
-            }
-        }
-        prop::KEY_F_ACTIVE => crate::kern_hw().orchestrator.is_f_active() as usize,
-        prop::KEY_LOCKED => crate::kern_hw().orchestrator.is_keypad_locked() as usize,
-        prop::USB_CONNECTED => {
-            #[cfg(feature = "usb")]
-            {
-                crate::kern_hw().usb.is_connected() as usize
-            }
-            #[cfg(not(feature = "usb"))]
-            0
-        }
-        prop::AUD_PLAYING => crate::kern_hw().audio.is_active() as usize,
-        prop::AUD_MIC_LEVEL | prop::RF_FREQ..=0xFE => super::radio::radio_prop_get(id),
-        prop::AUD_CAPTURING => crate::audio_capture_mut().is_capturing() as usize,
-        prop::MODAL_STATE => {
-            let m = crate::orchestrator::compositor::active_modal_mut();
-            (m.is_active() as usize) | ((m.is_animating() as usize) << 1)
-        }
-        prop::SELF_PID => active_caller_pid() as usize,
-        prop::PROC_COUNT => active_slot_scan(u8::MAX).0 as usize,
-        prop::FLASH_JEDEC => crate::services::storage_mut().dev.read_jedec_id() as usize,
-        _ => 0,
-    }
-}
-
-/// Write any live control (`0xC0..=0xFE`); returns `0` on success (or status value where specified).
-#[inline(never)]
-pub fn live_prop_set(id: u8, val: usize) -> usize {
-    use ::abi::prop;
-    match id {
-        prop::BL_WAKE => {
-            crate::services::wake_display();
-            0
-        }
-        prop::FLASHLIGHT => {
-            if !bsp::pins::HAS_FLASHLIGHT {
-                return ::abi::Status::Unsupported as usize;
-            }
-            let high = if val >= 2 {
-                !bsp::pins::FLASHLIGHT.is_high()
-            } else {
-                val != 0
-            };
-            if high {
-                bsp::pins::FLASHLIGHT.set_high();
-            } else {
-                bsp::pins::FLASHLIGHT.set_low();
-            }
-            0
-        }
-        prop::KEY_LOCKED => {
-            let orch = &mut crate::kern_hw().orchestrator;
-            if val >= 2 || (val != 0) != orch.is_keypad_locked() {
-                orch.toggle_keypad_lock();
-            }
-            0
-        }
-        prop::AUD_PATH => {
-            let aud = &mut crate::kern_hw().audio;
-            if val != 0 {
-                aud.enable();
-            } else {
-                aud.disable();
-            }
-            0
-        }
-        prop::MODAL_STATE => {
-            if val == 0 {
-                crate::orchestrator::sink_enter_keys();
-                crate::orchestrator::compositor::active_modal_mut().close();
-            }
-            0
-        }
-        prop::MODAL_HOLD_MS => {
-            crate::orchestrator::compositor::active_modal_mut().set_hold_ms(val as u16);
-            0
-        }
-        prop::TRAY_ICON => super::ui::set_tray_icon(val as u8) as usize,
-        prop::RF_FREQ..=0xFE => super::radio::radio_prop_set(id, val),
-        _ => ::abi::Status::Unsupported.to_raw(),
-    }
-}
-
-pub unsafe fn op_sys_prop(a0: usize, a1: usize, _a2: usize) -> usize {
-    use ::abi::{prop, sub::sys_prop};
-    let id = a0 as u8;
-    let mode = (a0 >> 8) as u8;
-    if id >= 0xC0 {
-        if let Some(cap) = required_live_cap(id)
-            && !super::has_cap(cap)
-        {
-            return ::abi::Status::PermissionDenied.to_raw();
-        }
-        if mode != sys_prop::GET
-            && id == prop::RF_TX
-            && a1 != 0
-            && !super::has_cap(::abi::Cap::RadioTx)
-        {
-            return super::radio::RF_TX_DENIED;
-        }
-        return match mode {
-            sys_prop::GET => live_prop_get(id),
-            sys_prop::SET => live_prop_set(id, a1),
-            _ => ::abi::Status::InvalidArg.to_raw(),
-        };
-    }
-
-    let cfg = crate::services::config_mut();
-    let val = a1 as u8;
-    match mode {
-        sys_prop::GET => cfg.prop_get(id) as usize,
-        sys_prop::SET => {
-            let granted = crate::runtime::native_runner::active_native_caps();
-            let allowed = prop::CONTROL_CAP
-                .get((id >> 5) as usize)
-                .is_some_and(|&cap| granted.contains(cap));
-            usize::from(!(allowed && cfg.control_set(id, val)))
-        }
-        sys_prop::PREF => {
-            if !super::has_cap(::abi::Cap::Preferences) {
-                return ::abi::Status::PermissionDenied.to_raw();
-            }
-            usize::from(!cfg.prop_set(id, val))
-        }
-        _ => ::abi::Status::InvalidArg.to_raw(),
-    }
-}
-
 pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::sys_query;
     match a0 as u8 {
@@ -694,7 +532,7 @@ unsafe fn op_proc_kill_or_launch(is_kill: bool, target: u8, a1: usize) -> usize 
         return 1;
     }
     #[cfg(feature = "krx_native")]
-    {
+    if !path.ends_with(".drv") && !path.ends_with(".dmn") {
         let caller = super::super::native_runner::active_pkg_path();
         if !caller.is_empty() && caller != path {
             let nav = take_ipc_nav_slice();
@@ -781,145 +619,6 @@ pub unsafe fn op_proc_exec(a0: usize, a1: usize, a2: usize) -> usize {
 
 /// Dedicated handoff kind for 16 B caller `NavFrame` bookmarks (isolated from `HANDOFF_REQ`/`RES`).
 pub const HANDOFF_KIND_NAV: u8 = 0x4E; // 'N'
-
-#[repr(C)]
-struct IpcHandoffState {
-    kind: u8,
-    len: u8,
-    nav_len: u8,
-    _pad: u8,
-    nav: [u8; 16],
-    buf: [u8; 96],
-}
-
-static mut IPC_HANDOFF: IpcHandoffState = IpcHandoffState {
-    kind: 0,
-    len: 0,
-    nav_len: 0,
-    _pad: 0,
-    nav: [0; 16],
-    buf: [0; 96],
-};
-
-pub fn take_ipc_nav_slice() -> &'static [u8] {
-    unsafe {
-        let st = &mut *core::ptr::addr_of_mut!(IPC_HANDOFF);
-        let n = (st.nav_len as usize).min(16);
-        st.nav_len = 0;
-        &st.nav[..n]
-    }
-}
-
-pub fn restore_ipc_nav(nav: &[u8]) {
-    let n = nav.len().min(16);
-    unsafe {
-        let st = &mut *core::ptr::addr_of_mut!(IPC_HANDOFF);
-        st.nav[..n].copy_from_slice(&nav[..n]);
-        st.nav_len = n as u8;
-    }
-}
-
-pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
-    use ::abi::sub::ipc;
-    let sub = a0 as u8;
-    match sub {
-        ipc::HANDOFF_PUT | ipc::HANDOFF_TAKE => {
-            let kind = (a0 >> 8) as u8;
-            let is_nav = kind == HANDOFF_KIND_NAV;
-            let st = unsafe { &mut *core::ptr::addr_of_mut!(IPC_HANDOFF) };
-            let (buf, len_slot): (&mut [u8], &mut u8) = if is_nav {
-                (&mut st.nav, &mut st.nav_len)
-            } else {
-                (&mut st.buf, &mut st.len)
-            };
-            if sub == ipc::HANDOFF_PUT {
-                let n = a2.min(buf.len());
-                if n > 0 {
-                    let Some(src) = (unsafe { ptr_slice(a1 as *const u8, n) }) else {
-                        return 1;
-                    };
-                    buf[..n].copy_from_slice(src);
-                }
-                *len_slot = n as u8;
-                if !is_nav {
-                    st.kind = if n > 0 { kind } else { 0 };
-                }
-                0
-            } else {
-                let cur_len = *len_slot as usize;
-                if cur_len == 0 || (!is_nav && kind != 0 && st.kind != kind) {
-                    return 0;
-                }
-                if a1 == 0 {
-                    return cur_len;
-                }
-                let n = cur_len.min(a2);
-                let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, n) }) else {
-                    return 0;
-                };
-                dst.copy_from_slice(&buf[..n]);
-                *len_slot = 0;
-                n
-            }
-        }
-        ipc::SEND | ipc::CALL => {
-            let Some(m) = (unsafe { ptr_ref(a1 as *const KrxIpcMessage) }) else {
-                return 1;
-            };
-            let caller = active_caller_pid();
-            if sub == ipc::SEND {
-                let sender = if m.sender_pid == 0 { caller } else { m.sender_pid };
-                if ipc_channel_mut().send_from(m, sender) {
-                    super::super::background::BgManager::notify_pid(
-                        m.target_pid,
-                        ::abi::sub::wake::IPC,
-                    );
-                    post_sys_event(m.target_pid, (m.msg_type & 0xFF) as u8, m.seq);
-                    0
-                } else {
-                    1
-                }
-            } else {
-                let Some(resp) = (unsafe { ptr_ref_mut(a2 as *mut KrxIpcMessage) }) else {
-                    return 1;
-                };
-                if super::super::background::BgManager::active_bg_slot().is_some()
-                    || kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256
-                {
-                    return 1;
-                }
-                let Some(slot_idx) =
-                    super::super::background::BgManager::find_slot_by_pid(m.target_pid)
-                else {
-                    return 1;
-                };
-                if !ipc_channel_mut().send_from(m, caller) {
-                    return 1;
-                }
-                let ev = kernel::proc::abi::KrxEvent {
-                    kind: kernel::proc::abi::KRX_EV_TICK,
-                    key: 0,
-                    flags: ::abi::sub::wake::IPC,
-                    reserved: 0,
-                    payload: ::abi::sub::wake::IPC as u32,
-                };
-                let _ = super::super::background::BgManager::invoke_slot_op(
-                    slot_idx,
-                    kernel::proc::abi::KRX_OP_EVENT,
-                    &raw const ev as *const (),
-                );
-                usize::from(!ipc_channel_mut().poll_into(caller, resp))
-            }
-        }
-        ipc::RECV => {
-            let Some(out) = (unsafe { ptr_ref_mut(a1 as *mut KrxIpcMessage) }) else {
-                return 1;
-            };
-            usize::from(!ipc_channel_mut().poll_into(active_caller_pid(), out))
-        }
-        _ => 1,
-    }
-}
 
 #[cfg(test)]
 mod tests {
