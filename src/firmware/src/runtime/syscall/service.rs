@@ -570,6 +570,7 @@ pub unsafe fn op_sys_ctl(a0: usize, a1: usize, a2: usize) -> usize {
                     crate::services::radio_mut(),
                     py32_hal::delay::millis(),
                 );
+                crate::kern_hw().backlight.tick(step as u16);
                 py32_hal::delay::delay_ms(step);
                 rem -= step;
             }

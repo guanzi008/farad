@@ -11,7 +11,7 @@ mod shared;
 use kern_sdk::{KrxApiTable, KrxHookEntry, hook_id, krx_entry, nth_packed_slice, scan_hooks_step};
 use shared::*;
 
-const CAT_HOOK_IDS: [u16; 15] = [
+const CAT_HOOK_IDS: [u16; 16] = [
     hook_id(b"settings.display"),
     hook_id(b"settings.audio"),
     hook_id(b"settings.buttons"),
@@ -27,11 +27,12 @@ const CAT_HOOK_IDS: [u16; 15] = [
     hook_id(b"settings.usb"),
     hook_id(b"settings.time"),
     hook_id(b"settings.bluetooth"),
+    hook_id(b"settings.splash"),
 ];
 
 #[inline(always)]
 fn cat_hook_id(idx: u8) -> u16 {
-    unsafe { *CAT_HOOK_IDS.get_unchecked((idx as usize).min(14)) }
+    unsafe { *CAT_HOOK_IDS.get_unchecked((idx & 15) as usize) }
 }
 
 #[inline(never)]
@@ -44,6 +45,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut SharedState) };
+    let mut one_u = core::mem::MaybeUninit::<KrxHookEntry>::uninit();
+    let one = unsafe { one_u.assume_init_mut() };
 
     if cmd == 4 {
         // Resolve `os.textinput` hook into `st.hook_win[0]` (shared scanner; keeps `page_device` tiny!)
@@ -61,8 +64,6 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         // 2: open category `arg0`'s first hook; 3: invoke hook row `sel_meta` of `cat_idx`.
         let (cid, slot) = if cmd == 2 { (st.arg0.min(14), 0) } else { (st.cat_idx, st.sel_meta) };
         let rel = slot.wrapping_sub(st.hook_win_base);
-        let mut one_u = core::mem::MaybeUninit::<KrxHookEntry>::uninit();
-        let one = unsafe { one_u.assume_init_mut() };
         let hit = if cmd == 3 && st.hook_win_cat == cid && rel < HOOK_WIN as u8 {
             Some(unsafe { &*st.hook_win.as_ptr().add(rel as usize) })
         } else if find_one(api, &mut st.sheet_buf, cat_hook_id(cid), slot as usize, one) {
@@ -140,6 +141,11 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         st.hook_scan_cat = 0xFF;
         st.hook_win_base = skip as u8;
         st.hook_win_cat = st.cat_idx;
+        if gradual && st.cat_idx < 2 {
+            let has = find_one(api, &mut st.sheet_buf, cat_hook_id(15), 0, one);
+            st.slice_count = 5 + u8::from(has);
+            st.sel = st.sel.min(st.slice_count + st.hook_count - 1);
+        }
     }
     u32::from(total != 0 || done)
 }

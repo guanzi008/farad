@@ -37,20 +37,20 @@ impl ItemSpec {
 }
 
 const SPECS: &[ItemSpec] = &[
-    // Display (0..6)
+    // Display (0..6) — Boot Splash last so `settings.splash` hook can gate it cleanly via slice_count
     ItemSpec::choice("Backlight Time", prop::BACKLIGHT_TIME, CH_BL_TIME),
     ItemSpec::number("Max Brightness", prop::BACKLIGHT_MAX, UNIT_RAW),
     ItemSpec::number("Min Brightness", prop::BACKLIGHT_MIN, UNIT_RAW),
     ItemSpec::number("Contrast", prop::CONTRAST, UNIT_PCT),
-    ItemSpec::action("Boot Splash", ACT_SUB_SPLASH),
     ItemSpec::action("Display Effects", ACT_SUB_DISP_TWEAKS),
-    // Audio (6..12)
+    ItemSpec::action("Boot Splash", ACT_SUB_SPLASH),
+    // Audio (6..12) — Startup Chime last so `settings.splash` hook can gate it cleanly via slice_count
     ItemSpec::number("Volume", prop::VOLUME, UNIT_RAW),
     ItemSpec::number("Mic Gain", prop::MIC_GAIN, UNIT_DB),
     ItemSpec::choice("Key Tones", prop::KEY_BEEP, CH_KEY_BEEP),
     ItemSpec::action("Roger Tone", ACT_ASSET_ROGER),
-    ItemSpec::action("Startup Chime", ACT_ASSET_JINGLE),
     ItemSpec::action("Voice & DSP", ACT_SUB_AUDIO_TWEAKS),
+    ItemSpec::action("Startup Chime", ACT_ASSET_JINGLE),
     // Buttons (12..19)
     ItemSpec::action("Shortcuts", ACT_SHORTCUTS),
     ItemSpec::choice("Auto Lock", prop::AUTO_LOCK, CH_AUTO_LOCK),

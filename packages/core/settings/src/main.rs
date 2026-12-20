@@ -245,7 +245,7 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
         ];
         let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(6)) };
         if v == VIEW_CATEGORY {
-            const HOOK_CAT_MASK: u16 = (1 << 6) | (1 << 9) | (1 << 12) | (1 << 14);
+            const HOOK_CAT_MASK: u16 = (1 << 0) | (1 << 6) | (1 << 9) | (1 << 12) | (1 << 14);
             if (HOOK_CAT_MASK & (1u16 << (st.cat_idx & 15))) != 0 {
                 let h_slot = if st.cat_idx == 6 {
                     st.top_row
