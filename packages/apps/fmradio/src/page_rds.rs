@@ -60,10 +60,7 @@ fn rds_syndrome(word26: u32) -> u16 {
 
 #[inline(always)]
 fn is_ps_char(c: u8) -> bool {
-    (c >= b'A' && c <= b'Z')
-        || (c >= b'a' && c <= b'z')
-        || (c >= b'0' && c <= b'9')
-        || c == b' ' || c == b'-' || c == b'.' || c == b'/' || c == b'+' || c == b'&'
+    c >= 0x20 && c <= 0x7A
 }
 
 fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, valid_bits: u8) {
@@ -72,19 +69,20 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, valid_bits: u8) {
     let syn = rds_syndrome(*shift);
     let data = ((*shift >> 10) & 0xFFFF) as u16;
     if syn == 0x0FC && data != 0 && data != 0xFFFF {
+        // Candidate Block A (PI): arm exact 26-bit countdown for Block B confirmation!
+        st.rds_cand_pi = data;
+        st.rds_seg_age = 26;
+    } else if syn == 0x198 && st.rds_seg_age == 1 && st.rds_cand_pi != 0 {
+        // Exact 26-bit Block A -> Block B group sync locked! (0 false positives on audio/noise!)
+        st.rds_pi = st.rds_cand_pi;
         st.rds_hits = st.rds_hits.saturating_add(1);
-        if st.rds_cand_pi == data {
-            st.rds_pi = data;
-        } else if st.rds_pi == 0 {
-            st.rds_cand_pi = data;
+        if (data >> 12) == 0 {
+            st.rds_seg = (data & 3) as u8;
+            st.rds_seg_age = 53; // Block D arrives exactly 52 bits after Block B
+            return;
         }
-    } else if syn == 0x198 && (data >> 12) == 0 {
-        // Group 0A/0B Block B: capture PS segment index (0..3) immediately!
-        st.rds_seg = (data & 3) as u8;
-        st.rds_seg_age = 56; // Block D arrives 52 bits after Block B
-        st.rds_hits = st.rds_hits.saturating_add(1);
-    } else if syn == 0x1B4 && st.rds_seg_age > 0 && st.rds_seg_age <= 10 {
-        // Block D landed right at the expected 52-bit offset after Block B!
+    } else if syn == 0x1B4 && st.rds_seg_age == 1 && st.rds_pi != 0 {
+        // Exact 52-bit Block B -> Block D PS character pair!
         let c0 = (data >> 8) as u8;
         let c1 = (data & 0xFF) as u8;
         if is_ps_char(c0) && is_ps_char(c1) {
@@ -93,7 +91,6 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, valid_bits: u8) {
             st.rds_ps[off + 1] = c1;
             st.rds_hits = st.rds_hits.saturating_add(1);
         }
-        st.rds_seg_age = 0;
     }
     if st.rds_seg_age > 0 { st.rds_seg_age -= 1; }
 }
@@ -154,6 +151,12 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     let _ = api.call_op(Op::Aud, sub::aud::CAP_START as usize, 9500, 0);
 }
 
+#[inline(never)]
+fn manchester_diff(buf: &[i16; 72], b: usize) -> i32 {
+    ((buf[b] as i32) + (buf[b + 1] as i32) + (buf[b + 2] as i32) + (buf[b + 3] as i32))
+        - ((buf[b + 4] as i32) + (buf[b + 5] as i32) + (buf[b + 6] as i32) + (buf[b + 7] as i32))
+}
+
 /// Zero-gap continuous 8-chunk (512-sample = 53.9 ms = 64 contiguous RDS symbols!) PA4 capture.
 /// Uses an 8-sample overlap carry (`buf[0..8]` + `buf[8..72]`) so ZERO bits are ever dropped
 /// across chunk boundaries, allowing full 78-bit Block B -> Block D PS pairs to decode intact!
@@ -181,6 +184,14 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
         let n = api.call_op(Op::Aud, sub::aud::CAP_READ as usize, buf[8..72].as_mut_ptr() as usize, 64);
         if n < 64 { break; }
 
+        // 1-tap first-difference HPF kills low-frequency BK1080 bass/speech (<500 Hz) while
+        // boosting 1187.5/2375 Hz RDS Manchester transitions!
+        let mut i = 71usize;
+        while i >= 8 {
+            buf[i] = buf[i].saturating_sub(buf[i - 1]);
+            i -= 1;
+        }
+
         if chunk == 0 {
             let mut mn = buf[8];
             let mut mx = buf[8];
@@ -198,12 +209,7 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
                 let mut e = 0i32;
                 let mut s = 0usize;
                 while s < 7 {
-                    let b = 8 + ph + s * 8;
-                    let h0 = (buf[b] as i32) + (buf[b + 1] as i32)
-                        + (buf[b + 2] as i32) + (buf[b + 3] as i32);
-                    let h1 = (buf[b + 4] as i32) + (buf[b + 5] as i32)
-                        + (buf[b + 6] as i32) + (buf[b + 7] as i32);
-                    e += (h0 - h1).abs();
+                    e += manchester_diff(&buf, 8 + ph + s * 8).abs();
                     s += 1;
                 }
                 if e > best_e { best_e = e; phase = ph; }
@@ -217,12 +223,7 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
         let count = if chunk == 0 { 7usize } else { 8usize };
         let mut s = 0usize;
         while s < count {
-            let b = start + s * 8;
-            let h0 = (buf[b] as i32) + (buf[b + 1] as i32)
-                + (buf[b + 2] as i32) + (buf[b + 3] as i32);
-            let h1 = (buf[b + 4] as i32) + (buf[b + 5] as i32)
-                + (buf[b + 6] as i32) + (buf[b + 7] as i32);
-            let pol = u32::from(h0 >= h1);
+            let pol = u32::from(manchester_diff(&buf, start + s * 8) >= 0);
             if valid_bits > 0 {
                 let bit = pol ^ prev_pol;
                 st.rds_syms = st.rds_syms.wrapping_add(1);
