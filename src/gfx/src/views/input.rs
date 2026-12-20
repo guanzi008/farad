@@ -528,6 +528,7 @@ impl View<TextPromptState> for TextPromptView {
             return true;
         }
 
+        #[cfg(not(target_arch = "arm"))]
         if let Event::Char(ch) = *event {
             match ch {
                 '\x08' | '\x7f' => {

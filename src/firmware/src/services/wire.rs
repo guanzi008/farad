@@ -693,14 +693,30 @@ fn handle_resource_set(
                 Ok(())
             }
             FACET_INPUT_TEXT => {
-                let slice = &c.inp[..c.inp.len().min(32)];
-                let valid = match core::str::from_utf8(slice) {
-                    Ok(s) => s,
-                    Err(e) => core::str::from_utf8(&slice[..e.valid_up_to()]).unwrap_or(""),
-                };
-                for ch in valid.chars() {
-                    let cp = ch as u32;
-                    if cp >= 0x20 || matches!(ch, '\x08' | '\x7f' | '\n' | '\r' | '\x1b' | '\t') {
+                // Zero-table UTF-8 decoder (avoids core::str::from_utf8 .rodata bloat on Cortex-M0+)
+                let inp = c.inp;
+                let mut i = 0usize;
+                let lim = inp.len().min(32);
+                while i < lim {
+                    let b0 = inp[i];
+                    let (cp, step) = if b0 < 0x80 {
+                        (b0 as u32, 1)
+                    } else if (b0 & 0xE0) == 0xC0 && i + 1 < lim {
+                        ((((b0 & 0x1F) as u32) << 6) | ((inp[i + 1] & 0x3F) as u32), 2)
+                    } else if (b0 & 0xF0) == 0xE0 && i + 2 < lim {
+                        (
+                            (((b0 & 0x0F) as u32) << 12)
+                                | (((inp[i + 1] & 0x3F) as u32) << 6)
+                                | ((inp[i + 2] & 0x3F) as u32),
+                            3,
+                        )
+                    } else {
+                        (0, 1)
+                    };
+                    i += step;
+                    if (cp >= 0x20 || matches!(cp, 0x08 | 0x09 | 0x0A | 0x0D | 0x1B | 0x7F))
+                        && let Some(ch) = char::from_u32(cp)
+                    {
                         crate::system::enqueue_event(Event::Char(ch));
                     }
                 }
