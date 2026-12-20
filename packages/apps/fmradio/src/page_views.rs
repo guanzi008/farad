@@ -7,9 +7,9 @@ mod shared;
 
 use kern_sdk::{
     ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB,
-    KRX_CUSTOM_TRAY_ACTIVE, KRX_CUSTOM_TRAY_PERSIST, KRX_ICON_CUSTOM_0, KRX_STATUS_DIVIDER,
-    KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxRadioState,
-    KrxStatusBar, KrxWidget, Op, div_rem_10_u16, icon, krx_entry, prop, sub,
+    KRX_ICON_CUSTOM_0, KRX_STATUS_DIVIDER, KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE,
+    KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxRadioState, KrxStatusBar, KrxWidget, Op,
+    div_rem_10_u16, icon, krx_entry, prop, sub,
     util::{copy_bytes, draw_key_badge, draw_key_badge_right, push_u16_dec},
 };
 use shared::*;
@@ -34,8 +34,8 @@ fn update_status_bar(api: &KrxApiTable, st: &FmState) {
     while i < 5 { sb.custom_icon_0[i] = FM_ICON_5X5[i]; i += 1; }
     sb.left_icons[0] = KRX_ICON_CUSTOM_0;
     sb.left_icon_count = 1;
-    sb.tray_icon_id = if st.bg_listen != 0 { KRX_ICON_CUSTOM_0 } else { 0 };
-    sb.custom_flags = if st.bg_listen != 0 { KRX_CUSTOM_TRAY_PERSIST | KRX_CUSTOM_TRAY_ACTIVE } else { 0 };
+    sb.tray_icon_id = 0;
+    sb.custom_flags = 0;
     api.set_status_bar(&sb);
 }
 
