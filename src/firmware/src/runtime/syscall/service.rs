@@ -25,8 +25,9 @@ pub static mut SERVICE_REGISTRY: ServiceRegistry<6> = ServiceRegistry::new();
 pub static mut KERNEL_IPC_CHANNEL: IpcChannel<2> = IpcChannel::new();
 
 static mut PENDING_LAUNCH: utils::format::InlineStr<31> = utils::format::InlineStr::new();
+static mut PENDING_LAUNCH_ARG: u32 = 0;
 
-pub fn take_pending_launch_path() -> Option<&'static str> {
+pub fn take_pending_launch() -> Option<(&'static str, u32)> {
     unsafe {
         let p = &mut *core::ptr::addr_of_mut!(PENDING_LAUNCH);
         if p.is_empty() {
@@ -36,8 +37,10 @@ pub fn take_pending_launch_path() -> Option<&'static str> {
             p.buf.as_ptr(),
             p.len().min(31),
         ));
+        let arg = *core::ptr::addr_of!(PENDING_LAUNCH_ARG);
         p.clear();
-        Some(s)
+        *core::ptr::addr_of_mut!(PENDING_LAUNCH_ARG) = 0;
+        Some((s, arg))
     }
 }
 
@@ -476,8 +479,7 @@ unsafe fn fill_proc_info(index: u8, out_info: *mut KrxProcInfo) -> usize {
         core::ptr::copy_nonoverlapping(src.as_ptr(), info.name.as_mut_ptr(), len);
         info.exec_type = slot.exec_type as u8;
 
-        let is_core = slot.app_id as usize == crate::apps::APP_ID_LAUNCHER
-            || slot.exec_type == kernel::proc::ExecType::StaticFirmware;
+        let is_core = crate::orchestrator::is_protected_core_pcb(slot);
         let mut pflags = if is_core {
             kernel::proc::abi::KRX_PROC_FLAG_PERSISTENT
         } else {
@@ -500,7 +502,7 @@ unsafe fn fill_proc_info(index: u8, out_info: *mut KrxProcInfo) -> usize {
 }
 
 #[inline(never)]
-unsafe fn op_proc_kill_or_launch(is_kill: bool, target: u8, a1: usize) -> usize {
+unsafe fn op_proc_kill_or_launch(is_kill: bool, target: u8, a1: usize, start_arg: u32) -> usize {
     if !super::has_cap(::abi::Cap::TaskControl) {
         return 2;
     }
@@ -532,7 +534,7 @@ unsafe fn op_proc_kill_or_launch(is_kill: bool, target: u8, a1: usize) -> usize 
         return 1;
     }
     #[cfg(feature = "krx_native")]
-    if !path.ends_with(".drv") && !path.ends_with(".dmn") {
+    if !path.ends_with(".drv") && !path.ends_with(".dmn") && !path.ends_with(".svc") {
         let caller = super::super::native_runner::active_pkg_path();
         if !caller.is_empty() && caller != path && caller != "/apps/home.pkg" {
             let nav = take_ipc_nav_slice();
@@ -540,7 +542,10 @@ unsafe fn op_proc_kill_or_launch(is_kill: bool, target: u8, a1: usize) -> usize 
         }
     }
     crate::orchestrator::sink_modal_keys();
-    unsafe { (*core::ptr::addr_of_mut!(PENDING_LAUNCH)).set(path) };
+    unsafe {
+        (*core::ptr::addr_of_mut!(PENDING_LAUNCH)).set(path);
+        *core::ptr::addr_of_mut!(PENDING_LAUNCH_ARG) = start_arg;
+    }
     post_shortcut(crate::apps::Shortcut::LaunchPendingPkg);
     0
 }
@@ -581,7 +586,7 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
             }
         }
         proc_ctl::KILL | proc_ctl::LAUNCH_PKG => unsafe {
-            op_proc_kill_or_launch(sub == proc_ctl::KILL, target, a1)
+            op_proc_kill_or_launch(sub == proc_ctl::KILL, target, a1, a2 as u32)
         },
         proc_ctl::WAIT_MASK => {
             let pid = Pid(active_caller_pid());
@@ -627,7 +632,7 @@ mod tests {
 
     #[test]
     fn proc_ctl_launch_pkg_bounds_and_prefix() {
-        let _ = take_pending_launch_path();
+        let _ = take_pending_launch();
         crate::runtime::native_runner::init_native_slot();
         let slot = crate::runtime::native_runner::slot_mut();
         slot.is_loaded = true;
@@ -645,12 +650,12 @@ mod tests {
             },
             0
         );
-        assert!(take_pending_launch_path().is_none());
+        assert!(take_pending_launch().is_none());
 
         let too_long = b"/apps/abcdefghijklmnopqrstuvwxyz";
         let a0 = (sub::proc_ctl::LAUNCH_PKG as usize) | (too_long.len() << 8);
         assert_eq!(unsafe { op_proc_ctl(a0, too_long.as_ptr() as usize, 0) }, 1);
-        assert!(take_pending_launch_path().is_none());
+        assert!(take_pending_launch().is_none());
 
         let bad_prefix = b"/user/settings.pkg";
         let a0 = (sub::proc_ctl::LAUNCH_PKG as usize) | (bad_prefix.len() << 8);
@@ -658,19 +663,19 @@ mod tests {
             unsafe { op_proc_ctl(a0, bad_prefix.as_ptr() as usize, 0) },
             1
         );
-        assert!(take_pending_launch_path().is_none());
+        assert!(take_pending_launch().is_none());
 
         let max_valid = b"/apps/abcdefghijklmnopqrstu.pkg";
         let a0 = (sub::proc_ctl::LAUNCH_PKG as usize) | (max_valid.len() << 8);
         assert_eq!(
-            unsafe { op_proc_ctl(a0, max_valid.as_ptr() as usize, 0) },
+            unsafe { op_proc_ctl(a0, max_valid.as_ptr() as usize, 0x8000_0005) },
             0
         );
         assert_eq!(
-            take_pending_launch_path(),
-            Some("/apps/abcdefghijklmnopqrstu.pkg")
+            take_pending_launch(),
+            Some(("/apps/abcdefghijklmnopqrstu.pkg", 0x8000_0005))
         );
-        assert!(take_pending_launch_path().is_none());
+        assert!(take_pending_launch().is_none());
         crate::runtime::native_runner::init_native_slot();
     }
 

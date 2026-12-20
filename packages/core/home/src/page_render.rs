@@ -175,14 +175,15 @@ fn render_list(api: &KrxApiTable, st: &State) {
             if app_i >= st.win_start && ((app_i - st.win_start) as usize) < (st.win_len as usize) {
                 let it = &st.items[(app_i - st.win_start) as usize];
                 if it.has_i8 != 0 {
-                    api.fill_rect(5, y + 2, 8, 8, if is_sel { COLOR_FILL } else { COLOR_CLEAR });
+                    let filled = is_sel && st.pressed == 0;
+                    api.fill_rect(5, y + 2, 8, 8, if filled { COLOR_FILL } else { COLOR_CLEAR });
                     api.draw_bitmap_color(
                         5,
                         y + 2,
                         8,
                         8,
                         &it.icon_8,
-                        if is_sel { COLOR_INVERT } else { COLOR_FILL },
+                        if filled { COLOR_INVERT } else { COLOR_FILL },
                     );
                 }
             }

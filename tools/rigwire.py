@@ -1418,7 +1418,7 @@ class RigWireClient:
         """
         if delta and self._delta_supported is not False:
             try:
-                for _round in range(6):
+                for _round in range(16):
                     if on_between_chunks is not None:
                         on_between_chunks()
                     req = struct.pack(

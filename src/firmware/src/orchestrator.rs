@@ -337,6 +337,20 @@ impl Orchestrator {
         self.switch_app_internal(APP_ID_LAUNCHER, false);
     }
 
+    /// Reap a running dynamic `/apps/home.pkg` and reload it (or fall back to failsafe
+    /// `APP_ID_LAUNCHER` if deleted). Used after `/apps/` mutations over RigWire so P1 paging
+    /// never reads a stale/deleted flash inode and newly sideloaded apps appear immediately.
+    #[cfg(all(not(test), feature = "krx_native"))]
+    pub fn reload_dynamic_home(&mut self) {
+        if self.active_app_id >= crate::AppRegistry::count()
+            && crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg")
+        {
+            unsafe { crate::runtime::native_runner::native_on_exit_inner(false) };
+            Self::reap_dynamic_app(self.active_app_id);
+            self.return_to_home();
+        }
+    }
+
     pub fn force_close_active_app(&mut self) {
         if self.is_home_active() {
             return;
@@ -806,9 +820,7 @@ impl Orchestrator {
                 modal_mut.dismiss();
             }
 
-            if tag == crate::orchestrator::compositor::TAG_SYSTEM_ALERT
-                && self.active_app_id == APP_ID_LAUNCHER
-            {
+            if tag == crate::orchestrator::compositor::TAG_SYSTEM_ALERT && self.is_home_active() {
                 crate::orchestrator::compositor::present_next_system_alert();
             }
         }
@@ -1039,8 +1051,8 @@ impl Orchestrator {
             Shortcut::CloseApp => self.pop_active_app(),
             Shortcut::LaunchPendingPkg => {
                 #[cfg(all(feature = "filesystem", feature = "krx_native"))]
-                if let Some(path) = crate::runtime::syscall::service::take_pending_launch_path() {
-                    let _ = launch_krx_shortcut(path);
+                if let Some((path, arg)) = crate::runtime::syscall::service::take_pending_launch() {
+                    let _ = launch_krx_shortcut_arg(path, arg);
                 }
             }
             Shortcut::Flashlight => {

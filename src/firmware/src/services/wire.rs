@@ -65,10 +65,22 @@ impl<'a, 'b> WireDataHost for FirmwareDataHost<'a, 'b> {
     fn on_path_mutated(&mut self, path: &str) {
         if path.starts_with("/apps/") {
             #[cfg(all(feature = "krx_native", not(test)))]
-            if self.hw.orchestrator.active_app_id() >= crate::AppRegistry::count()
-                && crate::runtime::native_runner::active_pkg_matches(path)
             {
-                self.hw.orchestrator.force_close_active_app();
+                let reaped_bg =
+                    crate::runtime::background::BgManager::reap_stale_inos(crate::kern_fs());
+                if reaped_bg > 0
+                    && path.ends_with(".dmn")
+                    && crate::kern_fs().file_size(path).is_ok()
+                {
+                    let _ = crate::runtime::launch_krx_package(path, 0);
+                }
+                if self.hw.orchestrator.active_app_id() >= crate::AppRegistry::count() {
+                    if crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg") {
+                        self.hw.orchestrator.reload_dynamic_home();
+                    } else if crate::runtime::native_runner::active_pkg_matches(path) {
+                        self.hw.orchestrator.force_close_active_app();
+                    }
+                }
             }
             #[cfg(not(test))]
             if self.hw.orchestrator.active_app_id() == crate::apps::APP_ID_LAUNCHER {

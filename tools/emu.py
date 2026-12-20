@@ -511,12 +511,13 @@ def stop_daemon(state_file: Path = DEFAULT_STATE_FILE) -> bool:
 def _provision_core_packages_if_present(emu: Emulator) -> list[str]:
     installed: list[str] = []
     for rel in (
+        Path("packages/core/home/home.pkg"),
         Path("packages/core/vfo/vfo.pkg"),
         Path("packages/core/settings/settings.pkg"),
+        Path("packages/sys/pkgman/pkgman.mod"),
         Path("packages/sys/recovery/recovery.mod"),
         Path("packages/sys/dfu/dfu.mod"),
         Path("packages/sys/notifyd/notifyd.dmn"),
-        Path("packages/sys/dock/dock.mod"),
         Path("packages/sys/swap/swap.dmn"),
     ):
         full = REPO_ROOT / rel

@@ -47,12 +47,23 @@ pub const CTX_SETTINGS: u8 = 3;
 pub const CTX_APP: u8 = 4;
 
 #[inline(always)]
-pub const fn active_context(app_id: usize) -> u8 {
+pub fn active_context(app_id: usize) -> u8 {
     match app_id {
         APP_ID_VFO => CTX_VFO,
         APP_ID_LAUNCHER => CTX_HOME,
         APP_ID_SETTINGS => CTX_SETTINGS,
-        _ => CTX_APP,
+        _ => {
+            #[cfg(feature = "krx_native")]
+            if app_id >= crate::AppRegistry::count() {
+                match crate::runtime::native_runner::active_pkg_path() {
+                    "/apps/vfo.pkg" => return CTX_VFO,
+                    "/apps/home.pkg" => return CTX_HOME,
+                    "/apps/settings.pkg" => return CTX_SETTINGS,
+                    _ => {}
+                }
+            }
+            CTX_APP
+        }
     }
 }
 
@@ -587,5 +598,29 @@ mod tests {
         assert_eq!(context_label(CTX_VFO), "VFO");
         assert_eq!(context_label(CTX_HOME), "Home");
         assert_eq!(context_label(CTX_SETTINGS), "Prefs");
+    }
+
+    #[test]
+    fn active_context_recognizes_externalized_core_pkgs() {
+        assert_eq!(active_context(APP_ID_VFO), CTX_VFO);
+        assert_eq!(active_context(APP_ID_LAUNCHER), CTX_HOME);
+        assert_eq!(active_context(APP_ID_SETTINGS), CTX_SETTINGS);
+
+        let dyn_id = crate::AppRegistry::count();
+        #[cfg(feature = "krx_native")]
+        {
+            crate::runtime::native_runner::slot_mut().is_loaded = true;
+            for (path, expected) in [
+                ("/apps/vfo.pkg", CTX_VFO),
+                ("/apps/home.pkg", CTX_HOME),
+                ("/apps/settings.pkg", CTX_SETTINGS),
+                ("/apps/explorer.pkg", CTX_APP),
+            ] {
+                crate::runtime::fault::note_loaded_pkg(kernel::proc::Pid(7), path);
+                assert_eq!(active_context(dyn_id), expected, "path={path}");
+            }
+            crate::runtime::native_runner::slot_mut().is_loaded = false;
+        }
+        assert_eq!(active_context(dyn_id), CTX_APP);
     }
 }

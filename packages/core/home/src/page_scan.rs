@@ -121,7 +121,8 @@ fn parse_krx_meta(api: &KrxApiTable, path: &[u8], item: &mut HomeItem) -> bool {
         s += 1;
     }
 
-    if exec_type != 0 {
+    // KrxExecType::App == 1 (2=Service, 3=Daemon, 4=Driver, 5=Module)
+    if exec_type != 1 {
         return false;
     }
 
@@ -220,7 +221,7 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         copy_bytes(&mut slot.title, 0, stem);
                         slot.icon_id = icon::APPS;
 
-                        let mut pbuf = [0u8; 28];
+                        let mut pbuf = [0u8; 32];
                         let p = copy_bytes(&mut pbuf, 0, b"/apps/");
                         let end = copy_bytes(&mut pbuf, p, name);
                         let _ = parse_krx_meta(api, subslice(&pbuf, 0, end), slot);

@@ -86,6 +86,22 @@ pub(crate) fn reap_pid_only(pid: kernel::proc::Pid) {
     let _ = proc_table_mut().terminate(pid);
 }
 
+/// Returns true for core resident/shell processes that must never be killed by userland.
+pub fn is_protected_core_pcb(pcb: &kernel::proc::Pcb) -> bool {
+    if pcb.app_id as usize == crate::apps::APP_ID_LAUNCHER
+        || pcb.exec_type == kernel::proc::ExecType::StaticFirmware
+    {
+        return true;
+    }
+    #[cfg(feature = "krx_native")]
+    if pcb.app_id as usize >= crate::AppRegistry::count()
+        && crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg")
+    {
+        return true;
+    }
+    false
+}
+
 /// Atomically reap a terminated non-protected process across PCB, Leases, Tray, Services, and dynamic registry.
 pub fn reap_pid_resources(target_pid: u8) -> bool {
     if target_pid == 0 {
@@ -94,9 +110,7 @@ pub fn reap_pid_resources(target_pid: u8) -> bool {
     let Some(pcb) = proc_table().find(kernel::proc::Pid(target_pid)) else {
         return false;
     };
-    if pcb.app_id as usize == crate::apps::APP_ID_LAUNCHER
-        || pcb.exec_type == kernel::proc::ExecType::StaticFirmware
-    {
+    if is_protected_core_pcb(pcb) {
         return false;
     }
     let app_id = pcb.app_id as usize;

@@ -11,7 +11,7 @@ pub const CMD_RENDER: u32 = 2;
 #[derive(Clone, Copy)]
 pub struct HomeItem {
     pub title: [u8; 12],
-    pub file: [u8; 16],
+    pub file: [u8; 24],
     pub dir_off: u16,
     pub icon_id: u8,
     pub has_i8: u8,

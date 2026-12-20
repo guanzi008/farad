@@ -15,13 +15,15 @@ use shared::*;
 
 #[inline(never)]
 fn sync_scroll(api: &KrxApiTable, st: &mut ScriptState) {
-    let tgt = if st.view == VIEW_LIST && st.layout_mode == 1 {
-        let row = (st.sel / 3) as i16;
-        (row - 1).max(0) * 27
+    let tgt = if st.view == VIEW_LIST {
+        let top = visible_top_idx(st);
+        if st.layout_mode != 0 {
+            ((top >> 1) as i16) * 22
+        } else {
+            (top as i16) * 11
+        }
     } else {
-        let sel = if st.view == VIEW_PERMS { st.perm_sel } else { st.sel };
-        let cnt = if st.view == VIEW_PERMS { PERM_COUNT } else { st.count };
-        (sel.saturating_sub(1).min(cnt.saturating_sub(4)) as i16) * 11
+        (st.perm_sel.saturating_sub(1).min(PERM_COUNT.saturating_sub(4)) as i16) * 11
     };
     st.target_y = tgt;
     if api.prop_get(prop::UI_ANIMATIONS) == 0 {
@@ -51,7 +53,10 @@ fn step_nav(api: &KrxApiTable, st: &mut ScriptState, d: i8) -> u32 {
                 return 0;
             }
             st.sel = wrap_step(st.sel, d, st.count);
-            if st.sel.wrapping_sub(st.win_base) >= WIN_SCRIPTS as u8 {
+            let want_base = visible_top_idx(st);
+            if want_base != st.win_base {
+                st.win_base = want_base;
+                st.sel_mask = 0;
                 return ctrl_chain(PAGE_SCAN, 0, CTRL_ALSO_SYNC);
             }
             sync_scroll(api, st);
@@ -229,11 +234,17 @@ fn handle_event(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
     if st.view == VIEW_LIST {
         if k == key::STAR {
             st.layout_mode ^= 1;
+            let want_base = visible_top_idx(st);
+            if want_base != st.win_base {
+                st.win_base = want_base;
+                st.sel_mask = 0;
+                return ctrl_chain(PAGE_SCAN, 0, CTRL_ALSO_SYNC);
+            }
             sync_scroll(api, st);
             return 1;
         }
         if k == key::KEY0 && st.count > 0 {
-            st.sel_mask ^= 1u8 << (st.sel & 7);
+            st.sel_mask ^= 1u8 << (win_slot(st, st.sel) as u8);
             return 1;
         }
         if k == key::MENU || k == key::KEY5 {

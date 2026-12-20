@@ -618,6 +618,25 @@ impl BgManager {
         true
     }
 
+    /// Reap any active Zone A background slot whose backing KernFS inode was deleted or replaced
+    /// (e.g. live RigWire overwrite or uninstall of `/apps/notifyd.dmn` or `/apps/bk1080.drv`).
+    #[cfg(feature = "filesystem")]
+    pub fn reap_stale_inos<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, D>) -> usize {
+        let mut reaped = 0usize;
+        for i in 0..MAX_BG_SLOTS {
+            let (active, pid, ino) = {
+                let s = &slots_ref()[i];
+                (s.active, s.pid, s.pkg_ino)
+            };
+            if active && ino != 0 && storage.read_ino_at(ino, 0, &mut [0u8; 1]).is_err() {
+                let _ = Self::invoke_slot_op(i, kernel::proc::abi::KRX_OP_EXIT, core::ptr::null());
+                crate::orchestrator::reap_pid_only(pid);
+                reaped += 1;
+            }
+        }
+        reaped
+    }
+
     /// Reclaim Zone A RAM until at least `needed_zone_b` bytes are available for a foreground app
     /// (never evicting `Priority::Safety`):
     /// 1. Evicts rebuildable `.lng` cache first (zero service disruption).

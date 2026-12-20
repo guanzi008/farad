@@ -55,7 +55,7 @@ fn render_grid(api: &KrxApiTable, st: &ScriptState) {
     while i < st.count {
         let row = (i >> 1) as i16;
         let col = (i & 1) as i16;
-        let x = 3 + col * 62;
+        let x = 2 + col * 61;
         let y = 10 + row * 22 - st.cur_y;
         let rel = i.wrapping_sub(st.win_base);
         if y + 20 > 8 && y < 54 && rel < WIN_SCRIPTS as u8 {
@@ -63,11 +63,11 @@ fn render_grid(api: &KrxApiTable, st: &ScriptState) {
             let is_sel = i == st.sel;
             let checked = (st.sel_mask & (1u8 << slot)) != 0;
             if is_sel {
-                api.fill_rect(x, y, 60, 20, COLOR_FILL);
+                api.fill_rect(x, y, 59, 20, COLOR_FILL);
             } else {
-                api.draw_rect(x, y, 60, 20, COLOR_FILL);
+                api.draw_rect(x, y, 59, 20, COLOR_FILL);
             }
-            api.clear_corners(x, y, 60, 20);
+            api.clear_corners(x, y, 59, 20);
             let fg = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
 
             api.draw_icon(x + 3, y + 3, script_icon(st, slot), fg);
@@ -91,8 +91,6 @@ fn render_grid(api: &KrxApiTable, st: &ScriptState) {
         }
         i += 1;
     }
-    api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
-    draw_footer(api, b"*", b"List", b"M", if st.sel_mask != 0 { b"Sel" } else { b"Run" });
 }
 
 #[inline(never)]
@@ -116,51 +114,62 @@ fn render_list(api: &KrxApiTable, st: &ScriptState) {
     }
     if st.layout_mode != 0 {
         render_grid(api, st);
-        return;
-    }
-    let mut i = 0u8;
-    while i < st.count {
-        let y = 10 + (i as i16) * 11 - st.cur_y;
-        let rel = i.wrapping_sub(st.win_base);
-        if y >= 9 && y < 55 && rel < WIN_SCRIPTS as u8 {
-            let slot = rel as usize;
-            let nm = stem(unsafe { st.names.get_unchecked(slot) });
-            let ic = script_icon(st, slot);
-            let checked = (st.sel_mask & (1u8 << slot)) != 0;
-            let mut sbuf = [0u8; 8];
-            let slen = if checked {
-                copy_bytes(&mut sbuf, 0, b"SEL")
-            } else {
-                fmt_sz(unsafe { *st.sizes.get_unchecked(slot) }, &mut sbuf)
-            };
-            let w = KrxWidget {
-                p0: nm.as_ptr(),
-                p1: sbuf.as_ptr(),
-                x: 2,
-                y,
-                len0: nm.len().min(18) as u16,
-                len1: slen as u16,
-                extra: 0,
-                w: 120,
-                h: 11,
-                a: if i == st.sel { 1 } else { 0 },
-                b: ic,
-                _pad: [0; 2],
-            };
-            let _ = api.call_op(
-                Op::UiWidget,
-                KRX_WIDGET_MENU_ITEM as usize,
-                (&w as *const KrxWidget) as usize,
-                0,
-            );
+    } else {
+        let mut i = 0u8;
+        while i < st.count {
+            let y = 10 + (i as i16) * 11 - st.cur_y;
+            let rel = i.wrapping_sub(st.win_base);
+            if y + 11 > 9 && y < 54 && rel < WIN_SCRIPTS as u8 {
+                let slot = rel as usize;
+                let nm = stem(unsafe { st.names.get_unchecked(slot) });
+                let ic = script_icon(st, slot);
+                let checked = (st.sel_mask & (1u8 << slot)) != 0;
+                let mut sbuf = [0u8; 8];
+                let slen = if checked {
+                    copy_bytes(&mut sbuf, 0, b"SEL")
+                } else {
+                    fmt_sz(unsafe { *st.sizes.get_unchecked(slot) }, &mut sbuf)
+                };
+                let w = KrxWidget {
+                    p0: nm.as_ptr(),
+                    p1: sbuf.as_ptr(),
+                    x: 2,
+                    y,
+                    len0: nm.len().min(18) as u16,
+                    len1: slen as u16,
+                    extra: 0,
+                    w: 120,
+                    h: 11,
+                    a: if i == st.sel { 1 } else { 0 },
+                    b: ic,
+                    _pad: [0; 2],
+                };
+                let _ = api.call_op(
+                    Op::UiWidget,
+                    KRX_WIDGET_MENU_ITEM as usize,
+                    (&w as *const KrxWidget) as usize,
+                    0,
+                );
+            }
+            i += 1;
         }
-        i += 1;
     }
     api.fill_rect(0, 0, 128, 9, COLOR_CLEAR);
     if st.count > 4 {
-        api.draw_scrollbar(125, 10, 44, st.cur_y.max(0) as u16, (st.count as u16) * 11, 44);
+        let total_h = if st.layout_mode != 0 {
+            (((st.count + 1) >> 1) as u16) * 22
+        } else {
+            (st.count as u16) * 11
+        };
+        api.draw_scrollbar(125, 10, 44, st.cur_y.max(0) as u16, total_h, 44);
     }
-    draw_footer(api, b"*", b"Grid", b"M", if st.sel_mask != 0 { b"Sel" } else { b"Run" });
+    draw_footer(
+        api,
+        b"*",
+        if st.layout_mode != 0 { b"List" } else { b"Grid" },
+        b"M",
+        if st.sel_mask != 0 { b"Sel" } else { b"Run" },
+    );
 }
 
 #[inline(never)]

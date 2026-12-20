@@ -489,36 +489,27 @@ pub(super) fn handle_control_service(
     } else if opcode == OP_HANDLE_GET {
         on_handle_get(handle, c, hw, now)
     } else if opcode == OP_HANDLE_STREAM {
-        // Delegated to `/apps/dock.mod` (`abi::hook::WIRE_STREAM`, -364 B ROM).
-        Err(Status::Unsupported)
+        if handle.domain == DOMAIN_UI && handle.facet == FACET_UI_SURFACE {
+            stream_framebuffer(crate::system_canvas().buffer_flat(), c)
+        } else {
+            Err(Status::Unsupported)
+        }
     } else {
         return None;
     };
     let final_st = match res {
         Ok(()) => Status::Ok,
-        Err(Status::Unsupported) => {
-            let hook_id = if opcode == OP_HANDLE_STREAM {
+        Err(Status::Unsupported) => dispatch_wire_hook(
+            if opcode == OP_HANDLE_STREAM {
                 ::abi::hook::WIRE_STREAM
             } else {
                 ::abi::hook::WIRE_CONTROL
-            };
-            let ch_op = ((CH_CONTROL as u16) << 8) | (opcode as u16);
-            if let Some(st) = dispatch_wire_hook(hook_id, ch_op, handle, c) {
-                st
-            } else {
-                #[cfg(all(feature = "filesystem", feature = "krx_native"))]
-                if opcode == OP_HANDLE_STREAM
-                    && crate::runtime::launch_krx_package("/apps/dock.mod", 0).is_ok()
-                {
-                    dispatch_wire_hook(hook_id, ch_op, handle, c)
-                        .unwrap_or(Status::Unsupported)
-                } else {
-                    Status::Unsupported
-                }
-                #[cfg(not(all(feature = "filesystem", feature = "krx_native")))]
-                Status::Unsupported
-            }
-        }
+            },
+            ((CH_CONTROL as u16) << 8) | (opcode as u16),
+            handle,
+            c,
+        )
+        .unwrap_or(Status::Unsupported),
         Err(e) => e,
     };
     Some(final_st)

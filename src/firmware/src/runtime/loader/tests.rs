@@ -304,3 +304,51 @@ fn resident_arena_bounds_match_loader_without_false_truncation() {
         Err(KrxLaunchError::PayloadTooLarge)
     ));
 }
+
+#[cfg(feature = "krx_paged")]
+#[test]
+fn top_aligned_paged_slot_cache_never_exceeds_arena_tail() {
+    const SYSINFO: &[u8] = include_bytes!("../../../../../packages/sys/sysinfo/sysinfo.mod");
+    const SCRIPTS: &[u8] = include_bytes!("../../../../../packages/apps/scripts/scripts.pkg");
+
+    for (name, pkg) in [("sysinfo.mod", SYSINFO), ("scripts.pkg", SCRIPTS)] {
+        let summary = kernel::runtime::KrxPreamble::summarize(pkg).expect("valid summary");
+        let (exec, _prof) = validate_krx_layout(&summary, 0, 0, None).expect("valid layout");
+        let hlen = summary.preamble.header_len as usize;
+        let root_len = exec.payload_size as usize;
+        let page_sz = if exec.page_size == 0 {
+            1024
+        } else {
+            exec.page_size as usize
+        };
+        let cache_ways = (exec.cache_blocks as usize).max(1);
+        let fg_need = ((root_len + 7) & !7) + page_sz * cache_ways;
+        let dst_off = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_need) & !7;
+        let fg_avail = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(dst_off);
+
+        let slot = super::super::native_runner::slot_mut();
+        slot.arena_off = dst_off as u16;
+        let _ = super::setup_paged_slot(
+            &summary,
+            &exec,
+            pkg.as_ptr() as usize,
+            hlen,
+            root_len,
+            fg_avail,
+        )
+        .expect("setup_paged_slot must succeed");
+
+        let cache = &slot.window.cache;
+        let cache_end = (cache.cache_base_off as usize)
+            + (cache.active_slots as usize) * (cache.page_size() as usize);
+        assert!(
+            dst_off + cache_end <= crate::data::arena::TRANSIENT_ARENA_BYTES,
+            "{name}: paged cache end ({dst_off} + {cache_end}) exceeds TRANSIENT_ARENA_BYTES ({})",
+            crate::data::arena::TRANSIENT_ARENA_BYTES
+        );
+        assert!(
+            cache.active_slots >= 1,
+            "{name}: paged cache must have at least 1 active way"
+        );
+    }
+}

@@ -313,12 +313,16 @@ pub unsafe extern "C" fn invoke_krx_trampoline(
 
 #[inline(never)]
 fn show_fault_dialog(fault: &AppFault, app_name: &str) {
+    // Format into idle `KERNEL_IO_SCRATCH` instead of a 96 B stack buffer so stack-overflow
+    // containment never risks a secondary stack overrun while presenting the fault modal.
+    let msg_buf = unsafe { &mut *(crate::services::staging_buf().as_mut_ptr() as *mut [u8; 96]) };
+    let msg = fault.format_message(app_name, msg_buf);
     #[cfg(not(test))]
     crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Error);
     crate::orchestrator::compositor::active_modal_mut().show_confirm(
         crate::orchestrator::TAG_FAULT_CONFIRM,
         fault.kind.dialog_title(),
-        if app_name.is_empty() { "App" } else { app_name },
+        msg,
         "Retry",
         "Close",
     );

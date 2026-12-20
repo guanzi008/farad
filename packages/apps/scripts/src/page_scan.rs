@@ -73,11 +73,7 @@ fn parse_meta(buf: &[u8], len: usize, prev_out: &mut [u8]) -> u16 {
 }
 
 #[inline(never)]
-fn scan_scripts(api: &KrxApiTable, st: &mut ScriptState) {
-    if st.sel.wrapping_sub(st.win_base) >= WIN_SCRIPTS as u8 {
-        st.win_base = st.sel.saturating_sub(2);
-        st.sel_mask = 0;
-    }
+fn scan_once(api: &KrxApiTable, st: &mut ScriptState) {
     let mut ents_u = MaybeUninit::<[KrxDirEntry; 4]>::uninit();
     let ents = unsafe { ents_u.assume_init_mut() };
     let skip = st.win_base as usize;
@@ -135,6 +131,17 @@ fn scan_scripts(api: &KrxApiTable, st: &mut ScriptState) {
     st.count = total.min(255) as u8;
     if st.sel >= st.count {
         st.sel = st.count.saturating_sub(1);
+    }
+}
+
+#[inline(never)]
+fn scan_scripts(api: &KrxApiTable, st: &mut ScriptState) {
+    scan_once(api, st);
+    let want_base = visible_top_idx(st);
+    if want_base != st.win_base {
+        st.win_base = want_base;
+        st.sel_mask = 0;
+        scan_once(api, st);
     }
 }
 
@@ -213,14 +220,18 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             1
         }
         8 => {
-            let p = copy_bytes(&mut st.path_buf, 0, b"/user/scripts/script0.lua");
-            set_byte(&mut st.path_buf, 20, b'1' + st.count.min(8));
+            let n = st.count.saturating_add(1).min(99);
+            let p = copy_bytes(&mut st.path_buf, 0, b"/user/scripts/script00.lua");
+            let t = (((n as u16) * 205) >> 11) as u8;
+            let r = n - t * 10;
+            set_byte(&mut st.path_buf, 20, b'0' + t);
+            set_byte(&mut st.path_buf, 21, b'0' + r);
             let _ = api.write_file(
                 subslice(&st.path_buf, 0, p),
                 b"--@perm 23\n--@author User\nui.title(\"S-Meter\")\nwhile key()==0 do\n  local r=rf.rssi()\n  gfx.clear()\n  gfx.text(4,18,rf.freq())\n  gfx.text(4,30,r)\n  gfx.bar(4,38,120,10,math.clamp(r+130,0,100))\n  sys.wait(60)\nend\n",
             );
+            st.sel = 255;
             scan_scripts(api, st);
-            st.sel = st.count.saturating_sub(1);
             1
         }
         _ => 0,

@@ -87,7 +87,7 @@ fn launch_selected(api: &KrxApiTable, st: &State, idx: u16) {
         let app_i = idx - 2;
         if app_i >= st.win_start && ((app_i - st.win_start) as usize) < (st.win_len as usize) {
             let fnm = cstr(&st.items[(app_i - st.win_start) as usize].file);
-            let mut pbuf = [0u8; 28];
+            let mut pbuf = [0u8; 32];
             let p = copy_bytes(&mut pbuf, 0, b"/apps/");
             let end = copy_bytes(&mut pbuf, p, fnm);
             api.launch_pkg(subslice(&pbuf, 0, end));

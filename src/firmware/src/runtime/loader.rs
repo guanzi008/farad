@@ -154,6 +154,41 @@ fn setup_paged_slot(
     Ok(pending)
 }
 
+/// Inspect `SEC_TYPE_LIFECYCLE (0x0009)` in the first 88 bytes of a KRX file on the stack
+/// so missing files and Zone A background services (regardless of filename extension)
+/// never tear down the running foreground app before validation.
+#[inline(never)]
+fn peek_krx_is_bg(
+    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+    path: &str,
+) -> Result<bool, KrxLaunchError> {
+    let mut peek = [0u8; 88];
+    let n = storage
+        .read_file_at(path, 0, &mut peek)
+        .map_err(|_| KrxLaunchError::FileNotFound)?;
+    if n < kernel::runtime::KrxPreamble::SIZE {
+        return Err(KrxLaunchError::InvalidPreamble);
+    }
+    let sec_cnt = u16::from_le_bytes([peek[6], peek[7]]) as usize;
+    let hdr_len = (u16::from_le_bytes([peek[8], peek[9]]) as usize).min(n);
+    let mut off = kernel::runtime::KrxPreamble::SIZE;
+    let mut s = 0usize;
+    while s < sec_cnt && off + 4 <= hdr_len {
+        let sid = u16::from_le_bytes([peek[off], peek[off + 1]]);
+        let slen = u16::from_le_bytes([peek[off + 2], peek[off + 3]]) as usize;
+        if slen < 4 || off + slen > hdr_len {
+            break;
+        }
+        if sid == 0x0009 && slen >= 5 {
+            return Ok(kernel::runtime::KrxExecType::from_u8(peek[off + 4])
+                .is_some_and(|t| t.is_service_or_daemon()));
+        }
+        off += (slen + 3) & !3;
+        s += 1;
+    }
+    Ok(false)
+}
+
 /// Shared header validation, capability/RAM check, and 3-Zone package loader.
 #[inline(never)]
 fn load_krx_into_slot(
@@ -167,11 +202,11 @@ fn load_krx_into_slot(
     const HDR_RESERVE: usize = kernel::runtime::KrxPreamble::MAX_HEADER_SIZE;
     const SUMMARY_RESERVE: usize =
         (core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7;
-    // Tear down any running foreground app BEFORE writing the new header into the arena's
-    // scratch tail (protecting >5 KiB apps during KRX_EV_EXIT) and BEFORE sampling `zone_a_off`
-    // (preventing `lang::unbind_app()` from allocating `LangArenaCache` under the new app).
-    let is_bg_path = path.as_bytes().last().is_some_and(|&b| matches!(b, b'n' | b'c' | b'v'));
-    if spawn && !is_bg_path && super::native_runner::slot_ref().is_loaded {
+    // Tear down any running foreground app ONLY when launching a foreground package, and BEFORE
+    // writing the new header into the arena's scratch tail (protecting >5 KiB apps during
+    // KRX_EV_EXIT) and BEFORE sampling `zone_a_off`.
+    let is_bg_header = peek_krx_is_bg(storage, path)?;
+    if spawn && !is_bg_header && super::native_runner::slot_ref().is_loaded {
         let old_pid = super::native_runner::slot_ref().pid;
         unsafe { super::native_runner::native_on_exit_inner(false) };
         if old_pid.0 != 0 {
@@ -231,7 +266,6 @@ fn load_krx_into_slot(
         kernel::proc::Pid(0)
     };
 
-    let max_arena = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(zone_a_off);
     let is_paged = profile == kernel::runtime::KrxProfile::P1TransparentPaged;
     let exec_copy = *exec;
     let payload_crc32 = summary.preamble.payload_crc32;
@@ -365,6 +399,7 @@ fn load_krx_into_slot(
         slot.arena_off = dst_off as u16;
         slot.file_size = cached_fsz;
 
+        let fg_avail = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(dst_off);
         #[cfg(feature = "krx_paged")]
         let pending_entry_fault = if is_paged {
             setup_paged_slot(
@@ -373,7 +408,7 @@ fn load_krx_into_slot(
                 hdr_base,
                 header_len,
                 payload_read,
-                max_arena,
+                fg_avail,
             )?
         } else {
             None
@@ -395,7 +430,7 @@ fn load_krx_into_slot(
             code_size = (win.cache.cache_base_off as u32)
                 + (win.cache.active_slots as u32 * win.cache.page_size() as u32);
         }
-        slot.code_size = code_size.min(max_arena as u32) as u16;
+        slot.code_size = code_size.min(fg_avail as u32) as u16;
         slot.entry_point = entry_thumb;
         super::native_runner::set_live_api_caps(required_caps.raw());
         slot.is_loaded = true;
@@ -536,19 +571,12 @@ pub fn resume_suspended_daemons() {
     spawn_apps_matching(Some(&inos));
 }
 
-/// Display a concise error popup for KRX package launch failures without storing a verbose
-/// help-sentence table in resident ROM.
+/// Display a concise, actionable error popup for KRX package launch failures.
 pub fn show_launch_error_dialog(path: &str, err: KrxLaunchError) {
-    let code = err.index();
-    let mut msg = [b'E', b'r', b'r', b' ', b'0', b'0'];
-    let (tens, ones) = utils::math::div10_u16(code as u16);
-    msg[4] = b'0' + tens as u8;
-    msg[5] = b'0' + ones as u8;
-    let msg_str = unsafe { core::str::from_utf8_unchecked(&msg) };
     crate::services::show_confirm(
         crate::orchestrator::compositor::TAG_SYSTEM_ALERT,
         crate::apps::launcher::catalog::extract_filename(path),
-        msg_str,
+        err.describe(),
         "OK",
         "",
     );

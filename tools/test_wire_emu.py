@@ -83,18 +83,10 @@ def main() -> int:
         assert w.ping()["uptime_ms"] >= 0
         print("  • Negative RigWireError isolation (NOT_FOUND/SAFETY_BLOCKED): OK")
 
-        # Telemetry + Delta Screencap (via /apps/dock.mod) + Universal Authenticated Debug Facet
+        # Telemetry + PackBits RLE Delta Screencap (works out-of-the-box on blank flash) + Debug Facet
         sys_t = w.get_system_telemetry()
         rad_t = w.get_radio_telemetry()
         assert sys_t["sysclk_hz"] > 0 and rad_t["rx_freq_hz"] > 0
-        try:
-            w.screencap()
-            raise AssertionError("Expected UNSUPPORTED before dock.mod is installed")
-        except rigwire.RigWireError as e:
-            assert e.status_name == "UNSUPPORTED", e.status_name
-        dock_mod = ROOT_DIR / "packages" / "sys" / "dock" / "dock.mod"
-        assert dock_mod.is_file(), f"Missing {dock_mod}"
-        emu.sideload(dock_mod, force=True)
         fb_wire = w.screencap()
         assert len(fb_wire) == 1024
         jedec_raw = w.debug_read(rigwire.DEBUG_SPACE_FLASH, 0xFFFFFFFF, 4)

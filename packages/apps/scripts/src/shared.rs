@@ -319,6 +319,18 @@ pub fn win_slot(st: &ScriptState, idx: u8) -> usize {
     (idx.wrapping_sub(st.win_base) as usize) & (WIN_SCRIPTS - 1)
 }
 
+/// First visible item index for the current List (4 rows) or Grid (2x2 = 4 cards) viewport.
+#[inline(always)]
+pub fn visible_top_idx(st: &ScriptState) -> u8 {
+    if st.layout_mode != 0 {
+        let rows = (st.count + 1) >> 1;
+        let row = st.sel >> 1;
+        row.saturating_sub(1).min(rows.saturating_sub(2)) << 1
+    } else {
+        st.sel.saturating_sub(1).min(st.count.saturating_sub(4))
+    }
+}
+
 /// Build a flat sandboxed data path `/user/<name>.dat` using existing `/user/` (zero new folders,
 /// max 10-char name, no path traversal, isolated from `.ch`/`.vfo`/`.ct`/`.zn`).
 #[inline(never)]
