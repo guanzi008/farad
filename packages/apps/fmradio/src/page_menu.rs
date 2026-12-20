@@ -16,12 +16,12 @@ const FLAG_CHEVRON: u8 = 1 << 1;
 const FLAG_TOGGLE: u8 = 1 << 3;
 const FLAG_TOGGLE_ON: u8 = 1 << 4;
 
-const LABELS: &[u8] = b"Stations\0Spectrum\0Save Preset\0Auto-Scan\0Standby RX\0Band\0Step\0Audio\0Force Mono\0Soft-Mute\0Seek Sens\0Meters\0Sleep\0Bg Play\0Rename\0Sort Presets\0";
+const LABELS: &[u8] = b"Stations\0Spectrum\0Signal Lab\0Auto-Scan\0Save\0Rename\0Standby RX\0Bg Play\0Band\0Step\0Audio\0Force Mono\0Soft-Mute\0Seek Sens\0Meters\0Sleep\0";
 static ICONS: [u8; 16] = [
-    icon::FILE_FM, icon::SPECTRUM, icon::STAR, icon::SEARCH,
-    icon::BROADCAST, icon::TOWER, icon::GEAR, icon::AUDIO,
-    icon::SPEAKER, icon::VOLUME_MUTE, icon::SIGNAL, icon::LEVELS,
-    icon::CLOCK, icon::PLAY, icon::EDIT, icon::STORAGE,
+    icon::BOOKMARK, icon::SPECTRUM, icon::EYE, icon::SEARCH,
+    icon::STAR, icon::EDIT, icon::BROADCAST, icon::HEADPHONES,
+    icon::TOWER, icon::SELECT_ARROWS, icon::AUDIO, icon::SPEAKER,
+    icon::VOLUME_MUTE, icon::SIGNAL, icon::LEVELS, icon::CLOCK,
 ];
 
 #[inline(never)]
@@ -52,17 +52,17 @@ fn render_menu(api: &KrxApiTable, st: &FmState) {
         const VALS: &[u8] = b"EU\0Wide\0JP\0OIRT\0Full\050k\0100k\0200k\050u\075u\0RAW\0Bass\016dB\014dB\012dB\010dB\0Norm\0DX\0Local\0Quiet\02.5Hz\05Hz\0Off\015m\030m\045m\060m\0";
         let mut flags = if idx == st.menu_sel { FLAG_SELECTED } else { 0 };
         let vi: u8 = match idx {
-            0 | 1 | 14 => { flags |= FLAG_CHEVRON; 255 }
-            4 => { flags |= FLAG_TOGGLE | (u8::from(st.standby_en != 0) << 4); 255 }
-            5 => st.cfg.band.min(4),
-            6 => 5 + u8::from(st.cfg.step_10khz >= 10) + u8::from(st.cfg.step_10khz >= 20),
-            7 => 8 + (st.audio_prof & 3),
-            8 => { flags |= FLAG_TOGGLE | (u8::from((st.cfg.flags & TUNER_CFG_MONO) != 0) << 4); 255 }
-            9 => 12 + (st.cfg.soft_mute_atten & 3),
-            10 => 16 + st.seek_sens.min(2),
-            11 => 19 + st.poll_mode.min(2),
-            12 => 22 + (st.sleep_min >> 4).min(4),
-            13 => { flags |= FLAG_TOGGLE | (u8::from(st.bg_listen != 0) << 4); 255 }
+            0 | 1 | 2 | 5 => { flags |= FLAG_CHEVRON; 255 }
+            6 => { flags |= FLAG_TOGGLE | (u8::from(st.standby_en != 0) << 4); 255 }
+            7 => { flags |= FLAG_TOGGLE | (u8::from(st.bg_listen != 0) << 4); 255 }
+            8 => st.cfg.band.min(4),
+            9 => 5 + u8::from(st.cfg.step_10khz >= 10) + u8::from(st.cfg.step_10khz >= 20),
+            10 => 8 + (st.audio_prof & 3),
+            11 => { flags |= FLAG_TOGGLE | (u8::from((st.cfg.flags & TUNER_CFG_MONO) != 0) << 4); 255 }
+            12 => 12 + (st.cfg.soft_mute_atten & 3),
+            13 => 16 + st.seek_sens.min(2),
+            14 => 19 + st.poll_mode.min(2),
+            15 => 22 + (st.sleep_min >> 4).min(4),
             _ => 255,
         };
         let val = if vi == 255 { b"" } else { nth_packed_slice(VALS, vi) };
@@ -109,31 +109,10 @@ fn activate_sel(api: &KrxApiTable, st: &mut FmState) {
     match st.menu_sel {
         0 => { st.view_mode = VIEW_LIST; st.mr_mode = 1; }
         1 => { st.view_mode = VIEW_SPECTRUM; st.spec_idx = 0; st.spec_scanning = 1; }
-        2 => { save_current(st); st.view_mode = VIEW_VERNIER; }
+        2 => { st.view_mode = VIEW_SIGNAL; }
         3 => start_scan(st),
-        4 => st.standby_en ^= 1,
-        5 => { st.cfg.band = if st.cfg.band >= 4 { 0 } else { st.cfg.band + 1 }; st.need_tune = 1; }
-        6 => { st.cfg.step_10khz = match st.cfg.step_10khz { 10 => 20, 20 => 5, _ => 10 }; st.need_cfg = 1; }
-        7 => {
-            st.audio_prof = (st.audio_prof + 1) & 3;
-            st.cfg.flags &= !(TUNER_CFG_BASS_BOOST | TUNER_CFG_DEEMPH_BYPASS | TUNER_CFG_MONO);
-            st.cfg.deemph_us = if st.audio_prof == 1 { 75 }
-                else if st.audio_prof == 2 { st.cfg.flags |= TUNER_CFG_DEEMPH_BYPASS; 0 }
-                else { if st.audio_prof == 3 { st.cfg.flags |= TUNER_CFG_BASS_BOOST | TUNER_CFG_MONO; } 50 };
-            st.need_cfg = 1;
-        }
-        8 => { st.cfg.flags ^= TUNER_CFG_MONO; st.need_cfg = 1; }
-        9 => { st.cfg.soft_mute_atten = (st.cfg.soft_mute_atten + 1) & 3; st.need_cfg = 1; }
-        10 => {
-            st.seek_sens = if st.seek_sens >= 2 { 0 } else { st.seek_sens + 1 };
-            st.cfg.seek_rssi_th = if st.seek_sens == 1 { 6 } else if st.seek_sens == 2 { 20 } else { 10 };
-            st.cfg.seek_snr_th = if st.seek_sens == 1 { 1 } else if st.seek_sens == 2 { 4 } else { 2 };
-            st.need_cfg = 1;
-        }
-        11 => st.poll_mode = if st.poll_mode >= 2 { 0 } else { st.poll_mode + 1 },
-        12 => { st.sleep_min = if st.sleep_min >= 60 { 0 } else { st.sleep_min + 15 }; st.sleep_sub = 0; }
-        13 => st.bg_listen ^= 1,
-        14 => {
+        4 => { save_current(st); st.view_mode = VIEW_VERNIER; }
+        5 => {
             if st.preset_count == 0 { save_current(st); }
             let idx = (st.mr_idx as usize).min(st.preset_count as usize - 1);
             let name = &st.preset_names[idx];
@@ -141,7 +120,28 @@ fn activate_sel(api: &KrxApiTable, st: &mut FmState) {
             while nlen < 8 && name[nlen] != 0 { nlen += 1; }
             api.prompt_text(MODAL_RENAME, b"Name", &name[..nlen], 8);
         }
-        15 => { st.need_sort = 1; st.view_mode = VIEW_VERNIER; }
+        6 => st.standby_en ^= 1,
+        7 => st.bg_listen ^= 1,
+        8 => { st.cfg.band = if st.cfg.band >= 4 { 0 } else { st.cfg.band + 1 }; st.need_tune = 1; }
+        9 => { st.cfg.step_10khz = match st.cfg.step_10khz { 10 => 20, 20 => 5, _ => 10 }; st.need_cfg = 1; }
+        10 => {
+            st.audio_prof = (st.audio_prof + 1) & 3;
+            st.cfg.flags &= !(TUNER_CFG_BASS_BOOST | TUNER_CFG_DEEMPH_BYPASS | TUNER_CFG_MONO);
+            st.cfg.deemph_us = if st.audio_prof == 1 { 75 }
+                else if st.audio_prof == 2 { st.cfg.flags |= TUNER_CFG_DEEMPH_BYPASS; 0 }
+                else { if st.audio_prof == 3 { st.cfg.flags |= TUNER_CFG_BASS_BOOST | TUNER_CFG_MONO; } 50 };
+            st.need_cfg = 1;
+        }
+        11 => { st.cfg.flags ^= TUNER_CFG_MONO; st.need_cfg = 1; }
+        12 => { st.cfg.soft_mute_atten = (st.cfg.soft_mute_atten + 1) & 3; st.need_cfg = 1; }
+        13 => {
+            st.seek_sens = if st.seek_sens >= 2 { 0 } else { st.seek_sens + 1 };
+            st.cfg.seek_rssi_th = if st.seek_sens == 1 { 6 } else if st.seek_sens == 2 { 20 } else { 10 };
+            st.cfg.seek_snr_th = if st.seek_sens == 1 { 1 } else if st.seek_sens == 2 { 4 } else { 2 };
+            st.need_cfg = 1;
+        }
+        14 => st.poll_mode = if st.poll_mode >= 2 { 0 } else { st.poll_mode + 1 },
+        15 => { st.sleep_min = if st.sleep_min >= 60 { 0 } else { st.sleep_min + 15 }; st.sleep_sub = 0; }
         _ => {}
     }
 }
@@ -176,7 +176,7 @@ fn list_action(st: &mut FmState, act: u8) {
             }
         }
         5 => {
-            st.view_mode = if st.view_mode >= 2 { 0 } else { st.view_mode + 1 };
+            st.view_mode = (st.view_mode + 1) & 3;
             if st.view_mode == VIEW_SPECTRUM && st.spec[0] == 0 {
                 st.spec_idx = 0;
                 st.spec_scanning = 1;

@@ -172,6 +172,8 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 (PAGE_MENU, MENU_RENDER)
             } else if st.scanning != 0 {
                 (PAGE_CTRL, CTRL_RENDER_SCAN)
+            } else if st.view_mode == VIEW_SIGNAL {
+                (PAGE_CTRL, CTRL_RENDER_SIGNAL)
             } else if st.view_mode == VIEW_VERNIER || st.has_drv == 0 {
                 (PAGE_RENDER, 0)
             } else {
@@ -234,7 +236,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         dirty = true;
                     }
                 }
-                if st.has_drv != 0 && st.scanning == 0 && st.spec_scanning == 0 && st.poll_mode != 0 {
+                if st.has_drv != 0 && st.scanning == 0 && st.spec_scanning == 0 && (st.poll_mode != 0 || st.view_mode == VIEW_SIGNAL) {
                     if (st.tick_div & if st.poll_mode == 1 { 7 } else { 3 }) == 0 {
                         poll_status(api, st);
                         dirty = true;

@@ -18,7 +18,8 @@ pub const PAGE_CTRL: u8 = 4;
 pub const VIEW_VERNIER: u8 = 0;
 pub const VIEW_SPECTRUM: u8 = 1;
 pub const VIEW_LIST: u8 = 2;
-pub const VIEW_SETTINGS: u8 = 3;
+pub const VIEW_SIGNAL: u8 = 3;
+pub const VIEW_SETTINGS: u8 = 4;
 
 pub const MENU_ITEMS: u8 = 16;
 
@@ -51,6 +52,7 @@ pub const MENU_STEP: u8 = 4;        // st.op_arg: 1=down, 0=up
 pub const CTRL_BIND: u8 = 0;
 pub const CTRL_SLEEP_TICK: u8 = 1;
 pub const CTRL_RENDER_SCAN: u8 = 2;
+pub const CTRL_RENDER_SIGNAL: u8 = 3;
 
 // Preset flags (matches `abi::FmStationRecord`)
 pub const PF_OCCUPIED: u8 = 1 << 0;
