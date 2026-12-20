@@ -86,15 +86,13 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 while k < 8 && st.rds_ps[k] != 0 { b[p] = st.rds_ps[k]; p += 1; k += 1; }
             }
         } else {
-            // Live hardware FSK + FMFB debug telemetry: Frames, CRC Hits, first FIFO byte
-            b[p] = b'F'; p += 1;
+            // Live PA4 9.5kHz PCM debug telemetry: Symbols, CRC Hits, Peak-to-Peak amplitude
+            b[p] = b'S'; p += 1;
             p = push_u16_dec(&mut b, p, st.rds_syms.min(999), 1);
             b[p] = b' '; b[p + 1] = b'H'; p += 2;
             p = push_u16_dec(&mut b, p, st.rds_hits as u16, 1);
-            b[p] = b' '; b[p + 1] = b'B'; p += 2;
-            b[p] = HEX[(st.rds_last_v >> 4) as usize];
-            b[p + 1] = HEX[(st.rds_last_v & 0xF) as usize];
-            p += 2;
+            b[p] = b' '; b[p + 1] = b'P'; p += 2;
+            p = push_u16_dec(&mut b, p, st.rds_last_v as u16, 1);
         }
         draw_key_badge(api, 2, 46, b"RDS", subslice(&b, 0, p));
     } else {

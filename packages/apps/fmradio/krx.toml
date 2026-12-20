@@ -8,6 +8,8 @@ cache_blocks = 1
 root_max = 2048
 icon = "SIGNAL"
 caps = [
+    "AUDIO_CAPTURE",
+    "AUDIO_OUTPUT",
     "DISPLAY_DIRECT",
     "KEYPAD",
     "RADIO_RX",
