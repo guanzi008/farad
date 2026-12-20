@@ -22,11 +22,21 @@ from typing import Any, Callable
 
 from .. import REPO_ROOT
 from ..render.handset.catalog import radio_model
+from .chirp import import_chirp_csv
 from .firmware import (
     discover_local_firmware,
     flash_via_stock_bootloader,
     inspect_firmware_file,
     sync_xfw_modules_over_rigwire,
+)
+from .stock_ops import (
+    DEFAULT_BACKUP_DIR,
+    BackupResult,
+    backup_farad_calib_and_snapshot,
+    backup_k1_k5_stock_eeprom,
+    backup_k10pro_stock_calib,
+    identify_third_party_firmware,
+    save_backup_bundle,
 )
 from .lang_packs import (
     REMOTE_FONT_DIR,
@@ -63,6 +73,10 @@ STATE_FARAD_FRESH = "farad_fresh"
 STATE_FACTORY_BOOTLOADER = "factory_bootloader"
 STATE_FACTORY_FIRMWARE = "factory_firmware"
 STATE_UNKNOWN = "unknown"
+
+GOAL_INSTALL_FARAD = "install_farad"
+GOAL_CONFIGURE = "configure"
+GOAL_RESTORE_FACTORY = "restore_factory"
 
 
 @dataclasses.dataclass
@@ -377,13 +391,15 @@ def probe_radio_state(
             port_info=port_info,
         )
         mdl = radio_model(mid)
+        ver = str(cps.get("version") or "")
         return RadioProbeResult(
             state=STATE_FACTORY_FIRMWARE,
             port=target_port,
             model_id=mdl.id,
             model_name=f"Quansheng {mdl.label}",
-            firmware_name="Factory Firmware",
-            firmware_version=str(cps.get("version") or "Stock"),
+            firmware_name=identify_third_party_firmware(ver),
+            firmware_version=ver or "Stock",
+            bootloader_protocol=str(cps.get("protocol") or ""),
         )
 
     # Fallback: port hint says stock_bl (e.g. 36b7:0001) even if CPS timed out
@@ -440,11 +456,17 @@ def find_firmware_for_model(model_id: str, repo_root: Path | None = None) -> tup
 
 @dataclasses.dataclass
 class SetupPlan:
+    goal: str = GOAL_INSTALL_FARAD  # GOAL_INSTALL_FARAD | GOAL_CONFIGURE | GOAL_RESTORE_FACTORY
     port: str = ""
     model_id: str = "k1"
     flavor_id: str = "standard"
     skip_flash: bool = False
     firmware_path: str = ""
+    # Safety backup before flashing
+    backup_calib: bool = True
+    backup_full: bool = False
+    backup_dir: str = str(DEFAULT_BACKUP_DIR)
+    backup_completed: bool = False
     # Shell & UI feel
     launcher_style: int = 0   # 0 = Grid (3x2), 1 = Kinetic List
     startup_app: int = 0      # 0 = Home Launcher, 1 = Radio (VFO)
@@ -454,12 +476,13 @@ class SetupPlan:
     roger_beep: bool = False
     boot_jingle: int = 1      # Chime
     nav_layout: int = 0       # 0 = UV-K1, 1 = UV-K5
-    # Identity, language & clock
+    # Identity, language, clock & channels
     owner_callsign: str = ""
     device_tag: str = ""
     lang_code: str = "en"
     sync_rtc: bool = True
     tz_quarter: int = 48
+    chirp_csv_path: str = ""
     # Packages to install
     selected_packages: list[str] = dataclasses.field(default_factory=list)
 
@@ -474,6 +497,14 @@ class SetupStageSpec:
 def build_stage_list(plan: SetupPlan) -> list[SetupStageSpec]:
     """Compute the exact ordered stages that `run_setup_pipeline` will execute."""
     stages: list[SetupStageSpec] = []
+    if plan.backup_calib and not plan.backup_completed:
+        sub = "Save original calibration & full radio backup" if plan.backup_full else "Save untouched 512 B factory calibration"
+        stages.append(SetupStageSpec("backup", "Safety Backup", sub))
+
+    if plan.goal == GOAL_RESTORE_FACTORY:
+        stages.append(SetupStageSpec("flash", "Restore Factory Firmware", "Flash official Quansheng stock image"))
+        return stages
+
     if not plan.skip_flash and plan.firmware_path:
         stages.append(SetupStageSpec("flash", "Install Farad OS", "Flash firmware and verify boot"))
     if plan.sync_rtc:
@@ -481,6 +512,8 @@ def build_stage_list(plan: SetupPlan) -> list[SetupStageSpec]:
     stages.append(SetupStageSpec("settings", "Apply Preferences", "Configure shell, display, audio & callsign"))
     if plan.lang_code and plan.lang_code != "en":
         stages.append(SetupStageSpec("language", "Install Language Pack", f"Compile & upload {plan.lang_code.upper()} + font"))
+    if plan.chirp_csv_path:
+        stages.append(SetupStageSpec("channels", "Import Channels", Path(plan.chirp_csv_path).name))
     if plan.selected_packages:
         n = len(plan.selected_packages)
         stages.append(SetupStageSpec("apps", "Install Applications", f"Transfer {n} selected package{'s' if n != 1 else ''}"))
@@ -569,10 +602,13 @@ def run_setup_pipeline(
     stage_idx = 0
     t_start = time.monotonic()
     summary: dict[str, Any] = {
+        "goal": plan.goal,
+        "backup_dir": "",
         "flashed": False,
         "rtc_synced": False,
         "settings_applied": False,
         "language_installed": "",
+        "channels_imported": 0,
         "apps_installed": [],
         "apps_failed": [],
         "elapsed_s": 0.0,
@@ -587,10 +623,48 @@ def run_setup_pipeline(
         span = 1.0 / float(total_stages)
         on_progress(min(1.0, max(0.0, base + span * min(1.0, max(0.0, sub_frac)))), headline, speed)
 
-    # ── Stage 1: Flash Farad OS ────────────────────────────────────────────
-    if not plan.skip_flash and plan.firmware_path:
+    # ── Stage 0: Safety Backup (Original Calibration + Optional Full Dump) ─
+    if plan.backup_calib and not plan.backup_completed:
         _check_cancel()
-        on_stage("flash", "active", "Preparing firmware image…")
+        on_stage("backup", "active", "Reading original radio calibration…")
+        _emit_overall(0.05, "Backing up factory calibration…", "")
+        try:
+            bak_res: BackupResult | None = None
+            target_port = plan.port or runtime.link.port or ""
+            if runtime.link.is_rigwire:
+                bak_res = backup_farad_calib_and_snapshot(
+                    runtime.link,
+                    full_snapshot=plan.backup_full,
+                    progress_cb=lambda f, m: _emit_overall(f, m, ""),
+                )
+            elif target_port and runtime.link.link_mode != "stock_bl":
+                if "k10" in plan.model_id.lower():
+                    bak_res = backup_k10pro_stock_calib(
+                        target_port,
+                        full_flash=plan.backup_full,
+                        progress_cb=lambda f, m: _emit_overall(f, m, ""),
+                    )
+                else:
+                    bak_res = backup_k1_k5_stock_eeprom(
+                        target_port,
+                        full_eeprom=plan.backup_full,
+                        progress_cb=lambda f, m: _emit_overall(f, m, ""),
+                    )
+            if bak_res is not None:
+                save_backup_bundle(bak_res, Path(plan.backup_dir) if plan.backup_dir else DEFAULT_BACKUP_DIR)
+                summary["backup_dir"] = str(bak_res.saved_dir or "")
+                on_stage("backup", "done", f"Saved to {bak_res.saved_dir.name if bak_res.saved_dir else 'Backups'}")
+            else:
+                on_stage("backup", "done", "Skipped (bootloader mode)")
+        except Exception as exc:
+            on_stage("backup", "error", f"Skipped ({exc})")
+        stage_idx += 1
+
+    # ── Stage 1: Flash Farad OS or Restore Factory Firmware ────────────────
+    if (plan.goal == GOAL_RESTORE_FACTORY or not plan.skip_flash) and plan.firmware_path:
+        _check_cancel()
+        is_restore = plan.goal == GOAL_RESTORE_FACTORY
+        on_stage("flash", "active", "Preparing factory image…" if is_restore else "Preparing firmware image…")
         _emit_overall(0.02, "Preparing firmware image…", "")
         fw_info = inspect_firmware_file(plan.firmware_path)
         fw_bytes = fw_info["fw_bytes"]
@@ -602,7 +676,6 @@ def run_setup_pipeline(
             runtime.link.reboot(REBOOT_BOOTLOADER)
             time.sleep(0.35)
             runtime.link.disconnect()
-            # Wait briefly for stock_bl port to enumerate
             bl_deadline = time.monotonic() + 8.0
             while time.monotonic() < bl_deadline:
                 _check_cancel()
@@ -627,13 +700,19 @@ def run_setup_pipeline(
                 if "KB/s" in msg:
                     parts = msg.split("·")
                     speed = parts[-1].strip() if len(parts) > 1 else ""
-                _emit_overall(0.10 + 0.72 * frac, msg, speed)
+                _emit_overall(0.10 + (0.88 if is_restore else 0.72) * frac, msg, speed)
 
             res = flash_via_stock_bootloader(target_port, fw_bytes, progress_cb=_flash_prog)
             summary["flashed"] = True
             summary["flash_rate_kbs"] = res.get("rate_kbs", 0.0)
         finally:
             runtime.flashing_active = False
+
+        if is_restore:
+            on_stage("flash", "done", f"Factory firmware restored ({summary.get('flash_rate_kbs', 0.0):.1f} KB/s)")
+            summary["elapsed_s"] = time.monotonic() - t_start
+            on_progress(1.0, "Factory firmware restored!", f"{summary['elapsed_s']:.1f}s")
+            return summary
 
         _emit_overall(0.86, "Waiting for Farad OS to boot…", "")
         if not _wait_for_rigwire_reconnect(runtime, target_port, timeout_s=16.0, cancel_ev=cancel_ev):
@@ -733,6 +812,29 @@ def run_setup_pipeline(
                     runtime.link.set_config_domain(SYS_DOMAIN_IDX, bytes(sys_raw))
                 summary["language_installed"] = cat["name"]
                 on_stage("language", "done", f"{cat['name']} active ({spd})")
+        stage_idx += 1
+
+    # ── Stage 4b: Import CHIRP CSV Channels ───────────────────────────────
+    if plan.chirp_csv_path:
+        _check_cancel()
+        on_stage("channels", "active", "Converting CHIRP CSV…")
+        _emit_overall(0.25, "Converting CHIRP channel list…", "")
+        try:
+            csv_text = Path(plan.chirp_csv_path).read_text(encoding="utf-8", errors="replace")
+            ch_bytes, count, _warnings = import_chirp_csv(csv_text)
+            t0 = time.monotonic()
+            runtime.link.push_curated(
+                "/user/channels.ch",
+                ch_bytes,
+                title="Channels",
+                notify_progress=True,
+            )
+            dt = max(0.01, time.monotonic() - t0)
+            spd = f"{len(ch_bytes) / 1024.0 / dt:.1f} KB/s"
+            summary["channels_imported"] = count
+            on_stage("channels", "done", f"{count} channels imported ({spd})")
+        except Exception as exc:
+            on_stage("channels", "error", f"Skipped ({exc})")
         stage_idx += 1
 
     # ── Stage 5: Install Selected Applications ─────────────────────────────

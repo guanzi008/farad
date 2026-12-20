@@ -1,13 +1,10 @@
-"""First-Time Radio Setup Wizard — GNOME HIG / Libadwaita 1.8 OS-style Onboarding.
+"""First-Time Radio Setup & Lifecycle Suite — GNOME HIG / Libadwaita 1.8.
 
-Guides everyday users step-by-step from plugging in a brand-new factory radio
-(or re-provisioning an existing Farad radio) through:
-  1. Radio Detection & Automatic Bootloader Entry
-  2. Setup Flavor & Firmware Selection
-  3. Home Shell & Experience (Visual Grid/List Preview, Animations, Audio)
-  4. Personalize & Clock (Callsign, Language Pack, Live RTC Sync & Timezone)
-  5. Application Selection (Curated bundles + individual toggles)
-  6. Animated Provisioning Progress (Progress bar, KB/s speed, per-stage checklist & Done)
+A complete, user-friendly OS-style setup wizard supporting every radio lifecycle journey:
+  • Install Farad OS (from Factory Stock, IJV, Egzumer, F4HWN, or Bootloader)
+  • Personalize & Manage Apps (Shell, Display, Audio, Callsign, Language, RTC, CHIRP CSV, Apps)
+  • Restore Factory Firmware (Backup calibration first, download/pick Quansheng stock .bin, revert)
+  • Pre-flight Original-Format Calibration & EEPROM/NOR Backup with Forensic Health Verification
 """
 
 from __future__ import annotations
@@ -26,10 +23,17 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 from ... import REPO_ROOT
-from ...device.firmware import inspect_firmware_file
+from ...device.firmware import (
+    download_firmware_url,
+    fetch_github_releases,
+    inspect_firmware_file,
+)
 from ...device.lang_packs import discover_local_lang_catalogs
 from ...device.link import REBOOT_BOOTLOADER
 from ...device.onboarding import (
+    GOAL_CONFIGURE,
+    GOAL_INSTALL_FARAD,
+    GOAL_RESTORE_FACTORY,
     SETUP_FLAVORS,
     STATE_FACTORY_BOOTLOADER,
     STATE_FACTORY_FIRMWARE,
@@ -46,18 +50,51 @@ from ...device.onboarding import (
     run_setup_pipeline,
 )
 from ...device.packages import discover_workspace_packages
+from ...device.stock_ops import (
+    DEFAULT_BACKUP_DIR,
+    FARAD_GITHUB_REPO,
+    BackupResult,
+    backup_farad_calib_and_snapshot,
+    backup_k1_k5_stock_eeprom,
+    backup_k10pro_stock_calib,
+    factory_entries_for_model,
+    save_backup_bundle,
+)
 from ...device.usb import DetectedPort, probe_bootloader_beacon
 from ...system.icons import make_radio_image
 from ..runtime import DockRuntime
 from ..widgets.stepper import ShellPreviewCanvas, StepIndicator
 from ..widgets.util import clear_container, fmt_size
 
-_STEP_NAMES: list[str] = ["Radio", "Flavor", "Shell", "Personalize", "Apps", "Install"]
-_STEP_IDS: list[str] = ["detect", "flavor", "shell", "personalize", "apps", "install"]
+_FLOW_STEPS: dict[str, list[tuple[str, str]]] = {
+    GOAL_INSTALL_FARAD: [
+        ("detect", "Radio"),
+        ("backup", "Backup"),
+        ("flavor", "Flavor"),
+        ("shell", "Shell"),
+        ("personalize", "Personalize"),
+        ("apps", "Apps"),
+        ("install", "Install"),
+    ],
+    GOAL_CONFIGURE: [
+        ("detect", "Radio"),
+        ("backup", "Backup"),
+        ("shell", "Shell"),
+        ("personalize", "Personalize"),
+        ("apps", "Apps"),
+        ("install", "Apply"),
+    ],
+    GOAL_RESTORE_FACTORY: [
+        ("detect", "Radio"),
+        ("backup", "Backup"),
+        ("factory", "Factory FW"),
+        ("install", "Restore"),
+    ],
+}
 
 
 class RadioSetupWizard:
-    """Native Libadwaita 6-step First-Time Radio Setup Dialog."""
+    """Native Libadwaita Full-Lifecycle Radio Setup Wizard Dialog."""
 
     def __init__(
         self,
@@ -78,15 +115,20 @@ class RadioSetupWizard:
         self._plan.tz_quarter = tz_q
         self._tz_label = tz_lbl
         self._fw_info: dict[str, Any] | None = None
+        self._factory_fw_path: str = ""
+        self._farad_fw_path: str = ""
 
         self._running: bool = False
         self._completed: bool = False
+        self._backup_busy: bool = False
+        self._dl_busy: bool = False
         self._cancel_ev = threading.Event()
         self._bl_poll_id: int = 0
         self._clock_tick_id: int = 0
         self._closed: bool = False
 
         # Dynamic widget maps
+        self._goal_cards: dict[str, Gtk.Button] = {}
         self._flavor_cards: dict[str, Gtk.Button] = {}
         self._shell_cards: dict[int, Gtk.Button] = {}
         self._app_switches: dict[str, tuple[Adw.SwitchRow, int]] = {}
@@ -96,7 +138,7 @@ class RadioSetupWizard:
         self.dialog = self._build_dialog()
         self.dialog.connect("closed", self._on_closed)
 
-        # Populate initial state
+        self._select_goal(GOAL_INSTALL_FARAD)
         self._apply_flavor("standard", update_ui=True)
         self._refresh_ports_and_probe(auto_probe=(initial_probe is None))
         if initial_probe is not None:
@@ -107,12 +149,19 @@ class RadioSetupWizard:
     def present(self) -> None:
         self.dialog.present(self.win)
 
+    def _active_flow(self) -> list[tuple[str, str]]:
+        return _FLOW_STEPS.get(self._plan.goal, _FLOW_STEPS[GOAL_INSTALL_FARAD])
+
+    def _current_page_id(self) -> str:
+        flow = self._active_flow()
+        return flow[min(self._step, len(flow) - 1)][0]
+
     # ------------------------------------------------------------------
     # Dialog Shell
     # ------------------------------------------------------------------
 
     def _build_dialog(self) -> Adw.Dialog:
-        dlg = Adw.Dialog(title="Radio Setup", content_width=660, content_height=640)
+        dlg = Adw.Dialog(title="Radio Setup", content_width=700, content_height=660)
         dlg.set_can_close(True)
 
         toolbar = Adw.ToolbarView()
@@ -121,11 +170,11 @@ class RadioSetupWizard:
         toolbar.add_top_bar(hb)
 
         # Animated top numbered stepper bar
-        self.stepper = StepIndicator(_STEP_NAMES, on_step_clicked=self._jump_to_step)
+        init_labels = [lbl for _id, lbl in _FLOW_STEPS[GOAL_INSTALL_FARAD]]
+        self.stepper = StepIndicator(init_labels, on_step_clicked=self._jump_to_step)
         step_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=12, margin_end=12, margin_top=2, margin_bottom=4)
         step_wrap.append(self.stepper)
-        sep = Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL)
-        step_wrap.append(sep)
+        step_wrap.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
         toolbar.add_top_bar(step_wrap)
 
         # Animated page stack
@@ -135,7 +184,9 @@ class RadioSetupWizard:
             vhomogeneous=False,
         )
         self.stack.add_named(self._build_step_detect(), "detect")
+        self.stack.add_named(self._build_step_backup(), "backup")
         self.stack.add_named(self._build_step_flavor(), "flavor")
+        self.stack.add_named(self._build_step_factory(), "factory")
         self.stack.add_named(self._build_step_shell(), "shell")
         self.stack.add_named(self._build_step_personalize(), "personalize")
         self.stack.add_named(self._build_step_apps(), "apps")
@@ -177,13 +228,12 @@ class RadioSetupWizard:
         return dlg
 
     # ------------------------------------------------------------------
-    # Step 1: Detect Radio & Bootloader Entry
+    # Step 1: Detect Radio & Choose Goal
     # ------------------------------------------------------------------
 
     def _build_step_detect(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()
 
-        # Hero detection card
         hero_grp = Adw.PreferencesGroup()
         hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
         hero.add_css_class("card")
@@ -217,15 +267,44 @@ class RadioSetupWizard:
         hero_grp.add(hero)
         page.add(hero_grp)
 
-        # Port picker (if multiple USB devices)
+        # 3-Mode Goal Selector
+        grp_goal = Adw.PreferencesGroup(title="What would you like to do?")
+        goal_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10, homogeneous=True)
+        for gid, icon_name, title, sub in (
+            (GOAL_INSTALL_FARAD, "starred-symbolic", "Install Farad OS", "Back up calibration, flash Farad OS & set up apps"),
+            (GOAL_CONFIGURE, "preferences-system-symbolic", "Personalize & Apps", "Update shell, clock, language, channels & apps"),
+            (GOAL_RESTORE_FACTORY, "edit-undo-symbolic", "Restore Factory", "Back up radio & revert to official Quansheng stock"),
+        ):
+            btn = Gtk.Button()
+            btn.add_css_class("card")
+            btn.add_css_class("wizard-choice-card")
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5, margin_start=10, margin_end=10, margin_top=10, margin_bottom=10)
+            ic = Gtk.Image(icon_name=icon_name, pixel_size=22, halign=Gtk.Align.START)
+            ic.add_css_class("accent")
+            box.append(ic)
+            lbl = Gtk.Label(label=title, xalign=0)
+            lbl.add_css_class("heading")
+            box.append(lbl)
+            desc = Gtk.Label(label=sub, xalign=0, wrap=True)
+            desc.add_css_class("caption")
+            desc.add_css_class("dim-label")
+            box.append(desc)
+            btn.set_child(box)
+            btn.connect("clicked", lambda _b, g=gid: self._select_goal(g))
+            goal_row.append(btn)
+            self._goal_cards[gid] = btn
+        grp_goal.add(goal_row)
+        page.add(grp_goal)
+
+        # Port picker
         self.port_grp = Adw.PreferencesGroup(title="Connected Port")
         self.port_row = Adw.ComboRow(title="USB Port", subtitle="Select the radio's USB cable")
         self.port_row.connect("notify::selected", self._on_port_selected)
         self.port_grp.add(self.port_row)
         page.add(self.port_grp)
 
-        # Contextual guided action card (Factory -> Bootloader instructions, or Farad -> Reboot to BL)
-        self.guide_grp = Adw.PreferencesGroup(title="Next Step", visible=False)
+        # Contextual guided action card
+        self.guide_grp = Adw.PreferencesGroup(title="Bootloader Mode", visible=False)
         self.guide_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.guide_box.add_css_class("card")
         self.guide_box.add_css_class("wizard-guide")
@@ -235,14 +314,75 @@ class RadioSetupWizard:
         return page
 
     # ------------------------------------------------------------------
-    # Step 2: Choose Flavor & Firmware
+    # Step 2: Safety Backup & Original-Format Calibration
+    # ------------------------------------------------------------------
+
+    def _build_step_backup(self) -> Gtk.Widget:
+        page = Adw.PreferencesPage()
+
+        grp_info = Adw.PreferencesGroup(
+            title="Protect Your Factory Calibration",
+            description="Every radio has unique RF &amp; battery calibration from the factory. Back it up in its original untouched format before flashing.",
+        )
+        self.bak_source_row = Adw.ActionRow(
+            title="Backup Source",
+            subtitle="Ready to read original calibration from radio",
+        )
+        self.bak_source_row.add_prefix(Gtk.Image(icon_name="drive-harddisk-symbolic"))
+        self.bak_now_btn = Gtk.Button(label="Back Up Now", valign=Gtk.Align.CENTER)
+        self.bak_now_btn.add_css_class("suggested-action")
+        self.bak_now_btn.connect("clicked", lambda _b: self._run_immediate_backup())
+        self.bak_source_row.add_suffix(self.bak_now_btn)
+        grp_info.add(self.bak_source_row)
+
+        self.bak_calib_sw = Adw.SwitchRow(
+            title="Save Original 512 B Calibration",
+            subtitle="Preserves untouched factory format (.bin) + Farad metadata (.json)",
+            active=True,
+        )
+        self.bak_calib_sw.connect("notify::active", lambda r, _p: setattr(self._plan, "backup_calib", bool(r.get_active())))
+        grp_info.add(self.bak_calib_sw)
+
+        self.bak_full_sw = Adw.SwitchRow(
+            title="Include Full Radio Dump / Snapshot",
+            subtitle="Full EEPROM (Stock/IJV/Egzumer), 2 MiB NOR (K10 Pro), or .xfw snapshot (Farad)",
+            active=False,
+        )
+        self.bak_full_sw.connect("notify::active", lambda r, _p: setattr(self._plan, "backup_full", bool(r.get_active())))
+        grp_info.add(self.bak_full_sw)
+
+        self.bak_dir_row = Adw.ActionRow(
+            title="Backup Folder",
+            subtitle=GLib.markup_escape_text(str(DEFAULT_BACKUP_DIR)),
+        )
+        dir_btn = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        dir_btn.connect("clicked", lambda _b: self._pick_backup_dir())
+        self.bak_dir_row.add_suffix(dir_btn)
+        grp_info.add(self.bak_dir_row)
+        page.add(grp_info)
+
+        # Live backup progress & forensic health card (shown when backing up / after backup)
+        self.bak_health_grp = Adw.PreferencesGroup(title="Calibration Health", visible=False)
+        self.bak_health_row = Adw.ActionRow(title="Checking calibration…", subtitle="")
+        self.bak_health_icon = Gtk.Image(icon_name="security-high-symbolic")
+        self.bak_health_row.add_prefix(self.bak_health_icon)
+        self.bak_health_grp.add(self.bak_health_row)
+        self.bak_prog_bar = Gtk.ProgressBar(fraction=0.0, visible=False, margin_top=8)
+        self.bak_prog_bar.add_css_class("wizard-bar")
+        self.bak_health_grp.add(self.bak_prog_bar)
+        page.add(self.bak_health_grp)
+
+        return page
+
+    # ------------------------------------------------------------------
+    # Step 3a: Choose Farad Flavor & Firmware
     # ------------------------------------------------------------------
 
     def _build_step_flavor(self) -> Gtk.Widget:
         page = Adw.PreferencesPage()
 
         grp_fl = Adw.PreferencesGroup(
-            title="Choose Your Setup Style",
+            title="Choose Your Farad OS Flavor",
             description="Pick a starting preset — you can customize every setting and app in the next steps.",
         )
         grid = Gtk.Grid(column_spacing=10, row_spacing=10, column_homogeneous=True)
@@ -281,23 +421,19 @@ class RadioSetupWizard:
         grp_fl.add(grid)
         page.add(grp_fl)
 
-        # Firmware image row
-        grp_fw = Adw.PreferencesGroup(title="Farad OS Firmware")
-        self.skip_flash_row = Adw.SwitchRow(
-            title="Keep Current Farad OS Firmware",
-            subtitle="Only update settings, clock, language &amp; apps (faster)",
-            visible=False,
-        )
-        self.skip_flash_row.connect("notify::active", self._on_skip_flash_toggled)
-        grp_fw.add(self.skip_flash_row)
-
+        grp_fw = Adw.PreferencesGroup(title="Farad OS Firmware Image")
         self.fw_row = Adw.ActionRow(
             title="Firmware Image",
             subtitle="Searching for a compatible Farad OS build…",
         )
         self.fw_row.add_prefix(Gtk.Image(icon_name="application-x-firmware-symbolic"))
+
+        self.dl_farad_btn = Gtk.Button(label="Download Latest", valign=Gtk.Align.CENTER, tooltip_text=f"Download latest release from GitHub ({FARAD_GITHUB_REPO})")
+        self.dl_farad_btn.connect("clicked", lambda _b: self._download_latest_farad())
+        self.fw_row.add_suffix(self.dl_farad_btn)
+
         choose_fw = Gtk.Button(label="Choose File…", valign=Gtk.Align.CENTER)
-        choose_fw.connect("clicked", lambda _b: self._pick_firmware_file())
+        choose_fw.connect("clicked", lambda _b: self._pick_firmware_file(for_factory=False))
         self.fw_row.add_suffix(choose_fw)
         grp_fw.add(self.fw_row)
         page.add(grp_fw)
@@ -305,7 +441,64 @@ class RadioSetupWizard:
         return page
 
     # ------------------------------------------------------------------
-    # Step 3: Home Shell & Feel
+    # Step 3b: Restore Official Quansheng Factory Firmware
+    # ------------------------------------------------------------------
+
+    def _build_step_factory(self) -> Gtk.Widget:
+        page = Adw.PreferencesPage()
+
+        grp_cat = Adw.PreferencesGroup(
+            title="Official Quansheng Factory Firmware",
+            description="Download official firmware from Quansheng or select a local .bin file. Packed Quansheng XOR-128 containers are unpacked and CRC-verified automatically.",
+        )
+        self.factory_list_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.factory_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
+        self.factory_list.add_css_class("boxed-list")
+        grp_cat.add(self.factory_list)
+        page.add(grp_cat)
+
+        grp_src = Adw.PreferencesGroup(title="Select or Download Stock Image")
+        self.factory_url_row = Adw.EntryRow(title="Direct Firmware URL (.bin)")
+        self.factory_dl_btn = Gtk.Button(label="Download", valign=Gtk.Align.CENTER)
+        self.factory_dl_btn.connect("clicked", lambda _b: self._download_factory_url())
+        self.factory_url_row.add_suffix(self.factory_dl_btn)
+        grp_src.add(self.factory_url_row)
+
+        self.factory_fw_row = Adw.ActionRow(
+            title="No Factory Image Selected",
+            subtitle="Choose a downloaded Quansheng .bin file to restore your radio",
+        )
+        self.factory_fw_row.add_prefix(Gtk.Image(icon_name="application-x-firmware-symbolic"))
+        pick_btn = Gtk.Button(label="Choose .bin…", valign=Gtk.Align.CENTER)
+        pick_btn.add_css_class("suggested-action")
+        pick_btn.connect("clicked", lambda _b: self._pick_firmware_file(for_factory=True))
+        self.factory_fw_row.add_suffix(pick_btn)
+        grp_src.add(self.factory_fw_row)
+        page.add(grp_src)
+
+        self._rebuild_factory_catalog("k1")
+        return page
+
+    def _rebuild_factory_catalog(self, model_id: str) -> None:
+        clear_container(self.factory_list)
+        for idx, entry in enumerate(factory_entries_for_model(model_id)):
+            row = Adw.ActionRow(
+                title=GLib.markup_escape_text(entry.title),
+                subtitle=GLib.markup_escape_text(entry.subtitle),
+            )
+            row.add_prefix(make_radio_image(20, color=(idx == 0)))
+            if idx == 0:
+                badge = Gtk.Label(label="Matched Model", valign=Gtk.Align.CENTER)
+                badge.add_css_class("status-pill")
+                badge.add_css_class("live")
+                row.add_suffix(badge)
+            open_btn = Gtk.Button(label="Quansheng Portal", valign=Gtk.Align.CENTER, tooltip_text=entry.portal_url)
+            open_btn.connect("clicked", lambda _b, url=entry.portal_url: self._open_external_url(url))
+            row.add_suffix(open_btn)
+            self.factory_list.append(row)
+
+    # ------------------------------------------------------------------
+    # Step 4: Home Shell & Feel
     # ------------------------------------------------------------------
 
     def _build_step_shell(self) -> Gtk.Widget:
@@ -341,7 +534,6 @@ class RadioSetupWizard:
         grp_sh.add(sh_row)
         page.add(grp_sh)
 
-        # First-boot display & sound preferences
         grp_feel = Adw.PreferencesGroup(title="Startup, Display &amp; Sound")
         self.startup_row = Adw.ComboRow(
             title="Start On",
@@ -395,7 +587,7 @@ class RadioSetupWizard:
         return page
 
     # ------------------------------------------------------------------
-    # Step 4: Identity, Language & RTC Clock
+    # Step 5: Identity, Language, RTC Clock & CHIRP Channels
     # ------------------------------------------------------------------
 
     def _build_step_personalize(self) -> Gtk.Widget:
@@ -414,7 +606,6 @@ class RadioSetupWizard:
         grp_id.add(self.tag_row)
         page.add(grp_id)
 
-        # Language
         grp_lang = Adw.PreferencesGroup(
             title="Language",
             description="Companion bitmap fonts are bundled automatically when needed.",
@@ -435,7 +626,6 @@ class RadioSetupWizard:
         grp_lang.add(self.lang_row)
         page.add(grp_lang)
 
-        # RTC Clock & Timezone
         grp_rtc = Adw.PreferencesGroup(title="Clock &amp; Timezone")
         self.rtc_row = Adw.SwitchRow(
             title="Sync Radio Clock to This Computer",
@@ -450,10 +640,31 @@ class RadioSetupWizard:
         grp_rtc.add(self.rtc_row)
         page.add(grp_rtc)
 
+        # Optional CHIRP CSV Channel Import
+        grp_ch = Adw.PreferencesGroup(
+            title="Channels (Optional)",
+            description="Import your existing CHIRP or RepeaterBook CSV channel list right away.",
+        )
+        self.chirp_row = Adw.ActionRow(
+            title="CHIRP CSV Channel List",
+            subtitle="None selected — keep existing channels",
+        )
+        self.chirp_row.add_prefix(Gtk.Image(icon_name="network-wireless-symbolic"))
+        clear_ch = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER, visible=False, tooltip_text="Clear selection")
+        clear_ch.add_css_class("flat")
+        clear_ch.connect("clicked", lambda _b: self._clear_chirp_csv())
+        self.chirp_clear_btn = clear_ch
+        self.chirp_row.add_suffix(clear_ch)
+        pick_ch = Gtk.Button(label="Import CSV…", valign=Gtk.Align.CENTER)
+        pick_ch.connect("clicked", lambda _b: self._pick_chirp_csv())
+        self.chirp_row.add_suffix(pick_ch)
+        grp_ch.add(self.chirp_row)
+        page.add(grp_ch)
+
         return page
 
     # ------------------------------------------------------------------
-    # Step 5: Select Apps
+    # Step 6: Select Apps
     # ------------------------------------------------------------------
 
     def _build_step_apps(self) -> Gtk.Widget:
@@ -507,7 +718,7 @@ class RadioSetupWizard:
         return page
 
     # ------------------------------------------------------------------
-    # Step 6: Animated Install Progress & Completion
+    # Step 7: Animated Install Progress & Completion
     # ------------------------------------------------------------------
 
     def _build_step_install(self) -> Gtk.Widget:
@@ -516,7 +727,6 @@ class RadioSetupWizard:
             transition_duration=280,
         )
 
-        # Progress view
         prog_page = Adw.PreferencesPage()
         grp_prog = Adw.PreferencesGroup()
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
@@ -550,7 +760,6 @@ class RadioSetupWizard:
         prog_page.add(self.stages_grp)
         self.install_stack.add_named(prog_page, "progress")
 
-        # Completion view
         self.done_page = Adw.StatusPage(
             icon_name="emblem-ok-symbolic",
             title="Your Radio Is Ready!",
@@ -565,8 +774,24 @@ class RadioSetupWizard:
         return self.install_stack
 
     # ------------------------------------------------------------------
-    # Detection & Bootloader Polling
+    # Goal Selection & Detection
     # ------------------------------------------------------------------
+
+    def _select_goal(self, goal: str) -> None:
+        self._plan.goal = goal
+        self._plan.skip_flash = (goal == GOAL_CONFIGURE)
+        if goal == GOAL_RESTORE_FACTORY:
+            self._plan.firmware_path = self._factory_fw_path
+        elif goal == GOAL_INSTALL_FARAD:
+            self._plan.firmware_path = self._farad_fw_path
+        for gid, btn in self._goal_cards.items():
+            if gid == goal:
+                btn.add_css_class("selected-card")
+            else:
+                btn.remove_css_class("selected-card")
+        flow = self._active_flow()
+        self.stepper.set_steps([lbl for _id, lbl in flow])
+        self._sync_nav()
 
     def _refresh_ports_and_probe(self, *, auto_probe: bool = True) -> None:
         ports = self.runtime.port_monitor.scan()
@@ -633,42 +858,48 @@ class RadioSetupWizard:
             self.detect_badge.remove_css_class(cls)
 
         if res.state == STATE_FACTORY_BOOTLOADER:
-            self.detect_title.set_text(f"{res.model_name} Ready to Install")
+            self.detect_title.set_text(f"{res.model_name} Ready to Flash")
             self.detect_sub.set_text(f"Factory Bootloader {res.bootloader_version} detected on {res.port}")
             self.detect_badge.set_text("Bootloader Ready")
             self.detect_badge.add_css_class("dfu")
-            self._plan.skip_flash = False
-            self.skip_flash_row.set_visible(False)
+            self.bak_source_row.set_subtitle("Radio is in bootloader mode (normal-mode CPS needed to read calibration)")
+            self.bak_now_btn.set_sensitive(False)
+            self.bak_calib_sw.set_active(False)
+            self._plan.backup_calib = False
+            if self._plan.goal == GOAL_CONFIGURE:
+                self._select_goal(GOAL_INSTALL_FARAD)
 
         elif res.state == STATE_FACTORY_FIRMWARE:
-            self.detect_title.set_text(f"Factory {res.model_name} Detected")
-            ver = f" ({res.firmware_version})" if res.firmware_version else ""
-            self.detect_sub.set_text(f"Running stock factory firmware{ver}. Let's enter bootloader mode to install Farad OS.")
-            self.detect_badge.set_text("Factory Firmware")
+            fw_lbl = res.firmware_name or "Factory Firmware"
+            self.detect_title.set_text(f"{res.model_name} · {fw_lbl}")
+            self.detect_sub.set_text("Detected running stock or third-party firmware. Back up calibration first, then enter bootloader to flash.")
+            self.detect_badge.set_text(fw_lbl)
             self.detect_badge.add_css_class("warn")
-            self._plan.skip_flash = False
-            self.skip_flash_row.set_visible(False)
+            src_desc = "K8 CPS (0x020000 + Si4732 SSB patch)" if "k10" in res.model_id else "CPS EEPROM (0x1E00..0x2000 original 512 B)"
+            self.bak_source_row.set_subtitle(GLib.markup_escape_text(f"{fw_lbl} · {src_desc}"))
+            self.bak_now_btn.set_sensitive(True)
+            self.bak_calib_sw.set_active(True)
+            self._plan.backup_calib = True
             self._populate_factory_bootloader_guide()
             self._start_bl_poll()
 
         elif res.state == STATE_FARAD_FRESH:
             self.detect_title.set_text(f"{res.model_name} · Farad OS")
-            self.detect_sub.set_text("Farad OS is installed and ready for first-time personalization & apps.")
+            self.detect_sub.set_text("Farad OS is installed and ready for personalization, clock sync & apps.")
             self.detect_badge.set_text("Ready to Configure")
             self.detect_badge.add_css_class("live")
-            self._plan.skip_flash = True
-            self.skip_flash_row.set_visible(True)
-            self.skip_flash_row.set_active(True)
+            self.bak_source_row.set_subtitle("Farad OS · /sys/calib.dat &amp; KernFS snapshot")
+            self.bak_now_btn.set_sensitive(True)
+            self._select_goal(GOAL_CONFIGURE)
 
         elif res.state == STATE_FARAD_CONFIGURED:
             who = f" ({res.owner_callsign})" if res.owner_callsign else ""
             self.detect_title.set_text(f"{res.model_name}{who}")
-            self.detect_sub.set_text(f"Running {res.firmware_name} with {res.installed_apps} app(s). You can update firmware or reconfigure.")
+            self.detect_sub.set_text(f"Running {res.firmware_name} with {res.installed_apps} app(s). Reconfigure, update, or revert to factory.")
             self.detect_badge.set_text("Farad OS Connected")
             self.detect_badge.add_css_class("live")
-            self._plan.skip_flash = True
-            self.skip_flash_row.set_visible(True)
-            self.skip_flash_row.set_active(True)
+            self.bak_source_row.set_subtitle("Farad OS · /sys/calib.dat &amp; full .xfw snapshot")
+            self.bak_now_btn.set_sensitive(True)
             if res.owner_callsign and not self.callsign_row.get_text():
                 self.callsign_row.set_text(res.owner_callsign)
             self._populate_farad_reboot_guide()
@@ -677,38 +908,39 @@ class RadioSetupWizard:
             self.detect_title.set_text("Connect Your Radio")
             self.detect_sub.set_text("Plug your radio in via USB-C and turn it on, or hold PTT while powering on for bootloader mode.")
             self.detect_badge.set_text("Not Connected")
+            self.bak_now_btn.set_sensitive(False)
 
-        # Auto-match firmware image for detected model
         self._match_firmware_for_model(res.model_id)
+        self._rebuild_factory_catalog(res.model_id)
         self._sync_nav()
         return False
 
     def _populate_factory_bootloader_guide(self) -> None:
-        self.guide_grp.set_title("Enter Bootloader Mode")
+        self.guide_grp.set_title("Bootloader Entry (After Calibration Backup)")
         self.guide_grp.set_visible(True)
-
-        steps_txt = (
-            "1. Turn your radio OFF.\n"
-            "2. Hold down the PTT button on the side.\n"
-            "3. Turn the radio ON while holding PTT — the flashlight will turn on."
+        lbl = Gtk.Label(
+            label=(
+                "Tip: Click Continue to back up your original calibration first! "
+                "When ready to flash: turn radio OFF, hold PTT, and turn it ON (flashlight stays lit)."
+            ),
+            xalign=0,
+            wrap=True,
         )
-        lbl = Gtk.Label(label=steps_txt, xalign=0, wrap=True)
         self.guide_box.append(lbl)
-
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         row.append(Adw.Spinner())
-        wait_lbl = Gtk.Label(label="Listening for bootloader automatically…", xalign=0, hexpand=True)
+        wait_lbl = Gtk.Label(label="Auto-detecting bootloader if you enter it now…", xalign=0, hexpand=True)
         wait_lbl.add_css_class("caption")
         wait_lbl.add_css_class("accent")
         row.append(wait_lbl)
         self.guide_box.append(row)
 
     def _populate_farad_reboot_guide(self) -> None:
-        self.guide_grp.set_title("Firmware Options")
+        self.guide_grp.set_title("Quick Bootloader Control")
         self.guide_grp.set_visible(True)
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         lbl = Gtk.Label(
-            label="Want to flash a fresh Farad OS image? Dock can reboot your radio into bootloader mode automatically.",
+            label="Farad Dock will reboot your radio into bootloader mode automatically when flashing, or you can enter it now.",
             xalign=0,
             wrap=True,
             hexpand=True,
@@ -741,7 +973,7 @@ class RadioSetupWizard:
             self._bl_poll_id = 0
 
     def _poll_bootloader_tick(self) -> bool:
-        if self._closed or self._step != 0 or self._running:
+        if self._closed or self._current_page_id() != "detect" or self._running:
             self._bl_poll_id = 0
             return False
 
@@ -768,8 +1000,164 @@ class RadioSetupWizard:
         return False
 
     # ------------------------------------------------------------------
-    # Flavor, Firmware, Shell, Language & App Handlers
+    # Immediate Calibration Backup & Forensic Health Check
     # ------------------------------------------------------------------
+
+    def _pick_backup_dir(self) -> None:
+        dlg = Gtk.FileDialog(title="Choose Backup Folder")
+
+        def _done(d: Gtk.FileDialog, res: Any) -> None:
+            try:
+                f = d.select_folder_finish(res)
+            except Exception:
+                return
+            if f and f.get_path():
+                self._plan.backup_dir = f.get_path()
+                self.bak_dir_row.set_subtitle(GLib.markup_escape_text(f.get_path()))
+
+        dlg.select_folder(self.win, None, _done)
+
+    def _run_immediate_backup(self) -> None:
+        if self._backup_busy:
+            return
+        self._backup_busy = True
+        self.bak_now_btn.set_sensitive(False)
+        self.bak_now_btn.set_label("Backing Up…")
+        self.bak_health_grp.set_visible(True)
+        self.bak_prog_bar.set_visible(True)
+        self.bak_prog_bar.set_fraction(0.05)
+        self.bak_health_row.set_title("Reading factory calibration…")
+        self.bak_health_row.set_subtitle("Keep the radio powered ON and connected")
+
+        def _prog(f: float, msg: str) -> None:
+            GLib.idle_add(lambda: (self.bak_prog_bar.set_fraction(max(0.0, min(1.0, f))), self.bak_health_row.set_subtitle(GLib.markup_escape_text(msg)), False)[2])
+
+        def _worker() -> None:
+            try:
+                lk = self.runtime.link
+                if lk.is_rigwire:
+                    res = backup_farad_calib_and_snapshot(lk, full_snapshot=self._plan.backup_full, progress_cb=_prog)
+                elif "k10" in self._plan.model_id.lower():
+                    res = backup_k10pro_stock_calib(self._plan.port, full_flash=self._plan.backup_full, progress_cb=_prog)
+                else:
+                    res = backup_k1_k5_stock_eeprom(self._plan.port, full_eeprom=self._plan.backup_full, progress_cb=_prog)
+                save_backup_bundle(res, Path(self._plan.backup_dir) if self._plan.backup_dir else DEFAULT_BACKUP_DIR)
+                GLib.idle_add(self._on_backup_done, res)
+            except Exception as exc:
+                GLib.idle_add(self._on_backup_error, str(exc))
+
+        threading.Thread(target=_worker, daemon=True, name="farad-setup-backup").start()
+
+    def _on_backup_done(self, res: BackupResult) -> bool:
+        if self._closed:
+            return False
+        self._backup_busy = False
+        self._plan.backup_completed = True
+        self.bak_prog_bar.set_visible(False)
+        self.bak_now_btn.set_label("Backed Up")
+        self.bak_now_btn.set_sensitive(True)
+
+        insp = res.inspection
+        if insp.is_clean:
+            self.bak_health_icon.set_from_icon_name("emblem-ok-symbolic")
+            self.bak_health_icon.add_css_class("success")
+            self.bak_health_row.set_title(GLib.markup_escape_text(f"Clean Calibration · {insp.pcb_revision}"))
+        else:
+            self.bak_health_icon.set_from_icon_name("dialog-warning-symbolic")
+            self.bak_health_icon.add_css_class("warning")
+            self.bak_health_row.set_title(GLib.markup_escape_text(f"{len(insp.issues)} Issue(s) Detected · {insp.pcb_revision}"))
+
+        files_txt = ", ".join(res.files_written)
+        self.bak_health_row.set_subtitle(
+            GLib.markup_escape_text(
+                f"XTAL trim {insp.xtal_trim:+d} · Saved {files_txt} to {res.saved_dir}"
+            )
+        )
+        self._on_toast(f"Calibration backed up to {res.saved_dir.name if res.saved_dir else 'Farad Backups'}")
+        return False
+
+    def _on_backup_error(self, err: str) -> bool:
+        if self._closed:
+            return False
+        self._backup_busy = False
+        self.bak_prog_bar.set_visible(False)
+        self.bak_now_btn.set_label("Retry Backup")
+        self.bak_now_btn.set_sensitive(True)
+        self.bak_health_icon.set_from_icon_name("dialog-warning-symbolic")
+        self.bak_health_row.set_title("Backup Failed")
+        self.bak_health_row.set_subtitle(GLib.markup_escape_text(err))
+        self._on_toast(f"Backup failed: {err}")
+        return False
+
+    # ------------------------------------------------------------------
+    # Firmware, Downloads, Flavor, Shell, Language, CHIRP & Apps
+    # ------------------------------------------------------------------
+
+    def _open_external_url(self, url: str) -> None:
+        try:
+            Gtk.UriLauncher(uri=url).launch(self.win, None, None)
+        except Exception as exc:
+            self._on_toast(f"Could not open URL: {exc}")
+
+    def _download_latest_farad(self) -> None:
+        if self._dl_busy:
+            return
+        self._dl_busy = True
+        self.dl_farad_btn.set_sensitive(False)
+        self.dl_farad_btn.set_label("Checking…")
+
+        def _worker() -> None:
+            try:
+                rels = fetch_github_releases(FARAD_GITHUB_REPO, limit=5)
+                want_k10 = "k10" in self._plan.model_id.lower()
+                chosen_asset: dict[str, Any] | None = None
+                for rel in rels:
+                    for a in rel.get("assets", []):
+                        nm = str(a.get("name", "")).lower()
+                        if want_k10 and "k10" in nm:
+                            chosen_asset = a
+                            break
+                        if not want_k10 and "k10" not in nm:
+                            chosen_asset = a
+                            break
+                    if chosen_asset:
+                        break
+                if not chosen_asset:
+                    raise ValueError(f"No matching release asset found in {FARAD_GITHUB_REPO}")
+                dest, info = download_firmware_url(
+                    str(chosen_asset["url"]),
+                    expected_sha256=str(chosen_asset.get("digest", "")),
+                    progress_cb=lambda f, m: GLib.idle_add(lambda: (self.fw_row.set_subtitle(GLib.markup_escape_text(m)), False)[1]),
+                )
+                GLib.idle_add(self._on_firmware_selected, str(dest), info, False)
+            except Exception as exc:
+                GLib.idle_add(self._on_toast, f"Download failed: {exc}")
+            finally:
+                GLib.idle_add(lambda: (setattr(self, "_dl_busy", False), self.dl_farad_btn.set_sensitive(True), self.dl_farad_btn.set_label("Download Latest"), False)[3])
+
+        threading.Thread(target=_worker, daemon=True, name="farad-setup-dl").start()
+
+    def _download_factory_url(self) -> None:
+        url = self.factory_url_row.get_text().strip()
+        if not url or self._dl_busy:
+            return
+        self._dl_busy = True
+        self.factory_dl_btn.set_sensitive(False)
+        self.factory_dl_btn.set_label("Downloading…")
+
+        def _worker() -> None:
+            try:
+                dest, info = download_firmware_url(
+                    url,
+                    progress_cb=lambda f, m: GLib.idle_add(lambda: (self.factory_fw_row.set_subtitle(GLib.markup_escape_text(m)), False)[1]),
+                )
+                GLib.idle_add(self._on_firmware_selected, str(dest), info, True)
+            except Exception as exc:
+                GLib.idle_add(self._on_toast, f"Download failed: {exc}")
+            finally:
+                GLib.idle_add(lambda: (setattr(self, "_dl_busy", False), self.factory_dl_btn.set_sensitive(True), self.factory_dl_btn.set_label("Download"), False)[3])
+
+        threading.Thread(target=_worker, daemon=True, name="farad-factory-dl").start()
 
     def _apply_flavor(self, fid: str, *, update_ui: bool = True) -> None:
         fl = flavor_by_id(fid)
@@ -803,27 +1191,27 @@ class RadioSetupWizard:
             else:
                 btn.remove_css_class("selected-card")
 
-    def _on_skip_flash_toggled(self, row: Adw.SwitchRow, _pspec: Any) -> None:
-        self._plan.skip_flash = bool(row.get_active())
-        self.fw_row.set_sensitive(not self._plan.skip_flash)
-        self._sync_nav()
-
     def _match_firmware_for_model(self, model_id: str) -> None:
         found = find_firmware_for_model(model_id, REPO_ROOT)
         if found is not None:
             path, info = found
-            self._plan.firmware_path = str(path)
+            self._farad_fw_path = str(path)
+            if self._plan.goal == GOAL_INSTALL_FARAD:
+                self._plan.firmware_path = self._farad_fw_path
             self._fw_info = info
-            self.fw_row.set_title(path.name)
-            self.fw_row.set_subtitle(f"{info.get('format', 'BIN')} · {fmt_size(int(info.get('size', 0)))} · Ready for {self._probe.model_name}")
+            self.fw_row.set_title(GLib.markup_escape_text(path.name))
+            self.fw_row.set_subtitle(
+                GLib.markup_escape_text(f"{info.get('format', 'BIN')} · {fmt_size(int(info.get('size', 0)))} · Ready for {self._probe.model_name}")
+            )
         else:
             self._fw_info = None
-            if not self._plan.firmware_path:
+            if not self._farad_fw_path:
                 self.fw_row.set_title("No Local Firmware Build Found")
-                self.fw_row.set_subtitle("Choose a .xfw or .bin file to install Farad OS")
+                self.fw_row.set_subtitle("Download Latest from GitHub or choose a local .xfw / .bin file")
 
-    def _pick_firmware_file(self) -> None:
-        dlg = Gtk.FileDialog(title="Select Farad OS Firmware (.xfw or .bin)")
+    def _pick_firmware_file(self, *, for_factory: bool) -> None:
+        title = "Select Official Quansheng Factory Firmware (.bin)" if for_factory else "Select Farad OS Firmware (.xfw or .bin)"
+        dlg = Gtk.FileDialog(title=title)
         flt = Gtk.FileFilter()
         flt.set_name("Firmware Images (*.xfw, *.bin)")
         flt.add_pattern("*.xfw")
@@ -844,13 +1232,56 @@ class RadioSetupWizard:
             except Exception as exc:
                 self._on_toast(f"Invalid firmware image: {exc}")
                 return
-            self._plan.firmware_path = f.get_path()
-            self._fw_info = info
-            self.fw_row.set_title(Path(f.get_path()).name)
-            self.fw_row.set_subtitle(str(info.get("summary") or fmt_size(int(info.get("size", 0)))))
-            self._sync_nav()
+            self._on_firmware_selected(f.get_path(), info, for_factory)
 
         dlg.open(self.win, None, _done)
+
+    def _on_firmware_selected(self, path: str, info: dict[str, Any], for_factory: bool) -> bool:
+        if self._closed:
+            return False
+        name = GLib.markup_escape_text(Path(path).name)
+        summary = GLib.markup_escape_text(str(info.get("summary") or fmt_size(int(info.get("size", 0)))))
+        if for_factory:
+            self._factory_fw_path = path
+            if self._plan.goal == GOAL_RESTORE_FACTORY:
+                self._plan.firmware_path = path
+            self.factory_fw_row.set_title(name)
+            self.factory_fw_row.set_subtitle(summary)
+        else:
+            self._farad_fw_path = path
+            if self._plan.goal == GOAL_INSTALL_FARAD:
+                self._plan.firmware_path = path
+            self._fw_info = info
+            self.fw_row.set_title(name)
+            self.fw_row.set_subtitle(summary)
+        self._sync_nav()
+        return False
+
+    def _pick_chirp_csv(self) -> None:
+        dlg = Gtk.FileDialog(title="Select CHIRP / RepeaterBook CSV")
+        flt = Gtk.FileFilter()
+        flt.set_name("CSV Channel Lists (*.csv)")
+        flt.add_pattern("*.csv")
+        store = Gio.ListStore.new(Gtk.FileFilter)
+        store.append(flt)
+        dlg.set_filters(store)
+
+        def _done(d: Gtk.FileDialog, res: Any) -> None:
+            try:
+                f = d.open_finish(res)
+            except Exception:
+                return
+            if f and f.get_path():
+                self._plan.chirp_csv_path = f.get_path()
+                self.chirp_row.set_subtitle(GLib.markup_escape_text(Path(f.get_path()).name))
+                self.chirp_clear_btn.set_visible(True)
+
+        dlg.open(self.win, None, _done)
+
+    def _clear_chirp_csv(self) -> None:
+        self._plan.chirp_csv_path = ""
+        self.chirp_row.set_subtitle("None selected — keep existing channels")
+        self.chirp_clear_btn.set_visible(False)
 
     def _on_lang_selected(self, row: Adw.ComboRow, _pspec: Any) -> None:
         idx = int(row.get_selected())
@@ -865,7 +1296,7 @@ class RadioSetupWizard:
                 chosen.append(fname)
                 total_bytes += sz
         self._plan.selected_packages = chosen
-        if self._step == 4:
+        if self._current_page_id() == "apps":
             self.footer_hint.set_text(f"{len(chosen)} app{'s' if len(chosen) != 1 else ''} selected · {fmt_size(total_bytes)}")
 
     def _tick_clock_label(self) -> bool:
@@ -896,58 +1327,74 @@ class RadioSetupWizard:
             return
         if self._running:
             return
-        if self._step < len(_STEP_IDS) - 1:
+        flow = self._active_flow()
+        if self._step < len(flow) - 1:
             self._set_step(self._step + 1)
-            if self._step == len(_STEP_IDS) - 1:
+            if self._current_page_id() == "install":
                 self._start_install()
 
     def _set_step(self, idx: int) -> None:
-        idx = max(0, min(len(_STEP_IDS) - 1, idx))
+        flow = self._active_flow()
+        idx = max(0, min(len(flow) - 1, idx))
         self._step = idx
         self.stepper.set_step(idx)
-        self.stack.set_visible_child_name(_STEP_IDS[idx])
-        if idx != 0:
+        page_id = flow[idx][0]
+        self.stack.set_visible_child_name(page_id)
+        if page_id != "detect":
             self._stop_bl_poll()
         self._sync_nav()
 
     def _sync_nav(self) -> None:
+        flow = self._active_flow()
+        page_id = self._current_page_id()
+        is_penultimate = (self._step == len(flow) - 2)
+
         if self._completed:
             self.back_btn.set_visible(False)
-            self.next_btn.set_label("Start Using Radio")
+            self.next_btn.set_label("Done")
             self.next_btn.set_sensitive(True)
             self.footer_hint.set_text("")
             return
 
         if self._running:
             self.back_btn.set_visible(False)
-            self.next_btn.set_label("Installing…")
+            self.next_btn.set_label("Working…")
             self.next_btn.set_sensitive(False)
             return
 
         self.back_btn.set_visible(self._step > 0)
-        if self._step == 0:
-            can_go = self._probe.state in (STATE_FACTORY_BOOTLOADER, STATE_FARAD_FRESH, STATE_FARAD_CONFIGURED)
+
+        if page_id == "detect":
+            can_go = self._probe.state != STATE_UNKNOWN
+            if self._plan.goal == GOAL_CONFIGURE and not self._probe.is_farad:
+                can_go = False
             self.next_btn.set_label("Continue")
             self.next_btn.set_sensitive(can_go)
-            if self._probe.state == STATE_FACTORY_FIRMWARE:
-                self.footer_hint.set_text("Enter bootloader mode to continue")
-            elif self._probe.state == STATE_UNKNOWN:
+            if self._probe.state == STATE_UNKNOWN:
                 self.footer_hint.set_text("Connect a radio to begin")
+            elif self._plan.goal == GOAL_CONFIGURE and not self._probe.is_farad:
+                self.footer_hint.set_text("Install Farad OS first to personalize this radio")
             else:
                 self.footer_hint.set_text(self._probe.model_name)
-        elif self._step == 1:
-            need_fw = not self._plan.skip_flash
+        elif page_id == "flavor":
+            has_fw = bool(self._plan.firmware_path)
             self.next_btn.set_label("Continue")
-            self.next_btn.set_sensitive((not need_fw) or bool(self._plan.firmware_path))
-            self.footer_hint.set_text("" if (not need_fw or self._plan.firmware_path) else "Choose a firmware image to continue")
-        elif self._step == 4:
-            self.next_btn.set_label("Install & Finish")
+            self.next_btn.set_sensitive(has_fw)
+            self.footer_hint.set_text("" if has_fw else "Download or choose a Farad OS image to continue")
+        elif page_id == "factory":
+            has_fw = bool(self._plan.firmware_path)
+            self.next_btn.set_label("Restore Factory Firmware")
+            self.next_btn.set_sensitive(has_fw)
+            self.footer_hint.set_text("" if has_fw else "Choose an official Quansheng .bin file to continue")
+        elif is_penultimate:
+            self.next_btn.set_label("Apply & Finish" if self._plan.goal == GOAL_CONFIGURE else "Install & Finish")
             self.next_btn.set_sensitive(True)
-            self._sync_selected_apps()
+            if page_id == "apps":
+                self._sync_selected_apps()
         else:
             self.next_btn.set_label("Continue")
             self.next_btn.set_sensitive(True)
-            self.footer_hint.set_text(f"Step {self._step + 1} of {len(_STEP_IDS)}")
+            self.footer_hint.set_text(f"Step {self._step + 1} of {len(flow)}")
 
     def _start_install(self) -> None:
         self._running = True
@@ -957,10 +1404,11 @@ class RadioSetupWizard:
         self.install_stack.set_visible_child_name("progress")
         self.prog_bar.set_fraction(0.0)
         self.prog_speed.set_text("")
-        self.prog_headline.set_text("Starting radio setup…")
+        self.prog_headline.set_text(
+            "Restoring factory firmware…" if self._plan.goal == GOAL_RESTORE_FACTORY else "Starting radio setup…"
+        )
         self._sync_nav()
 
-        # Build visual stage checklist
         for _sid, (row, _box) in self._stage_widgets.items():
             self.stages_grp.remove(row)
         self._stage_widgets.clear()
@@ -1034,13 +1482,26 @@ class RadioSetupWizard:
         self.dialog.set_can_close(True)
         self.stepper.set_completed_all(True)
 
+        is_restore = summary.get("goal") == GOAL_RESTORE_FACTORY
+        if is_restore:
+            self.done_page.set_title("Factory Firmware Restored")
+            self.done_page.set_description("Your radio has been reverted to official Quansheng stock firmware.")
+        else:
+            self.done_page.set_title("Your Radio Is Ready!")
+            self.done_page.set_description("Farad OS, preferences, and selected apps have been installed.")
+
         bits: list[str] = []
+        if summary.get("backup_dir"):
+            bits.append(f"Backup saved ({Path(summary['backup_dir']).name})")
         if summary.get("flashed"):
-            bits.append("Farad OS installed")
+            bits.append("Factory FW restored" if is_restore else "Farad OS installed")
         if summary.get("rtc_synced"):
             bits.append("Clock synced")
         if summary.get("language_installed"):
             bits.append(f"Language: {summary['language_installed']}")
+        ch_n = int(summary.get("channels_imported") or 0)
+        if ch_n:
+            bits.append(f"{ch_n} channels imported")
         apps_n = len(summary.get("apps_installed") or [])
         if apps_n:
             bits.append(f"{apps_n} app{'s' if apps_n != 1 else ''} installed")
@@ -1050,7 +1511,7 @@ class RadioSetupWizard:
         self.done_summary_lbl.set_text(" · ".join(bits))
         self.install_stack.set_visible_child_name("done")
         self._sync_nav()
-        self._on_toast("Radio setup complete!")
+        self._on_toast("Factory firmware restored!" if is_restore else "Radio setup complete!")
         return False
 
     def _on_install_error(self, message: str) -> bool:
@@ -1082,7 +1543,7 @@ def open_setup_wizard(
     on_toast: Callable[[str], None],
     initial_probe: RadioProbeResult | None = None,
 ) -> RadioSetupWizard:
-    """Create and present the First-Time Radio Setup Wizard dialog."""
+    """Create and present the First-Time Radio Setup & Lifecycle Wizard dialog."""
     wiz = RadioSetupWizard(win, runtime, on_toast=on_toast, initial_probe=initial_probe)
     wiz.present()
     return wiz

@@ -15,6 +15,9 @@ for p in (REPO_ROOT / "dock" / "src", REPO_ROOT / "tools"):
         sys.path.insert(0, s)
 
 from farad_dock.device.onboarding import (  # noqa: E402
+    GOAL_CONFIGURE,
+    GOAL_INSTALL_FARAD,
+    GOAL_RESTORE_FACTORY,
     SETUP_FLAVORS,
     STATE_FACTORY_BOOTLOADER,
     STATE_FACTORY_FIRMWARE,
@@ -28,6 +31,13 @@ from farad_dock.device.onboarding import (  # noqa: E402
     probe_radio_state,
     run_setup_pipeline,
 )
+from farad_dock.device.stock_ops import (  # noqa: E402
+    BackupResult,
+    factory_entries_for_model,
+    identify_third_party_firmware,
+    save_backup_bundle,
+)
+from farad_dock.device.stock_calib import inspect_calib  # noqa: E402
 from farad_dock.device.radio_config import (  # noqa: E402
     CONFIG_DOMAINS,
     SYS_DOMAIN_IDX,
@@ -111,17 +121,62 @@ class TestOnboardingWizard(unittest.TestCase):
         self.assertEqual(flavor_by_id("unknown-id").id, "standard")
 
         plan = SetupPlan(
+            goal=GOAL_INSTALL_FARAD,
             skip_flash=False,
             firmware_path="/tmp/farad.xfw",
+            backup_calib=True,
             sync_rtc=True,
             lang_code="de",
+            chirp_csv_path="/tmp/repeaters.csv",
             selected_packages=["vfo.pkg", "settings.pkg"],
         )
         stages = [s.id for s in build_stage_list(plan)]
-        self.assertEqual(stages, ["flash", "rtc", "settings", "language", "apps"])
+        self.assertEqual(stages, ["backup", "flash", "rtc", "settings", "language", "channels", "apps"])
 
-        plan_no_flash = SetupPlan(skip_flash=True, sync_rtc=False, lang_code="en", selected_packages=[])
+        plan_restore = SetupPlan(
+            goal=GOAL_RESTORE_FACTORY,
+            firmware_path="/tmp/stock.bin",
+            backup_calib=True,
+        )
+        self.assertEqual([s.id for s in build_stage_list(plan_restore)], ["backup", "flash"])
+
+        plan_no_flash = SetupPlan(
+            goal=GOAL_CONFIGURE,
+            skip_flash=True,
+            backup_calib=False,
+            sync_rtc=False,
+            lang_code="en",
+            selected_packages=[],
+        )
         self.assertEqual([s.id for s in build_stage_list(plan_no_flash)], ["settings"])
+
+    def test_third_party_firmware_id_and_backup_bundle(self) -> None:
+        import tempfile
+
+        self.assertIn("IJV", identify_third_party_firmware("IJV_v3.20"))
+        self.assertIn("Egzumer", identify_third_party_firmware("egzumer_0.22"))
+        self.assertIn("F4HWN", identify_third_party_firmware("F4HWN v3.5"))
+        self.assertIn("K10 Pro", identify_third_party_firmware("8.02.16"))
+
+        entries = factory_entries_for_model("k10-pro")
+        self.assertEqual(entries[0].model_id, "k10-pro")
+
+        calib = bytes(512)
+        res = BackupResult(
+            source_label="IJV Firmware (v3.20)",
+            model_id="k1",
+            calib_original=calib,
+            calib_farad=calib,
+            inspection=inspect_calib(calib),
+            full_dump=bytes(8192),
+            full_ext=".eeprom.bin",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = save_backup_bundle(res, Path(tmp))
+            assert saved.saved_dir is not None
+            self.assertTrue((saved.saved_dir / "calib_original.bin").is_file())
+            self.assertTrue((saved.saved_dir / "radio_backup.eeprom.bin").is_file())
+            self.assertTrue((saved.saved_dir / "backup_info.json").is_file())
 
     def test_probe_radio_state_classification(self) -> None:
         bl_link = _MockLink(mode="stock_bl")
@@ -163,6 +218,7 @@ class TestOnboardingWizard(unittest.TestCase):
         plan = SetupPlan(
             port="/dev/ttyACM0",
             skip_flash=True,
+            backup_calib=False,
             launcher_style=1,
             startup_app=1,
             ui_animations=2,

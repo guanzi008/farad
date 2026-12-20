@@ -56,6 +56,13 @@ class StepIndicator(Gtk.DrawingArea):
     def current_step(self) -> int:
         return self._current
 
+    def set_steps(self, steps: list[str]) -> None:
+        self._steps = list(steps)
+        self._current = min(self._current, max(0, len(self._steps) - 1))
+        self._max_reached = min(self._max_reached, self._current)
+        self._anim_pos = float(self._current)
+        self.queue_draw()
+
     def set_step(self, index: int, *, completed_all: bool = False) -> None:
         idx = max(0, min(len(self._steps) - 1, int(index)))
         self._current = idx
