@@ -176,6 +176,8 @@ fn activate_bg_slot(
 ) -> Result<LoadedSlot, KrxLaunchError> {
     use super::background::BgManager;
     BgManager::activate(bg_slot_idx, entry_thumb, got_base);
+    #[cfg(feature = "app_hibernation")]
+    BgManager::restore_slot_tail(bg_slot_idx);
     if let Some(pcb) = crate::orchestrator::proc_table_mut().find_mut(pid) {
         pcb.mem_bytes = dst_cap as u16;
         pcb.set_state(kernel::proc::ProcState::ServiceIdle);
@@ -403,15 +405,24 @@ fn load_krx_into_slot(
     };
 
     let pid = if spawn {
-        crate::orchestrator::proc_table_mut()
-            .spawn_or_recycle(
+        let mut spawned = crate::orchestrator::proc_table_mut().spawn_or_recycle(
+            app_name,
+            app_id,
+            prio,
+            kernel::proc::ExecType::RelocatableNative,
+            required_caps,
+        );
+        if spawned.is_err() && !is_bg && BgManager::reclaim_one_slot() {
+            zone_a_off = crate::data::arena::zone_a_used_bytes();
+            spawned = crate::orchestrator::proc_table_mut().spawn_or_recycle(
                 app_name,
                 app_id,
                 prio,
                 kernel::proc::ExecType::RelocatableNative,
                 required_caps,
-            )
-            .map_err(|_| KrxLaunchError::InsufficientRam)?
+            );
+        }
+        spawned.map_err(|_| KrxLaunchError::InsufficientRam)?
     } else {
         kernel::proc::Pid(0)
     };

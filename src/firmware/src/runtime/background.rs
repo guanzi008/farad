@@ -321,8 +321,9 @@ impl BgManager {
         best
     }
 
-    /// Cleanly evict Zone A slot `idx` (invoking `KRX_OP_EXIT`, recording its `pkg_ino` for
-    /// auto-respawn if `suspend` is true, and atomically reaping PCB/services/leases/IPC).
+    /// Cleanly evict Zone A slot `idx` (invoking `KRX_OP_EXIT`, optionally hibernating its
+    /// mutable tail when `app_hibernation` is enabled, recording its `pkg_ino` for auto-respawn
+    /// if `suspend` is true, and atomically reaping PCB/services/leases/IPC).
     #[inline(never)]
     fn evict_slot(idx: usize, suspend: bool) {
         let Some(s) = slots_ref().get(idx).copied() else {
@@ -332,6 +333,8 @@ impl BgManager {
             return;
         }
         if suspend && s.pkg_ino != 0 {
+            #[cfg(feature = "app_hibernation")]
+            Self::hibernate_slot_tail(&s);
             Self::record_suspended_ino(s.pkg_ino);
         }
         if s.entry_point != 0 {
@@ -340,6 +343,81 @@ impl BgManager {
         Self::stop_pid(s.pid);
         if s.pid.0 != 0 {
             crate::orchestrator::reap_pid_only(s.pid);
+        }
+    }
+
+    #[cfg(feature = "app_hibernation")]
+    fn hibernate_slot_tail(s: &BgSlot) {
+        let arena_base = crate::data::arena::arena_base_ptr() as usize;
+        let slot_start = arena_base + s.arena_off as usize;
+        let slot_end = arena_base + s.end_off();
+        let got = s.got_base as usize;
+        if got > slot_start && got < slot_end {
+            let len = slot_end - got;
+            if len <= 480 {
+                let tail = unsafe { core::slice::from_raw_parts(got as *const u8, len) };
+                let _ = super::swap::AppSwapManager::swap_out_tiered(
+                    0x80 | (s.pkg_ino as usize & 0x7F),
+                    tail,
+                    Some(crate::services::storage_mut()),
+                    super::swap::SwapPolicy::RamThenFlash,
+                );
+            }
+        }
+    }
+
+    /// Restore a previously hibernated Zone A daemon's mutable tail (zero-cost no-op if none).
+    #[cfg(feature = "app_hibernation")]
+    pub fn restore_slot_tail(slot_idx: usize) {
+        let Some(s) = slots_ref().get(slot_idx).copied() else {
+            return;
+        };
+        if !s.active || s.pkg_ino == 0 {
+            return;
+        }
+        let arena_base = crate::data::arena::arena_base_ptr() as usize;
+        let slot_start = arena_base + s.arena_off as usize;
+        let slot_end = arena_base + s.end_off();
+        let got = s.got_base as usize;
+        if got > slot_start && got < slot_end {
+            let len = slot_end - got;
+            if len <= 480 {
+                let tail = unsafe { core::slice::from_raw_parts_mut(got as *mut u8, len) };
+                let _ = super::swap::AppSwapManager::swap_in_tiered(
+                    0x80 | (s.pkg_ino as usize & 0x7F),
+                    tail,
+                    Some(crate::services::storage_mut()),
+                );
+            }
+        }
+    }
+
+    /// Suspend and reap a single lowest-priority non-`Safety` Zone A slot (used to recover
+    /// when `PROC_TABLE` is full so foreground launches never fail with `Out of RAM.`).
+    #[inline(never)]
+    pub fn reclaim_one_slot() -> bool {
+        let mut victim: Option<usize> = None;
+        for (idx, s) in slots_ref().iter().enumerate() {
+            if !s.active || s.priority == Priority::Safety {
+                continue;
+            }
+            let replace = match victim {
+                None => true,
+                Some(v) => {
+                    let cur = &slots_ref()[v];
+                    (s.priority as u8) < (cur.priority as u8)
+                        || (s.priority == cur.priority && s.end_off() > cur.end_off())
+                }
+            };
+            if replace {
+                victim = Some(idx);
+            }
+        }
+        if let Some(idx) = victim {
+            Self::evict_slot(idx, true);
+            true
+        } else {
+            false
         }
     }
 
@@ -1012,11 +1090,11 @@ pub(crate) mod tests {
                             0x2000_0001 + off,
                             (0x2000_0040 + off) as u32
                         ));
-                        // Resync shadow table (alloc_slot may have evicted lower-priority slots).
-                        for (k, s) in slots_ref().iter().enumerate() {
-                            live[k] = (s.active, s.pid.0, s.arena_off, s.arena_len, s.priority);
-                        }
                         alloc_ok += 1;
+                    }
+                    // Resync shadow table (alloc_slot may have evicted lower-priority slots).
+                    for (k, s) in slots_ref().iter().enumerate() {
+                        live[k] = (s.active, s.pid.0, s.arena_off, s.arena_len, s.priority);
                     }
                 }
                 5..=7 => {
@@ -1303,9 +1381,12 @@ pub(crate) mod tests {
 
         // Foreground app needing 5,632 B evicts every non-Safety slot (recording their inodes),
         // leaving ONLY Safety (Pid 30, 512 B).
+        assert!(BgManager::reclaim_one_slot());
+        assert_eq!(BgManager::active_count(), 5);
         let after = BgManager::reclaim_for_foreground(5632);
         assert_eq!(after, 512);
         assert_eq!(BgManager::active_count(), 1);
+        assert!(!BgManager::reclaim_one_slot());
         assert!(BgManager::has_suspended());
         let susp2 = BgManager::take_suspended_inos();
         assert!(susp2.contains(&102));
