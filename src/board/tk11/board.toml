@@ -73,3 +73,11 @@ build = "stage0"
 emu = "none"
 hil_rx = "pending-bench"
 hil_tx_dummy_load = "pending-bench"
+
+# Optional future expansion coprocessor slot (UART/SPI bridge; 0 Flash cost when absent).
+[[coproc]]
+id = 0
+name = "expansion"
+bus = "uart"
+protocol = "rigwire"
+present = false

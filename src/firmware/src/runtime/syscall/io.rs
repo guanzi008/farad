@@ -169,6 +169,54 @@ unsafe fn serial_xfer(is_write: bool, ptr: usize, len: usize) -> usize {
 pub unsafe fn op_io_serial(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::io_serial;
     let sub = a0 as u8;
+    #[cfg(feature = "target_k10pro")]
+    if ((a0 >> 8) as u8) == 2 {
+        // Coprocessor UART slot 0 (K10 Pro PHY6235SC over USART3 + BK4829 GPIO5 power gate).
+        // Lean direct SR/DR byte pipe (~60 B on K10Pro, 0 B on UV-K1/K5v3).
+        const USART3_SR: *const u32 = 0x4000_4800 as *const u32;
+        const USART3_DR: *mut u32 = 0x4000_4804 as *mut u32;
+        match sub {
+            io_serial::WRITE | io_serial::READ => {
+                let len = (a2 as u16) as usize;
+                let is_write = sub == io_serial::WRITE;
+                if !super::guest_range_valid(a1, len, !is_write) {
+                    return 0;
+                }
+                if is_write {
+                    let src = unsafe { core::slice::from_raw_parts(a1 as *const u8, len) };
+                    for &b in src {
+                        unsafe {
+                            while (USART3_SR.read_volatile() & (1 << 7)) == 0 {}
+                            USART3_DR.write_volatile(b as u32);
+                        }
+                    }
+                    return len;
+                }
+                let dst = unsafe { core::slice::from_raw_parts_mut(a1 as *mut u8, len) };
+                let mut n = 0usize;
+                while n < len && (unsafe { USART3_SR.read_volatile() } & (1 << 5)) != 0 {
+                    dst[n] = unsafe { USART3_DR.read_volatile() as u8 };
+                    n += 1;
+                }
+                return n;
+            }
+            io_serial::FLUSH => {
+                if a1 <= 1 {
+                    bsp::Board::set_bk_gpio(
+                        &mut bsp::RadioBus,
+                        bsp::pins::BK_GPIO_BT_EN,
+                        a1 != 0,
+                    );
+                } else {
+                    unsafe {
+                        while (USART3_SR.read_volatile() & (1 << 6)) == 0 {}
+                    }
+                }
+                return 0;
+            }
+            _ => return 0,
+        }
+    }
     match sub {
         io_serial::WRITE | io_serial::READ => unsafe {
             serial_xfer(sub == io_serial::WRITE, a1, (a2 as u16) as usize)
