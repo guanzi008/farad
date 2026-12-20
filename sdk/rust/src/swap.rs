@@ -16,6 +16,9 @@ pub const SWAP: Service = Service(SVC_SWAP);
 /// Checkpoint `data` (`1..=480 B`) under actor `key` (`0..=127` for foreground apps).
 #[inline(always)]
 pub fn put(api: &KrxApiTable, key: u8, data: &[u8]) -> bool {
+    if data.is_empty() || data.len() > 480 {
+        return false;
+    }
     let req = KrxSwapReq {
         key: (key & 0x7F) as u16,
         len: data.len() as u16,
@@ -28,9 +31,12 @@ pub fn put(api: &KrxApiTable, key: u8, data: &[u8]) -> bool {
 /// Restore a previously checkpointed state for `key`. Returns restored byte count (`0` if absent).
 #[inline(always)]
 pub fn get(api: &KrxApiTable, key: u8, out: &mut [u8]) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
     let req = KrxSwapReq {
         key: (key & 0x7F) as u16,
-        len: out.len() as u16,
+        len: out.len().min(480) as u16,
         ptr: out.as_mut_ptr() as u32,
         reserved: [0; 2],
     };

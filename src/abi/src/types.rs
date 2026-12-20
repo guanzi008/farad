@@ -1967,6 +1967,9 @@ pub const KRX_SYS_INFO_FLAG_HAS_GNSS: u16 = 1 << 6;
 pub const KRX_SYS_INFO_FLAG_HAS_SI4732: u16 = 1 << 7;
 pub const KRX_SYS_INFO_FLAG_HAS_BLUETOOTH: u16 = 1 << 8;
 
+/// Universal service-call convention (`Op::ProcCtl(SVC_RES)` / `KrxApiTable::call_service`):
+/// op `0` is answered by every provider with its interface version (`>= 1`, availability probe).
+pub const SVC_OP_PROBE: u32 = 0;
 /// Well-known `ServiceRegistry` ID for the Zone A push-notification daemon (`notifyd.dmn`).
 pub const SVC_NOTIFY: u16 = 0x4E54; // "NT"
 /// Well-known `ServiceRegistry` ID for the modular zero-wear swap daemon (`swap.dmn`).
@@ -2066,9 +2069,6 @@ pub struct KrxTunerStatus {
 
 const _: () = assert!(core::mem::size_of::<KrxTunerCfg>() == 16);
 const _: () = assert!(core::mem::size_of::<KrxTunerStatus>() == 16);
-/// Universal service-call convention (`Op::ProcCtl(SVC_RES)` / `KrxApiTable::call_service`):
-/// op `0` is answered by every provider with its interface version (availability probe).
-pub const SVC_OP_PROBE: u32 = 0;
 /// `notifyd` op: post/update the `KrxNotify` at `param` (returns `0` on success).
 pub const NOTIFY_OP_POST: u32 = 1;
 /// `notifyd` op: dismiss the banner whose `tag_id` equals `param as u16` (`0` = any).

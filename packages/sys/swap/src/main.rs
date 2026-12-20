@@ -23,8 +23,8 @@
 #![no_main]
 
 use kern_sdk::types::{
-    KrxSwapReq, SVC_SWAP, SWAP_MODE_AUTO, SWAP_MODE_DISABLED, SWAP_MODE_RAM_ONLY, SWAP_OP_CFG,
-    SWAP_OP_CLEAR, SWAP_OP_GET, SWAP_OP_PURGE, SWAP_OP_PUT, SWAP_OP_STATS,
+    KrxSwapReq, SVC_OP_PROBE, SVC_SWAP, SWAP_MODE_AUTO, SWAP_MODE_DISABLED, SWAP_MODE_RAM_ONLY,
+    SWAP_OP_CFG, SWAP_OP_CLEAR, SWAP_OP_GET, SWAP_OP_PURGE, SWAP_OP_PUT, SWAP_OP_STATS,
 };
 use kern_sdk::util::subslice;
 use kern_sdk::{KRX_OP_EXIT, KRX_OP_START, KrxApiTable, Op, krx_entry, sub};
@@ -301,6 +301,7 @@ unsafe extern "C" fn service(op: u32, api: *const KrxApiTable, param: *const ())
     }
     s.busy = 1;
     let res = match op {
+        SVC_OP_PROBE => 1,
         SWAP_OP_PUT if !param.is_null() => op_put(api, s, unsafe { &*(param as *const KrxSwapReq) }),
         SWAP_OP_GET if !param.is_null() => op_get(api, s, unsafe { &*(param as *const KrxSwapReq) }),
         SWAP_OP_CLEAR => {
