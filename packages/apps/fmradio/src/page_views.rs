@@ -7,8 +7,8 @@ mod shared;
 use kern_sdk::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB,
     KRX_CUSTOM_TRAY_ACTIVE, KRX_CUSTOM_TRAY_PERSIST, KRX_ICON_CUSTOM_0, KRX_STATUS_DIVIDER,
-    KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KrxApiTable, KrxRadioState, Op, div_rem_10_u16,
-    krx_entry, prop, sub,
+    KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxRadioState,
+    KrxStatusBar, KrxWidget, Op, div_rem_10_u16, icon, krx_entry, prop, sub,
     util::{copy_bytes, push_u16_dec, subslice, udiv32},
 };
 use shared::*;
@@ -16,8 +16,14 @@ use shared::*;
 /// 5x5 iconic broadcast FM wave glyph (MSB-first in bits 7..3 per `gfx::draw_bitmap`).
 static FM_ICON_5X5: [u8; 5] = [0xA8, 0x70, 0x20, 0x20, 0x70];
 
-fn update_status_bar(api: &KrxApiTable, st: &mut FmState) {
-    let sb = &mut st.sb;
+fn update_status_bar(api: &KrxApiTable, st: &FmState) {
+    let mut sb = unsafe { core::mem::MaybeUninit::<KrxStatusBar>::uninit().assume_init() };
+    let p = &mut sb as *mut KrxStatusBar as *mut u8;
+    let mut k = 0usize;
+    while k < core::mem::size_of::<KrxStatusBar>() {
+        unsafe { *p.add(k) = 0; }
+        k += 1;
+    }
     sb.flags = KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_HAS_SIGNAL;
     let r = st.st.rssi;
     sb.signal_level = u8::from(r >= 12) + u8::from(r >= 24) + u8::from(r >= 38) + u8::from(r >= 54);
@@ -25,12 +31,9 @@ fn update_status_bar(api: &KrxApiTable, st: &mut FmState) {
     while i < 5 { sb.custom_icon_0[i] = FM_ICON_5X5[i]; i += 1; }
     sb.left_icons[0] = KRX_ICON_CUSTOM_0;
     sb.left_icon_count = 1;
-    sb.title[0] = 0;
-    sb.center[0] = 0;
-    sb.badge[0] = 0;
     sb.tray_icon_id = if st.bg_listen != 0 { KRX_ICON_CUSTOM_0 } else { 0 };
     sb.custom_flags = if st.bg_listen != 0 { KRX_CUSTOM_TRAY_PERSIST | KRX_CUSTOM_TRAY_ACTIVE } else { 0 };
-    api.set_status_bar(sb);
+    api.set_status_bar(&sb);
 }
 
 #[inline(never)]
@@ -46,7 +49,7 @@ fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], color: u8, align: i16) {
 #[inline(never)]
 fn draw_spectrum_view(api: &KrxApiTable, st: &FmState) {
     let (bmin, bmax) = band_lim(st.cfg.band);
-    let mut b = [0u8; 20];
+    let mut b = unsafe { core::mem::MaybeUninit::<[u8; 20]>::uninit().assume_init() };
     let (q1, d0) = div_rem_10_u16(st.freq_10khz);
     let (mhz, d1) = div_rem_10_u16(q1);
     let p = push_u16_dec(&mut b, 0, mhz, 1);
@@ -92,41 +95,51 @@ fn draw_spectrum_view(api: &KrxApiTable, st: &FmState) {
 #[inline(never)]
 fn draw_list_view(api: &KrxApiTable, st: &FmState) {
     if st.preset_count == 0 {
-        txt(api, 64, 30, b"No Saved Stations", COLOR_FILL, ALIGN_CENTER);
-        txt(api, 64, 40, b"Hold * to Auto-Scan", COLOR_FILL, ALIGN_CENTER);
+        api.draw_icon(60, 18, icon::SEARCH, COLOR_FILL);
+        txt(api, 64, 34, b"No Saved Stations", COLOR_FILL, ALIGN_CENTER);
+        txt(api, 64, 44, b"Hold * to Auto-Scan", COLOR_FILL, ALIGN_CENTER);
         return;
     }
-    let mut b = [0u8; 22];
+    let mut lbl = unsafe { core::mem::MaybeUninit::<[u8; 12]>::uninit().assume_init() };
+    let mut val = unsafe { core::mem::MaybeUninit::<[u8; 8]>::uninit().assume_init() };
     let mut row = 0u8;
     while row < 4 {
         let idx = (st.list_scroll + row) as usize;
         if idx >= st.preset_count as usize { break; }
-        let y = 11 + (row as i16) * 11;
-        let sel = idx == st.mr_idx as usize;
-        if sel { rect(api, 0, y, 128, 10, COLOR_FILL); }
-        let fg = if sel { COLOR_CLEAR } else { COLOR_FILL };
-
-        let p = push_u16_dec(&mut b, 0, idx as u16 + 1, 2);
-        b[p] = if (st.preset_flags[idx] & PF_FAVORITE) != 0 { b'*' } else { b' ' };
+        let name = &st.preset_names[idx];
+        let mut lp = 0usize;
+        if name[0] != 0 {
+            while lp < 8 && name[lp] != 0 { lbl[lp] = name[lp]; lp += 1; }
+        } else {
+            lp = copy_bytes(&mut lbl, 0, b"Station ");
+            lp = push_u16_dec(&mut lbl, lp, idx as u16 + 1, 2);
+        }
         let (q1, d0) = div_rem_10_u16(st.presets[idx]);
         let (mhz, d1) = div_rem_10_u16(q1);
-        let p = push_u16_dec(&mut b, p + 1, mhz, 3);
-        b[p] = b'.';
-        b[p + 1] = b'0' + d1;
-        b[p + 2] = b'0' + d0;
-        let mut p = p + 3;
-        let name = &st.preset_names[idx];
-        if name[0] != 0 {
-            b[p] = b' ';
-            p += 1;
-            let mut k = 0usize;
-            while k < 8 && name[k] != 0 && p < 22 { b[p] = name[k]; p += 1; k += 1; }
-        }
-        txt(api, 2, y + 7, subslice(&b, 0, p), fg, ALIGN_LEFT);
+        let vp = push_u16_dec(&mut val, 0, mhz, 1);
+        val[vp] = b'.';
+        val[vp + 1] = b'0' + d1;
+        val[vp + 2] = b'0' + d0;
+        let ic = if (st.preset_flags[idx] & PF_FAVORITE) != 0 { icon::STAR } else { icon::BOOKMARK };
+        let desc = KrxWidget {
+            p0: lbl.as_ptr(),
+            p1: val.as_ptr(),
+            x: 2,
+            y: 10 + (row as i16) * 13,
+            len0: lp as u16,
+            len1: (vp + 3) as u16,
+            extra: st.tick_div as u16,
+            w: 120,
+            h: 13,
+            a: u8::from(idx == st.mr_idx as usize),
+            b: ic,
+            _pad: [0; 2],
+        };
+        let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const desc as usize, 0);
         row += 1;
     }
-    rect(api, 0, 55, 128, 1, COLOR_FILL);
-    txt(api, 64, 62, b"MENU:Go *:Fav #:Del", COLOR_FILL, ALIGN_CENTER);
+    rect(api, 0, 62, 128, 2, COLOR_CLEAR);
+    api.draw_scrollbar(125, 10, 52, (st.list_scroll as u16) * 13, (st.preset_count as u16) * 13, 52);
 }
 
 fn spec_peak_jump(api: &KrxApiTable, st: &mut FmState, up: bool) {

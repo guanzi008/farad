@@ -737,3 +737,66 @@ fn zone_a_priority_eviction_and_compaction_preserves_radio_driver_above_idle_dae
 
     BgManager::reset();
 }
+
+#[test]
+fn dual_ended_arena_allows_radio_driver_load_after_top_aligned_fg_app() {
+    let _g = BgTestGuard::lock();
+    // Simulate a top-aligned P1 foreground app (e.g. fmradio.pkg: 4,096 B) anchored at the top
+    // of TRANSIENT_ARENA (6,656 - 4,096 = 2,560), leaving full contiguous [0..2,560] for Zone A.
+    let fg_need = 4096usize;
+    let fg_off = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_need) & !7;
+    assert_eq!(fg_off, 2560);
+    {
+        let fg = crate::runtime::native_runner::slot_mut();
+        fg.is_loaded = true;
+        fg.arena_off = fg_off as u16;
+    }
+
+    // Load Idle daemon first (1,856 B), then Radio driver (2,048 B > 1,856 B!).
+    // Radio driver MUST evict Idle daemon and fit cleanly inside [0..2,560] without Err 07.
+    let (s_idle, off_idle) = BgManager::alloc_slot(
+        Pid(60),
+        KrxExecType::Daemon,
+        Priority::Idle,
+        CapabilitySet::NONE,
+        1856,
+        100,
+    )
+    .unwrap();
+    BgManager::set_slot_ino(s_idle, 301);
+    assert_eq!(off_idle, 0);
+
+    let (s_radio, off_radio) = BgManager::alloc_slot(
+        Pid(61),
+        KrxExecType::Driver,
+        Priority::Radio,
+        CapabilitySet::NONE,
+        2048,
+        100,
+    )
+    .unwrap();
+    BgManager::set_slot_ino(s_radio, 302);
+    assert_eq!(off_radio, 0);
+    assert_eq!(BgManager::zone_a_used_bytes(), 2048);
+    assert!(BgManager::zone_a_used_bytes() <= fg_off);
+    assert!(BgManager::has_suspended());
+    assert!(BgManager::take_suspended_inos().contains(&301));
+
+    // A small helper module (512 B) STILL coexists right alongside bk1080.drv + fmradio.pkg!
+    let (_s_mod, off_mod) = BgManager::alloc_slot(
+        Pid(62),
+        KrxExecType::Service,
+        Priority::Idle,
+        CapabilitySet::NONE,
+        512,
+        100,
+    )
+    .unwrap();
+    assert_eq!(off_mod, 2048);
+    assert_eq!(BgManager::zone_a_used_bytes(), 2560);
+    assert_eq!(BgManager::zone_a_used_bytes(), fg_off);
+
+    crate::runtime::native_runner::slot_mut().is_loaded = false;
+    crate::runtime::native_runner::slot_mut().arena_off = 0;
+    BgManager::reset();
+}

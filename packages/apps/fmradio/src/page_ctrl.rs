@@ -32,6 +32,17 @@ fn locate_font_asset(api: &KrxApiTable, st: &mut FmState) {
 
 fn bind_driver(api: &KrxApiTable, st: &mut FmState) {
     st.drv_wait = 0;
+    if st.freq_10khz == 0 {
+        st.freq_10khz = 9800;
+        st.standby_en = 1;
+        st.cfg.volume = 15;
+        st.cfg.step_10khz = 10;
+        st.cfg.deemph_us = 50;
+        st.cfg.soft_mute_rate = 1;
+        st.cfg.soft_mute_atten = 2;
+        st.cfg.seek_rssi_th = 10;
+        st.cfg.seek_snr_th = 2;
+    }
     locate_font_asset(api, st);
     let err: u8 = if !TUNER.available(api) {
         0

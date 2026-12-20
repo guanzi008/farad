@@ -1,7 +1,7 @@
 //! Shared state & constants for Farad Flagship Broadcast FM Radio (`fmradio.pkg`).
 #![allow(dead_code)]
 
-use kern_sdk::{KrxStatusBar, KrxTunerCfg, KrxTunerStatus, SVC_RF_TUNER, svc::Service};
+use kern_sdk::{KrxTunerCfg, KrxTunerStatus, SVC_RF_TUNER, svc::Service};
 
 pub const TUNER: Service = Service(SVC_RF_TUNER);
 pub const MAX_PRESETS: usize = 20;
@@ -74,7 +74,6 @@ pub struct FmState {
     pub drv_wait: u8,      // async wait ticks for bk1080.drv LaunchPendingPkg
     pub poll_mode: u8,     // 0=Quiet (0 Hz I2C while listening), 1=2.5Hz, 2=5Hz
     pub tick_div: u8,
-    pub pilot_latched: u8,
     pub mr_mode: u8,       // 0=VFO, 1=MR preset mode
     pub mr_idx: u8,
     pub preset_count: u8,
@@ -103,11 +102,14 @@ pub struct FmState {
     pub duck_hold: u8,     // hangover ticks before resuming FM
     pub hold_dir: u8,      // 0=none, 1=hold UP (+), 2=hold DOWN (-)
     pub hold_dwell: u8,    // pause ticks when smart manual tune lands on a station
+    pub rds_on: u8,        // 0=off, 1=+57kHz USB sniff, 2=-57kHz LSB sniff
     pub input_digits: [u8; 5],
     pub sleep_sub: u16,    // tick counter within current minute
     pub font_off: u16,     // byte offset of streamed Matoz 11x12 digit atlas in fmradio.pkg
     pub freq_10khz: u16,
     pub scan_cur: u16,
+    pub rds_pi: u16,       // harvested 16-bit RDS PI code (0 if none)
+    pub saved_vfo_hz: u32, // saved BK4829 VFO frequency during sideband RDS sniffing
     pub disp_freq_x16: i32,
     pub presets: [u16; MAX_PRESETS],
     pub preset_flags: [u8; MAX_PRESETS],
@@ -116,5 +118,4 @@ pub struct FmState {
     pub spec: [u8; SPEC_BINS],
     pub cfg: KrxTunerCfg,
     pub st: KrxTunerStatus,
-    pub sb: KrxStatusBar,
 }

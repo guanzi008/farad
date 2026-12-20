@@ -78,13 +78,18 @@ fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
     api.draw_icon(117, 13, vol_ic, COLOR_FILL);
 }
 
+/// Crisp 8x8 empty/outline star for saved (non-favorite) stations vs filled `icon::STAR`.
+static EMPTY_STAR_8X8: [u8; 8] = [0x10, 0x10, 0x28, 0xC6, 0x44, 0x28, 0x54, 0x82];
+
 fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
     let mut lb = unsafe { core::mem::MaybeUninit::<[u8; 12]>::uninit().assume_init() };
     let mut p = 0usize;
+    let mut saved = false;
     let mut fav = false;
     let mut pi = 0usize;
     while pi < st.preset_count as usize {
-        if st.presets[pi] == st.freq_10khz && st.preset_names[pi][0] != 0 {
+        if st.presets[pi] == st.freq_10khz {
+            saved = true;
             fav = (st.preset_flags[pi] & PF_FAVORITE) != 0;
             let name = &st.preset_names[pi];
             while p < 8 && name[p] != 0 { lb[p] = name[p]; p += 1; }
@@ -92,9 +97,19 @@ fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
         }
         pi += 1;
     }
-    if p > 0 {
-        api.draw_icon(2, 26, if fav { icon::STAR } else { icon::BOOKMARK }, COLOR_FILL);
-        txt(api, 12, 33, subslice(&lb, 0, p), ALIGN_LEFT);
+    if saved {
+        if fav {
+            api.draw_icon(2, 26, icon::STAR, COLOR_FILL);
+        } else {
+            api.draw_bitmap(2, 26, 8, 8, &EMPTY_STAR_8X8);
+        }
+        if p > 0 {
+            txt(api, 12, 33, subslice(&lb, 0, p), ALIGN_LEFT);
+        } else {
+            let (rq, rr) = div_rem_10_u16(st.st.rssi as u16);
+            lb[0] = b'0' + rq as u8; lb[1] = b'0' + rr; lb[2] = b' '; lb[3] = b'd'; lb[4] = b'B';
+            txt(api, 12, 33, subslice(&lb, 0, 5), ALIGN_LEFT);
+        }
     } else {
         api.draw_icon(2, 26, icon::SIGNAL, COLOR_FILL);
         let (rq, rr) = div_rem_10_u16(st.st.rssi as u16);

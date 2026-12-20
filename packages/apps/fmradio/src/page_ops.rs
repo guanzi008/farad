@@ -10,6 +10,7 @@ use kern_sdk::{
 };
 use shared::*;
 
+#[inline(never)]
 fn zero_slice(b: &mut [u8]) {
     let mut i = 0usize;
     while i < b.len() { b[i] = 0; i += 1; }
@@ -36,7 +37,7 @@ fn tune_step(st: &mut FmState, up: bool) {
 
 fn load_presets(api: &KrxApiTable, st: &mut FmState) {
     st.preset_count = 0;
-    let mut rec = [0u8; 16];
+    let mut rec = unsafe { core::mem::MaybeUninit::<[u8; 16]>::uninit().assume_init() };
     if api.read_file_at(FM_PATH, 0, &mut rec) < 16
         || rec[0] != b'F' || rec[1] != b'M' || rec[2] != b'B' || rec[3] != b'C'
     {
@@ -79,11 +80,11 @@ fn load_presets(api: &KrxApiTable, st: &mut FmState) {
 
 fn save_presets(api: &KrxApiTable, st: &FmState) {
     let n = st.preset_count as usize;
-    let mut rec = [0u8; 16];
+    let mut rec = unsafe { core::mem::MaybeUninit::<[u8; 16]>::uninit().assume_init() };
+    zero_slice(&mut rec);
     rec[0] = b'F'; rec[1] = b'M'; rec[2] = b'B'; rec[3] = b'C';
     rec[4] = 1; rec[6] = n as u8; rec[8] = 16;
-    let fb = st.freq_10khz.to_le_bytes();
-    rec[10] = fb[0]; rec[11] = fb[1];
+    rec[10] = st.freq_10khz as u8; rec[11] = (st.freq_10khz >> 8) as u8;
     rec[12] = (st.cfg.volume & 0x0F) | ((st.cfg.band & 7) << 4) | ((st.bg_listen & 1) << 7);
     let sp = if st.cfg.step_10khz <= 5 { 0 } else if st.cfg.step_10khz >= 20 { 2 } else { 1 };
     rec[13] = (st.audio_prof & 3) | (sp << 2) | ((st.seek_sens & 3) << 4)
@@ -94,8 +95,11 @@ fn save_presets(api: &KrxApiTable, st: &FmState) {
     let mut i = 0usize;
     while i < n {
         zero_slice(&mut rec);
-        let f_khz = ((st.presets[i] as u32) * 10).to_le_bytes();
-        rec[0] = f_khz[0]; rec[1] = f_khz[1]; rec[2] = f_khz[2]; rec[3] = f_khz[3];
+        let f_khz = (st.presets[i] as u32) * 10;
+        rec[0] = f_khz as u8; rec[1] = (f_khz >> 8) as u8; rec[2] = (f_khz >> 16) as u8;
+        if i == st.mr_idx as usize {
+            rec[4] = st.rds_pi as u8; rec[5] = (st.rds_pi >> 8) as u8;
+        }
         rec[6] = st.preset_flags[i] | PF_OCCUPIED;
         rec[7] = (st.preset_rssi[i].min(120) as i8).saturating_sub(120) as u8;
         let mut k = 0usize;
@@ -131,7 +135,7 @@ fn step_autoscan(api: &KrxApiTable, st: &mut FmState) {
     let (_, bmax) = band_lim(st.cfg.band);
     let step = st.cfg.step_10khz as u16;
     let mut k = 0u8;
-    while k < 2 && st.scanning != 0 {
+    while k < 3 && st.scanning != 0 {
         let f = st.scan_cur;
         st.freq_10khz = f;
         let hit = TUNER.call(api, TUNER_OP_SCAN_STEP, f as usize as *const ()).unwrap_or(0) != 0;
@@ -141,8 +145,7 @@ fn step_autoscan(api: &KrxApiTable, st: &mut FmState) {
             st.presets[n] = f;
             st.preset_flags[n] = PF_OCCUPIED;
             st.preset_rssi[n] = st.st.rssi;
-            let mut c = 0usize;
-            while c < 8 { st.preset_names[n][c] = 0; c += 1; }
+            zero_slice(&mut st.preset_names[n]);
             st.preset_count += 1;
         }
         if f + step > bmax || (st.preset_count as usize) >= MAX_PRESETS {
@@ -206,10 +209,10 @@ fn handle_digit(st: &mut FmState, d: u8) {
         st.input_len += 1;
     }
     if st.input_len >= 4 {
-        let f = (st.input_digits[0] as u16) * 10000
-            + (st.input_digits[1] as u16) * 1000
-            + (st.input_digits[2] as u16) * 100
-            + (st.input_digits[3] as u16) * 10;
+        let mut f = 0u16;
+        let mut i = 0usize;
+        while i < 4 { f = f * 10 + st.input_digits[i] as u16; i += 1; }
+        f *= 10;
         st.input_len = 0;
         if f >= 6400 && f <= 10800 {
             st.freq_10khz = f;

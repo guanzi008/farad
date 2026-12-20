@@ -13,84 +13,14 @@ mod shared;
 
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, KrxStatusBar, KrxTunerCfg, KrxTunerStatus,
-    MODAL_RESULT_TEXT_DONE, TUNER_BAND_US_EU, TUNER_CFG_SOFT_MUTE_LOW, TUNER_OP_CLOSE,
-    TUNER_OP_GET_STATUS, TUNER_OP_SEEK, TUNER_OP_SET_CFG, TUNER_OP_TUNE, key,
-    krx_entry, prop, util::call_paged,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, KrxTunerStatus,
+    MODAL_RESULT_TEXT_DONE, TUNER_OP_CLOSE, TUNER_OP_GET_STATUS, TUNER_OP_SEEK,
+    TUNER_OP_SET_CFG, TUNER_OP_TUNE, key, krx_entry, prop, util::call_paged,
 };
 use shared::*;
 
-static mut STATE: FmState = FmState {
-    has_drv: 0,
-    drv_wait: 0,
-    poll_mode: 0,
-    tick_div: 0,
-    pilot_latched: 0,
-    mr_mode: 0,
-    mr_idx: 0,
-    preset_count: 0,
-    audio_prof: 0,
-    bg_listen: 0,
-    scanning: 0,
-    spec_scanning: 0,
-    spec_idx: 0,
-    view_mode: VIEW_VERNIER,
-    menu_sel: 0,
-    menu_top: 0,
-    seek_sens: 0,
-    sleep_min: 0,
-    list_scroll: 0,
-    vu_peak: 0,
-    vu_hold: 0,
-    input_len: 0,
-    op_arg: 0,
-    op_arg2: 0,
-    need_tune: 0,
-    need_cfg: 0,
-    need_save: 0,
-    need_sort: 0,
-    standby_en: 1,
-    ducked: 0,
-    duck_hold: 0,
-    hold_dir: 0,
-    hold_dwell: 0,
-    input_digits: [0; 5],
-    sleep_sub: 0,
-    font_off: 0,
-    freq_10khz: 9800,
-    scan_cur: 8750,
-    disp_freq_x16: 9800 << 4,
-    presets: [0; MAX_PRESETS],
-    preset_flags: [0; MAX_PRESETS],
-    preset_rssi: [0; MAX_PRESETS],
-    preset_names: [[0; 8]; MAX_PRESETS],
-    spec: [0; SPEC_BINS],
-    cfg: KrxTunerCfg {
-        volume: 15,
-        mute: 0,
-        band: TUNER_BAND_US_EU,
-        step_10khz: 10,
-        deemph_us: 50,
-        flags: TUNER_CFG_SOFT_MUTE_LOW,
-        soft_mute_rate: 1,
-        soft_mute_atten: 2,
-        seek_rssi_th: 10,
-        seek_snr_th: 2,
-        reserved: [0; 6],
-    },
-    st: KrxTunerStatus {
-        freq_10khz: 9800,
-        band_min_10khz: 8750,
-        band_max_10khz: 10800,
-        chip_id: 0,
-        dev_raw: 0,
-        rssi: 0,
-        snr: 0,
-        flags: 0,
-        reserved: [0; 3],
-    },
-    sb: KrxStatusBar::EMPTY,
-};
+/// Zero-initialized in `.bss` (0 bytes in `.pkg` `.data` image; defaults seeded in `PAGE_CTRL`).
+static mut STATE: FmState = unsafe { core::mem::zeroed() };
 
 #[inline(always)]
 fn st_mut() -> &'static mut FmState {
@@ -216,7 +146,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                     dirty = true;
                 }
                 if st.view_mode == VIEW_SETTINGS {
-                    return 1;
+                    return u32::from(dirty);
                 }
                 if st.scanning != 0 || st.spec_scanning != 0 {
                     run_page(api, st, PAGE_OPS, if st.scanning != 0 { OPS_SCAN_STEP } else { OPS_SPEC_STEP }, 0);
@@ -240,6 +170,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 if st.has_drv != 0 && st.scanning == 0 && st.spec_scanning == 0 && (st.poll_mode != 0 || st.view_mode == VIEW_SIGNAL) {
                     if (st.tick_div & if st.poll_mode == 1 { 7 } else { 3 }) == 0 {
                         poll_status(api, st);
+                        if st.rds_on != 0 { let _ = call_paged(api, PAGE_SIGNAL, st, 2); }
                         dirty = true;
                     }
                 }
@@ -269,10 +200,11 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                     if consumed { st.op_arg2 = 0; }
                     return u32::from(consumed);
                 }
-                if busy && ev.key != key::EXIT {
+                if busy {
                     st.scanning = 0; st.spec_scanning = 0;
                     st.need_tune = 1;
                     finish_deferred(api, st);
+                    if ev.key == key::EXIT { st.op_arg2 = 1; }
                     return 1;
                 }
                 match ev.key {
@@ -303,12 +235,16 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         } else if st.view_mode == VIEW_SPECTRUM {
                             st.spec_idx = 0;
                             st.spec_scanning = 1;
+                        } else if st.view_mode == VIEW_SIGNAL {
+                            let _ = call_paged(api, PAGE_SIGNAL, st, 1);
                         } else {
                             st.view_mode = VIEW_SETTINGS;
                         }
                         return 1;
                     }
                     key::EXIT if ev.payload == 0 && st.view_mode != VIEW_VERNIER => {
+                        if st.rds_on != 0 { let _ = call_paged(api, PAGE_SIGNAL, st, 3); }
+                        st.hold_dir = 0;
                         st.view_mode = VIEW_VERNIER;
                         st.op_arg2 = 1;
                         return 1;

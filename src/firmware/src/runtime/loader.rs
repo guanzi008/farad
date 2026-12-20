@@ -302,15 +302,22 @@ fn load_krx_into_slot(
             bg_slot_idx = idx;
             (off, (slot_bytes + 7) & !7)
         } else if !hdr_in_arena || (!is_paged && !has_svc_exports) {
-            // Header is in disjoint `KERNEL_IO_SCRATCH` (or already copied onto the stack),
-            // unlocking the full Zone B arena without artificial scratch-tail truncation.
-            // Top-align P1 paged foreground apps so Zone A gets maximum contiguous headroom
-            // below `fg.arena_off` regardless of daemon/driver launch order.
-            let fg_off = if is_paged && !hdr_in_arena {
-                let ways = exec_copy.cache_blocks.max(1) as usize;
-                let root_end = ((exec_copy.got_offset as usize).max(pay_sz) + 7) & !7;
+            // Dual-ended arena: Zone A grows UP from 0, Zone B foreground apps anchor at the TOP
+            // of `TRANSIENT_ARENA` so Zone A ALWAYS gets the entire contiguous free span below
+            // `fg.arena_off` regardless of launch order or whether the app is P1-paged or N1.
+            let fg_off = if !hdr_in_arena {
+                let root_end = (pay_sz
+                    .max((exec_copy.got_offset as usize).saturating_add(16))
+                    + 7)
+                    & !7;
+                let extra = if is_paged {
+                    let ways = exec_copy.cache_blocks.max(1) as usize;
+                    (exec_copy.page_size as usize).saturating_mul(ways)
+                } else {
+                    0
+                };
                 let fg_need = root_end
-                    .saturating_add((exec_copy.page_size as usize).saturating_mul(ways))
+                    .saturating_add(extra)
                     .saturating_add(exec_copy.min_heap_bytes as usize);
                 let top_off = crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(fg_need) & !7;
                 top_off.max(zone_a_off)
