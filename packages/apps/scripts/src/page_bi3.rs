@@ -8,7 +8,7 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, KrxRadioState, Op, krx_entry, prop, sub};
+use kern_sdk::{KrxApiTable, KrxRadioState, KrxSysInfo, Op, krx_entry, prop, sub};
 use shared::*;
 
 const STR_TAG: i32 = 0x4000_0000;
@@ -93,7 +93,7 @@ fn exec_bi3(api: &KrxApiTable, st: &mut ScriptState) {
     if bi < 57 || bi >= BI_COUNT {
         return;
     }
-    if (bi == BI_VFO || bi == BI_TEMP) && (st.active_perms & PERM_SYS) == 0 {
+    if (bi >= BI_VFO) && (st.active_perms & PERM_SYS) == 0 {
         st.cmp_err = ERR_PERM;
         st.err_line = line_for_pc(st, st.pc.saturating_sub(1));
         st.gfx_mode = 0;
@@ -172,6 +172,41 @@ fn exec_bi3(api: &KrxApiTable, st: &mut ScriptState) {
             rs.active_vfo as i32
         }
         BI_TEMP => api.prop_get(prop::MCU_TEMP) as i8 as i32,
+        BI_SNR..=BI_MIC => {
+            const PROP_MAP: [u8; 17] = [
+                prop::RF_SNR,
+                prop::RF_NOISE,
+                prop::RF_GLITCH,
+                prop::RF_MODULATION,
+                prop::RF_BANDWIDTH,
+                prop::RF_SQUELCH,
+                prop::RF_MONITOR,
+                prop::RF_CTCSS_SCAN,
+                prop::RF_AF_FREQ,
+                prop::RF_AF_AMP,
+                prop::CHARGING,
+                prop::USB_CONNECTED,
+                prop::KEY_LOCKED,
+                prop::BACKLIGHT_COLOR,
+                prop::BACKLIGHT_MAX,
+                prop::VOLUME,
+                prop::AUD_MIC_LEVEL,
+            ];
+            let pid = unsafe { *PROP_MAP.get_unchecked((bi - BI_SNR) as usize) };
+            if st.bi_argc >= 1 {
+                i32::from(api.prop_set(pid, a0 as u8))
+            } else {
+                api.call_op(Op::SysProp, pid as usize, 0, 0) as i32
+            }
+        }
+        BI_CAPS => {
+            let mut si = core::mem::MaybeUninit::<KrxSysInfo>::zeroed();
+            if api.sys_info(unsafe { si.assume_init_mut() }) {
+                unsafe { si.assume_init_ref() }.flags as i32
+            } else {
+                0
+            }
+        }
         _ => 0,
     };
     let sp = st.sp as usize;

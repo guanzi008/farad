@@ -186,6 +186,24 @@ fn lookup_builtin(st: &ScriptState, s: usize, e: usize) -> u8 {
         0x6685, // 69: cmp
         0xB670, // 70: vfo
         0x679B, // 71: temp
+        0xAAB8, // 72: snr
+        0x3383, // 73: noise
+        0x4260, // 74: glitch
+        0xBA4A, // 75: mode
+        0x775E, // 76: bw
+        0x44FA, // 77: squelch
+        0x914F, // 78: mon
+        0xCA65, // 79: ctcss
+        0xD9AD, // 80: af_hz
+        0xF049, // 81: af_amp
+        0xE228, // 82: charging
+        0xB3CF, // 83: usb
+        0xE6B7, // 84: locked
+        0xAF71, // 85: bl_color
+        0xDD78, // 86: bl_max
+        0xB796, // 87: vol
+        0x907E, // 88: mic
+        0x048C, // 89: caps
     ];
     let h = hash_id(&st.src, s, e);
     let mut i = 0usize;
