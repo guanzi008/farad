@@ -2019,18 +2019,22 @@ class AppsView:
                     bpath = Path(bpath_str)
                 if not lk.client:
                     raise RuntimeError("No active RigWire client")
-                with lk.lock:
-                    info = lk.client.sideload(
-                        str(bpath),
-                        verify=True,
-                        force=True,
-                        notify_progress=True,
-                        progress_cb=lambda s, tot, spd: GLib.idle_add(
-                            self._update_busy_progress,
-                            f"Installing {pkg['name']} · {int(round(100 * s / max(1, tot)))}% · {spd:.1f} KB/s",
-                            0.2 + 0.8 * (s / float(max(1, tot))),
-                        ),
-                    )  # type: ignore[union-attr]
+                lk._transfer_active = True
+                try:
+                    with lk.lock:
+                        info = lk.client.sideload(
+                            str(bpath),
+                            verify=True,
+                            force=True,
+                            notify_progress=True,
+                            progress_cb=lambda s, tot, spd: GLib.idle_add(
+                                self._update_busy_progress,
+                                f"Installing {pkg['name']} · {int(round(100 * s / max(1, tot)))}% · {spd:.1f} KB/s",
+                                0.2 + 0.8 * (s / float(max(1, tot))),
+                            ),
+                        )  # type: ignore[union-attr]
+                finally:
+                    lk._transfer_active = False
                 msg = f"Installed {pkg['name']} -> {info['remote_path']}"
                 GLib.idle_add(self._on_toast, msg)
                 GLib.idle_add(lambda: (self.runtime.events.emit("apps.changed", {"path": str(bpath)}, source="apps"), False)[1])
@@ -2091,18 +2095,22 @@ class AppsView:
                     GLib.idle_add(self._update_busy_progress, f"Installing {pkg['name']} ({i + 1}/{total})…", frac)
                     if not lk.client:
                         raise RuntimeError("No active RigWire client")
-                    with lk.lock:
-                        lk.client.sideload(
-                            str(bpath),
-                            verify=True,
-                            force=True,
-                            notify_progress=True,
-                            progress_cb=lambda s, tot, spd, idx=i, nm=pkg["name"]: GLib.idle_add(
-                                self._update_busy_progress,
-                                f"Syncing {nm} ({idx + 1}/{total}) · {spd:.1f} KB/s",
-                                (idx + s / float(max(1, tot))) / float(total),
-                            ),
-                        )  # type: ignore[union-attr]
+                    lk._transfer_active = True
+                    try:
+                        with lk.lock:
+                            lk.client.sideload(
+                                str(bpath),
+                                verify=True,
+                                force=True,
+                                notify_progress=True,
+                                progress_cb=lambda s, tot, spd, idx=i, nm=pkg["name"]: GLib.idle_add(
+                                    self._update_busy_progress,
+                                    f"Syncing {nm} ({idx + 1}/{total}) · {spd:.1f} KB/s",
+                                    (idx + s / float(max(1, tot))) / float(total),
+                                ),
+                            )  # type: ignore[union-attr]
+                    finally:
+                        lk._transfer_active = False
                     installed += 1
                 GLib.idle_add(self._on_toast, f"Synced {installed}/{len(pkgs)} packages ({title})")
                 GLib.idle_add(lambda: (self.runtime.events.emit("apps.changed", {"bundle": title}, source="apps"), False)[1])

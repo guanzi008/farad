@@ -1172,4 +1172,15 @@ class DockApp(Adw.Application):
 
 
 def launch(opts: DockOptions) -> int:
-    return int(DockApp(opts).run([]))
+    import signal as _signal
+
+    app = DockApp(opts)
+    try:
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGINT, app._force_quit)
+    except Exception:
+        pass
+    try:
+        return int(app.run([]))
+    except KeyboardInterrupt:
+        app.runtime.shutdown()
+        return 0

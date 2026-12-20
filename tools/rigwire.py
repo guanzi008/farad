@@ -1601,26 +1601,51 @@ class RigWireClient:
             print(f"  Transfer ID #{tid}: Uploading {total_size} bytes to {remote_path} (chunk: {chunk_size}B)...")
 
         try:
-            # 2. STREAM CHUNKS
+            # 2. STREAM CHUNKS (adaptive sliding-window pipeline: overlaps USB/UART RX with SPI2 page program,
+            #    auto-backing off to window=1 if RTT rises so firmware UI/radio/RX-ring are never starved)
             offset = 0
+            acked = 0
             t0 = time.monotonic()
+            max_win = 2 if self.max_payload >= 256 else 1
+            win = max_win
+            inflight: list[tuple[int, int, float]] = []  # (seq, chunk_len, t_send)
+
             if progress_cb is not None:
                 progress_cb(0, total_size, 0.0)
-            while offset < total_size:
-                chunk = data[offset:offset + chunk_size]
-                req_chunk = struct.pack("<HIH", tid, offset, len(chunk)) + chunk
-                self.send_record(SERVICE_DATA, OP_TRANSFER_CHUNK, req_chunk)
-                offset += len(chunk)
 
-                elapsed = max(time.monotonic() - t0, 0.001)
-                speed_kbs = (offset / elapsed) / 1024.0
-                if progress_cb is not None:
-                    progress_cb(offset, total_size, speed_kbs)
-                if not quiet:
-                    pct = int((offset / max(total_size, 1)) * 100)
-                    bar = "=" * (pct // 5) + ">" + " " * (20 - (pct // 5))
-                    sys.stdout.write(f"\r  [{bar[:20]}] {pct:3d}% ({offset}/{total_size}B)")
-                    sys.stdout.flush()
+            while offset < total_size or inflight:
+                while offset < total_size and len(inflight) < win:
+                    chunk = data[offset:offset + chunk_size]
+                    req_chunk = struct.pack("<HIH", tid, offset, len(chunk)) + chunk
+                    frame, seq = self._encode_record_with_seq(SERVICE_DATA, OP_TRANSFER_CHUNK, req_chunk)
+                    self.ser.write(frame)
+                    inflight.append((seq, len(chunk), time.monotonic()))
+                    offset += len(chunk)
+                if inflight:
+                    self.ser.flush()
+                    seq, clen, t_send = inflight.pop(0)
+                    self.read_response(SERVICE_DATA, OP_TRANSFER_CHUNK, expected_seq=seq)
+                    rtt_ms = (time.monotonic() - t_send) * 1000.0
+                    # Dynamic congestion / firmware-headroom controller:
+                    # keep window=2 (or 3 on very fast USB/emulator links) when RTT is crisp,
+                    # immediately drop to window=1 if MCU flash GC or UART latency spikes.
+                    if rtt_ms > 40.0:
+                        win = 1
+                    elif max_win >= 2 and rtt_ms < 12.0:
+                        win = 3
+                    elif max_win >= 2 and rtt_ms < 25.0:
+                        win = 2
+                    acked += clen
+
+                    elapsed = max(time.monotonic() - t0, 0.001)
+                    speed_kbs = (acked / elapsed) / 1024.0
+                    if progress_cb is not None:
+                        progress_cb(acked, total_size, speed_kbs)
+                    if not quiet:
+                        pct = int((acked / max(total_size, 1)) * 100)
+                        bar = "=" * (pct // 5) + ">" + " " * (20 - (pct // 5))
+                        sys.stdout.write(f"\r  [{bar[:20]}] {pct:3d}% ({acked}/{total_size}B)")
+                        sys.stdout.flush()
 
             elapsed = max(time.monotonic() - t0, 0.001)
             speed = (total_size / elapsed) / 1024.0

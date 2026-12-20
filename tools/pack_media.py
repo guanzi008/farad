@@ -666,6 +666,7 @@ def compile_lang_pack(
     font_hint: int | None = None,
     lint_fonts: list[Path] | None = None,
     max_px: int = 96,
+    no_bpe: bool = False,
 ) -> None:
     """Compile a TOML (`[meta]` + `[strings]`, supporting plain strings or `{ full, short }`)
     localization catalog into a binary LNG1 pack with 8-byte sorted FNV-1a index entries.
@@ -746,7 +747,7 @@ def compile_lang_pack(
 
     sorted_hashes = sorted(hashed.keys())
     raw_vbs = [hashed[h][1] for h in sorted_hashes]
-    bpe_res = train_bpe_42(raw_vbs)
+    bpe_res = None if no_bpe else train_bpe_42(raw_vbs)
     if bpe_res is not None:
         bpe_dict, encoded_vbs = bpe_res
         bpe_flag = 4
@@ -851,6 +852,7 @@ def main() -> int:
     p_lng.add_argument("--font-hint", type=int, default=None, help="Override companion font bitmask (1=tiny5, 2=cjk_ja, 4=cjk_zh)")
     p_lng.add_argument("--font", type=Path, action="append", default=[], help="Optional .fnt pack(s) for pixel-width linting")
     p_lng.add_argument("--max-px", type=int, default=96, help="Lint threshold in pixels for menu row labels")
+    p_lng.add_argument("--no-bpe", action="store_true", help="Emit flat uncompressed LNG1 (for /sys/lang.active)")
     p_chk = sub.add_parser("check-lang", help="Build and validate all TOML catalogs in a directory against a .fnt pack")
     p_chk.add_argument("lang_dir", type=Path)
     p_chk.add_argument("out_dir", type=Path)
@@ -866,7 +868,7 @@ def main() -> int:
     elif args.cmd == "pack-bdf":
         compile_bdf_font(args.src, args.dst, args.range)
     elif args.cmd == "pack-lang":
-        compile_lang_pack(args.src, args.dst, args.code, args.font_hint, args.font, args.max_px)
+        compile_lang_pack(args.src, args.dst, args.code, args.font_hint, args.font, args.max_px, no_bpe=args.no_bpe)
     elif args.cmd == "check-lang":
         advs = load_font_advances(args.font)
         tomls = sorted(args.lang_dir.glob("*.toml"))

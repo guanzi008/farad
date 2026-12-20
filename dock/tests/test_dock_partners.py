@@ -78,10 +78,15 @@ class TestDockPartners(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             for code in ("es", "ja", "zhCN"):
                 out = Path(td) / f"{code}.lng"
-                compile_toml_to_lng(by_code[code]["path"], out)
+                out_flat = Path(td) / f"{code}.flat.lng"
+                compile_toml_to_lng(by_code[code]["path"], out, no_bpe=False)
+                compile_toml_to_lng(by_code[code]["path"], out_flat, no_bpe=True)
                 raw = out.read_bytes()
+                flat = out_flat.read_bytes()
                 self.assertGreater(len(raw), 16)
                 self.assertEqual(raw[:4], b"LNG1")
+                self.assertEqual(flat[:4], b"LNG1")
+                self.assertEqual(flat[13] & 4, 0)  # flat uncompressed LNG1 for /sys/lang.active
         fonts = discover_local_fonts()
         fnames = {f["name"] for f in fonts}
         self.assertIn("tiny5.fnt", fnames)

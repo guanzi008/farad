@@ -82,6 +82,7 @@ class DockLink:
         self.emu_backlight_on: bool = True
         self.emu_lcd_source: str = "silicon"  # "silicon" (direct ST7565) | "rigwire" (OP_SCREEN_CAPTURE)
         self.flashing_active: bool = False
+        self._transfer_active: bool = False
         self.powered: bool = True
         self.volume_pct: int = 35
 
@@ -1032,25 +1033,29 @@ class DockLink:
                 body = f"{short_name} {pct}% {speed_kbs:.1f}K/s" if speed_kbs > 0.05 else f"{short_name} {pct}%"
                 _try_notify(body[:25], pct, sticky=True)
 
-        with self.lock:
-            cli = self.client
-            if cli is None:
-                raise RuntimeError("Radio link closed")
-            try:
-                cli.push_bytes(data, remote_path, progress_cb=_on_chunk, quiet=True)
-            except Exception:
-                _try_notify(f"{short_name} failed"[:25], 0, timeout_ms=2500, sticky=False)
-                raise
-            elapsed = max(time.monotonic() - t0, 0.001)
-            avg_kbs = (len(data) / elapsed) / 1024.0
-            _try_notify(f"{short_name} {avg_kbs:.1f}K/s"[:25], 100, timeout_ms=2200, sticky=False, chime=True)
-            if self.fs_backend is not None:
+        self._transfer_active = True
+        try:
+            with self.lock:
+                cli = self.client
+                if cli is None:
+                    raise RuntimeError("Radio link closed")
                 try:
-                    self.fs_backend.invalidate()
+                    cli.push_bytes(data, remote_path, progress_cb=_on_chunk, quiet=True)
                 except Exception:
-                    pass
-            self._emit_log(f"{title}: {remote_path} ({len(data)} B, {avg_kbs:.1f} KB/s)")
-            return {"path": remote_path, "size": len(data), "elapsed_s": elapsed, "speed_kbs": avg_kbs}
+                    _try_notify(f"{short_name} failed"[:25], 0, timeout_ms=2500, sticky=False)
+                    raise
+                elapsed = max(time.monotonic() - t0, 0.001)
+                avg_kbs = (len(data) / elapsed) / 1024.0
+                _try_notify(f"{short_name} {avg_kbs:.1f}K/s"[:25], 100, timeout_ms=2200, sticky=False, chime=True)
+                if self.fs_backend is not None:
+                    try:
+                        self.fs_backend.invalidate()
+                    except Exception:
+                        pass
+                self._emit_log(f"{title}: {remote_path} ({len(data)} B, {avg_kbs:.1f} KB/s)")
+                return {"path": remote_path, "size": len(data), "elapsed_s": elapsed, "speed_kbs": avg_kbs}
+        finally:
+            self._transfer_active = False
 
     def get_app_lifecycle(self) -> dict[str, int]:
         """Query active app ID and registered app count over RigWire `DOMAIN_APP`."""
@@ -1484,6 +1489,10 @@ class DockLink:
             if self.emu_ctl_port and self.emu_halted:
                 # CPU is paused in debugger — stay connected cleanly without timing out RigWire!
                 self._stop.wait(0.12)
+                continue
+            if self._transfer_active:
+                # Yield wire bandwidth to active package/media transfer while keeping UI responsive
+                self._stop.wait(0.08)
                 continue
             t_frame = time.monotonic()
             try:

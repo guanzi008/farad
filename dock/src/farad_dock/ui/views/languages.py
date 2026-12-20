@@ -97,16 +97,15 @@ def discover_local_fonts(media_dir: Path | None = None) -> list[dict[str, Any]]:
     return out
 
 
-def compile_toml_to_lng(toml_path: Path, out_lng: Path) -> None:
+def compile_toml_to_lng(toml_path: Path, out_lng: Path, *, no_bpe: bool = False) -> None:
     """Compile a Farad `.toml` language catalog into a binary `LNG1` pack via `tools/pack_media.py pack-lang`."""
     if not PACK_MEDIA_SCRIPT.is_file():
         raise FileNotFoundError(f"pack_media.py not found at {PACK_MEDIA_SCRIPT}")
-    res = subprocess.run(
-        [sys.executable, str(PACK_MEDIA_SCRIPT), "pack-lang", str(toml_path), str(out_lng)],
-        capture_output=True,
-        text=True,
-        timeout=30,
-    )
+    cmd = [sys.executable, str(PACK_MEDIA_SCRIPT), "pack-lang"]
+    if no_bpe:
+        cmd.append("--no-bpe")
+    cmd.extend([str(toml_path), str(out_lng)])
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if res.returncode != 0:
         lines = [ln.strip() for ln in (res.stderr or res.stdout or "").splitlines() if ln.strip()]
         msg = lines[-1] if lines else f"exit {res.returncode}"
@@ -360,25 +359,36 @@ class LanguagesView:
             try:
                 with tempfile.TemporaryDirectory() as td:
                     out_lng = Path(td) / f"{code}.lng"
-                    compile_toml_to_lng(toml_path, out_lng)
+                    out_flat = Path(td) / f"{code}.flat.lng"
+                    compile_toml_to_lng(toml_path, out_lng, no_bpe=False)
+                    compile_toml_to_lng(toml_path, out_flat, no_bpe=True)
                     data = out_lng.read_bytes()
+                    flat_data = out_flat.read_bytes()
+                # Ensure target directories exist on fresh KernFS images
+                for d in ("/user", REMOTE_LANG_DIR, REMOTE_FONT_DIR, "/sys"):
+                    try:
+                        lk.fs_backend.mkdir(d)
+                    except Exception:
+                        pass
+                # 1. Install compact BPE pack in /user/lang/<code>.lng (for lang.mod & full i18n)
                 lk.push_curated(remote_path, data, kind="lang", label=f"{code}.lng")
-                # Install all required companion fonts from the bitmask if missing
+                # 2. Materialize flat uncompressed LNG1 to /sys/lang.active (for lean default firmware!)
+                with lk.lock:
+                    if lk.client is not None:
+                        lk.client.push_bytes(flat_data, REMOTE_ACTIVE_LANG, quiet=True)
+                # 3. Install all required companion fonts from the bitmask if missing
                 for fnt in fonts:
                     if fnt not in self._installed_fonts:
                         local_fnt = FONT_ASSETS_DIR / fnt
                         if local_fnt.is_file():
                             lk.push_curated(f"{REMOTE_FONT_DIR}/{fnt}", local_fnt.read_bytes(), kind="font", label=fnt)
-                # Activate live in SystemConfig (domain 3)
-                try:
-                    raw_sys = bytearray(lk.get_config_domain(_SYS_DOMAIN_IDX))
-                    if len(raw_sys) >= _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH:
-                        raw_sys[_SYS_OFF_LANG_ACTIVE] = 1
-                        enc = remote_path.encode("ascii")[: _SYS_LEN_LANG_PATH - 1].ljust(_SYS_LEN_LANG_PATH, b"\x00")
-                        raw_sys[_SYS_OFF_LANG_PATH : _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH] = enc
-                        lk.set_config_domain(_SYS_DOMAIN_IDX, bytes(raw_sys))
-                except Exception:
-                    pass
+                # 4. Activate live in SystemConfig (domain 3) -> triggers HW_DIRTY_SYSTEM -> reload_os()
+                raw_sys = bytearray(lk.get_config_domain(_SYS_DOMAIN_IDX))
+                if len(raw_sys) >= _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH:
+                    raw_sys[_SYS_OFF_LANG_ACTIVE] = 1
+                    enc = remote_path.encode("ascii")[: _SYS_LEN_LANG_PATH - 1].ljust(_SYS_LEN_LANG_PATH, b"\x00")
+                    raw_sys[_SYS_OFF_LANG_PATH : _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH] = enc
+                    lk.set_config_domain(_SYS_DOMAIN_IDX, bytes(raw_sys))
                 GLib.idle_add(self._on_toast, f"Activated {item['name']} ({fmt_size(len(data))})")
                 GLib.idle_add(self.refresh)
             except Exception as exc:
@@ -396,6 +406,11 @@ class LanguagesView:
 
         def _worker() -> None:
             try:
+                for d in ("/user", REMOTE_FONT_DIR):
+                    try:
+                        lk.fs_backend.mkdir(d)
+                    except Exception:
+                        pass
                 data = path.read_bytes()
                 res = lk.push_curated(f"{REMOTE_FONT_DIR}/{fname}", data, kind="font", label=fname)
                 GLib.idle_add(self._on_toast, f"Installed {fname} ({fmt_size(len(data))} · {res['speed_kbs']:.1f} KB/s)")
