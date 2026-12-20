@@ -43,6 +43,7 @@ from .views import (
     RadioView,
     ScriptsView,
     TerminalView,
+    open_setup_wizard,
 )
 from .widgets.command_palette import CommandPaletteDialog
 from .widgets.dialogs import show_about_dialog, show_preferences_dialog, show_shortcuts_dialog
@@ -125,6 +126,7 @@ class DockApp(Adw.Application):
             on_toast=self._toast,
             on_open_tab=self._open_tab,
             on_confirm_reboot=self._confirm_reboot,
+            on_open_setup=self._open_setup_wizard,
         )
         self.hardware_view = HardwareView(
             self.win,
@@ -228,8 +230,8 @@ class DockApp(Adw.Application):
         self._open_tab("overview", pinned=True, reveal=False)
 
         # Event subscriptions
-        self.runtime.events.subscribe("link.connected", lambda _e: (self._stop_connect_pulse(), self._refresh_chrome()), main_thread=True)
-        self.runtime.events.subscribe("link.disconnected", lambda _e: (self._stop_connect_pulse(), self._refresh_chrome()), main_thread=True)
+        self.runtime.events.subscribe("link.connected", lambda _e: (self._stop_connect_pulse(), self._refresh_chrome(), self._check_onboarding_banner()), main_thread=True)
+        self.runtime.events.subscribe("link.disconnected", lambda _e: (self._stop_connect_pulse(), self._refresh_chrome(), self.overview_view.hide_setup_prompt()), main_thread=True)
         self.runtime.events.subscribe("link.connecting", self._on_link_connecting, main_thread=True)
         self.runtime.events.subscribe("link.error", self._on_link_error, main_thread=True)
         self.runtime.events.subscribe("link.telemetry", lambda _e: self._refresh_chrome(), main_thread=True)
@@ -519,6 +521,18 @@ class DockApp(Adw.Application):
             "shortcuts": ("Application", "input-keyboard-symbolic", lambda: show_shortcuts_dialog(self.win), False),
             "quit": ("Application", "application-exit-symbolic", self._force_quit, False),
         }
+        self.runtime.actions.register(
+            ActionSpec(
+                id="setup.wizard",
+                title="Set Up New Radio…",
+                handler=lambda: self._open_setup_wizard(None),
+                category="Hardware",
+                subtitle="Guided first-time setup: detect factory radio, install Farad OS, shell, clock & apps",
+                icon="starred-symbolic",
+            )
+        )
+        self._bind_gtk_action("setup-wizard", lambda: self._open_setup_wizard(None))
+
         for name, desc, accel in APP_SHORTCUTS:
             cat, icon, fn, mut = handlers[name]
             self._bind_gtk_action(name, fn, accel)
@@ -564,6 +578,7 @@ class DockApp(Adw.Application):
         menu.append_section(None, s1)
 
         s2 = Gio.Menu()
+        s2.append("Set Up New Radio…", "app.setup-wizard")
         s2.append("Restart Radio", "app.reboot")
         s2.append("Safe Recovery", "app.reboot-recovery")
         s2.append("Enter Bootloader", "app.reboot-bootloader")
@@ -959,9 +974,62 @@ class DockApp(Adw.Application):
                     )
                     break
 
+    def _open_setup_wizard(self, initial_probe: Any = None) -> None:
+        if self.win is None:
+            return
+        if self._mini_mode:
+            self._set_mini_mode(False)
+        open_setup_wizard(self.win, self.runtime, on_toast=self._toast, initial_probe=initial_probe)
+
+    def _check_onboarding_banner(self) -> None:
+        import threading
+        from ..device.onboarding import (
+            STATE_FACTORY_BOOTLOADER,
+            STATE_FACTORY_FIRMWARE,
+            STATE_FARAD_FRESH,
+            probe_radio_state,
+        )
+
+        lk = self.runtime.link
+        if not lk.connected or lk.is_emulated:
+            return
+
+        def _worker() -> None:
+            res = probe_radio_state(lk, lk.port or "")
+            if res.state == STATE_FACTORY_BOOTLOADER:
+                title = f"{res.model_name} in Bootloader mode — ready to install Farad OS"
+                GLib.idle_add(self.overview_view.show_setup_prompt, title, res)
+            elif res.state == STATE_FACTORY_FIRMWARE:
+                title = f"Factory {res.model_name} detected — ready to install Farad OS"
+                GLib.idle_add(self.overview_view.show_setup_prompt, title, res)
+            elif res.state == STATE_FARAD_FRESH:
+                title = f"New {res.model_name} ready — set up callsign, clock, language & apps"
+                GLib.idle_add(self.overview_view.show_setup_prompt, title, res)
+            else:
+                GLib.idle_add(self.overview_view.hide_setup_prompt)
+
+        threading.Thread(target=_worker, daemon=True, name="farad-onboarding-check").start()
+
     def _on_link_error(self, ev: Event) -> None:
         self._stop_connect_pulse()
         self._refresh_chrome()
+        # If a factory Quansheng USB port failed RigWire/BL handshake, it may be running stock factory firmware.
+        ports = self.runtime.port_monitor.ports
+        stock_port = next((p for p in ports if p.is_quansheng and p.mode_hint == "stock_bl"), None)
+        if stock_port is not None:
+            import threading
+            from ..device.onboarding import STATE_FACTORY_FIRMWARE, probe_radio_state
+
+            def _probe_factory() -> None:
+                res = probe_radio_state(self.runtime.link, stock_port.device, stock_port)
+                if res.state == STATE_FACTORY_FIRMWARE:
+                    GLib.idle_add(
+                        self.overview_view.show_setup_prompt,
+                        f"Factory {res.model_name} detected — ready to install Farad OS",
+                        res,
+                    )
+
+            threading.Thread(target=_probe_factory, daemon=True, name="farad-factory-probe").start()
         self._toast(f"Connection failed: {ev.payload.get('error', 'unknown error')}")
 
     def _handle_dropped_file(self, path: Path) -> None:

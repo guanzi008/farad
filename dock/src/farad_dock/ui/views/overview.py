@@ -31,12 +31,15 @@ class OverviewView:
         on_toast: Callable[[str], None],
         on_open_tab: Callable[[str], None],
         on_confirm_reboot: Callable[[int], None],
+        on_open_setup: Callable[[Any], None] | None = None,
     ) -> None:
         self.win = win
         self.runtime = runtime
         self._on_toast = on_toast
         self._on_open_tab = on_open_tab
         self._on_confirm_reboot = on_confirm_reboot
+        self._on_open_setup = on_open_setup
+        self._pending_probe: Any = None
         self._updating = False
 
         self.widget = self._build()
@@ -54,8 +57,21 @@ class OverviewView:
         self.rebuild_tools()
         self.refresh()
 
-    def _build(self) -> Gtk.Stack:
-        self.stack = Gtk.Stack()
+    def _build(self) -> Gtk.Box:
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.setup_banner = Adw.Banner(
+            title="New radio detected — ready to set up Farad OS",
+            button_label="Set Up Radio…",
+            revealed=False,
+        )
+        self.setup_banner.connect(
+            "button-clicked",
+            lambda _b: self._on_open_setup(self._pending_probe) if self._on_open_setup else None,
+        )
+        root.append(self.setup_banner)
+
+        self.stack = Gtk.Stack(vexpand=True)
+        root.append(self.stack)
 
         # --- Offline Connect Screen ---
         offline = Adw.StatusPage(
@@ -81,11 +97,16 @@ class OverviewView:
                 on_status=lambda m: GLib.idle_add(self._on_toast, m),
             ),
         )
+        setup_b = Gtk.Button(label="Set Up New Radio…")
+        setup_b.add_css_class("pill")
+        setup_b.set_tooltip_text("Guided step-by-step setup for a brand-new or factory radio")
+        setup_b.connect("clicked", lambda _b: self._on_open_setup(None) if self._on_open_setup else None)
         hw_b = Gtk.Button(label="Hardware & SWD")
         hw_b.add_css_class("pill")
         hw_b.set_tooltip_text("SWD probe, USB power & raw serial control (works offline)")
         hw_b.connect("clicked", lambda _b: self._on_open_tab("hardware"))
         btns.append(self.emu_btn)
+        btns.append(setup_b)
         btns.append(hw_b)
         off_box.append(btns)
         offline.set_child(Adw.Clamp(maximum_size=420, child=off_box))
@@ -252,7 +273,16 @@ class OverviewView:
         page.add(self.sec_group)
 
         self.stack.add_named(page, "online")
-        return self.stack
+        return root
+
+    def show_setup_prompt(self, title: str, probe: Any = None) -> None:
+        self._pending_probe = probe
+        self.setup_banner.set_title(title)
+        self.setup_banner.set_revealed(True)
+
+    def hide_setup_prompt(self) -> None:
+        self._pending_probe = None
+        self.setup_banner.set_revealed(False)
 
     def rebuild_tools(self) -> None:
         for row in self._tool_rows:

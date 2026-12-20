@@ -301,3 +301,38 @@ textview.farad-code-editor {
     font-size: 12.5px;
     line-height: 1.45;
 }
+
+/* First-Time Radio Setup Wizard */
+.wizard-hero {
+    padding: 16px 18px;
+}
+
+.wizard-guide {
+    padding: 14px 16px;
+}
+
+.wizard-progress-card {
+    padding: 16px 18px;
+}
+
+button.wizard-choice-card {
+    padding: 0;
+    border-radius: 12px;
+    border: 2px solid transparent;
+    transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+button.wizard-choice-card.selected-card {
+    border-color: @accent_bg_color;
+    background: alpha(@accent_bg_color, 0.10);
+}
+
+progressbar.wizard-bar trough {
+    min-height: 8px;
+    border-radius: 99px;
+}
+
+progressbar.wizard-bar progress {
+    min-height: 8px;
+    border-radius: 99px;
+}

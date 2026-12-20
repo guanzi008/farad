@@ -14,6 +14,7 @@ from .overview import OverviewView
 from .radio import RadioView
 from .radio_settings import RadioSettingsView
 from .scripts import ScriptsView
+from .setup_wizard import RadioSetupWizard, open_setup_wizard
 from .terminal import TerminalView
 
 __all__ = [
@@ -27,7 +28,9 @@ __all__ = [
     "LanguagesView",
     "OverviewView",
     "RadioSettingsView",
+    "RadioSetupWizard",
     "RadioView",
     "ScriptsView",
     "TerminalView",
+    "open_setup_wizard",
 ]
