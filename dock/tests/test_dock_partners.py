@@ -131,6 +131,21 @@ class TestDockPartners(unittest.TestCase):
                 write_field_to_bytes(bbuf, f, 6850)
                 self.assertEqual(read_field_from_bytes(bbuf, f), 6850)
 
+    def test_rigwire_notify_progress_packet_layout(self) -> None:
+        cli = _DummyWireClient()
+        cli.post_notify("Update App", "scripts.pkg 64% 11.4K/s", tag_id=0x504B, progress=64, sticky=True)
+        cli.dismiss_notify(0x504B)
+        self.assertEqual(len(cli.frames), 2)
+        dom, inst, facet, pkt = cli.frames[0]
+        self.assertEqual((dom, inst, facet), (rigwire.DOMAIN_SYSTEM, 0, rigwire.FACET_SYS_NOTIFY))
+        self.assertEqual(len(pkt), 64)
+        self.assertTrue(pkt[2] & rigwire.NOTIFY_FLAG_PROGRESS)
+        self.assertTrue(pkt[2] & rigwire.NOTIFY_FLAG_STICKY)
+        self.assertEqual(pkt[56], 64)  # action_arg[0] = progress %
+        self.assertEqual(pkt[6:18].rstrip(b"\x00"), b"Update App")
+        self.assertEqual(pkt[18:44].rstrip(b"\x00"), b"scripts.pkg 64% 11.4K/s")
+        self.assertEqual(cli.frames[1][3], b"\x4b\x50")
+
 
 if __name__ == "__main__":
     unittest.main()

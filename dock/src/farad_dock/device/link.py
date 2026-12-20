@@ -964,6 +964,94 @@ class DockLink:
             cli.handle_set(rigwire.DOMAIN_CONFIG, int(domain_idx), 0, bytes(raw))
             self._emit_log(f"Updated radio config domain {domain_idx}")
 
+    def push_curated(
+        self,
+        remote_path: str,
+        data: bytes,
+        *,
+        kind: str = "app_install",
+        label: str | None = None,
+        on_progress: Any = None,
+    ) -> dict[str, Any]:
+        """
+        Stream a curated package or media asset to KernFS with live minimalist progress toasts
+        pushed to the radio's `notifyd.dmn` (0 B resident firmware Flash) and Dock progress callback.
+
+        Curated kinds: ``app_install``, ``app_update``, ``lang``, ``font``, ``splash``, ``roger``, ``jingle``.
+        Ordinary raw file uploads (`FilesView`) bypass this helper to avoid notification noise.
+        """
+        if self.policy.read_only:
+            raise PermissionError("Safe Mode / Read-Only blocks writing to the radio")
+        if not self.connected or self.link_mode != "rigwire" or self.client is None:
+            raise RuntimeError("Connect a RigWire radio first")
+
+        titles = {
+            "app_install": "Install App",
+            "app_update": "Update App",
+            "lang": "Language",
+            "font": "Font Pack",
+            "splash": "Boot Splash",
+            "roger": "Roger Tone",
+            "jingle": "Boot Jingle",
+        }
+        title = titles.get(kind, "Transfer")
+        short_name = (label or remote_path.rsplit("/", 1)[-1]).strip()
+        if len(short_name) > 12:
+            short_name = short_name[:11] + "~"
+
+        tag_id = 0x504B  # "PK" coalescing tag
+        t0 = time.monotonic()
+        last_notify = [0.0]
+        last_speed = [0.0]
+
+        def _try_notify(body: str, pct: int, *, timeout_ms: int = 4000, sticky: bool = True, chime: bool = False) -> None:
+            try:
+                if self.client is not None:
+                    self.client.post_notify(
+                        title,
+                        body,
+                        tag_id=tag_id,
+                        progress=pct,
+                        timeout_ms=timeout_ms,
+                        sticky=sticky,
+                        wake=True,
+                        chime=chime,
+                    )
+            except Exception:
+                pass
+
+        def _on_chunk(sent: int, total: int, speed_kbs: float) -> None:
+            pct = int(round((sent / float(max(1, total))) * 100.0))
+            last_speed[0] = speed_kbs
+            if on_progress is not None:
+                speed_txt = f" · {speed_kbs:.1f} KB/s" if speed_kbs > 0.05 else ""
+                on_progress(sent / float(max(1, total)), f"{title}: {short_name} ({pct}%{speed_txt})")
+            now = time.monotonic()
+            if sent == 0 or (now - last_notify[0]) >= 0.22:
+                last_notify[0] = now
+                body = f"{short_name} {pct}% {speed_kbs:.1f}K/s" if speed_kbs > 0.05 else f"{short_name} {pct}%"
+                _try_notify(body[:25], pct, sticky=True)
+
+        with self.lock:
+            cli = self.client
+            if cli is None:
+                raise RuntimeError("Radio link closed")
+            try:
+                cli.push_bytes(data, remote_path, progress_cb=_on_chunk, quiet=True)
+            except Exception:
+                _try_notify(f"{short_name} failed"[:25], 0, timeout_ms=2500, sticky=False)
+                raise
+            elapsed = max(time.monotonic() - t0, 0.001)
+            avg_kbs = (len(data) / elapsed) / 1024.0
+            _try_notify(f"{short_name} {avg_kbs:.1f}K/s"[:25], 100, timeout_ms=2200, sticky=False, chime=True)
+            if self.fs_backend is not None:
+                try:
+                    self.fs_backend.invalidate()
+                except Exception:
+                    pass
+            self._emit_log(f"{title}: {remote_path} ({len(data)} B, {avg_kbs:.1f} KB/s)")
+            return {"path": remote_path, "size": len(data), "elapsed_s": elapsed, "speed_kbs": avg_kbs}
+
     def get_app_lifecycle(self) -> dict[str, int]:
         """Query active app ID and registered app count over RigWire `DOMAIN_APP`."""
         if not self.connected or self.link_mode != "rigwire" or self.client is None:

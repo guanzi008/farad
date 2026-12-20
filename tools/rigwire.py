@@ -118,6 +118,14 @@ FACET_SYS_METRICS = 0x0002
 FACET_SYS_CALIBRATION = 0x0003
 FACET_SYS_AUDIO = 0x0004
 FACET_SYS_DEBUG = 0x0005
+FACET_SYS_NOTIFY = 0x0006
+
+NOTIFY_FLAG_SILENT = 0
+NOTIFY_FLAG_WAKE = 1 << 2
+NOTIFY_FLAG_CHIME = 1 << 3
+NOTIFY_FLAG_ACTION = 1 << 4
+NOTIFY_FLAG_STICKY = 1 << 5
+NOTIFY_FLAG_PROGRESS = 1 << 6
 
 DEBUG_SPACE_MCU = 0
 DEBUG_SPACE_FLASH = 1
@@ -278,6 +286,37 @@ def _build_crc16_table() -> tuple[int, ...]:
 
 
 _CRC16_LUT = _build_crc16_table()
+
+
+def pack_notify(
+    title: str,
+    body: str,
+    *,
+    tag_id: int = 0x504B,
+    icon_id: int = 0,
+    progress: int | None = None,
+    timeout_ms: int = 2500,
+    sticky: bool = False,
+    wake: bool = True,
+    chime: bool = False,
+) -> bytes:
+    """Pack a 64-byte `KrxNotify` struct matching `src/abi/src/types.rs`."""
+    flags = 0
+    if wake:
+        flags |= NOTIFY_FLAG_WAKE
+    if chime:
+        flags |= NOTIFY_FLAG_CHIME
+    if sticky:
+        flags |= NOTIFY_FLAG_STICKY
+        timeout_ms = 0xFFFF
+    arg = bytearray(8)
+    if progress is not None:
+        flags |= NOTIFY_FLAG_PROGRESS
+        arg[0] = max(0, min(100, int(progress)))
+    t_b = title.encode("ascii", errors="ignore")[:11].ljust(12, b"\x00")
+    b_b = body.encode("ascii", errors="ignore")[:25].ljust(26, b"\x00")
+    pkg_b = bytes(12)
+    return struct.pack("<HBBH", tag_id & 0xFFFF, flags & 0xFF, icon_id & 0xFF, timeout_ms & 0xFFFF) + t_b + b_b + pkg_b + bytes(arg)
 
 
 def crc16_ccitt(data: bytes) -> int:
@@ -1265,6 +1304,37 @@ class RigWireClient:
             notes.append((freq_hz, dur_ms))
         return notes
 
+    def post_notify(
+        self,
+        title: str,
+        body: str,
+        *,
+        tag_id: int = 0x504B,
+        icon_id: int = 0,
+        progress: int | None = None,
+        timeout_ms: int = 2500,
+        sticky: bool = False,
+        wake: bool = True,
+        chime: bool = False,
+    ) -> None:
+        """Post or update an in-place `notifyd.dmn` banner on the radio LCD (0 B resident Flash)."""
+        pkt = pack_notify(
+            title,
+            body,
+            tag_id=tag_id,
+            icon_id=icon_id,
+            progress=progress,
+            timeout_ms=timeout_ms,
+            sticky=sticky,
+            wake=wake,
+            chime=chime,
+        )
+        self.handle_set(DOMAIN_SYSTEM, 0, FACET_SYS_NOTIFY, pkt)
+
+    def dismiss_notify(self, tag_id: int = 0x504B) -> None:
+        """Dismiss an active `notifyd.dmn` banner by tag ID."""
+        self.handle_set(DOMAIN_SYSTEM, 0, FACET_SYS_NOTIFY, struct.pack("<H", tag_id & 0xFFFF))
+
     def debug_read(self, space: int, addr: int, length: int) -> bytes:
         """Authenticated universal debug read (space: 0=MCU/MMIO, 1=SPI Flash, 2=BK4829 regs)."""
         if space == DEBUG_SPACE_FLASH and addr == 0xFFFFFFFF:
@@ -1506,7 +1576,7 @@ class RigWireClient:
             data = f.read()
         self.push_bytes(data, remote_path)
 
-    def push_bytes(self, data: bytes, remote_path: str):
+    def push_bytes(self, data: bytes, remote_path: str, *, progress_cb=None, quiet: bool = False):
         """Upload raw bytes via chunked streaming TRANSFER_OPEN/CHUNK/CLOSE."""
         self._validate_remote_path(remote_path)
         total_size = len(data)
@@ -1527,26 +1597,35 @@ class RigWireClient:
         tid, negotiated_chunk, _existing_sz = struct.unpack("<HHI", resp_open[:8])
 
         chunk_size = max(16, min(negotiated_chunk, 256))
-        print(f"  Transfer ID #{tid}: Uploading {total_size} bytes to {remote_path} (chunk: {chunk_size}B)...")
+        if not quiet:
+            print(f"  Transfer ID #{tid}: Uploading {total_size} bytes to {remote_path} (chunk: {chunk_size}B)...")
 
         try:
             # 2. STREAM CHUNKS
             offset = 0
-            t0 = time.time()
+            t0 = time.monotonic()
+            if progress_cb is not None:
+                progress_cb(0, total_size, 0.0)
             while offset < total_size:
                 chunk = data[offset:offset + chunk_size]
                 req_chunk = struct.pack("<HIH", tid, offset, len(chunk)) + chunk
                 self.send_record(SERVICE_DATA, OP_TRANSFER_CHUNK, req_chunk)
                 offset += len(chunk)
 
-                pct = int((offset / total_size) * 100)
-                bar = "=" * (pct // 5) + ">" + " " * (20 - (pct // 5))
-                sys.stdout.write(f"\r  [{bar[:20]}] {pct:3d}% ({offset}/{total_size}B)")
-                sys.stdout.flush()
+                elapsed = max(time.monotonic() - t0, 0.001)
+                speed_kbs = (offset / elapsed) / 1024.0
+                if progress_cb is not None:
+                    progress_cb(offset, total_size, speed_kbs)
+                if not quiet:
+                    pct = int((offset / max(total_size, 1)) * 100)
+                    bar = "=" * (pct // 5) + ">" + " " * (20 - (pct // 5))
+                    sys.stdout.write(f"\r  [{bar[:20]}] {pct:3d}% ({offset}/{total_size}B)")
+                    sys.stdout.flush()
 
-            elapsed = max(time.time() - t0, 0.001)
+            elapsed = max(time.monotonic() - t0, 0.001)
             speed = (total_size / elapsed) / 1024.0
-            print(f"\n  Streaming complete ({speed:.1f} KB/s). Committing...")
+            if not quiet:
+                print(f"\n  Streaming complete ({speed:.1f} KB/s). Committing...")
 
             # 3. TRANSFER_CLOSE
             req_close = struct.pack("<HI", tid, file_crc32)
@@ -1566,7 +1645,16 @@ class RigWireClient:
 
         print(f"  Verified CRC-32: {written_crc32:#010x} OK")
 
-    def sideload(self, local_path: str, name: str = None, verify: bool = True, force: bool = False) -> dict:
+    def sideload(
+        self,
+        local_path: str,
+        name: str = None,
+        verify: bool = True,
+        force: bool = False,
+        *,
+        progress_cb=None,
+        notify_progress: bool = False,
+    ) -> dict:
         """Validate a .pkg package and install it into /apps/ on the radio."""
         with open(local_path, "rb") as f:
             data = f.read()
@@ -1591,7 +1679,8 @@ class RigWireClient:
             )
 
         existing = self.stat(remote_path)
-        if existing["exists"]:
+        is_update = bool(existing["exists"])
+        if is_update:
             if existing["is_dir"]:
                 raise ValueError(f"Target path '{remote_path}' is a directory")
             if not force:
@@ -1601,13 +1690,55 @@ class RigWireClient:
 
         ver = info["semver"]
         ver_str = f"{ver[0]}.{ver[1]}.{ver[2]}" if ver else "unknown"
-        print(
-            f"  Validated KRX '{info['name'] or base}' v{ver_str} "
-            f"[{info['profile_name']}, {info['exec_type_name']}, caps={info['caps']:#x}, "
-            f"{len(data)}B, crc={info['file_crc32']:#010x}]"
-        )
+        if not notify_progress:
+            print(
+                f"  Validated KRX '{info['name'] or base}' v{ver_str} "
+                f"[{info['profile_name']}, {info['exec_type_name']}, caps={info['caps']:#x}, "
+                f"{len(data)}B, crc={info['file_crc32']:#010x}]"
+            )
 
-        self.push_bytes(data, remote_path)
+        title = "Update App" if is_update else "Install App"
+        short_name = filename if len(filename) <= 12 else (filename[:11] + "~")
+        t0 = time.monotonic()
+        last_nt = [0.0]
+
+        def _try_nt(body: str, pct: int, *, timeout_ms: int = 4000, sticky: bool = True, chime: bool = False) -> None:
+            if not notify_progress:
+                return
+            try:
+                self.post_notify(
+                    title,
+                    body[:25],
+                    tag_id=0x504B,
+                    progress=pct,
+                    timeout_ms=timeout_ms,
+                    sticky=sticky,
+                    wake=True,
+                    chime=chime,
+                )
+            except Exception:
+                pass
+
+        def _cb(sent: int, total: int, speed_kbs: float) -> None:
+            if progress_cb is not None:
+                progress_cb(sent, total, speed_kbs)
+            if notify_progress:
+                now = time.monotonic()
+                pct = int(round((sent / float(max(1, total))) * 100.0))
+                if sent == 0 or (now - last_nt[0]) >= 0.22:
+                    last_nt[0] = now
+                    body = f"{short_name} {pct}% {speed_kbs:.1f}K/s" if speed_kbs > 0.05 else f"{short_name} {pct}%"
+                    _try_nt(body, pct, sticky=True)
+
+        try:
+            self.push_bytes(data, remote_path, progress_cb=_cb if (progress_cb or notify_progress) else None, quiet=notify_progress)
+        except Exception:
+            _try_nt(f"{short_name} failed", 0, timeout_ms=2500, sticky=False)
+            raise
+
+        elapsed = max(time.monotonic() - t0, 0.001)
+        avg_kbs = (len(data) / elapsed) / 1024.0
+        _try_nt(f"{short_name} {avg_kbs:.1f}K/s", 100, timeout_ms=2200, sticky=False, chime=True)
 
         if verify:
             st = self.stat(remote_path)

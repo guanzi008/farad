@@ -22,6 +22,8 @@ pub const FACET_SYS_CALIBRATION: u16 = 0x0003;
 pub const FACET_SYS_AUDIO: u16 = 0x0004;
 /// Authenticated universal hardware/memory/flash/RF debug read facet (`instance`: 0=MCU/MMIO, 1=SPI Flash, 2=BK4829).
 pub const FACET_SYS_DEBUG: u16 = 0x0005;
+/// Optional push-notification bridge (`64 B` `KrxNotify` post or `2 B` `tag_id` dismiss -> `SVC_NOTIFY` / `notifyd.dmn`).
+pub const FACET_SYS_NOTIFY: u16 = 0x0006;
 
 pub const ACTION_SYS_REBOOT: u16 = 0x0001;
 pub const ACTION_SYS_FLASHLIGHT: u16 = 0x0002;

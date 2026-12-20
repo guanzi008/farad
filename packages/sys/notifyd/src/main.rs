@@ -18,8 +18,8 @@
 #![no_main]
 
 use kern_sdk::types::{
-    HANDOFF_NOTIFY, KrxNotify, NOTIFY_FLAG_ACTION, NOTIFY_FLAG_CHIME, NOTIFY_FLAG_STICKY,
-    NOTIFY_FLAG_WAKE, NOTIFY_OP_DISMISS, NOTIFY_OP_POST, SVC_NOTIFY,
+    HANDOFF_NOTIFY, KrxNotify, NOTIFY_FLAG_ACTION, NOTIFY_FLAG_CHIME, NOTIFY_FLAG_PROGRESS,
+    NOTIFY_FLAG_STICKY, NOTIFY_FLAG_WAKE, NOTIFY_OP_DISMISS, NOTIFY_OP_POST, SVC_NOTIFY,
 };
 use kern_sdk::util::{byte_at, copy_bytes, cstr_slice, subslice};
 use kern_sdk::{
@@ -34,6 +34,8 @@ const W: u8 = 124;
 const PAD: i16 = 4;
 /// Collapsed: `PAD + title(5) + 2 + body(5) + PAD`.
 const H_SHORT: i16 = 20;
+/// Progress: adds a minimalist 2 px progress bar + 3 px gap below body.
+const H_PROG: i16 = 25;
 /// Expanded: adds a 7 px key-badge row 3 px below the body.
 const H_LONG: i16 = 30;
 const FRAME_MS: usize = 30;
@@ -128,15 +130,20 @@ unsafe extern "C" fn service(op: u32, api: *const KrxApiTable, param: *const ())
     }
 }
 
-#[inline(never)]
-fn tick(api: &KrxApiTable, s: &mut State) {
-    let target = if !s.shown {
-        0
-    } else if s.expanded {
+#[inline(always)]
+fn card_height(s: &State) -> i16 {
+    if s.expanded {
         H_LONG
+    } else if s.cur.flags & NOTIFY_FLAG_PROGRESS != 0 {
+        H_PROG
     } else {
         H_SHORT
-    };
+    }
+}
+
+#[inline(never)]
+fn tick(api: &KrxApiTable, s: &mut State) {
+    let target = if !s.shown { 0 } else { card_height(s) };
     let d = target - s.y;
     if d != 0 {
         // Ease-out: cover half the remaining distance per frame (at least 1 px).
@@ -205,7 +212,7 @@ fn render(api: &KrxApiTable, s: &State) {
     if y <= 0 {
         return;
     }
-    let top = y - if s.expanded { H_LONG } else { H_SHORT };
+    let top = y - card_height(s);
     let (b, r) = (y - 1, X + W as i16 - 1);
     // Clear gutter (full width + 1 px below), dark card, 3 px-radius rounded bottom corners.
     api.fill_rect(0, 0, 128, (y + 1) as u8, COLOR_CLEAR);
@@ -226,6 +233,20 @@ fn render(api: &KrxApiTable, s: &State) {
     }
     text(api, tx, top + 8, &n.title);
     text(api, tx, top + 15, &n.body);
+    if !s.expanded && (n.flags & NOTIFY_FLAG_PROGRESS) != 0 {
+        // Minimalist 2 px progress bar: hairline rail + crisp filled bar (divisionless pct/100)
+        let bx = X + PAD;
+        let bw = (W as i16 - PAD * 2) as u16;
+        let by = top + 19;
+        let pct = byte_at(&n.action_arg, 0).min(100) as u32;
+        let fill = ((bw as u32 * pct * 41) >> 12).min(bw as u32) as u8;
+        // 1 px dotted-feel baseline rail + 2 px solid progress fill
+        api.fill_rect(bx, by + 1, bw as u8, 1, COLOR_CLEAR);
+        api.fill_rect(bx + 1, by + 1, (bw - 2) as u8, 1, COLOR_FILL);
+        if fill > 0 {
+            api.fill_rect(bx, by, fill, 2, COLOR_CLEAR);
+        }
+    }
     if s.expanded {
         let by = top + 19;
         if n.flags & NOTIFY_FLAG_ACTION != 0 {

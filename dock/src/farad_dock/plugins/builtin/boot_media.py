@@ -1189,7 +1189,7 @@ class _BootMediaPage:
         try:
             self._ctx.mkdir_kernfs("/user")
             self._ctx.mkdir_kernfs(SPLASH_DIR)
-            self._ctx.write_kernfs(path, blob)
+            self._ctx.link.push_curated(path, blob, kind="splash", label=fname)
             if activate:
                 self._activate_splash_path(path, silent=True)
                 self._ctx.toast(f"Pushed & activated {path} ({summary})")
@@ -1255,7 +1255,7 @@ class _BootMediaPage:
         try:
             self._ctx.mkdir_kernfs("/user")
             self._ctx.mkdir_kernfs(target_dir)
-            self._ctx.write_kernfs(path, blob)
+            self._ctx.link.push_curated(path, blob, kind=self._audio_kind, label=fname)
             if activate:
                 self._activate_ton_path(path, self._audio_kind, silent=True)
                 self._ctx.toast(f"Pushed & activated {path} ({len(blob)} B)")

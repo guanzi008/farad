@@ -2051,6 +2051,8 @@ pub const NOTIFY_FLAG_WAKE: u8 = 1 << 2;
 pub const NOTIFY_FLAG_CHIME: u8 = 1 << 3;
 pub const NOTIFY_FLAG_ACTION: u8 = 1 << 4;
 pub const NOTIFY_FLAG_STICKY: u8 = 1 << 5;
+/// Render a minimalist progress bar in `notifyd.dmn` using `action_arg[0]` (`0..=100`%).
+pub const NOTIFY_FLAG_PROGRESS: u8 = 1 << 6;
 
 /// Fixed-geometry `64 B` (`2^6`) zero-copy push notification packet sent via `Op::Ipc (SEND)`.
 #[repr(C)]

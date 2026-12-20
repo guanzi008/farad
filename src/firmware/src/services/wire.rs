@@ -608,6 +608,27 @@ fn handle_resource_set(
     if handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_DEBUG {
         return handle_sys_debug(handle.instance, true, c, hw);
     }
+    #[cfg(feature = "krx_native")]
+    if handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_NOTIFY {
+        if c.inp.len() == core::mem::size_of::<::abi::KrxNotify>() {
+            let _ = crate::runtime::syscall::service::dispatch_kernel_hook(
+                ::abi::SVC_NOTIFY,
+                ::abi::NOTIFY_OP_POST,
+                c.inp.as_ptr() as *const (),
+            );
+            return Ok(());
+        }
+        if c.inp.len() == 2 {
+            let tag = u16::from_le_bytes([c.inp[0], c.inp[1]]) as usize;
+            let _ = crate::runtime::syscall::service::dispatch_kernel_hook(
+                ::abi::SVC_NOTIFY,
+                ::abi::NOTIFY_OP_DISMISS,
+                tag as *const (),
+            );
+            return Ok(());
+        }
+        return Err(Status::BadLength);
+    }
     if (handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_METRICS)
         || (handle.domain == DOMAIN_INPUT && handle.facet == FACET_INPUT_LOCK)
     {

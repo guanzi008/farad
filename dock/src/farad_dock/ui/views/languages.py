@@ -362,13 +362,13 @@ class LanguagesView:
                     out_lng = Path(td) / f"{code}.lng"
                     compile_toml_to_lng(toml_path, out_lng)
                     data = out_lng.read_bytes()
-                lk.fs_backend.write(remote_path, data)
+                lk.push_curated(remote_path, data, kind="lang", label=f"{code}.lng")
                 # Install all required companion fonts from the bitmask if missing
                 for fnt in fonts:
                     if fnt not in self._installed_fonts:
                         local_fnt = FONT_ASSETS_DIR / fnt
                         if local_fnt.is_file():
-                            lk.fs_backend.write(f"{REMOTE_FONT_DIR}/{fnt}", local_fnt.read_bytes())
+                            lk.push_curated(f"{REMOTE_FONT_DIR}/{fnt}", local_fnt.read_bytes(), kind="font", label=fnt)
                 # Activate live in SystemConfig (domain 3)
                 try:
                     raw_sys = bytearray(lk.get_config_domain(_SYS_DOMAIN_IDX))
@@ -397,8 +397,8 @@ class LanguagesView:
         def _worker() -> None:
             try:
                 data = path.read_bytes()
-                lk.fs_backend.write(f"{REMOTE_FONT_DIR}/{fname}", data)
-                GLib.idle_add(self._on_toast, f"Installed {fname} ({fmt_size(len(data))})")
+                res = lk.push_curated(f"{REMOTE_FONT_DIR}/{fname}", data, kind="font", label=fname)
+                GLib.idle_add(self._on_toast, f"Installed {fname} ({fmt_size(len(data))} · {res['speed_kbs']:.1f} KB/s)")
                 GLib.idle_add(self.refresh)
             except Exception as exc:
                 GLib.idle_add(self._on_toast, f"Font upload failed: {exc}")

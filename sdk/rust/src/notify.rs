@@ -9,7 +9,8 @@ use crate::svc::Service;
 use abi::{KrxApiTable, KrxNotify, NOTIFY_OP_DISMISS, NOTIFY_OP_POST, SVC_NOTIFY};
 
 pub use abi::{
-    HANDOFF_NOTIFY, NOTIFY_FLAG_ACTION, NOTIFY_FLAG_CHIME, NOTIFY_FLAG_STICKY, NOTIFY_FLAG_WAKE,
+    HANDOFF_NOTIFY, NOTIFY_FLAG_ACTION, NOTIFY_FLAG_CHIME, NOTIFY_FLAG_PROGRESS,
+    NOTIFY_FLAG_STICKY, NOTIFY_FLAG_WAKE,
 };
 
 /// The notification service handle.
@@ -89,6 +90,12 @@ impl Notify {
     }
     pub fn timeout_ms(mut self, ms: u16) -> Self {
         self.0.timeout_ms = ms;
+        self
+    }
+    /// Render a minimalist progress bar (`0..=100`%) inside the `notifyd` banner.
+    pub fn progress(mut self, pct: u8) -> Self {
+        self.0.flags |= NOTIFY_FLAG_PROGRESS;
+        self.0.action_arg[0] = pct.min(100);
         self
     }
     /// MENU opens `/apps/<pkg>.pkg`, passing `arg` via the `HANDOFF_NOTIFY` mailbox.
