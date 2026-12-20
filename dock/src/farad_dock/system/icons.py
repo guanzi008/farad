@@ -10,6 +10,7 @@ from ..render.paint import round_rect
 
 ICON_COLOR_PATH = ASSETS_DIR / "icons" / "org.farad.Dock.svg"
 ICON_SYMBOLIC_PATH = ASSETS_DIR / "icons" / "org.farad.Dock-symbolic.svg"
+_TEXTURE_CACHE: dict[bool, Any] = {}
 
 
 def register_icon_theme_paths(display: Any) -> None:
@@ -29,17 +30,20 @@ def register_icon_theme_paths(display: Any) -> None:
 
 
 def make_radio_image(size: int = 16, *, color: bool = False) -> Any:
-    """Create a crisp GTK4 Gtk.Image using Farad Dock's bespoke SVG radio icon."""
+    """Create a crisp GTK4 Gtk.Image using Farad Dock's cached bespoke SVG radio icon."""
     import gi
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     from gi.repository import Gdk, GLib, Gtk
 
-    path: Path = ICON_COLOR_PATH if color else ICON_SYMBOLIC_PATH
     try:
-        raw = path.read_bytes()
-        tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(raw))
+        tex = _TEXTURE_CACHE.get(color)
+        if tex is None:
+            path: Path = ICON_COLOR_PATH if color else ICON_SYMBOLIC_PATH
+            raw = path.read_bytes()
+            tex = Gdk.Texture.new_from_bytes(GLib.Bytes.new(raw))
+            _TEXTURE_CACHE[color] = tex
         img = Gtk.Image.new_from_paintable(tex)
         img.set_pixel_size(size)
         return img

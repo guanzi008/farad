@@ -73,7 +73,13 @@ class StepIndicator(Gtk.DrawingArea):
         motion.connect("leave", self._on_leave)
         self.add_controller(motion)
 
-        self._tick_id = self.add_tick_callback(self._on_tick)
+        self._tick_id: int = 0
+        self._ensure_tick()
+
+    def _ensure_tick(self) -> None:
+        if self._tick_id == 0:
+            self._last_frame_us = 0
+            self._tick_id = self.add_tick_callback(self._on_tick)
 
     @property
     def current_step(self) -> int:
@@ -81,6 +87,8 @@ class StepIndicator(Gtk.DrawingArea):
 
     def set_busy(self, busy: bool) -> None:
         self._busy_install = bool(busy)
+        if self._busy_install:
+            self._ensure_tick()
         self.queue_draw()
 
     def set_steps(self, steps: list[str]) -> None:
@@ -106,6 +114,7 @@ class StepIndicator(Gtk.DrawingArea):
             self._step_pop[idx] = 1.0
         if idx > prev and 0 <= prev < len(self._step_pop):
             self._step_pop[prev] = 0.8
+        self._ensure_tick()
         self.queue_draw()
 
     def set_completed_all(self, done: bool = True) -> None:
@@ -117,6 +126,7 @@ class StepIndicator(Gtk.DrawingArea):
             self._max_reached = len(self._steps) - 1
             if not was_done and self._step_pop:
                 self._step_pop[-1] = 1.0
+        self._ensure_tick()
         self.queue_draw()
 
     def _on_tick(self, _widget: Gtk.Widget, frame_clock: Gdk.FrameClock) -> bool:
@@ -124,32 +134,48 @@ class StepIndicator(Gtk.DrawingArea):
         dt = 0.016 if self._last_frame_us == 0 else max(0.001, min(0.05, (now_us - self._last_frame_us) / 1e6))
         self._last_frame_us = now_us
 
+        moving = False
         target = float(self._current)
         diff = target - self._anim_pos
-        if abs(diff) > 0.001:
+        if abs(diff) > 0.002:
             self._anim_pos += diff * min(1.0, dt * 10.5)
+            moving = True
         else:
             self._anim_pos = target
 
-        self._pulse_phase = (self._pulse_phase + dt * 3.0) % math.tau
-        self._shimmer_t = (self._shimmer_t + dt * 1.4) % 1.0
+        if self._busy_install:
+            self._shimmer_t = (self._shimmer_t + dt * 1.4) % 1.0
+            moving = True
 
         for i in range(len(self._steps)):
             tgt_done = 1.0 if (self._completed_all or i < self._current) else 0.0
             tgt_act = 1.0 if (not self._completed_all and i == self._current) else 0.0
-            self._step_done[i] += (tgt_done - self._step_done[i]) * min(1.0, dt * 12.0)
-            self._step_active[i] += (tgt_act - self._step_active[i]) * min(1.0, dt * 12.0)
-            # Checkmark draws slightly after dot turns green
-            if tgt_done > 0.5 and self._step_done[i] > 0.35:
+            if abs(tgt_done - self._step_done[i]) > 0.004:
+                self._step_done[i] += (tgt_done - self._step_done[i]) * min(1.0, dt * 12.0)
+                moving = True
+            else:
+                self._step_done[i] = tgt_done
+            if abs(tgt_act - self._step_active[i]) > 0.004:
+                self._step_active[i] += (tgt_act - self._step_active[i]) * min(1.0, dt * 12.0)
+                moving = True
+            else:
+                self._step_active[i] = tgt_act
+            if tgt_done > 0.5 and self._step_done[i] > 0.35 and self._step_check[i] < 1.0:
                 self._step_check[i] = min(1.0, self._step_check[i] + dt * 6.5)
-            elif tgt_done < 0.5:
+                moving = True
+            elif tgt_done < 0.5 and self._step_check[i] > 0.0:
                 self._step_check[i] = max(0.0, self._step_check[i] - dt * 9.0)
-            if self._step_pop[i] > 0.001:
+                moving = True
+            if self._step_pop[i] > 0.005:
                 self._step_pop[i] *= max(0.0, 1.0 - dt * 8.0)
+                moving = True
             else:
                 self._step_pop[i] = 0.0
 
         self.queue_draw()
+        if not moving:
+            self._tick_id = 0
+            return False
         return True
 
     def _hit_completed(self, x: float, y: float) -> int:

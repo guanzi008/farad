@@ -233,10 +233,12 @@ class TestOnboardingWizard(unittest.TestCase):
 
         k10 = model_profile("k10-pro-green")
         self.assertEqual(k10.family_id, "k10-pro")
+        self.assertEqual(k10.flash_mib, 2)
         self.assertFalse(k10.has_torch)
         self.assertTrue(k10.has_rgb_backlight)
+        self.assertTrue(k10.has_vbat_rtc)
         self.assertTrue(k10.has_si4732)
-        self.assertIn("NO top flashlight", k10.bootloader_steps)
+        self.assertIn("no top flashlight", k10.bootloader_steps)
 
         # Firmware cross-flash guard
         ok_k1, _ = firmware_matches_model("k1", {"targets": ["uv-k1"]})

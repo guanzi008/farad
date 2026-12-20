@@ -433,7 +433,7 @@ def find_firmware_for_model(model_id: str, repo_root: Path | None = None) -> tup
     best: tuple[int, Path, dict[str, Any]] | None = None
     for path in candidates:
         try:
-            info = inspect_firmware_file(path)
+            info = inspect_firmware_file(path, verify_root=False)
         except Exception:
             continue
         if not info.get("vector_ok", True):

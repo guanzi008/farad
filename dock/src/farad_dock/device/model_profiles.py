@@ -1,8 +1,9 @@
-"""Declarative hardware profile & quirks for supported Quansheng radio families.
+"""Verified hardware profiles for supported Farad OS radio targets.
 
-Provides a single source of truth for onboarding, firmware matching, backup offsets,
-bootloader entry instructions, and model-specific settings (e.g. UV-K10 Pro RGB
-backlight, Si4732 SSB patch, and lack of top LED flashlight).
+Every field in this module mirrors the normative board descriptors in:
+  - `src/board/uv-k1/src/pins/k1_family.rs` (UV-K1 / UV-K5v3 shared profile)
+  - `src/board/uv-k1/src/pins/k10_pro.rs` (UV-K10 Pro)
+  - `docs/active/silicon-dma-audio-and-k10pro.md`
 """
 
 from __future__ import annotations
@@ -12,16 +13,18 @@ import dataclasses
 
 @dataclasses.dataclass(frozen=True)
 class ModelProfile:
-    """Hardware traits & setup quirks for one radio family."""
+    """Verified hardware capabilities and setup traits for one radio family."""
 
     family_id: str  # "k1" | "k5v3" | "k10-pro" | "uv5r-plus"
     display_name: str
     fw_target_slugs: tuple[str, ...]
-    nav_layout: int  # 0 = UV-K1/K10, 1 = UV-K5
+    nav_layout: int  # 0 = UV-K1 / K10 Pro, 1 = UV-K5
     has_torch: bool
     has_rgb_backlight: bool
+    has_vbat_rtc: bool
+    has_gnss: bool
+    has_bluetooth: bool
     has_si4732: bool
-    direct_usbc_data: bool
     flash_mib: int
     calib_location: str
     bootloader_steps: str
@@ -37,41 +40,45 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
         nav_layout=0,
         has_torch=True,
         has_rgb_backlight=False,
+        has_vbat_rtc=False,
+        has_gnss=False,
+        has_bluetooth=False,
         has_si4732=False,
-        direct_usbc_data=True,
         flash_mib=2,
-        calib_location="0x1E00–0x2000 (EEPROM) / 0x010000",
+        calib_location="0x010000 / 0x1E0000 (PY25Q16 2 MiB NOR)",
         bootloader_steps=(
             "1. Turn your UV-K1 OFF.\n"
-            "2. Hold down the PTT button on the left side.\n"
-            "3. Turn the radio ON while holding PTT — the top flashlight will stay lit."
+            "2. Hold down the PTT button on the side.\n"
+            "3. Turn the radio ON while holding PTT — the top flashlight turns on in bootloader mode."
         ),
         quirk_notes=(
-            "Direct USB-C data",
+            "PY32F071 · 2 MiB NOR",
             "Top LED flashlight",
-            "2 MiB NOR flash",
+            "UV-K1 keypad layout",
         ),
     ),
     "k5v3": ModelProfile(
         family_id="k5v3",
-        display_name="Quansheng UV-K5 / UV-K6",
+        display_name="Quansheng UV-K5v3 / UV-K6",
         fw_target_slugs=("uv-k5v3", "uv-k5", "uv-k1", "k5v3", "k5"),
         nav_layout=1,
         has_torch=True,
         has_rgb_backlight=False,
+        has_vbat_rtc=False,
+        has_gnss=False,
+        has_bluetooth=False,
         has_si4732=False,
-        direct_usbc_data=False,
         flash_mib=2,
-        calib_location="0x1E00–0x2000 (24C64 EEPROM)",
+        calib_location="0x010000 / 0x1E0000 (PY25Q16 2 MiB NOR)",
         bootloader_steps=(
-            "1. Turn your UV-K5/K6 OFF and connect the K-plug programming cable.\n"
+            "1. Turn your radio OFF.\n"
             "2. Hold down the PTT button on the side.\n"
-            "3. Turn the radio ON while holding PTT — the top flashlight will turn on."
+            "3. Turn the radio ON while holding PTT — the top flashlight turns on in bootloader mode."
         ),
         quirk_notes=(
-            "K-plug serial cable",
-            "UV-K5 keypad layout",
+            "PY32F071 · 2 MiB NOR",
             "Top LED flashlight",
+            "UV-K5 keypad layout",
         ),
     ),
     "uv5r-plus": ModelProfile(
@@ -81,19 +88,21 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
         nav_layout=1,
         has_torch=True,
         has_rgb_backlight=False,
+        has_vbat_rtc=False,
+        has_gnss=False,
+        has_bluetooth=False,
         has_si4732=False,
-        direct_usbc_data=False,
         flash_mib=2,
-        calib_location="0x1E00–0x2000 (24C64 EEPROM)",
+        calib_location="0x010000 / 0x1E0000 (PY25Q16 2 MiB NOR)",
         bootloader_steps=(
-            "1. Turn your UV-5R Plus OFF and connect the K-plug programming cable.\n"
+            "1. Turn your radio OFF.\n"
             "2. Hold down the PTT button on the side.\n"
-            "3. Turn the radio ON while holding PTT — the top flashlight will turn on."
+            "3. Turn the radio ON while holding PTT — the top flashlight turns on in bootloader mode."
         ),
         quirk_notes=(
-            "K-plug serial cable",
+            "PY32F071 · 2 MiB NOR",
+            "Top LED flashlight",
             "UV-K5 keypad layout",
-            "Blue LCD",
         ),
     ),
     "k10-pro": ModelProfile(
@@ -103,21 +112,22 @@ MODEL_PROFILES: dict[str, ModelProfile] = {
         nav_layout=0,
         has_torch=False,
         has_rgb_backlight=True,
+        has_vbat_rtc=True,
+        has_gnss=True,
+        has_bluetooth=True,
         has_si4732=True,
-        direct_usbc_data=True,
-        flash_mib=4,
-        calib_location="0x020000 (8.0x K8 CPS) + 0x0A0000 Si4732 SSB patch",
+        flash_mib=2,
+        calib_location="0x020000 (PY25Q16 2 MiB NOR) + 0x0A0000 Si4732 SSB patch",
         bootloader_steps=(
-            "1. Turn your UV-K10 Pro OFF (connected via USB-C).\n"
+            "1. Turn your UV-K10 Pro OFF.\n"
             "2. Hold down the PTT button on the side.\n"
-            "3. Turn the radio ON while holding PTT — this model has NO top flashlight; "
-            "the screen stays dark and the status LED indicates DFU mode."
+            "3. Turn the radio ON while holding PTT — this model has no top flashlight; "
+            "the screen stays dark while waiting in bootloader mode."
         ),
         quirk_notes=(
-            "No top flashlight",
+            "PY32F071 · 2 MiB NOR",
             "RGB PWM backlight",
-            "Si4732 SSB receiver",
-            "4 MiB NOR flash",
+            "Si4732 · BLE · GNSS · LSE RTC",
         ),
         default_backlight_color=0,
     ),

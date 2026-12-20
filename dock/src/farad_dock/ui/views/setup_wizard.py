@@ -123,6 +123,7 @@ class RadioSetupWizard:
         self._completed: bool = False
         self._backup_busy: bool = False
         self._dl_busy: bool = False
+        self._fw_match_gen: int = 0
         self._cancel_ev = threading.Event()
         self._bl_poll_id: int = 0
         self._clock_tick_id: int = 0
@@ -1215,7 +1216,21 @@ class RadioSetupWizard:
                 btn.remove_css_class("selected-card")
 
     def _match_firmware_for_model(self, model_id: str) -> None:
-        found = find_firmware_for_model(model_id, REPO_ROOT)
+        self._fw_match_gen += 1
+        gen = self._fw_match_gen
+        if not self._farad_fw_path:
+            self.fw_row.set_title("Searching Firmware…")
+            self.fw_row.set_subtitle("Scanning local Farad OS builds…")
+
+        def _worker() -> None:
+            found = find_firmware_for_model(model_id, REPO_ROOT)
+            GLib.idle_add(self._on_firmware_matched, gen, found)
+
+        threading.Thread(target=_worker, daemon=True, name="farad-setup-fw-match").start()
+
+    def _on_firmware_matched(self, gen: int, found: tuple[Path, dict[str, Any]] | None) -> bool:
+        if self._closed or gen != self._fw_match_gen:
+            return False
         if found is not None:
             path, info = found
             self._farad_fw_path = str(path)
@@ -1231,6 +1246,8 @@ class RadioSetupWizard:
             if not self._farad_fw_path:
                 self.fw_row.set_title("No Local Firmware Build Found")
                 self.fw_row.set_subtitle("Download Latest from GitHub or choose a local .xfw / .bin file")
+        self._sync_nav()
+        return False
 
     def _pick_firmware_file(self, *, for_factory: bool) -> None:
         title = "Select Official Quansheng Factory Firmware (.bin)" if for_factory else "Select Farad OS Firmware (.xfw or .bin)"
@@ -1250,12 +1267,20 @@ class RadioSetupWizard:
                 return
             if not f or not f.get_path():
                 return
-            try:
-                info = inspect_firmware_file(f.get_path())
-            except Exception as exc:
-                self._on_toast(f"Invalid firmware image: {exc}")
-                return
-            self._on_firmware_selected(f.get_path(), info, for_factory)
+            fpath = f.get_path()
+            target_row = self.factory_fw_row if for_factory else self.fw_row
+            target_row.set_title(GLib.markup_escape_text(Path(fpath).name))
+            target_row.set_subtitle("Verifying firmware image…")
+
+            def _worker() -> None:
+                try:
+                    info = inspect_firmware_file(fpath, verify_root=False)
+                except Exception as exc:
+                    GLib.idle_add(self._on_toast, f"Invalid firmware image: {exc}")
+                    return
+                GLib.idle_add(self._on_firmware_selected, fpath, info, for_factory)
+
+            threading.Thread(target=_worker, daemon=True, name="farad-setup-fw-inspect").start()
 
         dlg.open(self.win, None, _done)
 

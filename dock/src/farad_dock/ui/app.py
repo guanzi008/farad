@@ -79,6 +79,7 @@ class DockApp(Adw.Application):
         self._phone = False
         self._startup_error: BaseException | None = None
         self._error_dialog_open = False
+        self._last_chrome_sig: tuple[Any, ...] | None = None
 
     def do_activate(self) -> None:
         if self.win is not None:
@@ -103,8 +104,23 @@ class DockApp(Adw.Application):
     def _activate_inner(self) -> None:
         display = Gdk.Display.get_default()
         register_icon_theme_paths(display)
+        Gtk.Window.set_default_icon_name(APP_ID)
         set_language(str(self.runtime.config.get("ui.language", "auto")))
         self._apply_color_scheme(str(self.runtime.config.get("ui.color_scheme", "dark")))
+
+        # Ensure desktop launcher & hicolor SVG app icon exist so Wayland/X11 docks show the icon.
+        def _ensure_desktop_icon() -> None:
+            try:
+                from ..system.desktop import desktop_integration_status, install_desktop_integration
+
+                if not desktop_integration_status().get("installed"):
+                    install_desktop_integration()
+            except Exception:
+                pass
+
+        import threading as _threading
+
+        _threading.Thread(target=_ensure_desktop_icon, daemon=True, name="farad-icon-install").start()
 
         css = Gtk.CssProvider()
         css.load_from_path(str(ASSETS_DIR / "style.css"))
@@ -886,6 +902,23 @@ class DockApp(Adw.Application):
     def _refresh_chrome(self) -> None:
         lk = self.runtime.link
         sec = self.runtime.security
+        pct = lk.last_telemetry.get("battery_pct") if lk.connected else None
+        hz = int(lk.radio_state.get("rx_freq_hz") or 0) if lk.connected else 0
+        sig = (
+            lk.connected,
+            lk.link_mode,
+            lk.port,
+            lk.volume_name,
+            lk.is_emulated,
+            lk.headless,
+            sec.hardened,
+            lk.bootloader_info.get("version") if lk.link_mode == "stock_bl" else "",
+            pct,
+            hz,
+        )
+        if sig == self._last_chrome_sig:
+            return
+        self._last_chrome_sig = sig
 
         for cls in ("online", "emu", "headless", "dfu", "hardened"):
             self.conn_dot.remove_css_class(cls)

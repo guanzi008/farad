@@ -24,6 +24,7 @@ except Exception:
 
 FLASH_TOTAL_BYTES = 128 * 1024
 _GH_REPO_RE = re.compile(r"^(?:https?://github\.com/)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+?)(?:\.git|/releases.*|/)?$")
+_INSPECT_CACHE: dict[tuple[str, int, int, bool], dict[str, Any]] = {}
 
 
 def parse_github_repo_slug(repo_or_url: str) -> str | None:
@@ -205,12 +206,18 @@ def inspect_firmware_file(
     fpath: str | Path,
     *,
     trust_store_path: str | Path | None = None,
+    verify_root: bool = True,
 ) -> dict[str, Any]:
     """Inspects and pre-flight validates a `.xfw` container or raw `.bin` firmware image."""
     p = Path(fpath)
+    st = p.stat()
+    cache_key = (str(p.resolve()), st.st_mtime_ns, st.st_size, bool(verify_root))
+    if trust_store_path is None and cache_key in _INSPECT_CACHE:
+        return dict(_INSPECT_CACHE[cache_key])
+
     data = p.read_bytes()
     if data[:8] == xfw.FILE_ID_XFW:
-        parsed = xfw.parse_xfw(data, verify_root=True)
+        parsed = xfw.parse_xfw(data, verify_root=verify_root)
         pts = xfw.extract_all_parts(parsed)
         fw_parts = [pt for pt in parsed.parts if pt["kind"] == xfw.PART_FIRMWARE]
         mod_parts = [
@@ -230,13 +237,13 @@ def inspect_firmware_file(
         signed = bool(parsed.auth_tlvs)
         auth_notes: list[str] = []
         trusted = False
-        if signed:
+        if signed and verify_root:
             auth_notes = xfw.verify_auth(parsed, trust_store=ts_obj, require_auth=False)
             trusted = bool(auth_notes) and all("UNTRUSTED" not in a and "UNPINNED" not in a for a in auth_notes)
 
         trust_label = "Signed & Trusted" if trusted else ("Signed (unpinned)" if signed else "Unsigned")
         mod_note = f" · +{len(mod_parts)} mod(s)" if mod_parts else ""
-        return {
+        res = {
             "format": "XFW",
             "version": xfw.format_semver(parsed.fw_version),
             "sec_cnt": parsed.sec_cnt,
@@ -246,7 +253,7 @@ def inspect_firmware_file(
             "size": len(raw_fw),
             "pages": pages,
             "flash_pct": min(1.0, len(raw_fw) / float(FLASH_TOTAL_BYTES)),
-            "ascon_ok": True,
+            "ascon_ok": verify_root,
             "signed": signed,
             "trusted": trusted,
             "auth_notes": auth_notes,
@@ -261,6 +268,9 @@ def inspect_firmware_file(
                 f" · {len(raw_fw):,} B · {trust_label}{mod_note}"
             ),
         }
+        if trust_store_path is None:
+            _INSPECT_CACHE[cache_key] = res
+        return dict(res)
     if len(data) < 256 or len(data) > FLASH_TOTAL_BYTES + 32:
         raise ValueError(f"Unexpected firmware size: {len(data):,} B")
     vec_ok, sp, reset = _check_armv6m_vectors(data)

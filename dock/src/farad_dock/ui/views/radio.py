@@ -71,12 +71,13 @@ class RadioView:
         self._step_hz = 12_500
 
         self.widget = self._build()
+        self.widget.connect("map", lambda _w: self.refresh(force=True))
 
         runtime.events.subscribe("link.connected", lambda _e: self.refresh(), main_thread=True)
         runtime.events.subscribe("link.disconnected", lambda _e: self.refresh(), main_thread=True)
         runtime.events.subscribe("link.telemetry", lambda _e: self.refresh(), main_thread=True)
         runtime.events.subscribe("security.changed", lambda _e: self.refresh(), main_thread=True)
-        self.refresh()
+        self.refresh(force=True)
 
     def _build(self) -> Gtk.Stack:
         self.stack = Gtk.Stack()
@@ -206,7 +207,9 @@ class RadioView:
         pop.set_child(lb)
         return pop
 
-    def refresh(self) -> None:
+    def refresh(self, *, force: bool = False) -> None:
+        if not force and not self.widget.get_mapped():
+            return
         lk = self.runtime.link
         online = lk.connected and lk.link_mode == "rigwire"
         self.stack.set_visible_child_name("online" if online else "offline")
