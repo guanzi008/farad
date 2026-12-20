@@ -24,26 +24,20 @@ fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], align: i16) {
     api.draw_text(x, y, s, FONT_TOMTHUMB, COLOR_FILL, align);
 }
 
+#[inline(never)]
+fn bmp8(api: &KrxApiTable, x: i16, y: i16, b: &[u8; 8]) {
+    api.draw_bitmap(x, y, 8, 8, b);
+}
+
 fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
     let y = 12i16;
-    if st.input_len > 0 {
-        let mut buf = unsafe { core::mem::MaybeUninit::<[u8; 6]>::uninit().assume_init() };
-        let mut i = 0usize;
-        while i < st.input_len as usize {
-            buf[i] = b'0' + st.input_digits[i];
-            i += 1;
-        }
-        buf[i] = b'_';
-        txt(api, 64, 21, subslice(&buf, 0, i + 1), ALIGN_CENTER);
-        return;
-    }
-
+    let entering = st.input_len > 0;
     let (q1, d0) = div_rem_10_u16(st.freq_10khz);
     let (q2, d1) = div_rem_10_u16(q1);
     let (q3, d2) = div_rem_10_u16(q2);
     let (d4, d3) = div_rem_10_u16(q3);
     let digs = [d4 as u8, d3, d2, d1, d0];
-    let start_i = usize::from(d4 == 0);
+    let start_i = usize::from(if entering { st.input_digits[0] } else { digs[0] } == 0);
 
     // Exact visual centering of the DeltaFW Matoz 11x12 hero digits (4 digs = 51px, 5 digs = 63px)
     let dig_w = ((5 - start_i) as i16) * 12 + 3;
@@ -55,31 +49,33 @@ fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
             rect(api, x, y + 10, 2, 2, COLOR_FILL);
             x += 4;
         }
-        if st.font_off != 0
-            && api.read_file_at(PKG_PATH, st.font_off as u32 + (digs[idx] as u32) * 24, &mut glyph) == 24
-        {
-            api.draw_bitmap(x, y, 11, 12, &glyph);
+        if !entering || idx < st.input_len as usize {
+            let d = if entering { st.input_digits[idx] } else { digs[idx] };
+            if st.font_off != 0
+                && api.read_file_at(PKG_PATH, st.font_off as u32 + (d as u32) * 24, &mut glyph) == 24
+            {
+                api.draw_bitmap(x, y, 11, 12, &glyph);
+            }
+        } else if idx == st.input_len as usize && (st.tick_div & 4) == 0 {
+            rect(api, x + 1, y + 10, 9, 2, COLOR_FILL);
         }
         x += 12;
         idx += 1;
     }
     txt(api, x + 2, y + 12, b"MHz", ALIGN_LEFT);
 
-    // Icon-first flanking indicators (zero cryptic abbreviations!)
-    let is_st = (st.st.flags & TUNER_ST_STEREO) != 0;
-    api.draw_icon(3, 13, if is_st { icon::HEADPHONES } else { icon::SPEAKER }, COLOR_FILL);
-    let vol_ic = if st.cfg.mute != 0 || st.cfg.volume == 0 {
-        icon::VOLUME_MUTE
-    } else if st.cfg.volume < 8 {
-        icon::VOLUME_LOW
-    } else {
-        icon::VOLUME_HIGH
-    };
-    api.draw_icon(117, 13, vol_ic, COLOR_FILL);
+    // Left: interlocking Stereo OO rings ONLY when Stereo locked (zero duplicate speaker!)
+    if (st.st.flags & TUNER_ST_STEREO) != 0 {
+        bmp8(api, 3, 14, &STEREO_8X8);
+    }
+    // Right: single Speaker / Muted indicator
+    api.draw_icon(117, 14, if st.cfg.mute != 0 { icon::NO_LISTEN } else { icon::SPEAKER }, COLOR_FILL);
 }
 
-/// Crisp 8x8 empty/outline star for saved (non-favorite) stations vs filled `icon::STAR`.
-static EMPTY_STAR_8X8: [u8; 8] = [0x10, 0x10, 0x28, 0xC6, 0x44, 0x28, 0x54, 0x82];
+/// Crisp 8x8 filled 5-point star (favorite), hollow outline star (saved), and interlocking stereo rings.
+static STAR_FULL_8X8: [u8; 8] = [0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x66, 0x42, 0x00];
+static STAR_OUTLINE_8X8: [u8; 8] = [0x18, 0x24, 0xE7, 0x42, 0x24, 0x5A, 0x42, 0x00];
+static STEREO_8X8: [u8; 8] = [0x00, 0x66, 0x99, 0x99, 0x99, 0x66, 0x00, 0x00];
 
 fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
     let mut lb = unsafe { core::mem::MaybeUninit::<[u8; 12]>::uninit().assume_init() };
@@ -97,35 +93,28 @@ fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
         }
         pi += 1;
     }
-    if saved {
-        if fav {
-            api.draw_icon(2, 26, icon::STAR, COLOR_FILL);
-        } else {
-            api.draw_bitmap(2, 26, 8, 8, &EMPTY_STAR_8X8);
-        }
-        if p > 0 {
-            txt(api, 12, 33, subslice(&lb, 0, p), ALIGN_LEFT);
-        } else {
-            let (rq, rr) = div_rem_10_u16(st.st.rssi as u16);
-            lb[0] = b'0' + rq as u8; lb[1] = b'0' + rr; lb[2] = b' '; lb[3] = b'd'; lb[4] = b'B';
-            txt(api, 12, 33, subslice(&lb, 0, 5), ALIGN_LEFT);
-        }
+    let tx = if saved {
+        bmp8(api, 2, 26, if fav { &STAR_FULL_8X8 } else { &STAR_OUTLINE_8X8 });
+        12
     } else {
-        api.draw_icon(2, 26, icon::SIGNAL, COLOR_FILL);
+        3
+    };
+    if p == 0 {
         let (rq, rr) = div_rem_10_u16(st.st.rssi as u16);
         lb[0] = b'0' + rq as u8;
         lb[1] = b'0' + rr;
         lb[2] = b' ';
         lb[3] = b'd';
         lb[4] = b'B';
-        txt(api, 12, 33, subslice(&lb, 0, 5), ALIGN_LEFT);
+        p = 5;
     }
+    txt(api, tx, 33, subslice(&lb, 0, p), ALIGN_LEFT);
 
-    // Right status: Sleep timer with clock icon, Muted, Stereo, or Mono (clear English!)
+    // Right status: Sleep timer with ROM moon icon, Muted, Stereo, or Mono
     if st.sleep_min > 0 {
         let (zq, zr) = div_rem_10_u16(st.sleep_min as u16);
         lb[0] = b'0' + zq as u8; lb[1] = b'0' + zr; lb[2] = b'm';
-        api.draw_icon(102, 26, icon::CLOCK, COLOR_FILL);
+        api.draw_icon(102, 26, icon::MOON, COLOR_FILL);
         txt(api, 125, 33, subslice(&lb, 0, 3), ALIGN_RIGHT);
     } else {
         let idx = if st.cfg.mute != 0 { 0 }
@@ -222,7 +211,7 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut FmState) };
     api.clear();
     if st.has_drv == 0 {
-        txt(api, 64, 30, nth_packed_slice(b"No BK1080\0Loading FM...\0", u8::from(st.drv_wait > 0)), ALIGN_CENTER);
+        txt(api, 64, 30, b"Loading FM...", ALIGN_CENTER);
     } else {
         draw_big_freq(api, st);
         draw_metrics(api, st);

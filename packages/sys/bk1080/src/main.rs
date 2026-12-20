@@ -24,12 +24,13 @@ const REG_INTERNAL25: u8 = 0x19;
 const BK4829_REG_GPIO: usize = 0x33;
 
 /// Sparse non-zero BK1080 init table `(reg, val_lo, val_hi)` — exact stock Quansheng/Beken values.
-/// `REG_04..06` are written right after PLL settle by `apply_cfg_hw()`.
-static INIT_SPARSE: [u8; 51] = [
-    0x02, 0x01, 0x02, 0x07, 0xFF, 0x02, 0x08, 0x11, 0x5B, 0x0F, 0x00, 0x10, 0x10, 0x97, 0x31,
-    0x12, 0xFF, 0x13, 0x13, 0x52, 0x98, 0x16, 0x08, 0x00, 0x18, 0xE1, 0x51, 0x19, 0xBC, 0xA8,
-    0x1A, 0x45, 0x26, 0x1B, 0xE4, 0x00, 0x1C, 0xD8, 0x1C, 0x1D, 0x50, 0x3A, 0x1E, 0xE0, 0xEA,
-    0x1F, 0x00, 0x30, 0x20, 0x00, 0x02,
+/// Includes `REG_04..06` before the 250 ms PLL settle + `REG_25` internal calibration.
+static INIT_SPARSE: [u8; 60] = [
+    0x02, 0x01, 0x02, 0x04, 0xC0, 0x40, 0x05, 0x1F, 0x0A, 0x06, 0x2E, 0x00,
+    0x07, 0xFF, 0x02, 0x08, 0x11, 0x5B, 0x0F, 0x00, 0x10, 0x10, 0x97, 0x31,
+    0x12, 0xFF, 0x13, 0x13, 0x52, 0x98, 0x16, 0x08, 0x00, 0x18, 0xE1, 0x51,
+    0x19, 0xBC, 0xA8, 0x1A, 0x45, 0x26, 0x1B, 0xE4, 0x00, 0x1C, 0xD8, 0x1C,
+    0x1D, 0x50, 0x3A, 0x1E, 0xE0, 0xEA, 0x1F, 0x00, 0x30, 0x20, 0x00, 0x02,
 ];
 
 static BAND_MIN: [u8; 5] = [175, 152, 152, 128, 128]; // x 500 kHz -> * 50 = 10 kHz
@@ -65,9 +66,9 @@ static mut STATE: Bk1080State = Bk1080State {
         band: TUNER_BAND_US_EU,
         step_10khz: 10,
         deemph_us: 50,
-        flags: TUNER_CFG_SOFT_MUTE_LOW,
+        flags: 0, // DSMUTE=0 (soft mute enabled) for clean noise floor
         soft_mute_rate: 1,
-        soft_mute_atten: 2,
+        soft_mute_atten: 1, // 14 dB clean soft-mute attenuation
         seek_rssi_th: 10,
         seek_snr_th: 2,
         reserved: [0; 6],
@@ -153,7 +154,7 @@ fn apply_cfg_hw(api: &KrxApiTable, st: &mut Bk1080State, force_mute: bool) {
         | (u16::from((fl & TUNER_CFG_SOFT_MUTE_LOW) != 0) << 15) // DSMUTE=1 disables soft mute
         | (u16::from(force_mute || st.cfg.mute != 0) << 14)      // MUTE=1 mutes audio
         | (u16::from((fl & TUNER_CFG_MONO) != 0) << 13);         // MONO=1 forces mono (bit 12 is CKSEL!)
-    let r4: u16 = 0x40C0                                         // STCIEN=1, BLNDADJ=11 (25-43 dBuV)
+    let r4: u16 = 0x4040                                         // STCIEN=1, BLNDADJ=01 (+6 dB: 37-55 dBuV clean mono->stereo)
         | if (fl & TUNER_CFG_DEEMPH_BYPASS) != 0 || st.cfg.deemph_us == 0 {
             1 << 13
         } else if st.cfg.deemph_us <= 50 {

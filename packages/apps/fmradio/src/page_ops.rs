@@ -6,7 +6,8 @@
 mod shared;
 
 use kern_sdk::{
-    KrxApiTable, KrxTunerStatus, TUNER_OP_GET_STATUS, TUNER_OP_SCAN_STEP, krx_entry, util::udiv32,
+    KrxApiTable, KrxTunerStatus, TUNER_OP_GET_STATUS, TUNER_OP_SCAN_STEP, krx_entry, prop,
+    util::udiv32,
 };
 use shared::*;
 
@@ -186,6 +187,21 @@ fn step_spectrum(api: &KrxApiTable, st: &mut FmState) {
 }
 
 fn handle_digit(st: &mut FmState, d: u8) {
+    if d == 10 {
+        if st.input_len == 0 { return; }
+        let mut f = 0u16;
+        let mut i = 0usize;
+        while i < 5 {
+            f = f * 10 + if i < st.input_len as usize { st.input_digits[i] as u16 } else { 0 };
+            i += 1;
+        }
+        st.input_len = 0;
+        if f >= 6400 && f <= 10800 {
+            st.freq_10khz = f;
+            st.need_tune = 1;
+        }
+        return;
+    }
     if st.mr_mode != 0 && st.preset_count > 0 {
         st.input_digits[st.input_len as usize] = d;
         st.input_len += 1;
@@ -208,16 +224,8 @@ fn handle_digit(st: &mut FmState, d: u8) {
         st.input_digits[st.input_len as usize] = d;
         st.input_len += 1;
     }
-    if st.input_len >= 4 {
-        let mut f = 0u16;
-        let mut i = 0usize;
-        while i < 4 { f = f * 10 + st.input_digits[i] as u16; i += 1; }
-        f *= 10;
-        st.input_len = 0;
-        if f >= 6400 && f <= 10800 {
-            st.freq_10khz = f;
-            st.need_tune = 1;
-        }
+    if st.input_len >= 5 {
+        handle_digit(st, 10);
     }
 }
 
@@ -226,8 +234,12 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     match op as u8 {
         OPS_LOAD_PRESETS => load_presets(api, st),
         OPS_SAVE_PRESETS => save_presets(api, st),
-        OPS_SCAN_STEP => step_autoscan(api, st),
-        OPS_SPEC_STEP => step_spectrum(api, st),
+        OPS_SCAN_STEP | OPS_SPEC_STEP => {
+            if (st.tick_div & 15) == 0 {
+                let _ = api.prop_set(prop::BL_WAKE, 1);
+            }
+            if op as u8 == OPS_SCAN_STEP { step_autoscan(api, st); } else { step_spectrum(api, st); }
+        }
         OPS_DIGIT => handle_digit(st, st.op_arg),
         OPS_SORT_PRESETS => { sort_presets(st); save_presets(api, st); }
         OPS_TUNE_STEP => tune_step(st, st.op_arg != 0),

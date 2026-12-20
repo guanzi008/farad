@@ -12,9 +12,12 @@ pub const PKG_PATH: &[u8] = b"/apps/fmradio.pkg";
 pub const PAGE_RENDER: u8 = 0;
 pub const PAGE_OPS: u8 = 1;
 pub const PAGE_MENU: u8 = 2;
-pub const PAGE_VIEWS: u8 = 3;
-pub const PAGE_CTRL: u8 = 4;
-pub const PAGE_SIGNAL: u8 = 5;
+pub const PAGE_VIEWS: u8 = 3; // Status bar, Stations list, Standby RX ducking
+pub const PAGE_CTRL: u8 = 4;  // Driver bind, Sleep tick, Auto-Scan UI
+pub const PAGE_SIGNAL: u8 = 5; // Signal Lab + ±57 kHz RDS Sniffer
+pub const PAGE_ACTIONS: u8 = 6; // List & quick actions
+pub const PAGE_SPECTRUM: u8 = 7; // Dedicated 64-bin Band Spectrum Analyzer
+pub const PAGE_RDS: u8 = 8; // Dedicated ±57 kHz BK4829 sideband RDS DSP sniffer
 
 // View modes
 pub const VIEW_VERNIER: u8 = 0;
@@ -54,6 +57,7 @@ pub const MENU_STEP: u8 = 4;        // st.op_arg: 1=down, 0=up
 pub const CTRL_BIND: u8 = 0;
 pub const CTRL_SLEEP_TICK: u8 = 1;
 pub const CTRL_RENDER_SCAN: u8 = 2;
+pub const CTRL_LIST_ACTION: u8 = 3;
 
 // Preset flags (matches `abi::FmStationRecord`)
 pub const PF_OCCUPIED: u8 = 1 << 0;
@@ -109,7 +113,15 @@ pub struct FmState {
     pub freq_10khz: u16,
     pub scan_cur: u16,
     pub rds_pi: u16,       // harvested 16-bit RDS PI code (0 if none)
-    pub saved_vfo_hz: u32, // saved BK4829 VFO frequency during sideband RDS sniffing
+    pub rds_saved_r38: u16,
+    pub rds_saved_r39: u16,
+    pub rds_saved_r43: u16,
+    pub rds_saved_r30: u16,
+    pub rds_shift: u32,    // persistent 26-bit RDS shift register across ticks
+    pub rds_ps: [u8; 8],   // harvested 8-char RDS PS station name
+    pub rds_seg: u8,       // last Group 0A/0B PS segment index (0..3)
+    pub rds_seg_age: u8,   // validity countdown for pairing Block B -> Block D
+    pub rds_prev_s: u16,   // previous sample for differential transition recovery
     pub disp_freq_x16: i32,
     pub presets: [u16; MAX_PRESETS],
     pub preset_flags: [u8; MAX_PRESETS],

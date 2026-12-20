@@ -25,6 +25,9 @@ blocks = [
     "page_views.rs",
     "page_ctrl.rs",
     "page_signal.rs",
+    "page_actions.rs",
+    "page_spectrum.rs",
+    "page_rds.rs",
 ]
 
 [[asset]]
@@ -32,6 +35,26 @@ kind = 16
 width = 11
 height = 12
 file = "assets/matoz_11x12.bin"
+
+[[action]]
+id = 1
+scope = ["SHORTCUT", "DRAWER"]
+label = "FM Auto-Scan"
+
+[[action]]
+id = 2
+scope = ["SHORTCUT", "DRAWER"]
+label = "FM Spectrum"
+
+[[action]]
+id = 3
+scope = ["SHORTCUT", "DRAWER"]
+label = "FM Stations"
+
+[[action]]
+scope = ["HOOK"]
+hook = "vfo.menu"
+label = "FM Radio"
 
 icon_8 = """
 ...##...

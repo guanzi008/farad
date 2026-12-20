@@ -1,20 +1,23 @@
-//! P1 v2 Block 3 (`PAGE_VIEWS`): 64-Bin Band Spectrum Analyzer & Scrollable Preset Manager List.
+//! P1 v2 Block 3 (`PAGE_VIEWS`): Status Bar Updater, Standby RX Auto-Ducking,
+//! and Native Farad Scrollable Stations Manager with Crisp 5-Point Star Icons & Rounded Badges.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB,
+    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB,
     KRX_CUSTOM_TRAY_ACTIVE, KRX_CUSTOM_TRAY_PERSIST, KRX_ICON_CUSTOM_0, KRX_STATUS_DIVIDER,
     KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxRadioState,
     KrxStatusBar, KrxWidget, Op, div_rem_10_u16, icon, krx_entry, prop, sub,
-    util::{copy_bytes, push_u16_dec, subslice, udiv32},
+    util::{copy_bytes, push_u16_dec},
 };
 use shared::*;
 
 /// 5x5 iconic broadcast FM wave glyph (MSB-first in bits 7..3 per `gfx::draw_bitmap`).
 static FM_ICON_5X5: [u8; 5] = [0xA8, 0x70, 0x20, 0x20, 0x70];
+static STAR_FULL_8X8: [u8; 8] = [0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x66, 0x42, 0x00];
+static STAR_OUTLINE_8X8: [u8; 8] = [0x18, 0x24, 0xE7, 0x42, 0x24, 0x5A, 0x42, 0x00];
 
 fn update_status_bar(api: &KrxApiTable, st: &FmState) {
     let mut sb = unsafe { core::mem::MaybeUninit::<KrxStatusBar>::uninit().assume_init() };
@@ -42,76 +45,59 @@ fn rect(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8, c: u8) {
 }
 
 #[inline(never)]
-fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], color: u8, align: i16) {
-    api.draw_text(x, y, s, FONT_TOMTHUMB, color, align);
+fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], c: u8, align: i16) {
+    api.draw_text(x, y, s, FONT_TOMTHUMB, c, align);
 }
 
 #[inline(never)]
-fn draw_spectrum_view(api: &KrxApiTable, st: &FmState) {
-    let (bmin, bmax) = band_lim(st.cfg.band);
-    let mut b = unsafe { core::mem::MaybeUninit::<[u8; 20]>::uninit().assume_init() };
-    let (q1, d0) = div_rem_10_u16(st.freq_10khz);
-    let (mhz, d1) = div_rem_10_u16(q1);
-    let p = push_u16_dec(&mut b, 0, mhz, 1);
-    b[p] = b'.';
-    b[p + 1] = b'0' + d1;
-    b[p + 2] = b'0' + d0;
-    let p = copy_bytes(&mut b, p + 3, b" MHz SPEC");
-    txt(api, 2, 16, subslice(&b, 0, p), COLOR_FILL, ALIGN_LEFT);
-    txt(
-        api,
-        126,
-        16,
-        if st.spec_scanning != 0 { b"SWEEP" } else { b"F:View" },
-        COLOR_FILL,
-        ALIGN_RIGHT,
-    );
-
-    // 64 spectrum bars across X=0..127, Y=20..54
-    rect(api, 0, 54, 128, 1, COLOR_FILL);
-    let mut i = 0usize;
-    while i < SPEC_BINS {
-        let h = ((st.spec[i] as u16 * 34) >> 6).min(34) as u8;
-        if h > 0 {
-            rect(api, (i as i16) << 1, 54 - h as i16, 1, h, COLOR_FILL);
-        }
-        i += 1;
-    }
-    let span = bmax.saturating_sub(bmin).max(1) as u32;
-    let cx = udiv32(api, (st.freq_10khz.saturating_sub(bmin) as u32) * 126, span).min(126) as i16;
-    rect(api, cx, 19, 1, 36, COLOR_FILL);
-
-    let (mn, _) = div_rem_10_u16(bmin);
-    let (mn_m, _) = div_rem_10_u16(mn);
-    let (mx, _) = div_rem_10_u16(bmax);
-    let (mx_m, _) = div_rem_10_u16(mx);
-    let l1 = push_u16_dec(&mut b, 0, mn_m, 1);
-    txt(api, 2, 62, subslice(&b, 0, l1), COLOR_FILL, ALIGN_LEFT);
-    let l2 = push_u16_dec(&mut b, 0, mx_m, 1);
-    txt(api, 126, 62, subslice(&b, 0, l2), COLOR_FILL, ALIGN_RIGHT);
-    txt(api, 64, 62, b"MENU:Scan */#:Pk", COLOR_FILL, ALIGN_CENTER);
+fn draw_bmp8(api: &KrxApiTable, x: i16, y: i16, bmp: &[u8; 8], col: u8) {
+    let a0 = (sub::gfx_draw::BITMAP as usize)
+        | ((col as usize) << 8)
+        | (8usize << 16)
+        | (8usize << 24);
+    let a1 = ((x as u16) as usize) | (((y as u16) as usize) << 16);
+    let _ = api.call_op(Op::GfxDraw, a0, a1, bmp.as_ptr() as usize);
 }
 
 #[inline(never)]
-fn draw_list_view(api: &KrxApiTable, st: &FmState) {
+fn badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], lbl: &[u8]) {
+    let kw = (key.len() as u8) * 4 + 5;
+    rect(api, x, y, kw, 9, COLOR_FILL);
+    let a1 = ((x as u16) as usize) | (((y as u16) as usize) << 16);
+    let a2 = (kw as usize) | (9usize << 16);
+    let _ = api.call_op(Op::GfxDraw, sub::gfx_draw::CLR_CORNER as usize, a1, a2);
+    txt(api, x + 3, y + 7, key, COLOR_CLEAR, ALIGN_LEFT);
+    txt(api, x + kw as i16 + 3, y + 7, lbl, COLOR_FILL, ALIGN_LEFT);
+}
+
+fn draw_list_view(api: &KrxApiTable, st: &mut FmState) {
     if st.preset_count == 0 {
-        api.draw_icon(60, 18, icon::SEARCH, COLOR_FILL);
-        txt(api, 64, 34, b"No Saved Stations", COLOR_FILL, ALIGN_CENTER);
-        txt(api, 64, 44, b"Hold * to Auto-Scan", COLOR_FILL, ALIGN_CENTER);
+        api.draw_icon(60, 15, icon::SCAN, COLOR_FILL);
+        txt(api, 64, 31, b"No Saved Stations", COLOR_FILL, ALIGN_CENTER);
+        badge(api, 22, 40, b"HOLD *", b"Auto-Scan");
+        badge(api, 38, 54, b"EXIT", b"Back");
         return;
     }
-    let mut lbl = unsafe { core::mem::MaybeUninit::<[u8; 12]>::uninit().assume_init() };
-    let mut val = unsafe { core::mem::MaybeUninit::<[u8; 8]>::uninit().assume_init() };
+    if st.mr_idx < st.list_scroll {
+        st.list_scroll = st.mr_idx;
+    } else if st.mr_idx >= st.list_scroll + 3 {
+        st.list_scroll = st.mr_idx - 2;
+    }
+
+    let mut lbl = [b' '; 18];
+    let mut val = [0u8; 8];
     let mut row = 0u8;
-    while row < 4 {
+    while row < 3 {
         let idx = (st.list_scroll + row) as usize;
         if idx >= st.preset_count as usize { break; }
+        lbl[0] = b' '; lbl[1] = b' '; lbl[2] = b' '; lbl[3] = b' ';
         let name = &st.preset_names[idx];
-        let mut lp = 0usize;
+        let mut lp = 4usize;
         if name[0] != 0 {
-            while lp < 8 && name[lp] != 0 { lbl[lp] = name[lp]; lp += 1; }
+            let mut k = 0usize;
+            while k < 8 && name[k] != 0 { lbl[lp] = name[k]; lp += 1; k += 1; }
         } else {
-            lp = copy_bytes(&mut lbl, 0, b"Station ");
+            lp = copy_bytes(&mut lbl, 4, b"Station ");
             lp = push_u16_dec(&mut lbl, lp, idx as u16 + 1, 2);
         }
         let (q1, d0) = div_rem_10_u16(st.presets[idx]);
@@ -120,43 +106,39 @@ fn draw_list_view(api: &KrxApiTable, st: &FmState) {
         val[vp] = b'.';
         val[vp + 1] = b'0' + d1;
         val[vp + 2] = b'0' + d0;
-        let ic = if (st.preset_flags[idx] & PF_FAVORITE) != 0 { icon::STAR } else { icon::BOOKMARK };
+        let is_sel = idx == st.mr_idx as usize;
+        let y = 10 + (row as i16) * 14;
         let desc = KrxWidget {
             p0: lbl.as_ptr(),
             p1: val.as_ptr(),
             x: 2,
-            y: 10 + (row as i16) * 13,
+            y,
             len0: lp as u16,
             len1: (vp + 3) as u16,
             extra: st.tick_div as u16,
             w: 120,
             h: 13,
-            a: u8::from(idx == st.mr_idx as usize),
-            b: ic,
+            a: u8::from(is_sel),
+            b: 0,
             _pad: [0; 2],
         };
         let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const desc as usize, 0);
+        let fav = (st.preset_flags[idx] & PF_FAVORITE) != 0;
+        draw_bmp8(
+            api,
+            5,
+            y + 2,
+            if fav { &STAR_FULL_8X8 } else { &STAR_OUTLINE_8X8 },
+            if is_sel { COLOR_CLEAR } else { COLOR_FILL },
+        );
         row += 1;
     }
-    rect(api, 0, 62, 128, 2, COLOR_CLEAR);
-    api.draw_scrollbar(125, 10, 52, (st.list_scroll as u16) * 13, (st.preset_count as u16) * 13, 52);
-}
+    api.draw_scrollbar(125, 10, 41, (st.list_scroll as u16) * 14, (st.preset_count as u16) * 14, 41);
 
-fn spec_peak_jump(api: &KrxApiTable, st: &mut FmState, up: bool) {
-    let (bmin, bmax) = band_lim(st.cfg.band);
-    let span = bmax.saturating_sub(bmin).max(1) as u32;
-    let cur_bin = udiv32(api, (st.freq_10khz.saturating_sub(bmin) as u32) << 6, span).min(63) as usize;
-    let mut step = 1usize;
-    while step < SPEC_BINS {
-        let idx = if up { (cur_bin + step) & 63 } else { (cur_bin + 64 - step) & 63 };
-        let v = st.spec[idx];
-        if v >= 16 && v >= st.spec[idx.saturating_sub(1)] && v >= st.spec[(idx + 1).min(63)] {
-            st.freq_10khz = bmin + ((span * (idx as u32)) >> 6) as u16;
-            st.need_tune = 1;
-            return;
-        }
-        step += 1;
-    }
+    // Clean Farad rounded keycap badge bar (Y=54..63)
+    badge(api, 3, 54, b"*", b"Fav");
+    badge(api, 40, 54, b"#", b"Del");
+    badge(api, 78, 54, b"M", b"Tune");
 }
 
 fn standby_tick(api: &KrxApiTable, st: &mut FmState) -> u32 {
@@ -189,12 +171,10 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut FmState) };
     match op as u8 {
         VIEWS_UPDATE_SB => { update_status_bar(api, st); 1 }
-        VIEWS_SPEC_PEAK => { spec_peak_jump(api, st, st.op_arg != 0); 1 }
         VIEWS_STANDBY_TICK => standby_tick(api, st),
         _ => {
             api.clear();
-            if st.view_mode == VIEW_SPECTRUM { draw_spectrum_view(api, st); }
-            else { draw_list_view(api, st); }
+            draw_list_view(api, st);
             1
         }
     }
