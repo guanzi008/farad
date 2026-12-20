@@ -1757,7 +1757,7 @@ def run_protocol_tests():
         b"",
         b"\x00",
         b"\x00\x00\x00",
-        b"KernOS RigWire Protocol",
+        b"Farad RigWire Protocol",
         b"prefix\x00delimiter\x00test",
         bytes(range(254)),
         bytes(range(255)),
@@ -1955,7 +1955,7 @@ def detect_default_port() -> str:
 def main():
     parser = argparse.ArgumentParser(
         prog="rigwire",
-        description="⚡ RigWire Host Tool & Provisioning Client for KERN Firmware",
+        description="⚡ RigWire Host Tool & Provisioning Client for Farad Firmware",
     )
     parser.add_argument(
         "-p", "--port",
@@ -1999,7 +1999,7 @@ def main():
     poke_p.add_argument("addr", type=lambda s: int(s, 0), help="Target address or register index (hex or dec)")
     poke_p.add_argument("value", type=lambda s: int(s, 0), help="32-bit word (mem) or 16-bit value (radio)")
 
-    insp_p = subparsers.add_parser("inspect", help="Zero-Flash live PY32F071 + BK4829 + KernOS silicon inspector via FACET_SYS_DEBUG")
+    insp_p = subparsers.add_parser("inspect", help="Zero-Flash live PY32F071 + BK4829 + Farad silicon inspector via FACET_SYS_DEBUG")
     insp_p.add_argument("target", nargs="?", default="all", choices=["cpu", "radio", "dma", "gpio", "stack", "krx", "fs", "all"], help="Subsystem to inspect (default: all)")
     insp_p.add_argument("--elf", default=None, help="Optional firmware ELF path for symbol-aware stack/KRX inspection (auto-detects latest target/dist/*.elf)")
 
@@ -2215,7 +2215,7 @@ def main():
                 elf_path = elf_opt
                 if not elf_path:
                     cands = sorted(
-                        glob.glob(str(Path(__file__).resolve().parent.parent / "target" / "dist" / "kern-*.elf")),
+                        glob.glob(str(Path(__file__).resolve().parent.parent / "target" / "dist" / "farad-*.elf")),
                         key=os.path.getmtime,
                         reverse=True,
                     )
@@ -2387,7 +2387,7 @@ def main():
             aud_t = client.get_audio_telemetry()
 
             print("==================================================================")
-            print("⚡ Kern RigWire System & Radio Telemetry")
+            print("⚡ Farad RigWire System & Radio Telemetry")
             print("==================================================================")
             print("  Hardware & Silicon:")
             ser_str = sys_t.get("serial_str", "unknown")

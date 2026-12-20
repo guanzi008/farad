@@ -1,11 +1,11 @@
-# Project Media
+# `media/` — screenshots and project imagery
 
-This directory contains visual media, design assets, and screenshots for Kern.
+<sub><a href="../README.md">← Back to Farad</a></sub>
 
-## Contents
+| Path | Contents |
+|---|---|
+| `screenshots/*.png` | Radio display captures (512×256, 4× scale of the 128×64 LCD) |
+| `screenshots/i18n/` | Localized UI and text-input captures |
+| `screenshots/dock/` | Farad Dock desktop captures |
 
-- `screenshots/`: Captured ST7565 display frames (512×256 pixels, 4× scaled from native 128×64 LCD).
-  - `boot_system_setup.png`: Visual DFU bootloader verification screen.
-  - `app_launcher_grid.png`: Application launcher tile grid.
-  - `vfo_dual_watch.png`: Dual VFO display interface.
-  - `vfo_step_tuning.png`: Frequency step synthesizer tuning.
+Package-specific captures live next to their package (for example `packages/sys/dfu/screenshots/`). Capture new frames with `./farad emu` or the Farad Dock **Capture** tab.

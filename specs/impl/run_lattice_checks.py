@@ -107,7 +107,7 @@ def group_53_board_descriptors() -> str:
 
 def group_54_calibration_17_dump_corpus() -> str:
     sys.path.insert(0, str(REPO_ROOT / "dock/src"))
-    from kern_dock.device.stock_calib import CALIB_SIZE, inspect_calib, sanitize_calib_bytes
+    from farad_dock.device.stock_calib import CALIB_SIZE, inspect_calib, sanitize_calib_bytes
 
     dumps: list[pathlib.Path] = []
     cal_dir = SPECS_IMPL / "caldata"

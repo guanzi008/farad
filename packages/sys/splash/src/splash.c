@@ -1,11 +1,11 @@
 /*
- * Kern OS Boot Splash & Startup Jingle Module (`/apps/splash.mod`)
+ * Farad Boot Splash & Startup Jingle Module (`/apps/splash.mod`)
  *
  * Canonical ABI v5 zero-resident-ROM boot splash & polyphonic startup jingle engine:
  *   - Uses `krx_fs_size` + `krx_fs_read_at` (single-syscall per ANIM frame), `krx_sys_info`,
  *     `krx_prop_get/set`, `krx_get_framebuffer`, `krx_commit_fb`, `krx_play_tone`, `krx_key_matrix`
  *   - Raw 1024/1032 B ST7565 VRAM, PackBits RLE, and `ANIM` v1 (raw, PackBits, XOR-delta)
- *   - Branded procedural fallback displaying KERN OS, owner callsign, resolved model, and battery %
+ *   - Branded procedural fallback displaying FARAD, owner callsign, resolved model, and battery %
  *   - Transitions: Instant (0), Bayer 4x4 Dither (1), Invert Dissolve (2), Curtain Wipe (3),
  *     Center Reveal (4), Slide Up (5) — played over <= 500 ms, then the finished image is held
  *   - Settings integration is purely declarative (`krx.toml`): `settings.splash` shows the Boot
@@ -85,7 +85,7 @@ static void draw_default_banner(const KrxApiTable* api) {
     krx_draw_rect(api, 4, 8, 120, 48, COLOR_FILL);
     krx_clear_corners(api, 4, 8, 120, 48);
     krx_draw_str_align(
-        api, 64, 28, (const u8*)"KERN OS", 7u, KRX_FONT_MUMATRIX, COLOR_FILL, KRX_ALIGN_CENTER
+        api, 64, 28, (const u8*)"FARAD", 5u, KRX_FONT_MUMATRIX, COLOR_FILL, KRX_ALIGN_CENTER
     );
     krx_fill_rect(api, 18, 34, 92, 1, COLOR_FILL);
 

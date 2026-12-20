@@ -1,4 +1,4 @@
-# Kern OS Localization Catalog — Russian (RU)
+# Farad Localization Catalog — Russian (RU)
 # Natural, concise handheld-radio Russian roughly matching English label lengths.
 # Entries may be plain strings or `{ full = "...", short = "..." }` for compact UI slots.
 
@@ -74,7 +74,7 @@ font_hint = 1 # tiny5 (includes full Cyrillic)
 "Home" = "Меню"
 "Radio" = "Радио"
 "Torch" = "Фонарь"
-"About" = { full = "О KERN", short = "Инфо" }
+"About" = { full = "О FARAD", short = "Инфо" }
 "Enter" = "Ввод"
 "Del" = "Стер."
 "Case" = "Рег."

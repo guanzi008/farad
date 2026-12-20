@@ -1,4 +1,4 @@
-# KERN System Information Module (`/apps/sysinfo.pkg`)
+# System Information Module (`/apps/sysinfo.pkg`)
 
 A relocatable **P0 Structured Paged (`FLAG_SYSTEM_MENU`)** KRX system module that renders full firmware, hardware identity, live power/thermal telemetry, hardware `QS-1` AES-128-CBC validation, and K1 / K5 V3 regulatory documentation via shared `gfx` widgets (`TabbedSheet`, `ui_draw_menu_item`, `ui_draw_scrollbar`) without bloating the main firmware image.
 
@@ -22,7 +22,7 @@ A relocatable **P0 Structured Paged (`FLAG_SYSTEM_MENU`)** KRX system module tha
 
 ## Sections & Information
 
-- **`System`**: Firmware version (`KERN vMAJOR.MINOR.PATCH`), separate **Build Date** (`YYYY-MM-DD`), separate **Commit** (`<branch>-<commit>`), factory **Bootloader** version, **Calibration** authentication status (`Valid` / `(none)`), live **CPU Clock** (`MHz`), and **OS ABI** version.
+- **`System`**: Firmware version (`FARAD vMAJOR.MINOR.PATCH`), separate **Build Date** (`YYYY-MM-DD`), separate **Commit** (`<branch>-<commit>`), factory **Bootloader** version, **Calibration** authentication status (`Valid` / `(none)`), live **CPU Clock** (`MHz`), and **OS ABI** version.
 - **`Device`**: Radio **Model**, **MCU** (`PY32F071xB`), **Memory** (`Flash / RAM`), Crockford hardware **Serial**, EUI-48 **MAC** address, condensed **Chip ID** (`uid[0..2]..uid[10..12]`), and **`QS-1`** provisioning status with a `✓` / `✗` indicator (`<value>` when valid, plus `(none)`, `(empty)`, or `(invalid)`).
 - **`Status`** (1 Hz live refresh): **Battery** (`V`, `%`, `CHG`/`LOW`/`CRIT`), **Batt Pack** curve (`1600mAh`..`K1 2500mAh` / `External`), **Batt ADC** raw reading, **MCU Temp** (`C`), **Uptime** (`HH:MM:SS`), and **Stack Free** (`current / min`).
 - **`Legal`** (4 scrollable pages): FCC Part 15B / 97 & CE RED `2014/53/EU` (`SAR EN 62209-1528`) marks, `47 CFR 15.19` compliance notice, RF exposure (`~25mm` TX separation, belt clip, `0-40 C`, `< 2000m`), and battery / antenna safety precautions from the Quansheng UV-K1 / K5 V3 manuals.
@@ -65,6 +65,6 @@ packages/sysinfo/
 ## Build & Install
 
 ```bash
-./kern pkg sysinfo
-./kern wire sideload ./packages/sysinfo/sysinfo.pkg --force
+./farad pkg sysinfo
+./farad wire sideload ./packages/sysinfo/sysinfo.pkg --force
 ```

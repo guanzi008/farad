@@ -1,5 +1,5 @@
 /*
- * KERN Interactive Hardware, OS & UI Test Bench (P1 v2 Demand-Paged).
+ * Farad Interactive Hardware, OS & UI Test Bench (P1 v2 Demand-Paged).
  *
  * 6 interactive tabs across 3 on-demand P1 v2 flash blocks:
  *   0: UI    - UI Kit widgets, badges, capsules, progress bar, toast

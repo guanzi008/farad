@@ -1,5 +1,5 @@
 /*
- * KERN Multiboot & Golden Backup Root Module (`/apps/multiboot.mod`, P0 Structured Paged)
+ * Farad Multiboot & Golden Backup Root Module (`/apps/multiboot.mod`, P0 Structured Paged)
  */
 #include "mb_shared.h"
 

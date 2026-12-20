@@ -1,4 +1,4 @@
-//! Kern Storage & Flash Health Manager (`storage.mod`, P1 Paged, Kinetic Scroll + Action Sheet).
+//! Farad Storage & Flash Health Manager (`storage.mod`, P1 Paged, Kinetic Scroll + Action Sheet).
 #![no_std]
 #![no_main]
 

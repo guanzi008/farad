@@ -1,4 +1,4 @@
-//! KERN File Explorer (`/apps/explorer.pkg`, P1 v2 Paged).
+//! Farad File Explorer (`/apps/explorer.pkg`, P1 v2 Paged).
 //!
 //! Full hierarchical KernFS browser starting at `/`: enter folders with `M`, go up
 //! with `EXIT`, inspect any file with a built-in scrollable Hex & Text/ASCII viewer,

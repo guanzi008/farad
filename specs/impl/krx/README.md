@@ -30,7 +30,7 @@ field format are made against artifacts instead of against a reconstruction.
 
 ## Regenerating `field/`
 
-From a checkout of `qshosfw/kern`:
+From a checkout of `qshosfw/farad`:
 
 ```sh
 python3 -c "open('/tmp/payload.bin','wb').write(bytes(range(256))*8)"

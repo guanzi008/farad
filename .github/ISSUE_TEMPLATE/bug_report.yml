@@ -1,5 +1,5 @@
 name: Bug Report
-description: Report a reproducible defect or unexpected behavior in Kern firmware
+description: Report a reproducible defect or unexpected behavior in Farad firmware
 labels: ["bug"]
 body:
   - type: markdown
@@ -15,7 +15,7 @@ body:
         - Quansheng UV-K1 (Puya PY32F071xB)
         - Quansheng UV-K5 v3 (Puya PY32F071xB)
         - Quansheng UV-K10Pro (Puya PY32F071xB)
-        - QEMU Hardware Emulator (`./kern emu`)
+        - Hardware Emulator (`./farad emu`)
         - Other / Custom Mod
     validations:
       required: true
@@ -23,7 +23,7 @@ body:
     id: firmware-version
     attributes:
       label: Firmware Version / Git Commit Hash
-      description: The output of `./kern info` or the commit hash (`git rev-parse --short HEAD`).
+      description: The output of `./farad info` or the commit hash (`git rev-parse --short HEAD`).
       placeholder: e.g. da23a8f
     validations:
       required: true

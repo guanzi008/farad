@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later OR MIT
  *
  * rigwire.h — Universal Zero-Dependency Single-Header ANSI C89 Reference SDK
- *             for RigWire v2, Ascon-128 AEAD, COBS, CRC-16/32 & Kern Tables.
+ *             for RigWire v2, Ascon-128 AEAD, COBS, CRC-16/32 & Farad Tables.
  *
  * Portability Guarantees:
  *   - Strict ISO C89 / ANSI C90, C99, C11, C23, and C++98..C++23 compatible.
@@ -307,7 +307,7 @@ RW_API rw_status rw_cobs_decode_inplace(rw_u8 *buf, size_t len, size_t *out_len)
     return RW_OK;
 }
 
-/* ── Pure 32-Bit Ascon-128 AEAD (Bit-Exact with Kern src/crypto/src/ascon.rs) */
+/* ── Pure 32-Bit Ascon-128 AEAD (Bit-Exact with Farad src/crypto/src/ascon.rs) */
 typedef struct {
     rw_u32 h[5];
     rw_u32 l[5];
@@ -722,7 +722,7 @@ RW_API int rw_rx_push_byte(rw_rx_collector *rx, rw_u8 byte, size_t *frame_len) {
     return 0;
 }
 
-/* ── Kern Open Table Codecs: TableFileHeader (16B) & ChannelRecord (64B) ─── */
+/* ── Farad Open Table Codecs: TableFileHeader (16B) & ChannelRecord (64B) ─── */
 typedef struct {
     rw_u32 ident;
     rw_u16 version;

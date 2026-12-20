@@ -94,7 +94,7 @@ pub enum CoprocTier {
     Homebrew = 3,
 }
 
-/// Coprocessor CPU instruction-set family (for `.kfw` target matching & DFU).
+/// Coprocessor CPU instruction-set family (for `.xfw` target matching & DFU).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum CoprocIsa {

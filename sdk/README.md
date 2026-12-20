@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="../dock/assets/icons/org.kernos.Dock.svg" alt="Kern SDK" width="72" height="72" />
+<img src="../dock/assets/icons/org.farad.Dock.svg" alt="Farad SDK" width="72" height="72" />
 
-# Kern SDK
+# Farad SDK
 
 **Multi-language, zero-heap SDKs for on-device `.pkg` / `.mod` applications (`ABI v5`) and cross-platform `RigWire v2` host integrations.**
 
@@ -25,9 +25,9 @@
 
 ## Overview
 
-Kern separates the resident microkernel from external userland applications through a single-entry Cortex-M0+ syscall gate (`kern_call`, `abi::VERSION = 5`) with pre-flight stack guards, `Cap` capability checks, packed pointer-signature validation, and a unified `u8` scalar/telemetry property bus (`abi::prop`).
+Farad separates the resident microkernel from external userland applications through a single-entry Cortex-M0+ syscall gate (`kern_call`, `abi::VERSION = 5`) with pre-flight stack guards, `Cap` capability checks, packed pointer-signature validation, and a unified `u8` scalar/telemetry property bus (`abi::prop`).
 
-Every language SDK in `sdk/` targets the **exact same canonical ABI** and is continuously verified against `src/abi` by `./kern abi --check` and `python3 tools/test_rigwire_sdk.py`.
+Every language SDK in `sdk/` targets the **exact same canonical ABI** and is continuously verified against `src/abi` by `./farad abi --check` and `python3 tools/test_rigwire_sdk.py`.
 
 ---
 
@@ -37,7 +37,7 @@ Build position-independent Cortex-M0+ `.pkg` apps and `.mod` system modules agai
 
 | Language | Path | Target / Compiler | Highlights |
 |---|---|---|---|
-| **Rust (`#![no_std]`)** | [`rust/`](rust/) | `thumbv6m-none-eabi` (`kern-sdk`) | Idiomatic safe wrappers over `kern_call`, `Canvas`, `Radio`, `Storage`, and `abi::prop` |
+| **Rust (`#![no_std]`)** | [`rust/`](rust/) | `thumbv6m-none-eabi` (crate `kern-sdk`) | Idiomatic safe wrappers over `kern_call`, `Canvas`, `Radio`, `Storage`, and `abi::prop` |
 | **C89 / C99 / C++98** | [`c/krx.h`](c/krx.h) + [`c/krx_ops.h`](c/krx_ops.h) | `arm-none-eabi-gcc` / `clang` | Single-header zero-dependency C ABI with auto-generated opcodes from `src/abi` |
 | **Zig (Freestanding)** | [`zig/krx.zig`](zig/krx.zig) | `zig build-obj -target thumb-freestanding` | Strongly typed freestanding Cortex-M0+ syscall wrappers |
 | **Luau (`--!strict`)** | [`luau/krx.d.luau`](luau/krx.d.luau) | `tools/luau_krx.py` (AOT) | Zero-VM ahead-of-time Thumb-1 compiler with full `luau-lsp` type definitions |
@@ -46,7 +46,7 @@ Build position-independent Cortex-M0+ `.pkg` apps and `.mod` system modules agai
 
 ## Host `RigWire v2` SDKs
 
-Communicate with any Kern / RigWire v2 radio over USB-C CDC, UART, WebSerial, WebBluetooth, or TCP (`kern-emu`):
+Communicate with any RigWire v2 radio over USB-C CDC, UART, WebSerial, WebBluetooth, or TCP (`farad-emu`):
 
 | Language | File | Platforms | Features |
 |---|---|---|---|
@@ -61,7 +61,7 @@ Communicate with any Kern / RigWire v2 radio over USB-C CDC, UART, WebSerial, We
 
 | Directory | Contents | Purpose |
 |---|---|---|
-| [`open/`](open/) | `ortf.h`, `xfw.h`, `kcd.h`, `kbhp.h`, `rigwire_min.h` | Freestanding C headers for Kern's OS-agnostic open standards (ORTF tables, `.xfw` containers, minimal RigWire) |
+| [`open/`](open/) | `xfw.h`, `bhop.h`, `bbox.h`, `cpx.h`, `rigwire_min.h` | Freestanding C headers for firmware-neutral formats (`.xfw` containers, boot handoff, black-box records, coprocessor link, minimal RigWire) |
 | [`flashcore/`](flashcore/) | Portable C reference implementation & tests | Standalone reference codec for the KernFS FlashCore storage layer |
 
 ---
@@ -70,18 +70,18 @@ Communicate with any Kern / RigWire v2 radio over USB-C CDC, UART, WebSerial, We
 
 ```bash
 # Regenerate or verify sdk/c/krx_ops.h directly from src/abi
-./kern abi --check
+./farad abi --check
 
 # Run full cross-language RigWire v2 & .pkg compiler verification
 # (Python, C89/C99/C++98, ES5 JS, Zig, and Luau AOT)
 python3 tools/test_rigwire_sdk.py
 
 # Or via the unified verification suite
-./kern verify --suite sdk
+./farad verify --suite sdk
 ```
 
 ---
 
 <div align="center">
-  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../packages/README.md">Packages</a> · <a href="../dock/README.md">Kern Dock</a> · <a href="../emu/README.md">kern-emu</a> · <a href="../tools/README.md">Tools</a></sub>
+  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../packages/README.md">Packages</a> · <a href="../dock/README.md">Farad Dock</a> · <a href="../emu/README.md">farad-emu</a> · <a href="../tools/README.md">Tools</a></sub>
 </div>

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cortex-M0+ (ARMv6-M) static worst-case stack & nested-IRQ analyzer for Kern ELF images.
+"""Cortex-M0+ (ARMv6-M) static worst-case stack & nested-IRQ analyzer for Farad ELF images.
 
 Computes:
   1. Exact static SRAM budget (`_stack_start - _ebss`, i.e., real stack room in 16 KiB SRAM).
@@ -212,10 +212,10 @@ def main():
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     elf = args[0] if args else find_latest_elf()
     if not elf or not os.path.exists(elf):
-        sys.exit("error: no firmware ELF found (run `./kern build` first)")
+        sys.exit("error: no firmware ELF found (run `./farad build` first)")
 
     st = analyze_elf(elf)
-    print(f"Kern Cortex-M0+ Static Stack Analysis: {elf}")
+    print(f"Farad Cortex-M0+ Static Stack Analysis: {elf}")
     print(f"  SRAM statics end : 0x{st['sram_end']:08X} ({st['sram_used']} B)")
     print(f"  Stack ceiling    : 0x{st['stack_top']:08X}")
     print(f"  Available stack  : {st['stack_room']} B\n")

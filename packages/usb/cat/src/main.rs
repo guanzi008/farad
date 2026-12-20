@@ -1,7 +1,7 @@
 //! `usb_cat.mod` — Dual-CDC USB 2.0 (RigWire CDC + Dedicated Hamlib/Kenwood CAT & KISS TNC Port) (`0 B` Flash).
 //!
 //! Exposes a **second native USB CDC-ACM Virtual Serial Port** (`IF 2+3`, `EP4 IN 0x84` / `EP5 OUT 0x05`)
-//! while keeping Kern RigWire CDC 100% active on `IF 0+1` (`EP1/EP2/EP3`).
+//! while keeping Farad RigWire CDC 100% active on `IF 0+1` (`EP1/EP2/EP3`).
 //! - **CAT Mode** (Hamlib / WSJT-X / FLRig / Gpredict): `ID;`, `FA;`, `FAxxxxxxxxxxx;`, `SM0;`, `MD;`, `TX;`, `RX;`, `IF;`
 //! - **KISS TNC Mode** (APRS / Direwolf / Pat Winlink): `0xC0` FEND framed packet bridge
 #![no_std]
@@ -19,7 +19,7 @@ use kern_sdk::{
 };
 
 /// Dual-CDC Composite USB 2.0 Config (141 B):
-/// - IAD 0 (IF 0+1): Kern RigWire CDC-ACM (EP3 INT, EP2 OUT, EP1 IN)
+/// - IAD 0 (IF 0+1): Farad RigWire CDC-ACM (EP3 INT, EP2 OUT, EP1 IN)
 /// - IAD 1 (IF 2+3): Hamlib CAT / KISS TNC CDC-ACM (EP5 OUT 0x05, EP4 IN 0x84)
 const DUAL_CDC_CFG: [u8; 134] = [
     9, 2, 134, 0, 4, 1, 0, 0x80, 100,

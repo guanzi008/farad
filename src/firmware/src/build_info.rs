@@ -64,4 +64,4 @@ pub const GIT_REF: &str = env!("KERN_GIT_REF");
 pub const BUILD_DATE: &str = env!("KERN_BUILD_DATE");
 pub const BUILD_TIME: &str = env!("KERN_BUILD_TIME");
 pub const BUILD_STAMP: &str = env!("KERN_BUILD_STAMP");
-pub const ABOUT_TEXT: &str = env!("KERN_ABOUT_TEXT");
+pub const ABOUT_TEXT: &str = env!("FARAD_ABOUT_TEXT");

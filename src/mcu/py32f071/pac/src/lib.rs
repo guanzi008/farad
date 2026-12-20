@@ -1,7 +1,7 @@
 //! # PY32F071 Peripheral Access Crate
 //!
 //! Minimal, hand-rolled register definitions for the PY32F071xB MCU.
-//! Only peripherals actively used by kern are defined here.
+//! Only peripherals actively used by Farad are defined here.
 //!
 //! All addresses are sourced from the official Puya CMSIS header:
 //! `py32f071xB.h` (see `inspo/fagci-k1-fw/src/external/CMSIS/`)

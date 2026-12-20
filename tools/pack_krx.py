@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-KERN Realtime eXecutable (KRX) Binary Container Packaging Tool.
+FARAD Realtime eXecutable (KRX) Binary Container Packaging Tool.
 Normative implementation of KRX-ABI 2.5.0 / 3.2.0 (§1, §5, §6, §7, §8, §12).
 Generates strictly aligned, CRC32-verified .pkg binary packages for ARM Cortex-M0+.
 """
@@ -193,7 +193,7 @@ SDK_HEADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sdk
 
 
 def sdk_names(prefix: str) -> dict[str, int]:
-    """Identifiers `<prefix>_<NAME>` from the generated SDK header (`./kern abi`), keyed by NAME."""
+    """Identifiers `<prefix>_<NAME>` from the generated SDK header (`./farad abi`), keyed by NAME."""
     names = {}
     with open(SDK_HEADER) as f:
         for line in f:

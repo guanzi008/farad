@@ -21,7 +21,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let y0 = 20 - sy;
     if y0 >= 4 && y0 <= 66 {
         let model = cstr(&st.info.model);
-        let title = if model.is_empty() { b"Kern Radio" } else { model };
+        let title = if model.is_empty() { b"Farad Radio" } else { model };
         api.draw_text(4, y0, title, FONT_MUMATRIX, COLOR_FILL, ALIGN_LEFT);
 
         let mut p = copy_bytes(&mut st.fmt_buf, 0, b"v");

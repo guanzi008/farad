@@ -1,4 +1,4 @@
-//! KernFS: Micro Embedded Filesystem Engine for KERN Microkernel.
+//! KernFS: Micro Embedded Filesystem Engine for Farad Microkernel.
 //!
 //! Provides `#![no_std]`, zero-alloc, 256-byte page-granular CoW flash storage (`KernFS v2`).
 

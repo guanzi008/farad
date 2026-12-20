@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later OR MIT
  *
  * RigWire.java — Universal Zero-Dependency Java Reference SDK for RigWire v2,
- *                Ascon-128 AEAD, COBS, CRC-16/32 & Kern Power-of-Two Tables.
+ *                Ascon-128 AEAD, COBS, CRC-16/32 & Farad Power-of-Two Tables.
  *
  * Compatibility:
  *   - J2ME CLDC 1.1 / MIDP 2.0 (Symbian S60, Series 40, classic Nokia handhelds)
@@ -9,7 +9,7 @@
  *   - Android API 1 .. API 35 (UsbManager CDC-ACM, BluetoothSocket SPP, BLE)
  *   - Uses ONLY java.lang primitives and byte[] (zero java.nio / Java 8 APIs).
  */
-package org.kern.rigwire;
+package org.farad.rigwire;
 
 public final class RigWire {
     public static final int WIRE_IDENT    = 0x52;

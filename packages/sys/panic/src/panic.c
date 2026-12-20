@@ -1,5 +1,5 @@
 /*
- * KERN Panic Screen & Safe Mode Recovery Module (/apps/panic.mod)
+ * Farad Panic Screen & Safe Mode Recovery Module (/apps/panic.mod)
  *
  * Hardened P0 Structured Paged Module focused on instant post-fault recovery:
  * - Page-based navigation (5 full pages: Overview, Core Regs, Extended Regs,

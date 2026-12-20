@@ -1,4 +1,4 @@
-# Kern OS Localization Catalog — Ukrainian (UK)
+# Farad Localization Catalog — Ukrainian (UK)
 # Natural, concise handheld-radio Ukrainian (UR/US/UT community) matching English widths.
 
 [meta]
@@ -104,7 +104,7 @@ font_hint = 1 # tiny5 (full Ukrainian Cyrillic: ІЇЄҐ)
 "Home" = "Меню"
 "Radio" = "Радіо"
 "Torch" = "Ліхтар"
-"About" = { full = "Про KERN", short = "Інфо" }
+"About" = { full = "Про FARAD", short = "Інфо" }
 "Enter" = "Ввід"
 "Del" = "Стер."
 "Case" = "Рег."

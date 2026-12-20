@@ -39,7 +39,7 @@ pub struct FactoryCalibSlot {
     pub format: FactoryCalibFormat,
 }
 
-/// Validate and normalize a raw 512 B factory sector matching `format` into Kern's canonical
+/// Validate and normalize a raw 512 B factory sector matching `format` into Farad's canonical
 /// 512 B `CalibrationBlock` in-place. Returns `true` if valid factory data was found.
 ///
 /// When called with a compile-time constant `FactoryCalibFormat`, LLVM dead-code eliminates
@@ -725,7 +725,7 @@ impl CalibrationBlock {
     }
 
     /// Translate a hardware-verified 512 B Quansheng UV-K10 Pro (`0x020000`) factory calibration
-    /// sector into Kern's canonical 512 B `CalibrationBlock` and run `sanitize_in_place()`.
+    /// sector into Farad's canonical 512 B `CalibrationBlock` and run `sanitize_in_place()`.
     pub fn from_k10pro_factory(raw: &[u8; 512]) -> Self {
         #[inline(never)]
         fn copy_le_u16s(src: &[u8], dst: &mut [u16]) {

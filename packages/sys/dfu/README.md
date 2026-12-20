@@ -1,10 +1,10 @@
-# 📤 KERN DFU Update Module (`/apps/dfu.mod`)
+# DFU Update Module (`/apps/dfu.mod`)
 
 A lean, relocatable, zero-firmware-bloat **P0 Structured Paged (`FLAG_SYSTEM_ACTION`)** KRX system module providing USB-C / UART DFU handoff, multi-bootloader fingerprinting, hardware quiescing, the open **KBHP v1.0** firmware-to-bootloader handoff protocol, and a 30 Hz bare-metal SRAM SysTick telemetry & anti-brick runtime on Quansheng UV-K1 / UV-K5 v3 (`PY32F071xB`).
 
 DFU is **presence-aware** and cooperates cleanly with the standalone [`packages/recovery/`](../recovery/README.md) (`/apps/recovery.mod`) module:
 
-- **When `/apps/recovery.mod` is installed:** Shows `[MENU] Tools` on the bottom soft bar and enables the instant, zero-flash Cortex-M0+ `EXC_RETURN` jump directly into Kern Recovery while idle.
+- **When `/apps/recovery.mod` is installed:** Shows `[MENU] Tools` on the bottom soft bar and enables the instant, zero-flash Cortex-M0+ `EXC_RETURN` jump directly into Farad Recovery while idle.
 - **When `/apps/recovery.mod` is NOT installed:** Automatically hides `[MENU] Tools` (showing only `[EXIT] Reboot`) and sets `HOOK_FLAG_HAS_RECOVERY = 0` so `hook_main.S` ignores `MENU` completely.
 
 > 🛡️ **Zero-SWD-Brick Guarantee:** `/apps/dfu.mod` **never** erases or writes below `0x0800_2800`, never modifies `0x0800_2700` (factory provisioning), never touches Option Bytes (`RDP`/`WRP`), and never reconfigures `PA13`/`PA14` (`SWDIO`/`SWCLK`).
@@ -24,8 +24,8 @@ The 128×64 ST7565 DFU screen is vertically balanced with strict page-aligned zo
   - **When Idle / Connected / Ready:** Two-line status at baselines `y = 39` / `y = 47` (`DFU Mode` / `Connect USB/serial`, `USB connected` / `Wait for host...`, `Host linked` / `Clear for transfer`, `Link active` / `Data in transit...`, `Serial linked` / `Serial cable link`).
   - **When Writing / Complete / Aborted:** Page 4 (`y = 34..39`) renders a 6 px rounded progress bar (dashed on stall/abort) while Page 5 (`y = 47`) shows `Write block X/Y`, `Transfer done`, or `Halted - reconnect`.
 - **Two-Sided Soft Bar (`y = 54..60`):**
-  - Left (only if `/apps/recovery.mod` is installed): **`[MENU] Tools`** — tap when idle to jump directly into Kern Recovery via Cortex-M0+ `EXC_RETURN` (`0xFFFF_FFF9`) with zero screen flash.
-  - Right: **`[EXIT] Reboot`** — hold 0.5 s when idle to verify application vectors and reboot into Kern OS.
+  - Left (only if `/apps/recovery.mod` is installed): **`[MENU] Tools`** — tap when idle to jump directly into Farad Recovery via Cortex-M0+ `EXC_RETURN` (`0xFFFF_FFF9`) with zero screen flash.
+  - Right: **`[EXIT] Reboot`** — hold 0.5 s when idle to verify application vectors and reboot into Farad.
   - Side Key 1 short press toggles LCD backlight; long hold (0.5 s) also performs a verified reboot.
 
 ---
@@ -59,8 +59,8 @@ packages/dfu/
 ## 🔧 Build & Sideload
 
 ```bash
-./kern pkg dfu
-./kern wire sideload packages/dfu/dfu.mod --force
+./farad pkg dfu
+./farad wire sideload packages/dfu/dfu.mod --force
 ```
 
 ---

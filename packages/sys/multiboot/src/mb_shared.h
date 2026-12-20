@@ -1,5 +1,5 @@
 /*
- * KERN Multiboot & Golden Backup Manager Shared State (`/apps/multiboot.mod`)
+ * Farad Multiboot & Golden Backup Manager Shared State (`/apps/multiboot.mod`)
  */
 #pragma once
 #include <krx.h>

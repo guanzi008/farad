@@ -145,7 +145,7 @@ def main() -> int:
     unique_dirs = sorted(set(pkg_map.values()))
     errors: list[str] = []
 
-    print(f"=== Kern Standard KRX Package Suite ({len(unique_dirs)} packages) ===")
+    print(f"=== Farad Standard KRX Package Suite ({len(unique_dirs)} packages) ===")
     errors.extend(check_p0_retired())
     for pdir in unique_dirs:
         rel = os.path.relpath(pdir, os.path.join(REPO_ROOT, "packages"))

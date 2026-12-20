@@ -43,7 +43,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Verify KRX ABI header sync
-        run: ./kern abi --check
+        run: ./farad abi --check
 
       - name: Syntax-check Python tooling
         run: python3 -m py_compile tools/*.py tools/verify/*.py
@@ -54,11 +54,11 @@ jobs:
       - name: Verify architectural, P0-retirement & TX-gate invariants
         run: python3 tools/check_firmware_invariants.py
 
-      - name: Run .kfw container & Ascon selftest
-        run: ./kern kfw selftest
+      - name: Run .xfw container & Ascon selftest
+        run: ./farad xfw selftest
 
       - name: Run KernFS WebDAV mounter selftest
-        run: ./kern mount --selftest
+        run: ./farad mount --selftest
 
       - name: Run sdk/flashcore C99 verification suite
         run: gcc -std=c99 -Wall -Wextra -Werror sdk/flashcore/flashcore.c sdk/flashcore/test_flashcore.c -o /tmp/test_flashcore && /tmp/test_flashcore && rm -f /tmp/test_flashcore
@@ -67,7 +67,7 @@ jobs:
         run: python3 tools/test_rigwire_sdk.py
 
   dock:
-    name: Kern Dock Headless Selftest
+    name: Farad Dock Headless Selftest
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -83,8 +83,8 @@ jobs:
             python3-cairo python3-gi python3-gi-cairo python3-pil python3-serial python3-numpy \
             gir1.2-pango-1.0 gir1.2-gtk-4.0 gir1.2-adw-1 fonts-dejavu-core
 
-      - name: Run Kern Dock headless selftest
-        run: /usr/bin/python3 tools/kern_cli.py dock --selftest
+      - name: Run Farad Dock headless selftest
+        run: /usr/bin/python3 tools/farad_cli.py dock --selftest
 
   host-tests:
     name: Host & Silicon-Twin Unit Tests
@@ -108,9 +108,9 @@ jobs:
           key: host-tests
 
       - name: Run workspace unit & SIL RF safety tests
-        run: ./kern test
+        run: ./farad test
 
-      - name: Run kern-emu silicon twin unit tests
+      - name: Run emulator silicon twin unit tests
         run: cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu
 
   packages:
@@ -141,7 +141,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi binutils-arm-none-eabi
 
       - name: Verify KRX ABI header sync
-        run: ./kern abi --check
+        run: ./farad abi --check
 
       - name: Build and verify all KRX packages
         run: python3 tools/test_packages.py
@@ -181,7 +181,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends binutils-arm-none-eabi
 
       - name: Build release firmware & enforce 0 warnings
-        run: ./kern build --target ${{ matrix.target }} --deny-warnings --json target/size-${{ matrix.target }}.json
+        run: ./farad build --target ${{ matrix.target }} --deny-warnings --json target/size-${{ matrix.target }}.json
 
       - name: Publish memory budget summary
         run: |
@@ -203,13 +203,13 @@ jobs:
       - name: Upload firmware artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kern-firmware-${{ matrix.target }}
+          name: farad-firmware-${{ matrix.target }}
           path: |
-            target/dist/kern-*.kfw
-            target/dist/kern-*.qs.bin
-            target/dist/kern-*.bin
-            target/dist/kern-*.elf
-            target/dist/kern-*.manifest.json
+            target/dist/farad-*.xfw
+            target/dist/farad-*.qs.bin
+            target/dist/farad-*.bin
+            target/dist/farad-*.elf
+            target/dist/farad-*.manifest.json
             target/dist/SHA256SUMS
             target/size-${{ matrix.target }}.json
           if-no-files-found: error

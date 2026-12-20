@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kern End-to-End Signed Release Pipeline (`./kern release`).
+"""Farad end-to-end signed release pipeline (`./farad release`).
 
 Orchestrates reproducible multi-target firmware builds, core + system KRX package builds,
 universal Solid ARMTHUMB+LZMA2 + per-target MCU-OTA `.xfw` bundling, PQ LMS-Ascon /
@@ -87,7 +87,7 @@ def _resolve_lms_key(args: argparse.Namespace) -> tuple[Path | None, bool]:
         return Path(env_path), False
     env_json = os.environ.get("KERN_LMS_KEY_JSON")
     if env_json:
-        fd, tmp = tempfile.mkstemp(prefix="kern-lms-", suffix=".json")
+        fd, tmp = tempfile.mkstemp(prefix="farad-lms-", suffix=".json")
         os.close(fd)
         Path(tmp).write_text(env_json, encoding="utf-8")
         return Path(tmp), True
@@ -124,7 +124,7 @@ def _xfw_asset_meta(xfw_path: Path, rel_name: str) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Kern Signed Release Pipeline (./kern release)")
+    ap = argparse.ArgumentParser(description="Farad signed release pipeline (./farad release)")
     ap.add_argument("--version", "-v", required=True, help="Release version label (e.g. v0.2.0 or 0.2.0-rc.1)")
     ap.add_argument("--sec-cnt", type=int, default=1, help="Monotonic anti-rollback security counter (default: 1)")
     ap.add_argument("--channel", choices=["stable", "beta", "nightly"], help="Release channel (default: inferred from version)")
@@ -163,24 +163,24 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     cli_ui.header(
-        f"Kern Release Pipeline — {label}",
+        f"Farad Release Pipeline — {label}",
         f"Channel: {channel} · sec_cnt={args.sec_cnt} · KRX-ABI={krx_abi} · Signed={'YES' if (lms_key_path or mac_key_arg) else 'NO (unsigned staging)'}",
     )
 
     try:
         # 1. Pre-flight Verification
         if not args.skip_tests:
-            _run_checked([sys.executable, str(TOOLS_DIR / "kern_cli.py"), "abi", "--check"], "Verify ABI header sync")
+            _run_checked([sys.executable, str(TOOLS_DIR / "farad_cli.py"), "abi", "--check"], "Verify ABI header sync")
             _run_checked([sys.executable, str(TOOLS_DIR / "xfw.py"), "selftest"], "Run .xfw crypto/anti-brick selftest")
             _run_checked([sys.executable, str(TOOLS_DIR / "rigwire.py"), "test"], "Run RigWire protocol selftest")
-            _run_checked([sys.executable, str(TOOLS_DIR / "kern_cli.py"), "test"], "Run Rust workspace unit tests")
+            _run_checked([sys.executable, str(TOOLS_DIR / "farad_cli.py"), "test"], "Run Rust workspace unit tests")
 
         # 2. Build Multi-Target Firmwares & Core/Sys KRX Packages
         built_fws: list[tuple[str, str, Path, Path]] = []
         for cli_tgt, xfw_slug, art_slug in targets:
-            fw_bin = out_dir / f"kern-{art_slug}-{label}.bin"
-            fw_packed = out_dir / f"kern-{art_slug}-{label}-packed.bin"
-            size_json = out_dir / f"kern-{art_slug}-{label}-size.json"
+            fw_bin = out_dir / f"farad-{art_slug}-{label}.bin"
+            fw_packed = out_dir / f"farad-{art_slug}-{label}-packed.bin"
+            size_json = out_dir / f"farad-{art_slug}-{label}-size.json"
             if not args.skip_build:
                 _run_checked(
                     [
@@ -254,10 +254,10 @@ def main(argv: list[str] | None = None) -> int:
         xfw_outputs: list[Path] = []
 
         # 3a. Universal Solid Bundle (All Targets + All Core/Sys Modules)
-        univ_xfw = out_dir / f"kern-{label}.xfw"
+        univ_xfw = out_dir / f"farad-{label}.xfw"
         pack_univ = [
             sys.executable, str(TOOLS_DIR / "xfw.py"), "pack", str(univ_xfw),
-            "--name", "Kern OS",
+            "--name", "Farad",
             "--version", ver_clean,
             "--sec-cnt", str(args.sec_cnt),
             "--krx-abi", krx_abi,
@@ -275,11 +275,11 @@ def main(argv: list[str] | None = None) -> int:
 
         # 3b. Per-Target MCU-OTA Streamable Containers (<= 4 KB RAM on-device recovery OTA)
         for xfw_slug, art_slug, fw_bin, _sz in built_fws:
-            ota_xfw = out_dir / f"kern-{art_slug}-{label}-ota.xfw"
+            ota_xfw = out_dir / f"farad-{art_slug}-{label}-ota.xfw"
             pack_ota = [
                 sys.executable, str(TOOLS_DIR / "xfw.py"), "pack", str(ota_xfw),
                 "--kind", "firmware", "--mcu-ota",
-                "--name", "Kern OS",
+                "--name", "Farad",
                 "--version", ver_clean,
                 "--sec-cnt", str(args.sec_cnt),
                 "--krx-abi", krx_abi,
@@ -296,7 +296,7 @@ def main(argv: list[str] | None = None) -> int:
 
         manifest_obj: dict[str, Any] = {
             "schema": 1,
-            "name": "Kern OS",
+            "name": "Farad",
             "version": ver_clean,
             "tag": label,
             "channel": channel,

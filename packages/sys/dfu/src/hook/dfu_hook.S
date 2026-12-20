@@ -1,5 +1,5 @@
 /*
- * KERN DFU Bare-Metal SRAM SysTick Hook Assembly Unit
+ * Farad DFU Bare-Metal SRAM SysTick Hook Assembly Unit
  *
  * Modularized into:
  *   - hook_defs.inc:    Single-source SRAM/MMIO/struct offsets (verified against dfu_abi.h)

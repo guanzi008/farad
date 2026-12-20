@@ -12,7 +12,7 @@ pub const K10PRO_APP_FLASH_OFFSET: usize = 0x2000; // 0x0800_2000 (UV-K10 Pro)
 pub const SRAM_BASE: u32 = 0x2000_0000;
 pub const SRAM_LEN: usize = 16 * 1024;
 
-/// Multi-architecture bootloader profiles supported natively by `kern-emu`.
+/// Multi-architecture bootloader profiles supported natively by `farad-emu`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BootloaderProfile {
     /// Quansheng UV-K1 / UV-K5v3 10 KiB stock 7.0x BL (`0x0518`/`0x0530`/`0x0519`/`0x051A`/`0x05DD`).
@@ -519,7 +519,7 @@ impl Py32Soc {
     ///
     /// Exact Quansheng hardware rule:
     /// - `PTT` ONLY (`Side1` & `Side2` released) -> Stock Hardware Bootloader DFU Mode
-    /// - `PTT + Side2` -> Kern Hooked DFU (`dfu.mod`)
+    /// - `PTT + Side2` -> Farad Hooked DFU (`dfu.mod`)
     /// - `PTT + Side1` -> Stage-2 `kboot` / Multiboot
     pub fn evaluate_boot_mode(&mut self) {
         if self.has_external_bootloader {
@@ -680,7 +680,7 @@ impl Py32Soc {
                 self.rtc_bkp[8] = 0xA500;
                 self.rtc_bkp[9] = 0x0800;
                 self.scb_vtor = self.boot_vector_base;
-                self.serial_lines.push_back("[EMU] Cold boot into Kern DFU (/apps/dfu.mod)".to_string());
+                self.serial_lines.push_back("[EMU] Cold boot into Farad DFU (/apps/dfu.mod)".to_string());
             }
             _ => {
                 self.stock_dfu_active = false;
@@ -747,7 +747,7 @@ impl Py32Soc {
     }
 
     /// Simulate a VDD brownout below ~2.8 V (`PVDO` bit 2 + `EXTI16` + `NVIC IRQ 1` PVD),
-    /// enabling deterministic testing of Kern's instant TX PA quench handler.
+    /// enabling deterministic testing of Farad's instant TX PA quench handler.
     pub fn inject_vdd_brownout(&mut self, below_2v8: bool) {
         if below_2v8 {
             self.pwr_csr |= 1 << 2;
@@ -2341,7 +2341,7 @@ mod tests {
     #[test]
     fn stock_bootloader_chord_and_dfu_protocol() {
         let mut soc = Py32Soc::new(&dummy_fw(), None, true, FlashInitMode::BlankWithCalib).unwrap();
-        // PTT + Side2 must NOT enter stock bootloader (reserved for Kern hooked DFU)
+        // PTT + Side2 must NOT enter stock bootloader (reserved for Farad hooked DFU)
         soc.keypad.set_held(18, true); // PTT
         soc.keypad.set_held(1, true); // Side2
         soc.evaluate_boot_mode();
@@ -2738,7 +2738,7 @@ mod tests {
             assert_eq!(cpu.hardfault_count, 0, "dfu_hook.bin must execute with zero HardFaults");
         };
 
-        // Fire 16 SysTick ticks -> at tick 15, hook overwrites stock K10Pro startup box with Kern RLE screen!
+        // Fire 16 SysTick ticks -> at tick 15, hook overwrites stock K10Pro startup box with Farad RLE screen!
         let feeds_before = soc.iwdg_feeds;
         for _ in 0..16 {
             fire_systick(&mut cpu, &mut soc);
@@ -2747,7 +2747,7 @@ mod tests {
         let latched_flags = u32::from_le_bytes(soc.sram[0x34C0..0x34C4].try_into().unwrap());
         assert_ne!(latched_flags & 0x400, 0, "FLAG_K10_SPLASH must latch once stock box is overwritten");
         assert_eq!(soc.lcd.gram[2 * 128 + 4], 0x55, "stock startup box must be completely overwritten");
-        assert_eq!(soc.lcd.gram[7 * 128 + 120], 0x55, "full 8-page Kern DFU screen restored via PF2 A0");
+        assert_eq!(soc.lcd.gram[7 * 128 + 120], 0x55, "full 8-page Farad DFU screen restored via PF2 A0");
 
         // Now simulate stock K10Pro BL flashing page 1 of 4 via 0x02C1 -> draws stock 0xFF stripe on Page 3!
         let mut pkt = vec![0xAB, 0xCD, 0x10, 0x01, 0xC1, 0x02, 0x0C, 0x01];
@@ -2762,7 +2762,7 @@ mod tests {
         let bar_col = soc.sram[0x21] as usize;
         assert_eq!(soc.lcd.gram[3 * 128 + bar_col], 0xFF, "stock BL wrote Page-3 stripe");
 
-        // Fire 1 more SysTick -> hook immediately scrubs stock Page-3 stripe, draws Kern Page-4 bar, and mirrors KBHP!
+        // Fire 1 more SysTick -> hook immediately scrubs stock Page-3 stripe, draws Farad Page-4 bar, and mirrors KBHP!
         fire_systick(&mut cpu, &mut soc);
         assert_eq!(
             soc.lcd.gram[3 * 128 + bar_col],
@@ -2772,7 +2772,7 @@ mod tests {
         assert_eq!(
             soc.lcd.gram[4 * 128 + 12],
             0x78,
-            "dfu_hook.bin must render Kern Page-4 rounded progress bar cap at col 12"
+            "dfu_hook.bin must render Farad Page-4 rounded progress bar cap at col 12"
         );
         assert_eq!(soc.sram[0x35F0], 4, "KBHP live status must report 4 (Flashing)");
         assert_eq!(soc.sram[0x35F1], 0, "KBHP live_err must be 0 when healthy");

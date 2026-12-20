@@ -1,5 +1,5 @@
 /*
- * KERN Shared Userland Flash Core (sdk/flashcore) — 0 B Resident Kernel ROM
+ * Farad Shared Userland Flash Core (sdk/flashcore) — 0 B Resident Kernel ROM
  *
  * Linked independently into dfu.mod, multiboot.mod, recovery.mod, and buddy.pkg.
  * Strictly parameterized by runtime TargetGeometry (app_flash_base, kboot_base,
@@ -18,7 +18,7 @@ extern "C" {
 
 typedef enum {
     FC_FMT_UNKNOWN = 0,
-    FC_FMT_KFW     = 1, /* Kern signed multi-board container ("KFW1") */
+    FC_FMT_KFW     = 1, /* Farad signed multi-board container ("KFW1") */
     FC_FMT_RAW_BIN = 2, /* Raw ARM Cortex-M vector binary             */
     FC_FMT_QS_PACK = 3, /* Quansheng XOR-obfuscated updater .bin      */
     FC_FMT_UF2     = 4, /* Microsoft UF2 (family_ID verified)         */

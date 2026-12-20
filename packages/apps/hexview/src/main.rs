@@ -1,4 +1,4 @@
-//! KERN Streaming Binary & Hex Inspector (`/apps/hexview.pkg`, P1 v2 Paged).
+//! Farad Streaming Binary & Hex Inspector (`/apps/hexview.pkg`, P1 v2 Paged).
 #![no_std]
 #![no_main]
 

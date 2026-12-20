@@ -4,7 +4,7 @@
  * Aviation-style 256-byte multi-architecture silicon fault record ("BBRC") with
  * build-ID ELF matching, PC instruction window, 8-entry lock-free flight recorder,
  * and stack snapshot, plus a multi-section .bbox container ("BBOX") directly
- * replayable in emulators (kern-emu) and convertible to GDB ELF core files.
+ * replayable in emulators (farad-emu) and convertible to GDB ELF core files.
  */
 #ifndef OPEN_RADIO_BBOX_H
 #define OPEN_RADIO_BBOX_H

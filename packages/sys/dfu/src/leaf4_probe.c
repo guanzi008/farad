@@ -10,7 +10,7 @@
  *   - KBHP_BL_UNKNOWN:    Custom/unknown bootloader -> validated raw handoff.
  *
  * Verifies factory provisioning page integrity (0x0800_2750 == "1-sq"),
- * captures battery voltage & Kern OS version, and signs KbhpEnvelope.
+ * captures battery voltage & Farad version, and signs KbhpEnvelope.
  */
 #include "dfu_shared.h"
 

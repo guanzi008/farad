@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
     if selected_names is not None:
         unknown = [n for n in selected_names if n not in smap]
         if unknown:
-            cli_ui.err(f"Unknown suite(s): {', '.join(unknown)}. Run './kern verify --list'.")
+            cli_ui.err(f"Unknown suite(s): {', '.join(unknown)}. Run './farad verify --list'.")
             return cli_ui.EXIT_USAGE
         to_run = [smap[n] for n in selected_names]
     elif run_all:

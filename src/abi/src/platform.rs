@@ -429,7 +429,7 @@ pub enum FaultCause {
 }
 
 /// 256-byte `.uninit` multi-arch `BBOX` (BlackBox) crash record written by the bare-metal trap
-/// and consumed by `panic.mod`, `/sys/log/crash.log`, `kern-emu`, and RigWire `.bbox` dumps.
+/// and consumed by `panic.mod`, `/sys/log/crash.log`, `farad-emu`, and RigWire `.bbox` dumps.
 ///
 /// Byte-exact parity with `BboxRecord` in `sdk/open/bbox.h`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-//! KERN Package Manager (`/apps/pkgman.mod`, P1 Paged, Zero-Lag Kinetic Cache & Inspector).
+//! Farad Package Manager (`/apps/pkgman.mod`, P1 Paged, Zero-Lag Kinetic Cache & Inspector).
 //!
 //! - `LIST`: Filter + summary strip (`All / Apps / Mods`, count, total KB, `[*]` badge) +
 //!   smooth kinetic 13px list with real 8x8 package icons (`0` flash reads on scroll).

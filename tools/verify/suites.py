@@ -1,4 +1,4 @@
-"""Single-responsibility verification suites for Kern."""
+"""Single-responsibility verification suites for Farad."""
 
 from __future__ import annotations
 
@@ -67,7 +67,7 @@ def suite_arch(**_opts: object) -> SuiteResult:
     t0 = time.monotonic()
     checks: list[tuple[str, list[str]]] = [
         ("invariants", [sys.executable, str(TOOLS_DIR / "check_firmware_invariants.py")]),
-        ("abi", [sys.executable, str(TOOLS_DIR / "kern_cli.py"), "abi", "--check"]),
+        ("abi", [sys.executable, str(TOOLS_DIR / "farad_cli.py"), "abi", "--check"]),
         ("fmt", ["cargo", "fmt", "--all", "--", "--check"]),
     ]
     failed_checks: list[str] = []
@@ -140,7 +140,7 @@ def suite_emu(**_opts: object) -> SuiteResult:
         return SuiteResult(
             name="emu",
             status=FAIL,
-            summary=f"{passed} passed · {failed} failed (kern-emu)",
+            summary=f"{passed} passed · {failed} failed (farad emu)",
             duration_s=dt,
             metrics=metrics,
             details=failed_names[:10],
@@ -320,7 +320,7 @@ def suite_sdk(**_opts: object) -> SuiteResult:
 SUITES: tuple[SuiteSpec, ...] = (
     SuiteSpec("arch", "Chip isolation, zero-heap, ABI v5 sync & rustfmt", True, suite_arch),
     SuiteSpec("unit", "Workspace host unit tests (all crates)", True, suite_unit),
-    SuiteSpec("emu", "kern-emu ARMv6-M + PY32F071 silicon twin tests", True, suite_emu),
+    SuiteSpec("emu", "Emulator ARMv6-M + PY32F071 silicon twin tests", True, suite_emu),
     SuiteSpec("budget", "Release build check, SRAM & nested-IRQ static stack margin", True, suite_budget),
     SuiteSpec("fuzz", "High-volume adversarial fuzzing (calib, scan/watch/birdie, RigWire, KernFS)", False, suite_fuzz),
     SuiteSpec("specs", "Lattice Initiative open-spec conformance (NOR, BOOT, RigWire, BRD1, 17-dump TRIM)", True, suite_specs),

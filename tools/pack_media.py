@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kern Media & Localization Pack Compiler & Inspector (`.icn`, `.fnt`, `.lng`).
+"""Farad Media & Localization Pack Compiler & Inspector (`.icn`, `.fnt`, `.lng`).
 
 Zero external dependencies (Python stdlib only). Produces fixed-stride power-of-two
 binary packs ready to deploy onto KernFS (`/user/icons/*.icn`, `/user/fonts/*.fnt`, `/user/lang/*.lng`).
@@ -829,7 +829,7 @@ def inspect_pack(path: Path) -> None:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Kern .icn / .fnt / .lng binary pack compiler")
+    ap = argparse.ArgumentParser(description="Farad .icn / .fnt / .lng binary pack compiler")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_ic = sub.add_parser("pack-icons", help="Compile ASCII icon catalog into .icn pack")
     p_ic.add_argument("src", type=Path)

@@ -12,7 +12,7 @@ _DOCK_SRC = str(Path(__file__).resolve().parents[1] / "src")
 if _DOCK_SRC not in sys.path:
     sys.path.insert(0, _DOCK_SRC)
 
-from kern_dock.device.chirp import (
+from farad_dock.device.chirp import (
     CHANNEL_RECORD_SIZE,
     FLAG_SCAN_SKIP,
     FLAG_TX_INHIBIT,
@@ -25,7 +25,7 @@ from kern_dock.device.chirp import (
     export_chirp_csv,
     import_chirp_csv,
 )
-from kern_dock.device.stock_calib import (
+from farad_dock.device.stock_calib import (
     CALIB_SIZE,
     inspect_calib,
     pack_calib_backup_json,
@@ -140,8 +140,8 @@ class TestChirpAndStockCalib(unittest.TestCase):
             clean, _ = sanitize_calib_bytes(raw)
             assert inspect_calib(clean).is_clean
 
-    def test_k10pro_stock_calib_inspector_and_kern_conversion(self):
-        from kern_dock.device.stock_calib import convert_k10pro_to_kern_calib, is_k10pro_calib_layout
+    def test_k10pro_stock_calib_inspector_and_farad_conversion(self):
+        from farad_dock.device.stock_calib import convert_k10pro_to_farad_calib, is_k10pro_calib_layout
 
         raw = bytearray([0xFF] * CALIB_SIZE)
         struct.pack_into("<6H", raw, 0x118, 1500, 2129, 2293, 2458, 2628, 2800)
@@ -164,7 +164,7 @@ class TestChirpAndStockCalib(unittest.TestCase):
         assert info.si4732_refclk_hz == 32772
         assert info.battery_curve == [1500, 2129, 2293, 2458, 2628, 2800]
 
-        kern_blk = convert_k10pro_to_kern_calib(bytes(raw))
+        kern_blk = convert_k10pro_to_farad_calib(bytes(raw))
         assert len(kern_blk) == CALIB_SIZE
         assert struct.unpack_from("<6H", kern_blk, 0x140) == (1500, 2129, 2293, 2458, 2628, 2800)
         assert struct.unpack_from("<h", kern_blk, 0x188)[0] == -42

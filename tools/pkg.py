@@ -317,7 +317,7 @@ def build_package(name: str, pkg_map: dict[str, str] | None = None):
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        prog="kern pkg",
+        prog="farad pkg",
         description="Build or list KRX packages from packages/<group>/<name>/krx.toml manifests.",
     )
     ap.add_argument("packages", nargs="*", help="Package name(s) (e.g. core/settings, dfu, or 'all')")

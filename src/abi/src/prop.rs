@@ -1,6 +1,6 @@
 //! Unified Property & Live Telemetry Registry (`0x00..0xFE`).
 //!
-//! Every scalar setting, live telemetry reading, and hardware control in Kern is
+//! Every scalar setting, live telemetry reading, and hardware control in Farad is
 //! declared once in a single `u8` ID space:
 //! - `0x00..=0xBF` (`(domain << 5) | offset`): Durable `/pref/*.cfg` properties (`TABLE`)
 //!   with inclusive bounds, CRC sealing, and caller-scoped live overrides (`SET` vs `PREF`).
@@ -66,7 +66,7 @@ macro_rules! props {
         /// Every durable property, ordered by id.
         pub static TABLE: [Prop; [$($off),*].len()] = DEFS;
 
-        /// `(name, id)` of every durable and live property, for `./kern abi` codegen.
+        /// `(name, id)` of every durable and live property, for `./farad abi` codegen.
         #[cfg(feature = "describe")]
         pub const NAMES: &[(&str, u8)] = &[
             $( (stringify!($name), ($dom << 5) | $off), )*

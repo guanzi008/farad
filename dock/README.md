@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/icons/org.kernos.Dock.svg" alt="Farad Dock" width="76" height="76" />
+<img src="assets/icons/org.farad.Dock.svg" alt="Farad Dock" width="76" height="76" />
 
 # Farad Dock
 
@@ -22,7 +22,7 @@
 
 <br />
 
-<img src="../media/screenshots/dock/dock_files_k1.png" alt="Kern Dock with Quansheng UV-K1 Matte Black and KernFS browser" width="760" />
+<img src="../media/screenshots/dock/dock_files_k1.png" alt="Farad Dock with Quansheng UV-K1 Matte Black and KernFS browser" width="760" />
 
 </div>
 
@@ -30,7 +30,7 @@
 
 ## Overview
 
-**Farad Dock** (`./farad dock`, alias `./kern dock`) is a standalone PEP 621 Python package (`dock/src/kern_dock/`) designed to make flashing, configuring, migrating, and developing on handheld transceivers effortless. It is **firmware-agnostic**: it speaks **RigWire v2**, the **Quansheng 7.0x Stock Bootloader**, and the **UV-K10 Pro 8.0x / K8 CPS** protocol, resolving device identity dynamically at connection time.
+**Farad Dock** (`./farad dock`, alias `./farad dock`) is a standalone PEP 621 Python package (`dock/src/farad_dock/`) designed to make flashing, configuring, migrating, and developing on handheld transceivers effortless. It is **firmware-agnostic**: it speaks **RigWire v2**, the **Quansheng 7.0x Stock Bootloader**, and the **UV-K10 Pro 8.0x / K8 CPS** protocol, resolving device identity dynamically at connection time.
 
 <div align="center">
 <table>
@@ -57,14 +57,14 @@
 
 | Tab | Module | Capabilities |
 |---|---|---|
-| **Home** | [`ui/views/overview.py`](src/kern_dock/ui/views/overview.py) | USB auto-detect and `kern-emu` TCP benching; live battery/link/VFO/uptime tiles; Device Identity (serial, MAC, calibration, clock); USB TX safety toggle; Reboot / Recovery / Bootloader controls |
-| **Hardware / Radio** | [`ui/views/hardware.py`](src/kern_dock/ui/views/hardware.py) | Dual-VFO A/B frequency control, step tuning & scroll-wheel rotary encoder, S-meter (dBm), direct MHz entry, modulation & squelch controls, PC keyboard & direct UTF-8 typing bridge |
-| **Files** | [`ui/views/files.py`](src/kern_dock/ui/views/files.py) | Lazy-loaded KernFS v2.1 explorer with breadcrumbs, quick places (`/user`, `/pref`, `/apps`, `/sys`), drag-and-drop upload, Colored Hex Inspector, and 1-click native OS WebDAV mount |
-| **Flasher** | [`ui/views/firmware.py`](src/kern_dock/ui/views/firmware.py) | Live bootloader monitor, one-click DFU entry, `.xfw` / `.bin` / Quansheng XOR-128 pre-flight verifier, UV-K1 7.0x & UV-K10 Pro 8.0x (CRC-16/X25) page flasher, K8 CPS external flash backup, and automatic post-flash RigWire reconnect |
-| **Apps** | [`ui/views/apps.py`](src/kern_dock/ui/views/apps.py) | Two-phase `.pkg` / `.mod` manager rendering authentic 1-bit pixel icons from bounded `read_head` probes, drag-and-drop install, hex inspection, and recovery-module protection |
-| **Backups** | [`ui/views/backups.py`](src/kern_dock/ui/views/backups.py) | Managed local backup vault (`.xfw` Ascon-Hash256, `.zip`, raw `.dat`), live diff & selective `/sys`-shielded restore, **CHIRP CSV Import/Export**, and **Stock Calibration Forensic Inspector** |
-| **Terminal** | [`ui/views/terminal.py`](src/kern_dock/ui/views/terminal.py) | Lazy-spawned `Vte-3.91` shell preloaded with `KERN_PORT` / `KERN_MOUNT_PATH`, plus interactive RigWire & `kern-emu` fault-injection command console |
-| **Capture** | [`ui/views/capture.py`](src/kern_dock/ui/views/capture.py) | Instant PNG snapshots (LCD-only or full handset body) and non-destructive GIF timeline recorder with trim, cut, and splice |
+| **Home** | [`ui/views/overview.py`](src/farad_dock/ui/views/overview.py) | USB auto-detect and `farad-emu` TCP benching; live battery/link/VFO/uptime tiles; Device Identity (serial, MAC, calibration, clock); USB TX safety toggle; Reboot / Recovery / Bootloader controls |
+| **Hardware / Radio** | [`ui/views/hardware.py`](src/farad_dock/ui/views/hardware.py) | Dual-VFO A/B frequency control, step tuning & scroll-wheel rotary encoder, S-meter (dBm), direct MHz entry, modulation & squelch controls, PC keyboard & direct UTF-8 typing bridge |
+| **Files** | [`ui/views/files.py`](src/farad_dock/ui/views/files.py) | Lazy-loaded KernFS v2.1 explorer with breadcrumbs, quick places (`/user`, `/pref`, `/apps`, `/sys`), drag-and-drop upload, Colored Hex Inspector, and 1-click native OS WebDAV mount |
+| **Flasher** | [`ui/views/firmware.py`](src/farad_dock/ui/views/firmware.py) | Live bootloader monitor, one-click DFU entry, `.xfw` / `.bin` / Quansheng XOR-128 pre-flight verifier, UV-K1 7.0x & UV-K10 Pro 8.0x (CRC-16/X25) page flasher, K8 CPS external flash backup, and automatic post-flash RigWire reconnect |
+| **Apps** | [`ui/views/apps.py`](src/farad_dock/ui/views/apps.py) | Two-phase `.pkg` / `.mod` manager rendering authentic 1-bit pixel icons from bounded `read_head` probes, drag-and-drop install, hex inspection, and recovery-module protection |
+| **Backups** | [`ui/views/backups.py`](src/farad_dock/ui/views/backups.py) | Managed local backup vault (`.xfw` Ascon-Hash256, `.zip`, raw `.dat`), live diff & selective `/sys`-shielded restore, **CHIRP CSV Import/Export**, and **Stock Calibration Forensic Inspector** |
+| **Terminal** | [`ui/views/terminal.py`](src/farad_dock/ui/views/terminal.py) | Lazy-spawned `Vte-3.91` shell preloaded with `KERN_PORT` / `KERN_MOUNT_PATH`, plus interactive RigWire & `farad-emu` fault-injection command console |
+| **Capture** | [`ui/views/capture.py`](src/farad_dock/ui/views/capture.py) | Instant PNG snapshots (LCD-only or full handset body) and non-destructive GIF timeline recorder with trim, cut, and splice |
 
 ---
 
@@ -87,7 +87,7 @@ Every handset model features a physically modeled **9 mm RV09/RK097 power/volume
 - **Stock Calibration Forensics (`device/stock_calib.py`)**: Inspects `512 B` `/sys/calib.dat` or full `2 MiB` Quansheng SPI flash dumps (`0x010000` / `0x1E0000`), auto-detects **2025 (Rev A) vs 2026 (Rev B, High-Gain LNA/PA)** PCBs, repairs factory squelch/PA/XTAL corruption, and exports CRC-32-verified `.kcal.json` backup bundles.
 - **Ham Radio TCP Bridges (`bridges/`)**: Built-in **KISS TNC** (`127.0.0.1:8001`, `kiss.py`) for APRS/packet software and **Hamlib `rigctld`** (`127.0.0.1:4532`, `rigctld.py`) for SDR and logging suites.
 - **Headless & Kenwood Audio (`audio/`)**: `synth.py` synthesizes exact 26 MHz BK4829 DDS tone pitches with anti-click ramps; `kenwood.py` routes Kenwood 2-pin sound-card RX/TX audio.
-- **Security, Tray & Plugins**: Hardened Mode (`--hardened`), timed TX interlock with audit log, pure GLib/Gio D-Bus System Tray (`StatusNotifierItem` + `dbusmenu`), `0600` Unix socket JSON-RPC IPC (`./kern dock ctl`), and capability-scoped plugins (`plugins/builtin/` + `~/.config/kern-dock/plugins/`).
+- **Security, Tray & Plugins**: Hardened Mode (`--hardened`), timed TX interlock with audit log, pure GLib/Gio D-Bus System Tray (`StatusNotifierItem` + `dbusmenu`), `0600` Unix socket JSON-RPC IPC (`./farad dock ctl`), and capability-scoped plugins (`plugins/builtin/` + `~/.config/farad-dock/plugins/`).
 
 ---
 
@@ -95,31 +95,31 @@ Every handset model features a physically modeled **9 mm RV09/RK097 power/volume
 
 | Layer | Directory | Purpose |
 |---|---|---|
-| **Core** | `src/kern_dock/core/` | Typed thread-safe `EventBus`, atomic TOML `ConfigManager`, `SecurityController`, `AuditLog`, and declarative registries |
-| **Device** | `src/kern_dock/device/` | `PortMonitor`, pipelined `DockLink` (RigWire + Stock BL + `kern-emu` bridge), `firmware.py`, `chirp.py`, `stock_calib.py`, `knobs.py`, `keys.py`, `t9.py` |
-| **Render** | `src/kern_dock/render/` | Vectorized ST7565 LCD renderer (`lcd.py`), 17-model handset engine (`handset/`), PNG/GIF capture (`capture.py`) |
-| **Audio & Bridges** | `src/kern_dock/{audio,bridges}/` | BK4829 DDS + cam-click PCM synth, Kenwood 2-pin audio, KISS TNC, Hamlib `rigctld`, HTTP/WS API |
-| **System & Plugins** | `src/kern_dock/{system,plugins}/` | D-Bus System Tray, `.desktop`/icon installer, local JSON-RPC IPC, built-in & user plugin host |
-| **UI** | `src/kern_dock/ui/` | UI-agnostic `DockRuntime` + adaptive GTK4 / Libadwaita 1.8 views, Colored Hex Inspector, Mini-Dock, and Command Palette (`Ctrl+P`) |
+| **Core** | `src/farad_dock/core/` | Typed thread-safe `EventBus`, atomic TOML `ConfigManager`, `SecurityController`, `AuditLog`, and declarative registries |
+| **Device** | `src/farad_dock/device/` | `PortMonitor`, pipelined `DockLink` (RigWire + Stock BL + `farad-emu` bridge), `firmware.py`, `chirp.py`, `stock_calib.py`, `knobs.py`, `keys.py`, `t9.py` |
+| **Render** | `src/farad_dock/render/` | Vectorized ST7565 LCD renderer (`lcd.py`), 17-model handset engine (`handset/`), PNG/GIF capture (`capture.py`) |
+| **Audio & Bridges** | `src/farad_dock/{audio,bridges}/` | BK4829 DDS + cam-click PCM synth, Kenwood 2-pin audio, KISS TNC, Hamlib `rigctld`, HTTP/WS API |
+| **System & Plugins** | `src/farad_dock/{system,plugins}/` | D-Bus System Tray, `.desktop`/icon installer, local JSON-RPC IPC, built-in & user plugin host |
+| **UI** | `src/farad_dock/ui/` | UI-agnostic `DockRuntime` + adaptive GTK4 / Libadwaita 1.8 views, Colored Hex Inspector, Mini-Dock, and Command Palette (`Ctrl+P`) |
 
 ---
 
 ## CLI & IPC Usage
 
 ```bash
-./kern dock                     # Launch full GTK4 Hardware Dock
-./kern dock --mini              # Launch in compact floating Mini-Dock mode
-./kern dock --hardened          # Start in Hardened Mode (read-only, TX disarmed)
-./kern dock ctl status          # Query running Dock instance over local IPC socket
-./kern dock ctl freq 145.500    # Tune running radio from terminal / scripts
-./kern dock install-desktop     # Install .desktop launcher & GTK4 SVG radio icon
-./kern dock models [--json]     # List all 17 handset & bench models
-./kern dock plugins [--json]    # List discovered plugins & capabilities
-./kern dock build               # Bytecode compile check & automated test suite
+./farad dock                     # Launch full GTK4 Hardware Dock
+./farad dock --mini              # Launch in compact floating Mini-Dock mode
+./farad dock --hardened          # Start in Hardened Mode (read-only, TX disarmed)
+./farad dock ctl status          # Query running Dock instance over local IPC socket
+./farad dock ctl freq 145.500    # Tune running radio from terminal / scripts
+./farad dock install-desktop     # Install .desktop launcher & GTK4 SVG radio icon
+./farad dock models [--json]     # List all 17 handset & bench models
+./farad dock plugins [--json]    # List discovered plugins & capabilities
+./farad dock build               # Bytecode compile check & automated test suite
 ```
 
 ---
 
 <div align="center">
-  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../emu/README.md">kern-emu</a> · <a href="../sdk/README.md">SDK</a> · <a href="../packages/README.md">Packages</a> · <a href="../tools/README.md">Tools</a></sub>
+  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../emu/README.md">farad-emu</a> · <a href="../sdk/README.md">SDK</a> · <a href="../packages/README.md">Packages</a> · <a href="../tools/README.md">Tools</a></sub>
 </div>

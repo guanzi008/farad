@@ -44,15 +44,15 @@ jobs:
           key: release-verify
 
       - name: Verify KRX ABI header sync
-        run: ./kern abi --check
+        run: ./farad abi --check
 
-      - name: Run .kfw signing/anti-brick & RigWire protocol selftests
+      - name: Run .xfw signing/anti-brick & RigWire protocol selftests
         run: |
-          ./kern kfw selftest
-          ./kern wire test
+          ./farad xfw selftest
+          ./farad wire test
 
       - name: Run workspace unit tests
-        run: ./kern test
+        run: ./farad test
 
   build-artifacts:
     name: Build & Sign Release Bundle
@@ -109,20 +109,20 @@ jobs:
             echo "::warning::No signing secret (KERN_LMS_KEY_JSON / KERN_MAC_KEY) configured — producing unsigned staging bundle."
           fi
 
-          ./kern release \
+          ./farad release \
             --version "${REL_LABEL}" \
             --sec-cnt "${REL_SEC_CNT}" \
             --out dist \
             --skip-tests \
             ${EXTRA_FLAGS}
 
-          ./kern kfw inspect "dist/kern-${REL_LABEL}.kfw"
+          ./farad xfw inspect "dist/farad-${REL_LABEL}.xfw"
           cat dist/SHA256SUMS.txt
 
       - name: Upload release bundle artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kern-release-${{ steps.meta.outputs.label }}
+          name: farad-release-${{ steps.meta.outputs.label }}
           path: dist/
           if-no-files-found: error
           retention-days: 30
@@ -139,14 +139,14 @@ jobs:
       - name: Download release bundle
         uses: actions/download-artifact@v4
         with:
-          name: kern-release-${{ github.ref_name }}
+          name: farad-release-${{ github.ref_name }}
           path: dist/
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/*.kfw
+            dist/*.xfw
             dist/*.bin
             dist/*.json
             dist/*.sig

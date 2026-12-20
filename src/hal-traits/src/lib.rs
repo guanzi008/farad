@@ -1,4 +1,4 @@
-//! Platform Abstraction Traits for the Kern microkernel.
+//! Platform Abstraction Traits for the Farad microkernel.
 //!
 //! These traits define the contract between portable firmware code
 //! and hardware-specific implementations. The kernel, drivers, services,

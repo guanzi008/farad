@@ -1,5 +1,5 @@
 /*
- * KERN DFU Hook Core: 30 Hz SysTick Telemetry, Hardware Guard & Anti-Brick ISR
+ * Farad DFU Hook Core: 30 Hz SysTick Telemetry, Hardware Guard & Anti-Brick ISR
  *
  * Pipeline per 30 Hz tick:
  *   1. Hardware Safety Lock: enforces PC13 flashlight LOW every tick.
@@ -538,7 +538,7 @@ dfu_systick_isr:
     // 5c. UV-K10 Pro stock LCD override & SPI1 collision guard:
     //     - If PB2 (LCD_CS) is LOW, stock BL is mid-SPI1 -> skip LCD updates this tick.
     //     - Once stock BL finishes its 1-time startup blit (state != 0), overwrite all 8 pages
-    //       with our RLE Kern DFU screen.
+    //       with our RLE Farad DFU screen.
     //     - During flashing, whenever stock BL updates its Page-3 progress stripe (0x2000_0021),
     //       immediately scrub Page 3 cleanly from our RLE snapshot.
     ldr r0, [r4, #ST_FLAGS]
@@ -569,7 +569,7 @@ dfu_systick_isr:
     movs r3, #FLAG_ARROW_VIS
     eors r0, r0, r3
     str r0, [r4, #ST_FLAGS]
-    bl k10_restore_screen       // overwrite stock BL box / Page-3 stripe with Kern DFU screen!
+    bl k10_restore_screen       // overwrite stock BL box / Page-3 stripe with Farad DFU screen!
     movs r0, #0
     mvns r0, r0                 // 0xFFFF_FFFF -> force dynamic strips to repaint on top
     str r0, [r4, #ST_LAST_CAPSULE]

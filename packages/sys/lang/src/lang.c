@@ -1,4 +1,4 @@
-/* KERN Language Picker (/apps/lang.mod).
+/* Farad Language Picker (/apps/lang.mod).
  *
  * Hooks into Settings -> Language via `settings.language`.
  * - Zero resident MCU Flash and zero SRAM overhead when closed.

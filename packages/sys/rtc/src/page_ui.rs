@@ -1,4 +1,4 @@
-//! P1 v2 Block 0 (`page_ui`): Native Kern Settings Renderer for Date & Time (`<= 2,048 B`).
+//! P1 v2 Block 0 (`page_ui`): Native Farad Settings Renderer for Date & Time (`<= 2,048 B`).
 #![no_std]
 #![no_main]
 

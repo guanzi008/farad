@@ -1,13 +1,13 @@
 [package]
-name = "kern-emu"
+name = "farad-emu"
 version = "0.2.0"
 edition = "2024"
-description = "In-house high-speed ARMv6-M (Cortex-M0+) + PY32F071xB + UV-K1/UV-K5v3 hardware emulator for Kern"
+description = "In-house high-speed ARMv6-M (Cortex-M0+) + PY32F071xB + UV-K1/UV-K5v3 hardware emulator for Farad"
 
 [workspace]
 
 [[bin]]
-name = "kern-emu"
+name = "farad-emu"
 path = "src/main.rs"
 
 [profile.release]

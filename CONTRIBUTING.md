@@ -31,7 +31,7 @@ To maintain code quality, memory safety invariants, and architectural decoupling
 
 ## 2. Developer Toolchain
 
-Always use the `./farad` CLI (alias `./kern`) for common developer operations:
+Always use the `./farad` CLI for common developer operations:
 
 ```bash
 # 1. Format code across the entire workspace

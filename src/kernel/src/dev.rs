@@ -70,7 +70,7 @@ impl DeviceDescriptor {
     }
 }
 
-/// Compile-time & run-time device registry for the Kern microkernel.
+/// Compile-time & run-time device registry for the Farad microkernel.
 pub struct DeviceRegistry;
 
 impl DeviceRegistry {

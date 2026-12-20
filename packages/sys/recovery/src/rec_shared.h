@@ -1,5 +1,5 @@
 /*
- * KERN Recovery Module Shared State & Resident Helper Table (`/apps/recovery.mod`)
+ * Farad Recovery Module Shared State & Resident Helper Table (`/apps/recovery.mod`)
  */
 #pragma once
 #include <krx.h>

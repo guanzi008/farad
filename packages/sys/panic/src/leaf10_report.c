@@ -32,7 +32,7 @@ u32 leaf10_entry(u32 op, const KrxApiTable* api, void* param) {
     PanicState* st = (PanicState*)ctx->arg;
     const BootSlot* s = &st->slot;
 
-    static const char HDR[] = "=== KERN PANIC ===\r\n";
+    static const char HDR[] = "=== FARAD PANIC ===\r\n";
     if (st->report_dst == REPORT_FILE) {
         krx_fs_mkdir(api, (const u8*)"/log", 4u);
         krx_fs_write(api, (const u8*)"/log/panic.txt", 14u, (const u8*)HDR, sizeof(HDR) - 1u);

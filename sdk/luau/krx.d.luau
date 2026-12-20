@@ -1,5 +1,5 @@
 --!strict
--- Kern OS Luau `.pkg` SDK Type Definitions (`abi::VERSION = 5`)
+-- Farad Luau `.pkg` SDK Type Definitions (`abi::VERSION = 5`)
 -- Used by `luau-lsp` (VS Code / Neovim) and `tools/luau_krx.py` (Zero-GC Luau -> C89 -> .pkg AOT).
 
 export type Color = number

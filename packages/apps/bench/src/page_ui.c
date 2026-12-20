@@ -8,7 +8,7 @@ static const char MENU_TITLES[6][10] = {
     "Squelch", "TX Power", "Theme", "Step", "Roger", "Key Lock"
 };
 static const char MENU_VALS[6][8] = {
-    "Lvl 3", "High", "Light", "12.5k", "Kern", "Auto"
+    "Lvl 3", "High", "Light", "12.5k", "Farad", "Auto"
 };
 static const u8 MENU_ICONS[6] = {
     KRX_ICON_AUDIO, KRX_ICON_DEVICE, KRX_ICON_DISPLAY,

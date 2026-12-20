@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later OR MIT
 """
 rigwire_core.py — Universal Zero-Dependency Python 2.7 / 3.x Reference SDK
-                  for RigWire v2, Ascon-128 AEAD, COBS, CRC-16/32 & Kern Tables.
+                  for RigWire v2, Ascon-128 AEAD, COBS, CRC-16/32 & Farad Tables.
 
 Portability:
   - Runs unchanged on Python 2.7 (Nokia N900 Maemo 5, legacy Unix) AND Python 3.6..3.14

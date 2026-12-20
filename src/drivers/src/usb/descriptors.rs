@@ -58,7 +58,7 @@ pub static DEVICE_DESCRIPTOR: [u8; 18] = [
     0x01, // bDeviceProtocol: Interface Association
     EP0_SIZE, // bMaxPacketSize0 (64 bytes)
     0xB7,
-    0x36, // idVendor (0x36B7 - Puya / Kern)
+    0x36, // idVendor (0x36B7 - Puya / Farad)
     0xFF,
     0xFF, // idProduct (0xFFFF - matches DeltaFW & standard Puya CDC tools)
     0x00,

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Kern Release Telemetry, Stack & CPU Benchmark CLI (`tools/bench_cpu.py`).
+"""Farad Release Telemetry, Stack & CPU Benchmark CLI (`tools/bench_cpu.py`).
 
 Captures reproducible baseline metrics (Blueprint Rev 2 §G.0 & Overhaul Plan §11):
   - ELF Flash (.vector_table + .text + .rodata + .data) vs 120,832 B physical ceiling
   - ELF SRAM (.data + .bss + .uninit) vs 16,384 B SRAM budget
   - Worst-case static stack frames via `tools/stackcheck.py` (when ELF is present)
-  - Optional live `kern-emu` boot + RigWire round-trip latency (`--emu`)
+  - Optional live `farad-emu` boot + RigWire round-trip latency (`--emu`)
   - Structured JSON report export (`--json <path>`) for CI artifact archiving
 """
 
@@ -72,7 +72,7 @@ def parse_elf_sections(elf_path: Path) -> dict[str, Any]:
 
 
 def measure_emu_rigwire_rtt(timeout: float = 6.0) -> dict[str, Any]:
-    """Optional live `kern-emu` boot + RigWire HELLO round-trip latency probe."""
+    """Optional live `farad-emu` boot + RigWire HELLO round-trip latency probe."""
     try:
         import emu  # noqa: E402
         import rigwire  # noqa: E402
@@ -117,9 +117,9 @@ def git_head_sha() -> str:
 
 def main(argv: list[str] | None = None) -> int:
     cli_ui.init_console()
-    ap = argparse.ArgumentParser(description="Kern Release Telemetry & CPU/RigWire Benchmark")
+    ap = argparse.ArgumentParser(description="Farad Release Telemetry & CPU/RigWire Benchmark")
     ap.add_argument("--elf", type=Path, default=DEFAULT_ELF, help="Path to compiled release ELF")
-    ap.add_argument("--emu", action="store_true", help="Also run live kern-emu boot & RigWire RTT probe")
+    ap.add_argument("--emu", action="store_true", help="Also run live farad-emu boot & RigWire RTT probe")
     ap.add_argument("--json", type=Path, default=None, help="Write machine-readable JSON report to path")
     args = ap.parse_args(argv)
 
@@ -130,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.emu:
         report["emu"] = measure_emu_rigwire_rtt()
 
-    cli_ui.header("Kern Telemetry & Benchmark Baseline")
+    cli_ui.header("Farad Telemetry & Benchmark Baseline")
     cli_ui.info(f"Commit: {report['git_head']}")
     elf = report["elf"]
     if elf.get("present") and "flash_bytes" in elf:
@@ -149,11 +149,11 @@ def main(argv: list[str] | None = None) -> int:
         e = report["emu"]
         if e.get("status") == "ok":
             cli_ui.ok(
-                f"kern-emu: boot={e['boot_to_rigwire_ms']} ms, "
+                f"farad-emu: boot={e['boot_to_rigwire_ms']} ms, "
                 f"RigWire HELLO RTT avg={e['hello_rtt_avg_ms']} ms (max={e['hello_rtt_max_ms']} ms)"
             )
         else:
-            cli_ui.warn(f"kern-emu probe skipped/failed: {e.get('error', e.get('status'))}")
+            cli_ui.warn(f"farad-emu probe skipped/failed: {e.get('error', e.get('status'))}")
 
     if args.json:
         args.json.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-# Kern OS Localization Catalog — Simplified Chinese (ZH)
+# Farad Localization Catalog — Simplified Chinese (ZH)
 # Natural, concise handheld-radio Simplified Chinese matching English width.
 # Entries may be plain strings or `{ full = "...", short = "..." }` for compact UI slots.
 

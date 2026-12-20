@@ -4,7 +4,7 @@
 //! sub-opcode constants (`sub::*`), argument signatures (`Sig`), and capability tokens (`Cap`).
 //! All scalar preferences, live telemetry, and single-register hardware/RF controls route
 //! through `Op::SysProp` (`abi::prop`), eliminating duplicate per-domain getter/setter trees.
-//! Run `./kern abi` after edits to regenerate `sdk/c/krx_ops.h` from these tables.
+//! Run `./farad abi` after edits to regenerate `sdk/c/krx_ops.h` from these tables.
 
 use crate::Cap;
 

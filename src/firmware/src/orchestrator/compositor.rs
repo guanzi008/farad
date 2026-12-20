@@ -661,7 +661,7 @@ mod tests {
 
         // Low-priority welcome notice never overwrites a pending storage/calib warning
         queue_system_alert("Default Calib", "Factory calib missing.");
-        queue_system_alert_if_empty("Welcome to KERN", "Sync apps in Kern Dock.");
+        queue_system_alert_if_empty("Welcome to Farad", "Sync apps in Farad Dock.");
         assert_eq!(pop_system_alert().unwrap().title.as_str(), "Default Calib");
     }
 

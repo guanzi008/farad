@@ -131,7 +131,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             api.show_confirm(
                 MODAL_REBOOT_RADIO,
                 b"Restart Radio?",
-                b"Save pending changes\nand reboot into Kern OS?",
+                b"Save pending changes\nand reboot into Farad?",
                 b"Hold",
                 b"Cancel",
                 800,

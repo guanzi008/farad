@@ -1,4 +1,4 @@
-//! Shared state, native Kern Settings row helpers & zero-desync Gregorian utilities for `rtc.mod`.
+//! Shared state, native Farad Settings row helpers & zero-desync Gregorian utilities for `rtc.mod`.
 #![allow(dead_code, unused_imports)]
 
 pub use kern_sdk::util::{

@@ -51,7 +51,7 @@ import cli_ui  # noqa: E402
 import rigwire  # noqa: E402
 
 # =============================================================================
-# 1. KERN TUI STYLE HELPERS (Shared cross-platform cli_ui)
+# 1. Farad TUI STYLE HELPERS (Shared cross-platform cli_ui)
 # =============================================================================
 
 cli_ui.init_console()

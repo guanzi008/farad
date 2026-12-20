@@ -1,14 +1,14 @@
 <div align="center">
 
-<img src="../dock/assets/icons/org.kernos.Dock.svg" alt="Kern Packages" width="72" height="72" />
+<img src="../dock/assets/icons/org.farad.Dock.svg" alt="Farad Packages" width="72" height="72" />
 
-# Kern Userland Packages
+# Farad Packages
 
 **External, capability-checked `.pkg` applications and `.mod` system modules executed from 2 MB SPI Flash through the single-entry `ABI v5` syscall gate.**
 
 [![Format](https://img.shields.io/badge/Format-KRX%20v1%20PIC%20%7C%20Paged-0091bd)](#package-catalog)
 [![ABI](https://img.shields.io/badge/ABI-v5%20%28kern__call%29-dea584)](../sdk/README.md)
-[![Build](https://img.shields.io/badge/CLI-.%2Fkern%20pkg-22c55e)](#building--sideloading)
+[![Build](https://img.shields.io/badge/CLI-.%2Ffarad%20pkg-22c55e)](#building--sideloading)
 
 <sub>
   <a href="../README.md">← Back to Farad</a> ·
@@ -24,7 +24,7 @@
 
 ## Overview
 
-Instead of baking every radio UI, maintenance utility, and diagnostic screen into the 128 KB MCU Flash, Kern ships userland software as relocatable **`.pkg`** applications and **`.mod`** system modules stored directly on KernFS v2.1. Every package is declared by a `krx.toml` manifest, verified by CRC-32 / capability bitmasks before launch, and compiled against [`sdk/`](../sdk/README.md).
+Instead of baking every radio UI, maintenance utility, and diagnostic screen into the 128 KB MCU Flash, Farad ships userland software as relocatable **`.pkg`** applications and **`.mod`** system modules stored directly on KernFS v2.1. Every package is declared by a `krx.toml` manifest, verified by CRC-32 / capability bitmasks before launch, and compiled against [`sdk/`](../sdk/README.md).
 
 ---
 
@@ -102,7 +102,7 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
 | `apps/gallery/` | `gallery.pkg` | Image viewer & multi-select gallery |
 | `apps/hexview/` | `hexview.pkg` | Binary hex inspector |
 | [`apps/scripts/`](apps/scripts/krx.toml) | `scripts.pkg` | Real Lua compiler & sandboxed bytecode VM (console + graphics + editor + permissions) |
-| [`examples/`](examples/README.md) | `hello_rust`, `hello_c` | Minimal contributor starter templates in Rust (`kern-sdk`) and C (`krx.h`) |
+| [`examples/`](examples/README.md) | `hello_rust`, `hello_c` | Minimal contributor starter templates in Rust (`sdk/rust`) and C (`krx.h`) |
 
 ---
 
@@ -110,24 +110,64 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
 
 ```bash
 # List all discovered packages across core/, sys/, apps/, and examples/
-./kern pkg --list
+./farad pkg --list
 
 # Build and verify all packages (intermediate artifacts -> target/packages/)
-./kern pkg
+./farad pkg
 
 # Build a single package by short or grouped name
-./kern pkg settings
-./kern pkg examples/hello_rust
+./farad pkg settings
+./farad pkg examples/hello_rust
 
 # Verify generated C SDK opcodes match src/abi
-./kern abi --check
+./farad abi --check
 
 # Provision core packages (vfo.pkg + settings.pkg) over RigWire
 python3 tools/provision.py --port /dev/ttyACM0 --bundle core
 
 # Or sideload a single package directly over USB-C / UART
-./kern wire sideload packages/core/settings/settings.pkg --force
+./farad wire sideload packages/core/settings/settings.pkg --force
 ```
+
+---
+
+## Package Format & Runtime Modes
+
+Every `.pkg` / `.mod` binary starts with the 4-byte format identifier `C0 DE 01 FE`, a fixed 24-byte preamble, and 4-byte-aligned TLV sections:
+
+- `0x0001` (`SECTION_IDENTITY`) — Display name, semantic version, author callsign, and default icon ID.
+- `0x0004` (`SECTION_ASSETS`) — Embedded 1-bit pixel bitmaps (16×16 launcher icon, 8×8 list icon, 5×5 tray badge) read directly by both the radio Launcher and Farad Dock.
+- `0x0009` (`SECTION_LIFECYCLE`) — Executable kind (`App`, `Service`, `Daemon`, `Driver`, `Module`), lifecycle flags (`startup`, `persistent`, `restart_on_fail`, `singleton`), and required hardware capability mask (`Cap`).
+- **Runtime modes** (owner-trusted native code on MPU-less Cortex-M0+):
+  - **`resident`** (`0x12`, PIC) — Position-independent code loaded directly into the SRAM execution arena.
+  - **`paged`** (`0x13`, demand-paged) — Transparent page-faulting window cache streaming blocks from SPI Flash for larger apps and system modules (replaces legacy `P0`, which is retired and rejected).
+  - **`fixed`** (`0x10`, optional) — Fixed-VMA resident image for specialized low-level modules.
+
+The normative container and syscall contract is [`specs/ABI.md`](../specs/ABI.md).
+
+## Manifest Reference
+
+<details>
+<summary><code>krx.toml</code> package manifest reference</summary>
+
+```toml
+name = "Hello Rust"
+author = "YOUR-CALLSIGN"
+version = "1.0.0"
+type = "app"              # app | service | daemon | driver | module
+runtime = "resident"      # resident (PIC) | paged (demand-paged) | fixed
+root = "main.rs"          # entry source file (C or Rust)
+root_max = 4096           # optional maximum size guard in bytes
+output = "hello_rust.pkg"
+caps = ["DISPLAY", "KEYPAD"]
+lifecycle = ["singleton"] # optional: startup | persistent | restart_on_fail | singleton
+icon_16 = [               # optional embedded 16x16 1-bit pixel icon (SECTION_ASSETS)
+  "................",
+  # ... 16 rows of '.' / '#'
+]
+```
+
+</details>
 
 ---
 
@@ -136,11 +176,11 @@ python3 tools/provision.py --port /dev/ttyACM0 --bundle core
 Start from [`examples/README.md`](examples/README.md) (`hello_rust` or `hello_c`) and the language SDKs in [`sdk/`](../sdk/README.md):
 
 1. Declare package metadata, requested hardware `Cap` tokens, and optional `ASSET_ICON_16` artwork in `krx.toml`.
-2. Build with `./kern pkg <name>` — `tools/pkg.py` compiles with the shared [`sdk/krx.ld`](../sdk/krx.ld), enforces position-independence and size guards, and packs the CRC-32-sealed `.pkg` / `.mod` binary.
-3. Sideload over `./kern wire sideload` or drag-and-drop directly into **Kern Dock → Apps**.
+2. Build with `./farad pkg <name>` — `tools/pkg.py` compiles with the shared [`sdk/krx.ld`](../sdk/krx.ld), enforces position-independence and size guards, and packs the CRC-32-sealed `.pkg` / `.mod` binary.
+3. Sideload over `./farad wire sideload` or drag-and-drop directly into **Farad Dock → Apps**.
 
 ---
 
 <div align="center">
-  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../sdk/README.md">SDK</a> · <a href="../dock/README.md">Kern Dock</a> · <a href="../emu/README.md">kern-emu</a> · <a href="../tools/README.md">Tools</a></sub>
+  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../sdk/README.md">SDK</a> · <a href="../dock/README.md">Farad Dock</a> · <a href="../emu/README.md">farad-emu</a> · <a href="../tools/README.md">Tools</a></sub>
 </div>

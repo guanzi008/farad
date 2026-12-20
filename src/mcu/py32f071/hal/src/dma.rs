@@ -13,7 +13,7 @@ pub mod req {
     pub const USART1_TX: u8 = 0x08;
 }
 
-/// Fixed DMA1 channel assignments across the KERN BSP:
+/// Fixed DMA1 channel assignments across the Farad BSP:
 /// - Ch 1: `ADC1` baseband / telemetry capture
 /// - Ch 2: `SPI1_TX` (`ST7565` LCD strip/page burst)
 /// - Ch 3: `SPI2_RX` (`PY25Q16` 24 MHz NOR Flash read burst)

@@ -1,4 +1,4 @@
-//! Kern OS Settings — Ultra-Lean `P1 v2` Resident Root (`<= 2,048 B` incl. `SharedState`).
+//! Farad Settings — Ultra-Lean `P1 v2` Resident Root (`<= 2,048 B` incl. `SharedState`).
 //!
 //! Leaves `4,096 B` (`2 × 2,048 B` SRAM cache ways) in Zone B for 12-cycle `.data.ramfunc`
 //! domain-block execution, with 0 page faults on Home and 0-I/O kinetic scrolling everywhere.

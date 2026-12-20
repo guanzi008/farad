@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later OR MIT
  *
  * rigwire.js — Universal Zero-Dependency ES5 UMD Reference SDK for RigWire v2,
- *              Ascon-128 AEAD, COBS, CRC-16/32 & Kern Power-of-Two Tables.
+ *              Ascon-128 AEAD, COBS, CRC-16/32 & Farad Power-of-Two Tables.
  *
  * Targets:
  *   - KaiOS 2.5 (Gecko 48 ES5, zero BigInt!) & KaiOS 3.0

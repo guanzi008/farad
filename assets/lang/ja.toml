@@ -1,4 +1,4 @@
-# Kern OS Localization Catalog — Japanese (JA)
+# Farad Localization Catalog — Japanese (JA)
 # Natural, concise handheld-radio Japanese (Yaesu/Icom/Kenwood UI style) matching English width.
 # Entries may be plain strings or `{ full = "...", short = "..." }` for compact UI slots.
 

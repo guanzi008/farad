@@ -1,4 +1,4 @@
-//! Complete ARMv6-M (Cortex-M0+) CPU core for `kern-emu`.
+//! Complete ARMv6-M (Cortex-M0+) CPU core for `farad-emu`.
 //!
 //! Implements the full ARMv6-M Thumb instruction set (all 16-bit Thumb-1 instructions +
 //! 32-bit `BL`, `MRS`, `MSR`, `DSB`, `DMB`, `ISB`), NVIC exception entry/tail-return,

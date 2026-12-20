@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Farad Dock
+GenericName=Amateur Radio Hardware Companion
+Comment=Live LCD mirror, keyboard bridge, KernFS drive, firmware flasher, terminal and plugin dock for Farad radios
+Exec={exec_cmd}
+Icon=org.farad.Dock
+Terminal=false
+Categories=Utility;HamRadio;Development;HardwareSettings;
+Keywords=radio;quansheng;farad;uv-k1;uv-k5;uv-k6;rigwire;ham;transceiver;
+StartupWMClass=org.farad.Dock
+StartupNotify=true
+Actions=mini;
+
+[Desktop Action mini]
+Name=Launch in Compact Mini-Dock
+Exec={exec_cmd} --mini

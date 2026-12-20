@@ -1,6 +1,6 @@
-//! # KERN Microkernel Architecture
+//! # Farad Microkernel Architecture
 //!
-//! KERN is a high-assurance, zero-allocation microkernel designed for resource-constrained
+//! Farad is a high-assurance, zero-allocation microkernel designed for resource-constrained
 //! ARM Cortex-M microcontrollers.
 //!
 //! ## Core Subsystems

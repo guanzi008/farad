@@ -1,5 +1,5 @@
 /*
- * KERN DFU System Module (`/apps/dfu.mod`, P0 Structured Paged — 4 Leaves)
+ * Farad DFU System Module (`/apps/dfu.mod`, P0 Structured Paged — 4 Leaves)
  *
  * Pure, lean USB-C / UART DFU bootloader handoff module:
  *   - Leaf 1 (`leaf1_splash`): Minimalist UV-K1 PackBits RLE splash & BL header

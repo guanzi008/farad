@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="../dock/assets/icons/org.kernos.Dock.svg" alt="Lattice Initiative Specifications" width="72" height="72" />
+<img src="../dock/assets/icons/org.farad.Dock.svg" alt="Lattice Initiative Specifications" width="72" height="72" />
 
 # Lattice Initiative — Technical Specifications
 
@@ -16,10 +16,77 @@
   <a href="#design-invariants">Design Invariants</a> ·
   <a href="#specification-index">Specification Index</a> ·
   <a href="#conformance--verification">Conformance</a> ·
+  <a href="#proposing-a-change">Proposals</a> ·
   <a href="LICENSE">License</a>
 </sub>
 
 </div>
+
+---
+
+## Scope & Audience
+
+These documents describe **formats and contracts, not a product**. They are written for
+anyone who reads or writes radio-firmware bytes: alternative firmwares, bootloaders,
+codeplug editors (CPS), CHIRP-style drivers, web flashers, emulators, and test rigs.
+
+- **Farad is one implementation, not the definition.** Farad is the reference consumer the
+  specs were measured against, and its source is a worked example of every format here, but
+  no normative rule depends on Farad code, Farad naming, or Farad hardware choices.
+- **No product names in formats.** Format identifiers, extensions, and field names describe
+  what the bytes *are* (`STOW`, `.cairn`, `.xfw`), never who shipped them. Historical wire
+  constants already present on deployed radios (for example the `KERN` origin tag noted in
+  [`ABI.md`](ABI.md)) are frozen as bytes, not as naming precedent.
+- **Hardware enters as data.** A new MCU, RF chip, or display is a new board descriptor
+  ([`BOARD.md`](BOARD.md)), not a new spec revision.
+
+---
+
+## Versioning
+
+- **Identity lives in the header.** Every container begins with a format identifier (FourCC
+  or equivalent), a version, and a length. Readers decide by content, never by file name or
+  extension; extensions are a convenience for humans and file pickers.
+- **Additive by default.** New fields arrive as new TLV keys, descriptors, or record types
+  that old readers skip by length. Readers must preserve unknown keys they do not understand
+  when rewriting a file ([`SETTINGS.md`](SETTINGS.md)).
+- **Breaking changes bump the header version**, and a reader that sees a version it does not
+  support must refuse explicitly rather than guess (`Unsupported != Ok`, [`BOOT.md`](BOOT.md)).
+- **Spec documents are not versioned by file name.** History lives in git; a document always
+  describes the current normative version and records superseded layouts in its own text.
+
+---
+
+## Conformance Levels
+
+Adoption must be possible on the smallest part. Each specification states its own minimum
+conformant subset; the boot chain defines the reference ladder
+([`BOOT.md` §13](BOOT.md)), which other specs follow in spirit:
+
+| Level | Name | Meaning |
+|---|---|---|
+| 0 | `ReadOnly` | Can identify, read, and report the format; refuses everything else cleanly |
+| 1 | `InPlace` | Can write and update in place with integrity checks and resume |
+| 2 | `AB` | Adds redundancy and rollback (two copies, alternating commits) |
+| 3 | `Multi` | Adds N-way selection, golden images, and self-test paths |
+
+Levels are **derived from device geometry, not declared**: a host reads the capability from
+the device before transferring data, so "this radio cannot do that" is answered in bytes,
+not after a failed transfer.
+
+---
+
+## Adopting a Spec in Another Firmware
+
+1. **Start with reading.** Implement the Level-0 reader and run it against the vectors in
+   [`impl/`](impl/) and [`schemas/`](schemas/). Reading is cheap and immediately makes your
+   firmware interoperable with existing tooling.
+2. **Map, don't rename.** Keep your internal structures; add an import/export layer to the
+   canonical record layout. The specs define bytes on the wire and on flash, not your RAM.
+3. **Declare your board as data.** Describe pins, buses, RF chains, and calibration fences in
+   a board descriptor rather than forking a spec.
+4. **Run the conformance suite** (below) and report the level you reach. Partial conformance
+   stated honestly is more useful to users than an unqualified claim.
 
 ---
 
@@ -90,6 +157,42 @@ Every specification in `specs/` is dual-licensed under **`MIT OR Apache-2.0`** (
 # Validate all declarative board descriptors (UV-K1, UV-K10 Pro, TK11)
 python3 tools/check_boards.py
 ```
+
+Reference implementations live in [`impl/`](impl/) (Python codecs and harnesses per format)
+and machine-readable schemas plus test vectors in [`schemas/`](schemas/). A conformance claim
+names the spec, the level reached, and the vector set it was tested against.
+
+---
+
+## Proposing a Change
+
+Specifications evolve through the same review as code, with a higher bar for evidence:
+
+1. **Open an issue** describing the problem from a user's or implementer's point of view —
+   what cannot be expressed, measured cost on a real part, and which firmwares are affected.
+2. **Draft PR to `specs/`** containing the normative text, a reference codec or harness change
+   in [`impl/`](impl/), and at least one positive and one negative test vector.
+3. **Review** checks the invariants above: no padding holes, power-of-two strides, no
+   hardware or product names in normative rules, explicit refusal of unknown versions, and a
+   measured RAM/flash floor.
+4. **Merge** only when prose and reference code agree. Prose that disagrees with code is a
+   bug in one of them, and the PR must say which.
+
+Implementers outside Farad are explicitly invited to propose changes; a format that only one
+firmware can use has failed its purpose.
+
+---
+
+## Pending Companion Documents
+
+Some specifications reference companion documents that are not yet written. Until they land,
+the links resolve to this index and the referencing spec is authoritative for its own rules:
+
+| Referenced as | Referenced from | Intended scope |
+|---|---|---|
+| `IDENTITY.md` | [`CAIRN.md`](CAIRN.md), [`CODEPLUG.md`](CODEPLUG.md) | Typed, variable-length contact identity (callsign, DMR ID, digital address) and deduplication rules |
+| `NAMING.md` | [`ABI.md`](ABI.md), [`FILESYSTEM.md`](FILESYSTEM.md) | Naming rules for formats and the list of frozen historical wire constants |
+| `FARAD-COMPAT.md` | [`SYMBOL.md`](SYMBOL.md) | Mapping of formats shipped by the Farad reference firmware onto these specs |
 
 ---
 

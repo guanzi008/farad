@@ -1,7 +1,7 @@
 //! CPX (`Codeplug Exchange v1.0`) — Truly Protocol-Agnostic Power-of-Two Radio Record Contracts.
 //!
 //! Zero-dependency, zero-heap, naturally aligned `#[repr(C)]` formats shared identically across
-//! the microkernel, firmware, `.pkg` SDKs, `kern-emu`, `RigWire`, and external C89 firmwares
+//! the microkernel, firmware, `.pkg` SDKs, `farad-emu`, `RigWire`, and external C89 firmwares
 //! (`sdk/open/cpx.h`).
 //!
 //! Geometry Invariants:

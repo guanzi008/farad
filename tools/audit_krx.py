@@ -259,7 +259,7 @@ def format_table(reports: list[AuditReport]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Static zero-trust security & quality auditor for Kern KRX packages.")
+    ap = argparse.ArgumentParser(description="Static zero-trust security & quality auditor for Farad KRX packages.")
     ap.add_argument("files", nargs="*", help="Path(s) to .pkg/.mod package files")
     ap.add_argument("--all", action="store_true", help="Audit all built packages under packages/")
     ap.add_argument("--json", action="store_true", help="Emit JSON output")

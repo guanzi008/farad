@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RigWire + KernFS + Sideload integration test on the in-house `kern-emu` hardware emulator."""
+"""RigWire + KernFS + Sideload integration test on the in-house `farad-emu` hardware emulator."""
 
 from __future__ import annotations
 
@@ -13,18 +13,18 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import rigwire  # noqa: E402
-from emu import KernEmulator, render_fb_ascii  # noqa: E402
+from emu import Emulator, render_fb_ascii  # noqa: E402
 
 
 def main() -> int:
-    print("=== Kern RigWire In-House Emulator Test ===")
-    emu = KernEmulator(
+    print("=== Farad RigWire In-House Emulator Test ===")
+    emu = Emulator(
         ephemeral_flash=True,
         flash_mode="blank",
         turbo=True,
         serial_port=4458,
         ctl_port=4453,
-        state_file=Path("/tmp/kern-emu-wire.json"),
+        state_file=Path("/tmp/farad-emu-wire.json"),
     )
     emu.start(wait_rigwire=True, timeout=6.0)
     try:

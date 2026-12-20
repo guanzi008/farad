@@ -1,4 +1,4 @@
-"""Modular verification suite package for Kern."""
+"""Modular verification suite package for Farad."""
 
 from __future__ import annotations
 

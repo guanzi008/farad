@@ -1,5 +1,5 @@
 /*
- * KERN DFU Hook Bare-Metal Drivers & Rendering Primitives
+ * Farad DFU Hook Bare-Metal Drivers & Rendering Primitives
  *
  * Position-independent Thumb-1 routines executed from upper SRAM (0x2000_3700+):
  *   - dfu_reboot_tools:  Writes backup-domain RTC_ALR tag (0xA500_4900) and falls into dfu_reboot
@@ -61,7 +61,7 @@ dfu_reboot_tools:
     bics r1, r1, r2
     str r1, [r0, #0x04]         // clear CNF to commit write
     bl rtc_wait_rtoff
-    movs r4, #1                 // instant warm EXC_RETURN jump into Kern Recovery
+    movs r4, #1                 // instant warm EXC_RETURN jump into Farad Recovery
     b dfu_reboot_common
 
 rtc_wait_rtoff:
@@ -122,7 +122,7 @@ dfu_reboot_common:
 
 1007:
     // Instant zero-flash DFU -> Recovery handoff: reset DMA1 + USART1, feed IWDG,
-    // keep PF8 backlight & ST7565 live, and exit Handler mode directly into Kern (0x0800_2800)
+    // keep PF8 backlight & ST7565 live, and exit Handler mode directly into Farad (0x0800_2800)
     // via Cortex-M0+ EXC_RETURN (0xFFFF_FFF9), bypassing stock BL (0x0800_0000) completely.
     subs r0, #4                 // 0x4002_1028 (RCC->AHBRSTR)
     movs r1, #1                 // DMARST

@@ -3,7 +3,7 @@ name = "kern-platform-traits"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Zero-dependency hardware abstraction traits for Kern OS"
+description = "Zero-dependency hardware abstraction traits for Farad"
 
 [dependencies]
 # Zero dependencies — pure trait definitions

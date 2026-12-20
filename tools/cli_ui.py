@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Shared cross-platform CLI foundation for Kern developer tools.
+Shared cross-platform CLI foundation for Farad developer tools.
 
 Adheres to clig.dev, no-color.org, and POSIX/GNU CLI conventions:
   • Zero third-party dependencies (pure Python 3.11+ stdlib).

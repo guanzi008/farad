@@ -1,11 +1,11 @@
 name: Feature Request
-description: Propose a new capability, radio service, driver, or userland application for Kern
+description: Propose a new capability, radio service, driver, or userland application for Farad
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        We welcome architectural proposals that align with Kern's core principles:
+        We welcome architectural proposals that align with Farad's core principles:
         **Abstracted, Lightweight, Efficient, Modular, Flexible, Extensible, Elegant + KISS**.
   - type: input
     id: summary
@@ -19,7 +19,7 @@ body:
     id: subsystem
     attributes:
       label: Target Subsystem
-      description: Which area of Kern does this feature target?
+      description: Which area of Farad does this feature target?
       options:
         - Radio Engine & RF Services (`src/hal-traits`, `src/drivers`)
         - Microkernel & Scheduler (`src/kernel`)

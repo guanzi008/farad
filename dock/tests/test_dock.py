@@ -1,4 +1,4 @@
-"""Comprehensive headless automated test suite for Kern Dock."""
+"""Comprehensive headless automated test suite for Farad Dock."""
 
 from __future__ import annotations
 
@@ -20,25 +20,25 @@ import kernfs_mount
 import xfw
 import rigwire
 
-from kern_dock.core.config import ConfigManager
-from kern_dock.core.events import EventBus
-from kern_dock.core.options import DockOptions
-from kern_dock.core.registry import ActionSpec, CommandRegistry, PageRegistry, PageSpec
-from kern_dock.core.security import SecurityController, SecurityError, sanitize_kernfs_path
-from kern_dock.device.firmware import build_xfw_backup_from_backend, restore_xfw_backup_to_backend
-from kern_dock.device.keys import APP_SHORTCUTS, DOCK_ACTIONS, KEY_BINDINGS, binding_index, resolve_binding
-from kern_dock.device.link import DockLink, REBOOT_BOOTLOADER, REBOOT_FIRMWARE
-from kern_dock.device.t9 import T9Planner, T9_MAX_LEN, simulate_text_input, text_to_keypad_sequence
-from kern_dock.device.usb import classify_usb_mode, detect_hardware_model
-from kern_dock.plugins.builtin.table_inspector import parse_binary_table
-from kern_dock.render.capture import RecordedFrame, RecordingSession, encode_png_rgba, render_handset_to_rgba, render_lcd_to_rgba
-from kern_dock.render.handset.catalog import K1_MATRIX, K5_BOTTOM_MATRIX, MODELS, compute_handset_geometry
-from kern_dock.render.handset.renderer import HandsetRenderer
-from kern_dock.render.lcd import FastLcdState, LCD_PALETTES, LcdSettings
-from kern_dock.system.icons import ICON_COLOR_PATH, ICON_SYMBOLIC_PATH, make_tray_argb_pixmap
-from kern_dock.system.ipc import IpcClient
-from kern_dock.system.tray import SystemTrayService
-from kern_dock.ui.runtime import DockRuntime
+from farad_dock.core.config import ConfigManager
+from farad_dock.core.events import EventBus
+from farad_dock.core.options import DockOptions
+from farad_dock.core.registry import ActionSpec, CommandRegistry, PageRegistry, PageSpec
+from farad_dock.core.security import SecurityController, SecurityError, sanitize_kernfs_path
+from farad_dock.device.firmware import build_xfw_backup_from_backend, restore_xfw_backup_to_backend
+from farad_dock.device.keys import APP_SHORTCUTS, DOCK_ACTIONS, KEY_BINDINGS, binding_index, resolve_binding
+from farad_dock.device.link import DockLink, REBOOT_BOOTLOADER, REBOOT_FIRMWARE
+from farad_dock.device.t9 import T9Planner, T9_MAX_LEN, simulate_text_input, text_to_keypad_sequence
+from farad_dock.device.usb import classify_usb_mode, detect_hardware_model
+from farad_dock.plugins.builtin.table_inspector import parse_binary_table
+from farad_dock.render.capture import RecordedFrame, RecordingSession, encode_png_rgba, render_handset_to_rgba, render_lcd_to_rgba
+from farad_dock.render.handset.catalog import K1_MATRIX, K5_BOTTOM_MATRIX, MODELS, compute_handset_geometry
+from farad_dock.render.handset.renderer import HandsetRenderer
+from farad_dock.render.lcd import FastLcdState, LCD_PALETTES, LcdSettings
+from farad_dock.system.icons import ICON_COLOR_PATH, ICON_SYMBOLIC_PATH, make_tray_argb_pixmap
+from farad_dock.system.ipc import IpcClient
+from farad_dock.system.tray import SystemTrayService
+from farad_dock.ui.runtime import DockRuntime
 
 
 def _make_test_fb(seed: int = 0xA5) -> bytes:
@@ -179,7 +179,7 @@ class TestDeviceAndKeys(unittest.TestCase):
         self.assertEqual(classify_usb_mode("36b7", "ffff", "Quansheng UV-K1 1D9E"), ("rigwire", True))
 
     def test_t9_round_trips(self) -> None:
-        for txt in ("HELLO", "HI", "Kern OS 1.0", "aaa", "CQ DX de IZ1ABC", "x@y.it", "73!"):
+        for txt in ("HELLO", "HI", "Farad 1.0", "aaa", "CQ DX de IZ1ABC", "x@y.it", "73!"):
             self.assertEqual(simulate_text_input(text_to_keypad_sequence(txt)), txt)
         pl = T9Planner()
         seq = pl.plan_text("ABD") + pl.plan_backspace() + pl.plan_char("C")
@@ -268,7 +268,7 @@ class TestRenderingAndCapture(unittest.TestCase):
         self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n") and png.endswith(b"IEND\xaeB`\x82"))
 
         # STN optical physics: backlight=0 reflective legibility, high-contrast V0 bleed, and RGB PWM override
-        from kern_dock.render.lcd import _lcd_colors_norm
+        from farad_dock.render.lcd import _lcd_colors_norm
         bg0, fg0, _g0, _d0 = _lcd_colors_norm(LcdSettings(palette="K10 Warm", backlight=0, contrast=11))
         self.assertGreater(bg0[1], 0.40)  # Transflective ambient reflector stays legible when LED is off
         self.assertGreater(bg0[1] - fg0[1], 0.25)
@@ -303,8 +303,8 @@ class TestRenderingAndCapture(unittest.TestCase):
             pass
 
     def test_nearest_button_hit_test_and_alsa_silence(self) -> None:
-        from kern_dock.audio.synth import silence_alsa_errors
-        from kern_dock.ui.widgets.handset_stage import hit_test_handset
+        from farad_dock.audio.synth import silence_alsa_errors
+        from farad_dock.ui.widgets.handset_stage import hit_test_handset
 
         silence_alsa_errors()
         boxes = {
@@ -325,25 +325,25 @@ class TestRenderingAndCapture(unittest.TestCase):
         self.assertIsNone(hit_test_handset(boxes, 130.0, 190.0))
 
     def test_zip_and_xfw_backups_and_hex_format_detection(self) -> None:
-        from kern_dock.device.firmware import (
+        from farad_dock.device.firmware import (
             build_xfw_backup_from_backend,
             build_zip_backup_from_backend,
             inspect_backup_file,
             restore_backup_to_backend,
         )
-        from kern_dock.ui.widgets.hex_view import decode_inspector_values, detect_binary_format
+        from farad_dock.ui.widgets.hex_view import decode_inspector_values, detect_binary_format
 
-        self.assertEqual(detect_binary_format(b"CHAN" + b"\x00" * 60, "channels.ch"), "Kern Table (CHAN) · 0 rec × 64 B")
+        self.assertEqual(detect_binary_format(b"CHAN" + b"\x00" * 60, "channels.ch"), "Farad Table (CHAN) · 0 rec × 64 B")
         self.assertEqual(detect_binary_format(b"\x00" * 512, "calib.dat"), "Factory Calibration (512 B)")
         self.assertEqual(detect_binary_format(b"KRX1" + b"\x00" * 16, "app.pkg"), "KRX / ELF Executable")
         dec = decode_inspector_values(b"\x41\x00\x01\x00", 0)
         self.assertEqual(dec["char"], "'A'")
         self.assertEqual(dec["bin"], "01000001")
 
-        # Authentic Kern OS 16×16 pixel icon pack + KRX SECTION_ASSETS bitmap decoding
-        from kern_dock.ui.widgets.app_icon import load_kern_pixel_icons, resolve_pixel_bitmap
+        # Authentic Farad 16×16 pixel icon pack + KRX SECTION_ASSETS bitmap decoding
+        from farad_dock.ui.widgets.app_icon import load_farad_pixel_icons, resolve_pixel_bitmap
 
-        by_id, by_name = load_kern_pixel_icons()
+        by_id, by_name = load_farad_pixel_icons()
         self.assertGreaterEqual(len(by_id), 10)
         self.assertIn("spectrum", by_name)
         bw, bh, bits = resolve_pixel_bitmap("dfu.mod")
@@ -391,7 +391,7 @@ class TestRenderingAndCapture(unittest.TestCase):
         self.assertEqual(calls.count(_rw.OP_TRANSFER_CHUNK), 1)
 
         # BK4829 DDS pitch quantization matches firmware tone_gen::calc_tone_word
-        from kern_dock.audio.synth import bk4829_quantize_hz, synthesize_notes_pcm
+        from farad_dock.audio.synth import bk4829_quantize_hz, synthesize_notes_pcm
 
         for freq in (440, 650, 880, 1046, 1175, 1318):
             self.assertAlmostEqual(bk4829_quantize_hz(freq), float(freq), delta=0.2)
@@ -461,7 +461,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
 
     def test_tray_get_layout_variant(self) -> None:
         items = [
-            {"label": "Show Kern Dock", "handler": lambda: None},
+            {"label": "Show Farad Dock", "handler": lambda: None},
             {"separator": True},
             {"label": "Flashlight", "checked": True, "handler": lambda: None},
             {"label": "Hardened Mode", "checked": False, "handler": lambda: None},
@@ -475,13 +475,13 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertEqual(root_id, 0)
         self.assertEqual(root_props["children-display"], "submenu")
         self.assertEqual(len(children), 4)
-        self.assertEqual(children[0][1]["label"], "Show Kern Dock")
+        self.assertEqual(children[0][1]["label"], "Show Farad Dock")
         self.assertEqual(children[1][1]["type"], "separator")
         self.assertEqual(children[2][1]["toggle-state"], 1)
         self.assertEqual(children[3][1]["toggle-state"], 0)
 
     def test_kiss_tnc_and_rigctld_bridges(self) -> None:
-        from kern_dock.bridges import KissTncBridge, RigctldBridge, kiss_decode_stream, kiss_encode
+        from farad_dock.bridges import KissTncBridge, RigctldBridge, kiss_decode_stream, kiss_encode
 
         # KISS framing round-trip with FEND & FESC escaping
         payload = bytes([0x82, 0xC0, 0xDB, 0xDC, 0xDD, 0x41])
@@ -511,7 +511,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
 
             # TCP Command Bridge round-trip
             import socket
-            from kern_dock.bridges import HttpApiBridge, TcpCommandBridge
+            from farad_dock.bridges import HttpApiBridge, TcpCommandBridge
 
             tcp = TcpCommandBridge(link, port=0)
             tp = tcp.start()
@@ -552,7 +552,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             link.disconnect()
 
     def test_headless_audio_synth_and_manager(self) -> None:
-        from kern_dock.audio import AudioManager, synthesize_notes_pcm
+        from farad_dock.audio import AudioManager, synthesize_notes_pcm
 
         pcm = synthesize_notes_pcm([(880, 40), (0, 20), (1320, 60)], volume=0.4)
         # (40 + 20 + 60) ms @ 44100 Hz * 2 bytes/sample ≈ 10584 bytes
@@ -571,8 +571,8 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
     def test_flasher_preflight_and_sideload_manifest_parser(self) -> None:
         import struct
         import pack_krx
-        from kern_dock.device.firmware import inspect_firmware_file
-        from kern_dock.device.packages import (
+        from farad_dock.device.firmware import inspect_firmware_file
+        from farad_dock.device.packages import (
             decode_caps_mask,
             discover_workspace_packages,
             encode_cap_names,
@@ -646,7 +646,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             self.assertEqual(dm["bitmap"][:2], (16, 16))
 
         # 5. Unknown icon returns None (falls back to native GTK4 executable icon) & narrow bitmaps decode accurately
-        from kern_dock.ui.widgets.app_icon import _pack_ascii_grid, _pixel_is_set, resolve_pixel_bitmap
+        from farad_dock.ui.widgets.app_icon import _pack_ascii_grid, _pixel_is_set, resolve_pixel_bitmap
 
         self.assertIsNone(resolve_pixel_bitmap("totally_unknown_custom_app.pkg"))
         bits5 = _pack_ascii_grid(["#...#", ".#.#.", "..#..", ".#.#.", "#...#"], 5, 5)
@@ -656,8 +656,8 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertTrue(_pixel_is_set(bits5, 5, 2, 2))
 
     def test_hardware_swd_power_and_raw_serial(self) -> None:
-        from kern_dock.device.firmware import parse_github_repo_slug
-        from kern_dock.device.hardware import (
+        from farad_dock.device.firmware import parse_github_repo_slug
+        from farad_dock.device.hardware import (
             RawSerialSession,
             _classify_swd_probe,
             available_hw_tools,
@@ -670,7 +670,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertEqual(_classify_swd_probe("0483", "374b", "STM32 STLink", "STMicroelectronics")[1], "stlink")
         self.assertEqual(_classify_swd_probe("0d28", "0204", "DAPLink CMSIS-DAP", "ARM")[1], "cmsis-dap")
         self.assertEqual(_classify_swd_probe("1366", "0101", "J-Link", "SEGGER")[1], "jlink")
-        self.assertIsNone(_classify_swd_probe("36b7", "ffff", "Quansheng UV-K1", "Kern"))
+        self.assertIsNone(_classify_swd_probe("36b7", "ffff", "Quansheng UV-K1", "Farad"))
 
         self.assertEqual(classify_uart_chip("1a86", "7523", "USB Serial"), "WCH CH340")
         self.assertEqual(classify_uart_chip("10c4", "ea60", "CP2102"), "Silicon Labs CP2102/CP210x")
@@ -726,7 +726,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         import threading
         import emu
         import kernfs_mount
-        from kern_dock.ui.widgets.hex_view import _format_page_lines, decode_inspector_values
+        from farad_dock.ui.widgets.hex_view import _format_page_lines, decode_inspector_values
 
         # 1. RigWireFsBackend.read_range fetches ONLY requested byte slice (no full download)
         payload = bytes(range(256)) * 20  # 5120 bytes
@@ -794,10 +794,10 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         import json
         import os
         import socket
-        from kern_dock.device.usb import DetectedEmulator, discover_emulators
+        from farad_dock.device.usb import DetectedEmulator, discover_emulators
 
         # 1. Regression guard: EventBus uses emit(), never publish()
-        src_root = Path(__file__).resolve().parents[1] / "src" / "kern_dock"
+        src_root = Path(__file__).resolve().parents[1] / "src" / "farad_dock"
         for py in src_root.rglob("*.py"):
             self.assertNotIn(".publish(", py.read_text(encoding="utf-8"), f"Invalid EventBus.publish() in {py}")
 
@@ -809,16 +809,16 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
 
         # 2. Emulator state-file discovery: live PIDs kept, stale PIDs ignored, non-default ports labeled, deduped
         with tempfile.TemporaryDirectory() as td:
-            live_a = Path(td) / "kern-emu-a.json"
-            live_b = Path(td) / "kern-emu-b.json"
-            stale = Path(td) / "kern-emu-stale.json"
+            live_a = Path(td) / "farad-emu-a.json"
+            live_b = Path(td) / "farad-emu-b.json"
+            stale = Path(td) / "farad-emu-stale.json"
             live_a.write_text(
                 json.dumps(
                     {
                         "pid": os.getpid(),
                         "wire_url": "tcp://127.0.0.1:14446",
                         "ctl_port": 14445,
-                        "engine": "kern-emu",
+                        "engine": "farad-emu",
                         "elf": "/tmp/kern-firmware.elf",
                         "turbo": True,
                     }
@@ -831,7 +831,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                         "pid": os.getpid(),
                         "wire_url": "tcp://127.0.0.1:14456",
                         "ctl_port": 14455,
-                        "engine": "kern-emu",
+                        "engine": "farad-emu",
                         "elf": "/tmp/test-fw.elf",
                         "turbo": False,
                     }
@@ -843,7 +843,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                     {
                         "pid": 99999999,
                         "wire_url": "tcp://127.0.0.1:14466",
-                        "engine": "kern-emu",
+                        "engine": "farad-emu",
                     }
                 ),
                 encoding="utf-8",
@@ -854,14 +854,14 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             self.assertIn("tcp://127.0.0.1:14446", by_url)
             self.assertIn("tcp://127.0.0.1:14456", by_url)
             self.assertNotIn("tcp://127.0.0.1:14466", by_url)
-            self.assertEqual(by_url["tcp://127.0.0.1:14446"].name, "Kern Emulator (:14446)")
-            self.assertEqual(by_url["tcp://127.0.0.1:14456"].name, "Kern Emulator (:14456)")
-            self.assertEqual(by_url["tcp://127.0.0.1:14446"].engine, "kern-emu")
+            self.assertEqual(by_url["tcp://127.0.0.1:14446"].name, "Farad Emulator (:14446)")
+            self.assertEqual(by_url["tcp://127.0.0.1:14456"].name, "Farad Emulator (:14456)")
+            self.assertEqual(by_url["tcp://127.0.0.1:14446"].engine, "farad-emu")
             self.assertIn("kern-firmware.elf", by_url["tcp://127.0.0.1:14446"].subtitle)
             self.assertIn("turbo", by_url["tcp://127.0.0.1:14446"].subtitle)
 
         # 3. Passive TCP listener detection on an ephemeral local listener (no client socket poked)
-        from kern_dock.device.usb import _tcp_port_open
+        from farad_dock.device.usb import _tcp_port_open
 
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -870,7 +870,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         try:
             _host, port = srv.getsockname()
             self.assertTrue(_tcp_port_open("127.0.0.1", port))
-            emu = DetectedEmulator(wire_url=f"tcp://127.0.0.1:{port}", name=f"Kern Emulator (:{port})")
+            emu = DetectedEmulator(wire_url=f"tcp://127.0.0.1:{port}", name=f"Farad Emulator (:{port})")
             self.assertEqual(emu.host_port, f"127.0.0.1:{port}")
         finally:
             srv.close()
@@ -904,9 +904,9 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
     def test_emulator_studio_plugin_and_packed_firmware(self) -> None:
         import struct
 
-        from kern_dock.device.firmware import inspect_firmware_file
-        from kern_dock.plugins.api import VALID_CAPABILITIES
-        from kern_dock.plugins.builtin import BUILTIN_PLUGINS, EmulatorStudioPlugin
+        from farad_dock.device.firmware import inspect_firmware_file
+        from farad_dock.plugins.api import VALID_CAPABILITIES
+        from farad_dock.plugins.builtin import BUILTIN_PLUGINS, EmulatorStudioPlugin
 
         self.assertIn("emu.debug", VALID_CAPABILITIES)
         self.assertIn(EmulatorStudioPlugin, BUILTIN_PLUGINS)
@@ -927,7 +927,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
 
     def test_boot_media_codecs_and_provisioning(self) -> None:
         import zlib
-        from kern_dock.device.media import (
+        from farad_dock.device.media import (
             AUDIO_CFG_PATH,
             DISPLAY_CFG_PATH,
             JINGLE_DIR,
@@ -951,7 +951,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             provision_media_pack,
             render_text_banner,
         )
-        from kern_dock.plugins.builtin import BUILTIN_PLUGINS, BootMediaPlugin
+        from farad_dock.plugins.builtin import BUILTIN_PLUGINS, BootMediaPlugin
 
         self.assertIn(BootMediaPlugin, BUILTIN_PLUGINS)
 
@@ -961,7 +961,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
             self.assertEqual(len(raw), SPLASH_RAW_LEN)
             self.assertEqual(packbits_decompress(packbits_compress(raw)), raw)
 
-        banner = render_text_banner("K7DRW", "KERN OS")
+        banner = render_text_banner("K7DRW", "FARAD")
         self.assertEqual(len(banner), SPLASH_RAW_LEN)
         self.assertTrue(any(b != 0 for b in banner))
         draw_line(banner, 0, 0, 10, 10, True)
@@ -986,7 +986,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertEqual(d_parsed["splash_path"], "/user/splash/custom.rle")
 
         # 3b. ANIM v1 multi-frame codec & boot transition round-trip
-        from kern_dock.device.media import apply_boot_transition, decode_splash_blob, encode_splash_blob, shift_raw
+        from farad_dock.device.media import apply_boot_transition, decode_splash_blob, encode_splash_blob, shift_raw
         f2 = shift_raw(banner, 2, 0)
         anm_blob, anm_ext, _anm_sum = encode_splash_blob([banner, f2], fmt="auto", frame_ms=70, loop=True)
         self.assertEqual(anm_ext, ".anm")
@@ -1028,8 +1028,8 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
     def test_k10_pro_crc16_x25_k8_cps_and_xor128_unpack(self) -> None:
         import struct
         import flasher as _flasher
-        from kern_dock.device.firmware import inspect_firmware_file
-        from kern_dock.device.usb import classify_usb_mode, detect_hardware_model
+        from farad_dock.device.firmware import inspect_firmware_file
+        from farad_dock.device.usb import classify_usb_mode, detect_hardware_model
 
         # 1. Verified CRC-16/X25 test vector matching K10 Pro bootloader 0x08000784
         self.assertEqual(_flasher.Protocol.crc16_x25(b"123456789"), 0x906E)
@@ -1066,7 +1066,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
     def test_farad_community_catalog_v1(self) -> None:
         import hashlib
         import json
-        from kern_dock.device.catalog import (
+        from farad_dock.device.catalog import (
             CATALOG_SCHEMA,
             CatalogSource,
             classify_catalog_url,
@@ -1152,7 +1152,7 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
                 download_catalog_package(bad_pkg, cache_dir=cache_dir)
 
             # 4. Rich categories & BundleSpec export/parse/resolve round-trip
-            from kern_dock.device.catalog import (
+            from farad_dock.device.catalog import (
                 BUILTIN_BUNDLES,
                 CATEGORIES,
                 BundleSpec,

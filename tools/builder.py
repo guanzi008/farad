@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-⚡ Kern Firmware CLI Builder & Memory Analyzer
-Compiles the firmware, dynamically parses `kern.toml` for granular feature gates,
+Farad firmware builder & memory analyzer
+Compiles the firmware, dynamically parses `farad.toml` for granular feature gates,
 generates raw/packed binaries, analyzes Flash & SRAM budget against MCU limits,
 and optionally flashes the radio.
 """
@@ -118,15 +118,15 @@ def sha256_file(path: Path) -> str:
 
 
 def find_root_dir() -> Path:
-    """Finds the root repository directory containing kern.toml or Cargo.toml."""
+    """Finds the root repository directory containing farad.toml or Cargo.toml."""
     current = Path(__file__).resolve().parent
     while current != current.parent:
-        if (current / "kern.toml").exists() or (current / "Cargo.toml").exists():
+        if (current / "farad.toml").exists() or (current / "Cargo.toml").exists():
             return current
         current = current.parent
     return Path.cwd()
 
-def load_kern_config(config_path: Path):
+def load_build_config(config_path: Path):
     if not config_path.exists():
         return None
     try:
@@ -196,12 +196,12 @@ def main():
     root_dir = find_root_dir()
     os.chdir(root_dir)
 
-    parser = argparse.ArgumentParser(description="Kern Firmware CLI Builder & Memory Analyzer")
-    parser.add_argument("--config", "-c", default="kern.toml", help="Path to config TOML (default: kern.toml)")
+    parser = argparse.ArgumentParser(description="Farad firmware builder & memory analyzer")
+    parser.add_argument("--config", "-c", default="farad.toml", help="Path to config TOML (default: farad.toml)")
     parser.add_argument("--target", "-t", help="Override [target].device (e.g. UV-K1, UV-K5v3, UV-K10Pro)")
     parser.add_argument("--preset", choices=["full", "security", "lean"], help="Build using a predefined feature preset")
     parser.add_argument("--features", help="Comma-separated list of extra features to enable")
-    parser.add_argument("--no-config", action="store_true", help="Ignore kern.toml and use Cargo default features")
+    parser.add_argument("--no-config", action="store_true", help="Ignore farad.toml and use Cargo default features")
     parser.add_argument("--check", action="store_true", help="Run cargo check instead of building binary")
     parser.add_argument("--dry-run", action="store_true", help="Show resolved configuration without compiling")
     parser.add_argument("--flash", "-f", action="store_true", help="Auto-flash to radio bootloader after successful build")
@@ -211,8 +211,8 @@ def main():
     parser.add_argument("--size", action="store_true", help="Display memory section allocation breakdown")
     parser.add_argument("--deny-warnings", action="store_true", help="Fail the build if any compiler warnings are emitted")
     parser.add_argument("--json", dest="json_out", help="Write structured memory usage telemetry to a JSON file")
-    parser.add_argument("--version", dest="fw_version", help="Override firmware SemVer embedded in target/kern.xfw")
-    parser.add_argument("--sec-cnt", type=int, default=0, help="Monotonic anti-rollback security counter for target/kern.xfw")
+    parser.add_argument("--version", dest="fw_version", help="Override firmware SemVer embedded in target/farad.xfw")
+    parser.add_argument("--sec-cnt", type=int, default=0, help="Monotonic anti-rollback security counter for target/farad.xfw")
     parser.add_argument("--lms-key", help="LMS-Ascon private key JSON to sign target/kern.xfw (or env KERN_LMS_KEY)")
     parser.add_argument("--mac-key", help="16-byte hex key/file for Ascon-128-MAC signing (or env KERN_MAC_KEY)")
     parser.add_argument("--signer", default="krel", help="4-char ASCII signer tag for .xfw auth trailer")
@@ -226,7 +226,7 @@ def main():
     cfg = None
     config_file = root_dir / args.config
     if not args.no_config and config_file.exists():
-        cfg = load_kern_config(config_file)
+        cfg = load_build_config(config_file)
         print(f"  {BOLD}Config:{RESET} {WHITE}{config_file.name}{RESET}")
     else:
         print(f"  {BOLD}Config:{RESET} {YELLOW}None (using defaults){RESET}")
@@ -381,7 +381,7 @@ def main():
             print(f"\n {RED}{INVERT} WARNING {RESET} Flash grew {delta:,} bytes past the recorded ceiling ({flash_ceiling:,} B).")
             #sys.exit(1)
         if delta < 0:
-            print(f"\n  Flash is {-delta:,} bytes under the ceiling; lower flash_ceiling in kern.toml to {total_flash}.")
+            print(f"\n  Flash is {-delta:,} bytes under the ceiling; lower flash_ceiling in farad.toml to {total_flash}.")
 
     if total_ram > ram_budget:
         print(f"\n {RED}{INVERT} CRITICAL {RESET} SRAM budget exceeded by {total_ram - ram_budget:,} bytes!")
@@ -390,13 +390,13 @@ def main():
     if args.size:
         return
 
-    # Step 3: Resolve Canonical Standard Artifact Naming (`target/dist/kern-<ver>-<target>-<sha>.*`)
+    # Step 3: Resolve Canonical Standard Artifact Naming (`target/dist/farad-<ver>-<target>-<sha>.*`)
     fw_ver = args.fw_version or (cfg.get("project", {}) if cfg else {}).get("version", "0.1.0")
     xfw_slug = "uv-k10pro" if device_raw.lower() == "uv-k10pro" else "uv-k1"
     target_slug = device_raw.lower().replace(" ", "-")
     git_sha = git_short_sha(root_dir)
     profile_suffix = "-dev" if args.dev else ""
-    stem = f"kern-{fw_ver}-{target_slug}-{git_sha}{profile_suffix}"
+    stem = f"farad-{fw_ver}-{target_slug}-{git_sha}{profile_suffix}"
 
     dist_dir = root_dir / "target" / "dist"
     dist_dir.mkdir(parents=True, exist_ok=True)
@@ -413,8 +413,8 @@ def main():
     update_default_aliases = not args.target
     target_bin = root_dir / "target" / "firmware.bin"
     target_packed = root_dir / "target" / "firmware_packed.bin"
-    target_xfw = root_dir / "target" / "kern.xfw"
-    target_elf = root_dir / "target" / "kern_firmware.elf"
+    target_xfw = root_dir / "target" / "farad.xfw"
+    target_elf = root_dir / "target" / "farad.elf"
 
     print(f" {BLUE}{INVERT} BIN   {RESET} Extracting raw ARM Cortex-M0+ binary ({dist_bin.name})...")
     code, stdout, stderr = run_cmd(f"cargo objcopy {profile_flag} -p firmware {std_flags} {feature_flags} -- -O binary {dist_bin}".strip())
@@ -456,7 +456,7 @@ def main():
         xfw_argv = [
             sys.executable, str(xfw_tool), "pack", str(dist_xfw),
             "--kind", "firmware", "--mcu-ota",
-            "--name", "Kern OS",
+            "--name", "Farad",
             "--version", str(fw_ver),
             "--sec-cnt", str(args.sec_cnt),
             "--fw", f"{xfw_slug}:{dist_bin}",
@@ -486,7 +486,7 @@ def main():
         if update_default_aliases:
             shutil.copy2(dist_xfw, target_xfw)
 
-    # Step 4.1: Stage Native ARM ELF for `kern-emu` & GDB/SWD debugging
+    # Step 4.1: Stage Native ARM ELF for `./farad emu` & GDB/SWD debugging
     if elf_path.exists():
         shutil.copy2(elf_path, dist_elf)
         if update_default_aliases:
@@ -501,8 +501,8 @@ def main():
         artifact_entries[p.name] = {"size": p.stat().st_size, "sha256": digest}
         sum_lines.append(f"{digest}  {p.name}")
     manifest = {
-        "schema": "kern-build-manifest/v1",
-        "name": (cfg.get("project", {}) if cfg else {}).get("name", "kern"),
+        "schema": "farad-build-manifest/v1",
+        "name": (cfg.get("project", {}) if cfg else {}).get("name", "farad"),
         "version": str(fw_ver),
         "target": profile["display"],
         "target_slug": target_slug,

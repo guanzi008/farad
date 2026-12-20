@@ -1,4 +1,4 @@
-//! KERN Firmware Security Subsystem
+//! Farad Firmware Security Subsystem
 
 pub mod attributes;
 #[cfg(feature = "secure_fs")]

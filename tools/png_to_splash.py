@@ -31,7 +31,7 @@ def image_to_st7565_raw(im_path):
     return bytes(raw)
 
 def packbits_compress(data):
-    """Standard Apple/TIFF PackBits byte-run RLE matching Kern boot splash engine."""
+    """Standard Apple/TIFF PackBits byte-run RLE matching Farad boot splash engine."""
     out = bytearray()
     i = 0
     n = len(data)

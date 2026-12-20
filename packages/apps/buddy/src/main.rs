@@ -1,4 +1,4 @@
-//! KERN Buddy (`/apps/buddy.pkg`, P1 v2 Paged).
+//! Farad Buddy (`/apps/buddy.pkg`, P1 v2 Paged).
 //!
 //! Radio-to-radio K-plug peer cloner (`38400` Quansheng bootloader `0x0518` handshake),
 //! `/ext/fw/*` flasher, `/ext/peer/*` calibration backup vault, and `115200` RigWire Beam.
@@ -71,7 +71,7 @@ fn start_link(api: &KrxApiTable, st: &mut BuddyState, mode: u8, src: &[u8], tota
     set_title(
         api,
         nth_packed_slice(
-            b"Clone Kern OS\0Flash Peer\0Calib Backup\0RigWire Beam\0",
+            b"Clone Farad\0Flash Peer\0Calib Backup\0RigWire Beam\0",
             mode,
         ),
     );

@@ -1,4 +1,4 @@
-# Kern OS Localization Catalog — Spanish (ES)
+# Farad Localization Catalog — Spanish (ES)
 # Natural, concise handheld-radio Spanish roughly matching English label lengths.
 # Entries may be plain strings or `{ full = "...", short = "..." }` for compact UI slots.
 

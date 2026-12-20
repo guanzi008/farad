@@ -1,4 +1,4 @@
-//! Kern Date & Time Settings Module (`/apps/rtc.mod`, P1 v2 Paged).
+//! Farad Date & Time Settings Module (`/apps/rtc.mod`, P1 v2 Paged).
 //!
 //! Hooks `settings.system` ("Date & Time") and `settings.time` so any app can open it.
 //! Prevents clock desync while editing by preserving live seconds on Date edits and live

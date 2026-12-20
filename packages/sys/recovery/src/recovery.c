@@ -1,5 +1,5 @@
 /*
- * KERN Recovery Suite Root Module (`/apps/recovery.mod`, P0 Structured Paged)
+ * Farad Recovery Suite Root Module (`/apps/recovery.mod`, P0 Structured Paged)
  *
  * Hosts shared resident UI & I/O helpers (~1.8 KB, zero dfu_hook bloat),
  * detects optional companion modules (/apps/dfu.mod, /apps/multiboot.mod,

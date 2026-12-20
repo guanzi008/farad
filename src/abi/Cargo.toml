@@ -3,7 +3,7 @@ name = "abi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Canonical Kern ABI v5 syscall, property, and record-table contracts"
+description = "Canonical Farad ABI v5 syscall, property, and record-table contracts"
 
 [features]
 default = []

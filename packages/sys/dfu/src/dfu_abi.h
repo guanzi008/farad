@@ -1,5 +1,5 @@
 /*
- * KERN DFU ABI & Open Bootloader Handoff Protocol (KBHP v1.0)
+ * Farad DFU ABI & Open Bootloader Handoff Protocol (KBHP v1.0)
  *
  * Vendor-neutral binary contract shared between calling firmware / `/apps/dfu.mod`,
  * the bare-metal SRAM SysTick hook (`hook/hook_defs.inc`), Stage-2 `kboot`, and
@@ -46,7 +46,7 @@ static inline u8 dfu_is_k10pro(void) {
 }
 
 /* ── Upper-SRAM Runtime Arena (invisible to stock BL & Moto) ────────────────── */
-#define DFU_SRAM_SPLASH      0x20002E00u /* 384 B PackBits RLE Kern DFU screen (K10Pro, > MSP 0x2D80) */
+#define DFU_SRAM_SPLASH      0x20002E00u /* 384 B PackBits RLE Farad DFU screen (K10Pro, > MSP 0x2D80) */
 #define DFU_SRAM_SPLASH_MAX  384u
 #define DFU_SRAM_BANNERS     0x20003000u /* 8 x 80 B = 640 B (Page 5) */
 #define DFU_SRAM_TITLES      0x20003280u /* 5 x 64 B = 320 B (Page 4 idle titles) */

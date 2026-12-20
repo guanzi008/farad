@@ -4,7 +4,7 @@
 //! Transparent Command Set (RBC/SPC-2) for zero-driver disk mounting.
 //!
 //! # Architectural Status: Optional Module (Disabled by Default)
-//! While fully implemented in the Kern framework for portability and modularity,
+//! While fully implemented in the Farad framework for portability and modularity,
 //! MSC and virtual FAT translation are left uncompiled by default:
 //! 1. Memory Footprint: Consumes ~5 KB of Flash and requires 512–1024 byte sector
 //!    buffers, consuming ~6% of the MCU's 16 KB SRAM budget.

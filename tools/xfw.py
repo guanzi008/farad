@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any
 
 # =============================================================================
-# 0. KERN TUI STYLE HELPERS (Shared cross-platform cli_ui)
+# 0. CLI STYLE HELPERS (Shared cross-platform cli_ui)
 # =============================================================================
 
 _TOOLS_DIR = Path(__file__).resolve().parent
@@ -2185,7 +2185,7 @@ def cmd_selftest(_args: argparse.Namespace) -> int:
             PartInput(kind=PART_FIRMWARE, data=fake_fw_bytes, target_idx=0, in_solid=True),
             PartInput(kind=PART_KRX_MODULE, data=fake_mod, dest_path="/apps/dfu.mod", in_solid=True, post_flash=True),
         ],
-        manifest={"name": "Kern Test", "version": "0.2.0-rc.1"},
+        manifest={"name": "Farad Test", "version": "0.2.0-rc.1"},
         solid_encrypt_key=enc_key,
         mac_key=mac_key,
         lms_key_obj=lms_k,
@@ -2300,7 +2300,7 @@ def _fetch_bytes_or_file(src: str, timeout: float = 20.0) -> tuple[bytes, str]:
     """Read raw bytes from a local path or http(s):// URL."""
     if src.startswith(("http://", "https://")):
         import urllib.request
-        req = urllib.request.Request(src, headers={"User-Agent": "KernKfw/1.0"})
+        req = urllib.request.Request(src, headers={"User-Agent": "FaradXfw/1.0"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read(), src
     p = Path(src)
@@ -2326,7 +2326,7 @@ def check_for_updates(
         api_url = f"https://api.github.com/repos/{source.strip().strip('/')}/releases?per_page=10"
         req = urllib.request.Request(
             api_url,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "KernKfw/1.0"},
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "FaradXfw/1.0"},
         )
         with urllib.request.urlopen(req, timeout=15) as resp:
             releases = json.loads(resp.read().decode("utf-8"))
@@ -2547,7 +2547,7 @@ def cmd_check_update(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(info, indent=2))
         return 0
-    _cli_ui.header("Kern Update Check", f"Channel: {info['channel']} · Source: {info['source']}")
+    _cli_ui.header("Farad Update Check", f"Channel: {info['channel']} · Source: {info['source']}")
     _log_info(f"Latest version: {_BOLD}{info['version']}{_RESET} (sec_cnt={info['sec_cnt']}, ABI={info.get('krx_abi') or 'n/a'})")
     _log_info(f"Manifest trust: {'TRUSTED (' + '; '.join(info['auth']) + ')' if info['manifest_verified'] else 'unsigned / unpinned'}")
     if info["update_available"]:
@@ -2586,7 +2586,7 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
     plaintexts = extract_all_parts(parsed, decrypt_key=dec_key)
 
     ver_str = format_semver(parsed.fw_version)
-    _cli_ui.header(f"Kern Safe Upgrade — v{ver_str}", f"Container: {resolved} (sec_cnt={parsed.sec_cnt}, ABI={format_abi(parsed.krx_abi_ver)})")
+    _cli_ui.header(f"Farad Safe Upgrade — v{ver_str}", f"Container: {resolved} (sec_cnt={parsed.sec_cnt}, ABI={format_abi(parsed.krx_abi_ver)})")
     for a in auths:
         _log_info(f"Auth: {a}")
 
@@ -2629,10 +2629,10 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
                 _log_info(f"Battery check OK: {batt_mv} mV (min {min_mv} mV)")
 
             if (parsed.flags & HFLAG_REQUIRE_CALIB_BACKUP) and not args.skip_backup and chosen_fw is not None:
-                bdir = Path(args.backup_dir) if args.backup_dir else (Path.home() / ".local" / "share" / "kern" / "backups")
+                bdir = Path(args.backup_dir) if args.backup_dir else (Path.home() / ".local" / "share" / "farad" / "backups")
                 ts = time.strftime("%Y%m%d-%H%M%S")
                 serial_tag = str(telem.get("serial_str") or "radio").replace(" ", "_")
-                bpath = backup_radio_over_rigwire(cli, bdir / f"kern-backup-{serial_tag}-{ts}.xfw")
+                bpath = backup_radio_over_rigwire(cli, bdir / f"farad-backup-{serial_tag}-{ts}.xfw")
                 _log_ok(f"Saved pre-upgrade calibration/config backup -> {bpath}")
 
             if chosen_fw is not None:
@@ -2679,24 +2679,24 @@ def cmd_upgrade(args: argparse.Namespace) -> int:
         finally:
             cli2.close()
 
-    _log_ok("Upgrade to Kern OS completed safely!")
+    _log_ok("Upgrade to Farad completed safely!")
     return 0
 
 
 def _write_temp_xfw(raw: bytes) -> Path:
     import tempfile
-    p = Path(tempfile.gettempdir()) / f"kern-upgrade-{os.getpid()}.xfw"
+    p = Path(tempfile.gettempdir()) / f"farad-upgrade-{os.getpid()}.xfw"
     p.write_bytes(raw)
     return p
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Kern Firmware Container (.xfw) Tool")
+    ap = argparse.ArgumentParser(description="Farad release container (.xfw) tool")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p_pack = sub.add_parser("pack", help="Pack a .xfw container")
     p_pack.add_argument("output", help="Output .xfw path")
-    p_pack.add_argument("--name", default="Kern OS", help="Package display name")
+    p_pack.add_argument("--name", default="Farad", help="Package display name")
     p_pack.add_argument("--version", default="0.1.0", help="SemVer (e.g. 0.1.0 or 0.2.0-rc.1)")
     p_pack.add_argument("--sec-cnt", type=int, default=0, help="Monotonic anti-rollback counter")
     p_pack.add_argument("--krx-abi", default=None, help="Exported KRX-ABI MAJOR.MINOR (default: auto from src/abi)")

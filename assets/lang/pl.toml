@@ -1,4 +1,4 @@
-# Kern OS Localization Catalog — Polish (PL)
+# Farad Localization Catalog — Polish (PL)
 # Natural, concise handheld-radio Polish (SP/SQ community) matching English widths.
 
 [meta]
@@ -104,7 +104,7 @@ font_hint = 1 # tiny5 (full Polish diacritics: ąćęłńóśźż)
 "Home" = "Start"
 "Radio" = "Radio"
 "Torch" = "Latarka"
-"About" = { full = "O KERN", short = "Info" }
+"About" = { full = "O FARAD", short = "Info" }
 "Enter" = "OK"
 "Del" = "Usuń"
 "Case" = "Tryb"

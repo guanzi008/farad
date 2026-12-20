@@ -166,7 +166,7 @@ pub fn call_paged<S>(api: &KrxApiTable, page_id: u8, st: &mut S, cmd: u8) -> u32
     unsafe { f(cmd as u32, api, st as *mut S) }
 }
 
-/// Standard Kern UI 7px inverted keycap box (`gfx::elements::draw_key_badge_box` geometry).
+/// Standard Farad UI 7px inverted keycap box (`gfx::elements::draw_key_badge_box` geometry).
 ///
 /// Exact 1px top/bottom margin around 5px `FONT_TOMTHUMB` glyphs (`baseline = y + 5`),
 /// `box_w = measure_text(key, FONT_TOMTHUMB) + 4`, square corners. Returns `box_w`.
@@ -185,7 +185,7 @@ pub fn draw_key_badge_box(api: &KrxApiTable, x: i16, y: i16, key: &[u8]) -> i16 
     kw
 }
 
-/// Standard Kern UI keycap badge with right-hand label (`gfx::elements::draw_key_badge`).
+/// Standard Farad UI keycap badge with right-hand label (`gfx::elements::draw_key_badge`).
 #[inline]
 pub fn draw_key_badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], label: &[u8]) {
     let kw = draw_key_badge_box(api, x, y, key);
@@ -201,7 +201,7 @@ pub fn draw_key_badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], label: &[u8
     }
 }
 
-/// Standard Kern UI right-aligned keycap badge (`gfx::elements::draw_key_badge_right`).
+/// Standard Farad UI right-aligned keycap badge (`gfx::elements::draw_key_badge_right`).
 #[inline]
 pub fn draw_key_badge_right(api: &KrxApiTable, right_x: i16, y: i16, key: &[u8], label: &[u8]) {
     let kw = api.measure_text(key, crate::FONT_TOMTHUMB) + 4;

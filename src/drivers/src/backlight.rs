@@ -1,4 +1,4 @@
-//! LCD & Keypad Backlight Controller for KERN
+//! LCD & Keypad Backlight Controller for FARAD
 //! Provides SysTick-driven 1000 Hz 10-step software PWM with zero extra hardware interrupts.
 
 use core::sync::atomic::{AtomicU8, Ordering};

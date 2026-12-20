@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-# kern - Cross-platform Developer CLI for Kern Microkernel, Firmware & RigWire Tools
-set -e
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$DIR/tools/kern_cli.py" "$@"

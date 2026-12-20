@@ -1,15 +1,15 @@
 <div align="center">
 
-<img src="../dock/assets/icons/org.kernos.Dock.svg" alt="Kern" width="72" height="72" />
+<img src="../dock/assets/icons/org.farad.Dock.svg" alt="farad-emu" width="72" height="72" />
 
-# `kern-emu` — PY32F071xB Silicon Twin
+# `farad-emu` — PY32F071xB Silicon Twin
 
 **Cycle-accurate, zero-dependency Rust ARMv6-M (Cortex-M0+) emulator and full transceiver hardware twin for Quansheng UV-K1, UV-K5 v3 / UV-K6, and UV-K10 Pro.**
 
 [![Rust](https://img.shields.io/badge/Rust-Zero%20Deps-dea584?logo=rust&logoColor=black)](Cargo.toml)
 [![Target](https://img.shields.io/badge/ISA-ARMv6--M%20Thumb--2-0091bd)](#architecture)
 [![SoC](https://img.shields.io/badge/SoC-PY32F071xB%20128K%2F16K-1f6feb)](#silicon-peripherals)
-[![Tests](https://img.shields.io/badge/Verify-.%2Fkern%20verify%20--suite%20emu-22c55e)](#usage--verification)
+[![Tests](https://img.shields.io/badge/Verify-.%2Ffarad%20verify%20--suite%20emu-22c55e)](#usage--verification)
 
 <sub>
   <a href="../README.md">← Back to Farad</a> ·
@@ -26,13 +26,13 @@
 
 ## Overview
 
-`kern-emu` executes real compiled Cortex-M0+ firmware binaries (`.elf` / `.bin`) directly on the host — no native-UI mocks, no external QEMU dependency, and deterministic microsecond-level peripheral timing. It powers both headless CI regression testing (`./kern verify --suite emu`) and interactive live-hardware benching inside [**Kern Dock**](../dock/README.md).
+`farad-emu` executes real compiled Cortex-M0+ firmware binaries (`.elf` / `.bin`) directly on the host — no native-UI mocks, no external QEMU dependency, and deterministic microsecond-level peripheral timing. It powers both headless CI regression testing (`./farad verify --suite emu`) and interactive live-hardware benching inside [**Farad Dock**](../dock/README.md).
 
 ### Why a Native Silicon Twin?
 
 - **Tests the exact production ELF** — Verifies real Thumb-16 / Thumb-2 instructions, linker script layout, vector tables, DMA transfers, and 16 KiB SRAM stack watermarks (`stack_peak_used`) before flashing physical hardware.
 - **Deterministic hardware fault injection** — Reproduces brownouts (`PVD`), mid-write NOR flash power cuts, thermal runaway, RF carrier fades, and CTCSS/DCS tone bursts on demand.
-- **Zero-install desktop benching** — Bridges directly into Kern Dock over localhost TCP (`serial` + `ctl` ports), including full cold-boot power-knob cycling and Stock Bootloader DFU flashing.
+- **Zero-install desktop benching** — Bridges directly into Farad Dock over localhost TCP (`serial` + `ctl` ports), including full cold-boot power-knob cycling and Stock Bootloader DFU flashing.
 
 ---
 
@@ -43,7 +43,7 @@
 | **CPU Core** | [`src/cpu.rs`](src/cpu.rs) | ARMv6-M Thumb / Thumb-2 decoder & executor, NVIC/SysTick/EXTI exception entry & return, `MSP`/`PSP` tracking, `stack_peak_used` watermark, and `hardfault_count` forensics |
 | **PY32F071xB SoC** | [`src/soc.rs`](src/soc.rs) | Memory map (`128 KB` Flash, `16 KB` SRAM, OTP factory trims), `RCC` clock tree, `DIV` hardware divider, `DMA1`, `SPI1`/`SPI2`, `USART1`, `USB` FS CDC, `ADC1`, `TIM2`/`TIM6`/`TIM7`, `PVD`, and Stock Bootloader ROM |
 | **Radio Board** | [`src/board.rs`](src/board.rs) | `BK4829` RF transceiver register model, `ST7565` 128×64 monochrome LCD, `PY25Q16` 2 MB NOR SPI Flash with wear/erase counters, keypad matrix, rotary encoder, and power/volume knob |
-| **Bridge & CLI** | [`src/main.rs`](src/main.rs) | Headless runner, PNG framebuffer capture, TCP UART/USB serial bridge, and line-oriented live control protocol (`emu_ctl_port`) for Kern Dock and Python integration tests |
+| **Bridge & CLI** | [`src/main.rs`](src/main.rs) | Headless runner, PNG framebuffer capture, TCP UART/USB serial bridge, and line-oriented live control protocol (`emu_ctl_port`) for Farad Dock and Python integration tests |
 
 ---
 
@@ -63,17 +63,17 @@
 
 ## Stock Bootloader & DFU Simulation
 
-`kern-emu` models the Quansheng factory Stock Bootloader end-to-end so flashing workflows can be verified without risking physical hardware:
+`farad-emu` models the Quansheng factory Stock Bootloader end-to-end so flashing workflows can be verified without risking physical hardware:
 
 1. **Cold-Boot DFU Entry**: Turn the virtual power knob **OFF**, hold **`PTT`**, and turn the power knob **ON** — the emulator enters Stock Bootloader mode instead of jumping to application Flash.
 2. **Beacon & Flashing Protocol**: Emits authentic `0x0518` bootloader beacons over the TCP serial port, accepts encrypted/XOR page writes, and pulses the `PC13` flashlight pin during flash activity.
-3. **Live Dock Integration**: [**Kern Dock**](../dock/README.md) automatically detects the Stock Bootloader beacon over `tcp://`, animates the handset flashlight LED at 5 Hz, flashes `.kfw` / `.bin` images, and seamlessly reconnects once the newly flashed firmware boots into RigWire.
+3. **Live Dock Integration**: [**Farad Dock**](../dock/README.md) automatically detects the Stock Bootloader beacon over `tcp://`, animates the handset flashlight LED at 5 Hz, flashes `.xfw` / `.bin` images, and seamlessly reconnects once the newly flashed firmware boots into RigWire.
 
 ---
 
 ## Live Control & Fault Injection
 
-When launched with a control port (`--ctl-port`), `kern-emu` accepts live JSON/text control commands from Kern Dock's console (`emu <cmd>`) or automated test harnesses:
+When launched with a control port (`--ctl-port`), `farad-emu` accepts live JSON/text control commands from Farad Dock's console (`emu <cmd>`) or automated test harnesses:
 
 | Command | Example | Effect |
 |---|---|---|
@@ -89,22 +89,22 @@ When launched with a control port (`--ctl-port`), `kern-emu` accepts live JSON/t
 ## Usage & Verification
 
 ```bash
-# Run the full kern-emu unit & silicon twin test suite
+# Run the full farad-emu unit & silicon twin test suite
 cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu
 
-# Run via the unified Kern verification runner
-./kern verify --suite emu
+# Run via the unified Farad verification runner
+./farad verify --suite emu
 
 # Launch headless emulation via the Python controller
-./kern emu --help
+./farad emu --help
 
 # Run end-to-end boot, keypad, and RigWire-over-emulator integration suites
-python3 tools/test_kern_emulator.py
+python3 tools/test_farad_emulator.py
 python3 tools/test_wire_emu.py
 ```
 
 ---
 
 <div align="center">
-  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../dock/README.md">Kern Dock</a> · <a href="../sdk/README.md">SDK</a> · <a href="../packages/README.md">Packages</a> · <a href="../tools/README.md">Tools</a></sub>
+  <sub>Part of the <a href="../README.md">Farad</a> / <b>Lattice Initiative</b> ecosystem · <a href="../specs/README.md">Specs</a> · See also <a href="../dock/README.md">Farad Dock</a> · <a href="../sdk/README.md">SDK</a> · <a href="../packages/README.md">Packages</a> · <a href="../tools/README.md">Tools</a></sub>
 </div>

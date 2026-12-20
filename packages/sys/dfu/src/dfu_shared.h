@@ -1,5 +1,5 @@
 /*
- * KERN DFU Shared Module State & Inline Primitives (Pure 4-Leaf DFU Module)
+ * Farad DFU Shared Module State & Inline Primitives (Pure 4-Leaf DFU Module)
  */
 #pragma once
 #include "dfu_abi.h"
@@ -34,7 +34,7 @@ typedef struct {
     u8           _pad0;
     DfuUiOps     ui;               /* 4 B:  Resident softbar helper (preserved across leaf4_probe) */
     u8*          stage_buf;        /* 4 B:  TRANSIENT_ARENA[4160..5120) = 960 B strip staging */
-    const u8*    fb_ptr;           /* 4 B:  Rendered 1,024 B Kern DFU framebuffer for K10Pro RLE */
+    const u8*    fb_ptr;           /* 4 B:  Rendered 1,024 B Farad DFU framebuffer for K10Pro RLE */
     u8           has_recovery;     /* 1 B:  Non-zero if /apps/recovery.mod or /apps/multiboot.mod exists */
     u8           sram_arrow[38];   /* 38 B: 2 x 19 B connection arrow */
     u8           sram_vidpid[40];  /* 40 B: Page 1 USB VID:PID badge */

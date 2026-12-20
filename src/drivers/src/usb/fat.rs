@@ -64,7 +64,7 @@ impl VirtualFat {
         buf[1] = 0x3C;
         buf[2] = 0x90;
         // OEM Name
-        buf[3..11].copy_from_slice(b"KERN OS ");
+        buf[3..11].copy_from_slice(b"FARAD   ");
         // Bytes per sector (512)
         buf[11] = 0x00;
         buf[12] = 0x02;
@@ -103,7 +103,7 @@ impl VirtualFat {
         buf[37] = 0x00; // Reserved
         buf[38] = 0x29; // Extended boot signature
         buf[39..43].copy_from_slice(&[0x12, 0x34, 0x56, 0x78]); // Volume Serial ID
-        buf[43..54].copy_from_slice(b"KERN DISK  "); // Volume Label
+        buf[43..54].copy_from_slice(b"FARAD DISK "); // Volume Label
         buf[54..62].copy_from_slice(b"FAT16   "); // File system type
 
         // Boot Signature
@@ -136,7 +136,7 @@ impl VirtualFat {
         if dir_sec == 0 {
             // Entry 0: Volume Label
             let e0 = &mut buf[0..32];
-            e0[0..11].copy_from_slice(b"KERN DISK  ");
+            e0[0..11].copy_from_slice(b"FARAD DISK ");
             e0[11] = 0x08; // ATTR_VOLUME_ID
 
             // Entry 1: README.TXT (System Info)
@@ -184,7 +184,7 @@ impl VirtualFat {
 
     fn readme_text() -> &'static [u8] {
         b"========================================\r\n\
-          KERN RADIO MICROKERNEL & OS\r\n\
+          FARAD RADIO MICROKERNEL & OS\r\n\
           Platform: Quansheng UV-K1 / UV-K5 V3\r\n\
           MCU: Puya PY32F071xB (ARM Cortex-M0+)\r\n\
           USB: 2.0 Full-Speed MSC + CDC ACM\r\n\

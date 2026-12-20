@@ -46,7 +46,7 @@ Every component, interface, driver, and application in Farad must strictly embod
    - **NO Type Aliases**: Strictly avoid using type aliases as backward-compatibility crutches, compatibility shims, or cosmetic rename layers. When refactoring types, refactor all definition and call sites cleanly across the codebase.
    - **NO Informal "Magic" Terminology**: Never use informal terms like "magic numbers" or "magic constants". Use standard systems terminology: "format identifier", "FourCC", "ident", "tag", "type_id", or `TABLE_ID_*` / `FILE_ID_*`.
    - **No Proprietary Quirks**: Do not introduce archive containers (`.cplg`, `.tar`, `.zip`, `.qsh`), proprietary `.db` extensions, or `.k` prefixes. VFO files are strictly `.vfo`.
-   - **Zero Warnings**: Zero-tolerance policy for compiler warnings. Every change must pass `./kern check` with 0 warnings.
+   - **Zero Warnings**: Zero-tolerance policy for compiler warnings. Every change must pass `./farad check` with 0 warnings.
 
 8. **KISS (Keep It Simple, Sensible)**:
    - Embody simplicity and sensible restraint across designs, interfaces, data structures, and UI layouts.
@@ -104,11 +104,11 @@ Every component, interface, driver, and application in Farad must strictly embod
 
 ## 4. Developer CLI Toolchain
 
-Always use the `./farad` CLI for project tasks (`./kern` is a legacy alias):
+Always use the `./farad` CLI for project tasks:
 
 - `./farad check`: Fast type and syntax verification (must pass with **0 warnings**).
-- `./farad build`: Compile release firmware, `.kfw` container, and bootloader payload.
-- `./farad size`: Display detailed Flash and SRAM memory section breakdown (enforces `flash_ceiling` ratchet in `kern.toml`).
+- `./farad build`: Compile release firmware, `.xfw` container, and bootloader payload.
+- `./farad size`: Display detailed Flash and SRAM memory section breakdown (enforces `flash_ceiling` ratchet in `farad.toml`).
 - `./farad test`: Run native host unit tests across all workspace crates (`cargo test --manifest-path emu/Cargo.toml --target x86_64-unknown-linux-gnu` runs the silicon twin tests).
 - `./farad abi --check`: Verify generated SDK headers (`sdk/c/krx_ops.h`) match `src/abi`.
 - `./farad pkg`: Build `.pkg` / `.mod` userland packages (`packages/*`).
@@ -134,7 +134,7 @@ Always use the `./farad` CLI for project tasks (`./kern` is a legacy alias):
 5. **Multi-Agent File Isolation**:
    - When another agent is actively modifying a designated subsystem (such as boot splash orchestration in `splash.rs` / `orchestration.rs`), strictly avoid touching those files to prevent merge collisions.
 6. **Structural Refactoring Only — Zero Micro-Optimization Token Waste**:
-   - Never waste reasoning or turns on small micro-optimizations (`#[inline]` tweaking, byte-golfing, or superficial patches). All size, speed, and reliability improvements must come from **deep structural consolidation**: eliminating duplicate layers/schemas, moving generic OS services into `src/kernel`, unifying runtime execution (`P1 v2` `ExtentStreamer`), and ratcheting `flash_ceiling` downward in `kern.toml`.
+   - Never waste reasoning or turns on small micro-optimizations (`#[inline]` tweaking, byte-golfing, or superficial patches). All size, speed, and reliability improvements must come from **deep structural consolidation**: eliminating duplicate layers/schemas, moving generic OS services into `src/kernel`, unifying runtime execution (`P1 v2` `ExtentStreamer`), and ratcheting `flash_ceiling` downward in `farad.toml`.
 
 ---
 
@@ -146,5 +146,5 @@ New agents continuing architectural work in `kern` **must** read [`docs/active/e
 - **[`docs/active/kern-platform-and-modules-plan.md`](docs/active/kern-platform-and-modules-plan.md)** — Canonical v6 Platform, Open Ecosystem, ABI v6 & System Modules Specification.
 - **[`docs/active/coprocessor-framework.md`](docs/active/coprocessor-framework.md)** — Canonical Platform-Agnostic Coprocessor Framework (`CPRC`, 16 orthogonal classes, declarative `[[coproc]]`, 0-Flash-overhead `.mod`/`.pkg` ecosystem, and 7-gate Zero-Brick BLE OTA).
 - **[`docs/active/silicon-dma-audio-and-k10pro.md`](docs/active/silicon-dma-audio-and-k10pro.md)** — `PY32F071xB` `TIM6`/`TIM7` + `DMA1` `ADC1`/`DAC1` audio streaming and `Quansheng UV-K10 Pro` hardware map.
-- **[`docs/active/kern-open-standards.md`](docs/active/kern-open-standards.md)**, **[`docs/active/kfw-spec.md`](docs/active/kfw-spec.md)**, **[`docs/active/rigwire.md`](docs/active/rigwire.md)**, **[`docs/active/security.md`](docs/active/security.md)** — Normative `RigWire v2`, `KRX`, `KernFS v2.1`, `ORTF`, `.kfw`, and security specifications.
+- **[`docs/active/kern-open-standards.md`](docs/active/kern-open-standards.md)**, **[`docs/active/kfw-spec.md`](docs/active/kfw-spec.md)**, **[`docs/active/rigwire.md`](docs/active/rigwire.md)**, **[`docs/active/security.md`](docs/active/security.md)** — Normative `RigWire v2`, `KRX`, `KernFS v2.1`, `ORTF`, `.xfw`, and security specifications.
 - **`docs/ref/`** — Read-only historical plans, silicon notes, and competitive audits (`firmware-architecture-overhaul-plan.md`, `kern-nextgen-execution-blueprint.md`, `flash_audit_measured_plan.md`, etc. — preserved per `§5.1`, superseded for execution).

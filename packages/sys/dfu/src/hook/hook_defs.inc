@@ -1,12 +1,12 @@
 /*
- * KERN DFU Hook Symbolic Definitions (synced 1:1 with src/dfu_abi.h)
+ * Farad DFU Hook Symbolic Definitions (synced 1:1 with src/dfu_abi.h)
  *
  * Every ST_* offset and KBHP_LIVE_* offset below is compile-time asserted via
  * `_Static_assert(offsetof(...))` in `src/dfu_abi.h`.
  */
 
 /* ── Upper-SRAM Arena ───────────────────────────────────────────────────────── */
-.equ DFU_SRAM_SPLASH,   0x20002E00  /* 512 B PackBits RLE of rendered Kern DFU screen (K10Pro) */
+.equ DFU_SRAM_SPLASH,   0x20002E00  /* 512 B PackBits RLE of rendered Farad DFU screen (K10Pro) */
 .equ DFU_SRAM_BANNERS,  0x20003000  /* 8 x 80 B = 640 B (Page 5 subtitles) */
 .equ DFU_SRAM_TITLES,   0x20003280  /* 5 x 64 B = 320 B (Page 4 idle titles) */
 .equ DFU_SRAM_ARROW,    0x200033C0  /* 2 x 19 B = 38 B (Pages 2-3) */

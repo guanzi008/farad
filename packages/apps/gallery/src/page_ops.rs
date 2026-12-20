@@ -7,8 +7,8 @@ mod shared;
 use kern_sdk::{COLOR_FILL, KrxApiTable, KrxDirEntry, Op, krx_entry, sub};
 use shared::*;
 
-/// Encode a 1024 B ST7565 framebuffer into Kern native headerless PackBits RLE.
-/// Directly readable by BOTH Gallery AND Kern's <10ms boot splash engine!
+/// Encode a 1024 B ST7565 framebuffer into Farad native headerless PackBits RLE.
+/// Directly readable by BOTH Gallery AND Farad's <10ms boot splash engine!
 #[inline(never)]
 fn encode_packbits_rle(fb: &[u8], out: &mut [u8]) -> usize {
     let mut si = 0usize;
@@ -85,7 +85,7 @@ fn capture_screenshot(api: &KrxApiTable, st: &mut GalleryState) {
     api.commit();
     let _ = api.call_op(Op::SysCtl, sub::sys_ctl::DELAY_MS as usize, 55, 0);
 
-    // 3. Save to /user/media/shot_NN.rle (Kern native PackBits RLE)
+    // 3. Save to /user/media/shot_NN.rle (Farad native PackBits RLE)
     let mut existing = 0u16;
     let mut ent = core::mem::MaybeUninit::<KrxDirEntry>::uninit();
     let ent_ref = unsafe { ent.assume_init_mut() };

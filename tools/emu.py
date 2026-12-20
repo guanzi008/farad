@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-In-House Kern Hardware Emulator CLI & Python SDK (`./kern emu` & `from emu import KernEmulator`).
+In-house Farad hardware emulator CLI & Python SDK (`./farad emu` & `from emu import Emulator`).
 
-Drives the native Rust `kern-emu` engine (`emu/` crate — ARMv6-M Cortex-M0+ + PY32F071xB +
+Drives the native Rust `farad-emu` engine (`emu/` crate — ARMv6-M Cortex-M0+ + PY32F071xB +
 ST7565 LCD + PY25Q16 2 MiB SPI Flash + BK4829 RF + 19-key matrix) with zero external/untracked
 dependencies:
-  • Kern Dock       — native RigWire TCP (`tcp://127.0.0.1:4446`) + 1-click auto-start
+  • Farad Dock       — native RigWire TCP (`tcp://127.0.0.1:4446`) + 1-click auto-start
   • AI Agents & CI  — `--turbo` sub-second cold boot, JSON-RPC hardware control (`127.0.0.1:4445`),
                       direct GRAM screenshots (even during early boot prompts!), physical GPIO keys,
                       battery/RF telemetry injection, and `--flash-mode` fault testing
@@ -40,7 +40,7 @@ EMU_TARGET_DIR = REPO_ROOT / "target" / "emu-host"
 DEFAULT_FLASH_IMG = REPO_ROOT / "target" / "emu" / "flash.img"
 DEFAULT_FIRMWARE_BIN = REPO_ROOT / "target" / "firmware.bin"
 DEFAULT_FIRMWARE_ELF = REPO_ROOT / "target" / "thumbv6m-none-eabi" / "release" / "firmware"
-DEFAULT_STATE_FILE = Path(os.environ.get("KERN_EMU_STATE", "/tmp/kern-emu.json"))
+DEFAULT_STATE_FILE = Path(os.environ.get("KERN_EMU_STATE", "/tmp/farad-emu.json"))
 DEFAULT_SERIAL_PORT = 4446
 DEFAULT_CTL_PORT = 4445
 
@@ -61,12 +61,12 @@ def _host_rust_target() -> str:
 
 def _emu_binary_path(host_target: str | None = None) -> Path:
     ht = host_target or _host_rust_target()
-    exe = "kern-emu.exe" if os.name == "nt" else "kern-emu"
+    exe = "farad-emu.exe" if os.name == "nt" else "farad-emu"
     return EMU_TARGET_DIR / ht / "release" / exe
 
 
 def ensure_emu_binary(*, force_rebuild: bool = False) -> Path:
-    """Build the in-house Rust `kern-emu` binary on demand if missing or sources changed."""
+    """Build the in-house Rust `farad-emu` binary on demand if missing or sources changed."""
     ht = _host_rust_target()
     bin_path = _emu_binary_path(ht)
     need_build = force_rebuild or not bin_path.is_file()
@@ -93,7 +93,7 @@ def ensure_emu_binary(*, force_rebuild: bool = False) -> Path:
             text=True,
         )
         if res.returncode != 0:
-            raise RuntimeError(f"Failed to compile kern-emu:\n{res.stderr}")
+            raise RuntimeError(f"Failed to compile farad-emu:\n{res.stderr}")
     return bin_path
 
 
@@ -117,7 +117,7 @@ def resolve_firmware_image(explicit: str | Path | None = None, *, rebuild: bool 
         return DEFAULT_FIRMWARE_ELF
     if DEFAULT_FIRMWARE_BIN.is_file():
         return DEFAULT_FIRMWARE_BIN
-    raise FileNotFoundError("No compiled firmware found in target/ (run `./kern build`)")
+    raise FileNotFoundError("No compiled firmware found in target/ (run `./farad build`)")
 
 
 def encode_fb_png(fb: bytes, *, scale: int = 4, invert: bool = False) -> bytes:
@@ -189,7 +189,7 @@ def load_running_state(state_file: Path = DEFAULT_STATE_FILE) -> dict[str, Any] 
 
 
 class EmuControlClient:
-    """Zero-dependency JSON-RPC client for `kern-emu`'s hardware control port (`127.0.0.1:4445`)."""
+    """Zero-dependency JSON-RPC client for `farad-emu`'s hardware control port (`127.0.0.1:4445`)."""
 
     def __init__(self, port: int = DEFAULT_CTL_PORT, host: str = "127.0.0.1", timeout: float = 3.0) -> None:
         self.host = host
@@ -202,15 +202,15 @@ class EmuControlClient:
             sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
             line = sock.makefile("r", encoding="utf-8").readline()
             if not line:
-                raise RuntimeError(f"Empty response from kern-emu ctl ({cmd})")
+                raise RuntimeError(f"Empty response from farad-emu ctl ({cmd})")
             resp = json.loads(line)
             if not resp.get("ok", True):
-                raise RuntimeError(resp.get("error", f"kern-emu {cmd} failed"))
+                raise RuntimeError(resp.get("error", f"farad-emu {cmd} failed"))
             return resp
 
 
-class KernEmulator:
-    """Scriptable, Dock-compatible in-house Kern hardware emulator controller."""
+class Emulator:
+    """Scriptable, Dock-compatible in-house Farad hardware emulator controller."""
 
     def __init__(
         self,
@@ -288,7 +288,7 @@ class KernEmulator:
         deadline = time.monotonic() + min(5.0, timeout)
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
-                raise RuntimeError(f"kern-emu exited early with code {self._proc.returncode}")
+                raise RuntimeError(f"farad-emu exited early with code {self._proc.returncode}")
             try:
                 self.ctl.call("status")
                 break
@@ -296,10 +296,10 @@ class KernEmulator:
                 time.sleep(0.02)
         else:
             self.stop()
-            raise TimeoutError(f"kern-emu control port {self.ctl_port} did not open in time")
+            raise TimeoutError(f"farad-emu control port {self.ctl_port} did not open in time")
 
         info = {
-            "engine": "kern-emu",
+            "engine": "farad-emu",
             "pid": self._proc.pid,
             "wire_url": self.wire_url,
             "serial_port": self.serial_port,
@@ -343,7 +343,7 @@ class KernEmulator:
         last_err: Exception | None = None
         while time.monotonic() < deadline:
             if self._proc is not None and self._proc.poll() is not None:
-                raise RuntimeError(f"kern-emu exited during boot (code {self._proc.returncode})")
+                raise RuntimeError(f"farad-emu exited during boot (code {self._proc.returncode})")
             cli: rigwire.RigWireClient | None = None
             try:
                 cli = rigwire.RigWireClient(self.wire_url, timeout=1.2)
@@ -477,7 +477,7 @@ class KernEmulator:
         except OSError:
             pass
 
-    def __enter__(self) -> KernEmulator:
+    def __enter__(self) -> Emulator:
         self.start()
         return self
 
@@ -508,7 +508,7 @@ def stop_daemon(state_file: Path = DEFAULT_STATE_FILE) -> bool:
     return True
 
 
-def _provision_core_packages_if_present(emu: KernEmulator) -> list[str]:
+def _provision_core_packages_if_present(emu: Emulator) -> list[str]:
     installed: list[str] = []
     for rel in (
         Path("packages/core/vfo/vfo.pkg"),
@@ -528,16 +528,16 @@ def _provision_core_packages_if_present(emu: KernEmulator) -> list[str]:
 
 
 def _run_e2e_test(rebuild: bool = False) -> int:
-    cli_ui.header("Kern In-House Emulator Verification", "ARMv6-M + PY32F071 + ST7565 + PY25Q16 + BK4829 + RigWire")
+    cli_ui.header("Farad In-House Emulator Verification", "ARMv6-M + PY32F071 + ST7565 + PY25Q16 + BK4829 + RigWire")
     t0 = time.monotonic()
-    emu = KernEmulator(
+    emu = Emulator(
         ephemeral_flash=True,
         flash_mode="blank",
         turbo=True,
         rebuild=rebuild,
         serial_port=4456,
         ctl_port=4455,
-        state_file=Path("/tmp/kern-emu-test.json"),
+        state_file=Path("/tmp/farad-emu-test.json"),
     )
     emu.start(wait_rigwire=True, timeout=6.0)
     try:
@@ -578,14 +578,14 @@ def _run_e2e_test(rebuild: bool = False) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
-        prog="kern emu",
-        description="In-house high-speed Kern hardware emulator (Dock-ready RigWire TCP + agent CLI + test harness).",
+        prog="farad emu",
+        description="In-house high-speed Farad hardware emulator (Dock-ready RigWire TCP + agent CLI + test harness).",
     )
     sub = ap.add_subparsers(dest="cmd")
 
-    p_start = sub.add_parser("start", help="Launch in-house kern-emu with RigWire TCP on 127.0.0.1:4446")
+    p_start = sub.add_parser("start", help="Launch in-house farad-emu with RigWire TCP on 127.0.0.1:4446")
     p_start.add_argument("--daemon", "-d", action="store_true", help="Run in background and return once ready")
-    p_start.add_argument("--dock", action="store_true", help="Also launch Kern Dock attached to the emulator")
+    p_start.add_argument("--dock", action="store_true", help="Also launch Farad Dock attached to the emulator")
     p_start.add_argument("--port", "-p", type=int, default=DEFAULT_SERIAL_PORT, help="RigWire TCP port (default: 4446)")
     p_start.add_argument("--ctl-port", type=int, default=DEFAULT_CTL_PORT, help="Hardware control JSON-RPC port (default: 4445)")
     p_start.add_argument("--firmware", "--elf", dest="firmware", help="Override firmware ELF or .bin path")
@@ -641,7 +641,7 @@ def main(argv: list[str] | None = None) -> int:
     p_test = sub.add_parser("test", help="Run fast self-contained in-house emulator E2E verification")
     p_test.add_argument("--rebuild", "-r", action="store_true")
 
-    p_chk = sub.add_parser("check", help="Build/verify in-house kern-emu binary & firmware availability")
+    p_chk = sub.add_parser("check", help="Build/verify in-house farad-emu binary & firmware availability")
     p_chk.add_argument("--json", action="store_true")
 
     raw_args = list(sys.argv[1:] if argv is None else argv)
@@ -658,7 +658,7 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:
             pass
         res = {
-            "engine": "kern-emu",
+            "engine": "farad-emu",
             "binary": str(emu_bin),
             "firmware": fw,
             "flash": str(DEFAULT_FLASH_IMG) if DEFAULT_FLASH_IMG.is_file() else "auto-created on first start",
@@ -667,7 +667,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(res, indent=2))
         else:
-            cli_ui.header("Kern In-House Emulator Check")
+            cli_ui.header("Farad In-House Emulator Check")
             cli_ui.table(("Component", "Status"), ((k, str(v or "missing")) for k, v in res.items()))
         return cli_ui.EXIT_OK if (emu_bin.is_file() and fw) else cli_ui.EXIT_ERR
 
@@ -684,7 +684,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.json:
                 print(json.dumps({"running": False}))
             else:
-                cli_ui.info("Emulator is not running. Start with: ./kern emu start --daemon")
+                cli_ui.info("Emulator is not running. Start with: ./farad emu start --daemon")
             return cli_ui.EXIT_OK
         out = dict(st, running=True)
         try:
@@ -700,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(out, indent=2))
         else:
-            cli_ui.header("Kern Emulator Status", st["wire_url"])
+            cli_ui.header("Farad Emulator Status", st["wire_url"])
             cli_ui.table(("Field", "Value"), ((k, str(v)) for k, v in out.items()))
         return cli_ui.EXIT_OK
 
@@ -710,9 +710,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("reset", "key", "encoder", "screenshot", "sideload", "battery", "rf", "wire"):
         st = load_running_state()
         if not st:
-            cli_ui.err("No running emulator found. Start one first: ./kern emu start --daemon")
+            cli_ui.err("No running emulator found. Start one first: ./farad emu start --daemon")
             return cli_ui.EXIT_ERR
-        emu = KernEmulator(
+        emu = Emulator(
             serial_port=int(st["serial_port"]),
             ctl_port=int(st.get("ctl_port", DEFAULT_CTL_PORT)),
         )
@@ -754,7 +754,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "start":
         if load_running_state():
             stop_daemon()
-        emu = KernEmulator(
+        emu = Emulator(
             firmware=args.firmware,
             flash=args.flash,
             serial_port=args.port,
@@ -779,9 +779,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.json:
             print(json.dumps(info, indent=2))
         else:
-            cli_ui.header("Kern In-House Emulator Ready", info["wire_url"])
+            cli_ui.header("Farad In-House Emulator Ready", info["wire_url"])
             cli_ui.ok(f"PID {info['pid']} · RigWire {info['wire_url']} · Control 127.0.0.1:{info['ctl_port']}")
-            cli_ui.info("Attach Dock: ./kern dock --port " + info["wire_url"])
+            cli_ui.info("Attach Dock: ./farad dock --port " + info["wire_url"])
         if args.daemon:
             return cli_ui.EXIT_OK
         if args.dock:
@@ -789,7 +789,7 @@ def main(argv: list[str] | None = None) -> int:
             dock_src = str(REPO_ROOT / "dock" / "src")
             dock_env["PYTHONPATH"] = os.pathsep.join([dock_src, str(TOOLS_DIR), dock_env.get("PYTHONPATH", "")]).strip(os.pathsep)
             try:
-                return subprocess.call([sys.executable, "-m", "kern_dock", "--port", info["wire_url"]], cwd=str(REPO_ROOT), env=dock_env)
+                return subprocess.call([sys.executable, "-m", "farad_dock", "--port", info["wire_url"]], cwd=str(REPO_ROOT), env=dock_env)
             finally:
                 emu.stop()
         cli_ui.info("Press Ctrl+C to stop emulator…")

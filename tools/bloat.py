@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kern flash-bloat analyzer: finds *actionable* refactor candidates in the release ELF.
+"""Farad flash-bloat analyzer: finds *actionable* refactor candidates in the release ELF.
 
 Subcommands:
   tasks     autopilot task cards with exact file:line, ROI, & step-by-step fix recipes (AI/DEV START HERE)
@@ -406,7 +406,7 @@ def build_task_cards(info):
                     "Factor repeated `(active_ctx_opt() + slice/path parse)` prologues into one shared `#[inline(never)]` helper in `syscall/mod.rs` or `syscall/{mod}.rs`.",
                     "Delegate multi-step UI/radio logic to one `#[inline(never)]` `SysContext` primitive so the C-ABI shim is <= 24 B.",
                 ],
-                "verify": "./kern check && ./kern build && python3 tools/bloat.py syscalls --top 15",
+                "verify": "./farad check && ./farad build && python3 tools/bloat.py syscalls --top 15",
             })
 
     # 2. Anonymous .rodata gaps (>= 250 B)
@@ -442,7 +442,7 @@ def build_task_cards(info):
                 "If using repeated UI geometry/layout branches: convert `match` arms into a `const &[RowDesc]` slice and one shared loop.",
                 "Name any large static bitmap/table explicitly (`static FOO: ...`) or move non-boot assets to KernFS.",
             ],
-            "verify": "./kern check && ./kern build && python3 tools/bloat.py rodata --top 10",
+            "verify": "./farad check && ./farad build && python3 tools/bloat.py rodata --top 10",
         })
 
     # 3. mem* / return-by-value struct callers
@@ -468,7 +468,7 @@ def build_task_cards(info):
                 "Pass large read-only descriptors by `&T` instead of `T` by value.",
                 "Avoid re-zeroing large buffers every call; initialize only valid prefix bytes (`buf[..len]`).",
             ],
-            "verify": "./kern check && ./kern build && python3 tools/bloat.py memcpy --top 10",
+            "verify": "./farad check && ./farad build && python3 tools/bloat.py memcpy --top 10",
         })
 
     # 4. Hot struct imm5 offset penalties (>= 4 penalties)
@@ -488,7 +488,7 @@ def build_task_cards(info):
                 "Move frequently accessed `u8`/`bool` fields into bytes `0..31`, `u16` fields into `0..62`, and hot `u32` fields into `0..124` (keep large `[u8; N]` arrays at the end).",
                 "Verify no wire/flash binary format contract is broken before reordering (only reorder RAM-only state structs or versioned internal structs).",
             ],
-            "verify": "./kern check && ./kern build && python3 tools/bloat.py fields --top 10",
+            "verify": "./farad check && ./farad build && python3 tools/bloat.py fields --top 10",
         })
 
     # 5. Stack hogs (>= 140 B)
@@ -506,7 +506,7 @@ def build_task_cards(info):
                 "Move >= 64 B temporary buffers out of locals into `crate::data::arena::staging_buf()` or a smaller streaming chunk loop (32–64 B).",
                 "For `KernFS` / `WireDriver` helpers, reuse `self.page_buf` or a caller-provided `&mut [u8]` scratch slice instead of stack-allocating a 256 B array.",
             ],
-            "verify": "./kern check && ./kern build && python3 tools/bloat.py stack --top 10",
+            "verify": "./farad check && ./farad build && python3 tools/bloat.py stack --top 10",
         })
 
     # 6. Monoliths > 700 B
@@ -524,7 +524,7 @@ def build_task_cards(info):
                 "Extract cold error, confirmation, or one-shot setup branches into `#[inline(never)]` helpers.",
                 "Replace repetitive `match` arms (e.g., menu items, command opcodes, widget layouts) with a `const` descriptor table + shared loop.",
             ],
-            "verify": "./kern check && ./kern build && python3 tools/bloat.py calls --top 15",
+            "verify": "./farad check && ./farad build && python3 tools/bloat.py calls --top 15",
         })
 
     # 7. Indirect `blx rN` dyn Trait calls in drivers/hot paths
@@ -544,7 +544,7 @@ def build_task_cards(info):
                 "Parameterize the driver struct over static trait bounds (e.g., `St7565<SPI, CS, A0>` / `Py25q16FlashDriver<SPI, CS>`) or bind concrete BSP types.",
                 "Add a slice-level `write_bytes(&mut self, data: &[u8])` method so LCD/flash transfers loop inside HAL/SPI instead of dispatching per byte.",
             ],
-            "verify": "./kern check && ./kern build && python3 tools/bloat.py vtables --top 15",
+            "verify": "./farad check && ./farad build && python3 tools/bloat.py vtables --top 15",
         })
 
     # 8. Software division & unaligned traps
@@ -561,7 +561,7 @@ def build_task_cards(info):
                     "steps": [
                         "Use `utils::math::div10_u16` / `div10_u32` for base-10 formatting, `(x * K) >> S` reciprocal multiply for fixed denominators (e.g. * 100 / max), or `& (N - 1)` for powers of two.",
                     ],
-                    "verify": "./kern check && ./kern build && python3 tools/bloat.py divs",
+                    "verify": "./farad check && ./farad build && python3 tools/bloat.py divs",
                 })
     for t in ("__aeabi_uread4", "__aeabi_uwrite4", "__aeabi_uread8", "__aeabi_uwrite8"):
         for f, n in aeabi.get(t, {}).items():
@@ -576,7 +576,7 @@ def build_task_cards(info):
                     "steps": [
                         "Replace `#[repr(C, packed)]` with naturally aligned `#[repr(C)]` fields, or decode unaligned wire bytes explicitly via `u32::from_le_bytes`.",
                     ],
-                    "verify": "./kern check && ./kern build && python3 tools/bloat.py unaligned",
+                    "verify": "./farad check && ./farad build && python3 tools/bloat.py unaligned",
                 })
 
     # 9. Repeated SRAM literal reloads (>= 12)
@@ -596,7 +596,7 @@ def build_task_cards(info):
                 "steps": [
                     "Pass `&mut Ctx` / `&mut Canvas` / `&mut MasterConfig` as a single parameter down the call tree instead of re-fetching global pointers.",
                 ],
-                "verify": "./kern check && ./kern build && python3 tools/bloat.py pools --top 12",
+                "verify": "./farad check && ./farad build && python3 tools/bloat.py pools --top 12",
             })
 
     # 10. Multi-instance generic bloat (>= 2 instances, >= 120 B)
@@ -619,7 +619,7 @@ def build_task_cards(info):
                     "steps": [
                         "Move the type-independent body into one non-generic `#[inline(never)] fn ..._inner(...)` helper and keep only thin typed wrappers.",
                     ],
-                    "verify": "./kern check && ./kern build && python3 tools/bloat.py mono --top 12",
+                    "verify": "./farad check && ./farad build && python3 tools/bloat.py mono --top 12",
                 })
 
     tasks.sort(key=lambda t: -t["est"])
@@ -647,13 +647,13 @@ def cmd_tasks(a):
     free_b = FLASH_MAX - info["flash_used"]
     target_80 = int(FLASH_MAX * 0.80)
     print("══════════════════════════════════════════════════════════════════════════")
-    print(" 🤖 KERN AUTOPILOT REFACTOR PLAYBOOK (Sorted by Estimated Net Flash ROI)")
+    print(" 🤖 FARAD AUTOPILOT REFACTOR PLAYBOOK (Sorted by Estimated Net Flash ROI)")
     print("══════════════════════════════════════════════════════════════════════════")
     print(f" Current Flash: {info['flash_used']} / {FLASH_MAX} B ({info['flash_used']*100/FLASH_MAX:.1f}% | {free_b} B free | {info['flash_used'] - target_80:+d} B to 80%)")
     print(" Protocol for each task:")
     print("   1. Save baseline:  python3 tools/bloat.py baseline --out /tmp/pre.json")
     print("   2. Apply ONE task below at the exact file:line (keep 0 warnings, no alloc, no behavior loss).")
-    print("   3. Verify & keep:  ./kern check && ./kern test && ./kern build && python3 tools/bloat.py diff --base /tmp/pre.json")
+    print("   3. Verify & keep:  ./farad check && ./farad test && ./farad build && python3 tools/bloat.py diff --base /tmp/pre.json")
     print("──────────────────────────────────────────────────────────────────────────")
     for idx, t in enumerate(tasks[:a.top], 1):
         print(f"\n[TASK #{idx:02d}] ~{t['est']:4d} B est. saving | [{t['pattern']}] {t['title']}")
@@ -680,7 +680,7 @@ def cmd_audit(a):
     blx_total = sum(info["blx_sites"].values())
 
     print("══════════════════════════════════════════════════════════════════")
-    print(" ⚡ KERN ARCHITECTURAL FLASH AUDIT & HEALTH REPORT")
+    print(" ⚡ FARAD ARCHITECTURAL FLASH AUDIT & HEALTH REPORT")
     print("══════════════════════════════════════════════════════════════════")
     print(f" Flash Usage:     {flash_used:7d} / {FLASH_MAX} B  ({util_pct:.1f}% util | {free_headroom} B free)")
     print(f"  • .text:        {info['text_sz']:7d} B  ({(info['text_sz']/flash_used)*100:.1f}%)")

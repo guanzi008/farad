@@ -1,4 +1,4 @@
-# Kern Example Packages
+# Farad Example Packages
 
 Minimal starter templates for building relocatable `.pkg` applications with [`sdk/`](../../sdk/).
 
@@ -10,6 +10,6 @@ Minimal starter templates for building relocatable `.pkg` applications with [`sd
 ## Build Any Example
 
 ```bash
-./kern pkg hello_rust
-./kern pkg hello_c
+./farad pkg hello_rust
+./farad pkg hello_c
 ```

@@ -9,7 +9,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const LABELS: &[u8] = b"Clone Kern OS\0Flash /ext/fw\0Peer Calib Vault\0RigWire Beam\0";
+const LABELS: &[u8] = b"Clone Farad\0Flash /ext/fw\0Peer Calib Vault\0RigWire Beam\0";
 const VALUES: &[u8] = b"38.4K\038.4K\0Backup\0115K\0";
 const ICONS: [u8; 4] = [icon::UPLOAD, icon::FILE_FW, icon::FILE_CALIB, icon::SYNC];
 

@@ -1,5 +1,5 @@
 /*
- * KERN DFU Hardware Quiescing & GPIO Lock Hardening
+ * Farad DFU Hardware Quiescing & GPIO Lock Hardening
  *
  * Prepares the PY32F071xB silicon for deterministic entry into any primary
  * bootloader at 0x0800_0000 (Stock Quansheng 7.0x, Moto UF2, or custom):

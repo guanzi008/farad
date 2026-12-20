@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kern-dock"
+name = "farad-dock"
 version = "2.0.0"
 description = "Native GTK4 + Libadwaita Hardware Dock, OS Tray, Terminal & Plugin Host for Farad / RigWire Radios (Lattice Initiative)"
 readme = "README.md"
@@ -23,11 +23,11 @@ gif = ["Pillow>=10.0"]
 all = ["numpy>=1.24", "Pillow>=10.0"]
 
 [project.scripts]
-farad-dock = "kern_dock.cli:main"
-kern-dock = "kern_dock.cli:main"
+farad-dock = "farad_dock.cli:main"
+farad-dock = "farad_dock.cli:main"
 
-[project.entry-points."kern_dock.plugins"]
-table-inspector = "kern_dock.plugins.builtin.table_inspector:TableInspectorPlugin"
+[project.entry-points."farad_dock.plugins"]
+table-inspector = "farad_dock.plugins.builtin.table_inspector:TableInspectorPlugin"
 
 [tool.setuptools]
 package-dir = { "" = "src" }
@@ -36,4 +36,4 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-kern_dock = ["py.typed"]
+farad_dock = ["py.typed"]

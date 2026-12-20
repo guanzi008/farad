@@ -67,7 +67,7 @@ opt-level = 2
 [profile.test.package.kernfs]
 opt-level = 2
 
-# Host-side tools (`./kern abi`): prebuilt std, so the default panic strategy.
+# Host-side tools (`./farad abi`): prebuilt std, so the default panic strategy.
 [profile.host]
 inherits = "dev"
 panic = "unwind"

@@ -49,7 +49,7 @@ def enable_low_latency(ser: Any) -> bool:
 
 
 class TcpSerial:
-    """Minimal pyserial-compatible non-blocking TCP adapter for `kern-emu` bootloader ports."""
+    """Minimal pyserial-compatible non-blocking TCP adapter for `farad-emu` bootloader ports."""
 
     def __init__(self, host: str, port: int, timeout: float = 0.0) -> None:
         self._sock = socket.create_connection((host or "127.0.0.1", int(port)), timeout=2.0)

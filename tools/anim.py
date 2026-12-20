@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Kern ANIM (128x64 1-bit monochrome animation) encoder, inspector & verifier.
+"""Farad ANIM (128x64 1-bit monochrome animation) encoder, inspector & verifier.
 
 Format (16-byte header, little-endian):
     [0..4]   b"ANIM"       FourCC format identifier
@@ -348,7 +348,7 @@ def run_self_test() -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Convert GIF/images to Kern ANIM (.anm) or inspect .anm files.")
+    ap = argparse.ArgumentParser(description="Convert GIF/images to Farad ANIM (.anm) or inspect .anm files.")
     ap.add_argument("inputs", nargs="*", type=Path, help="Input .gif, image files, or frame directory")
     ap.add_argument("-o", "--output", type=Path, help="Output .anm path")
     ap.add_argument("--codec", choices=("auto", "raw", "rle", "xor"), default="auto")

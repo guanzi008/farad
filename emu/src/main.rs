@@ -1,7 +1,7 @@
-//! `kern-emu`: In-house high-speed hardware emulator for Kern OS.
+//! `farad-emu`: In-house high-speed hardware emulator for Farad.
 //!
 //! Exposes:
-//! - `--serial-port 4446`: Native RigWire TCP endpoint (100% compatible with Kern Dock & `rigwire.py`)
+//! - `--serial-port 4446`: Native RigWire TCP endpoint (100% compatible with Farad Dock & `rigwire.py`)
 //! - `--ctl-port 4445`: Line-delimited JSON-RPC hardware control endpoint (instant GRAM read,
 //!   physical keypad matrix injection, battery/RF telemetry overrides, warm/cold reset, turbo mode)
 
@@ -428,7 +428,7 @@ fn parse_args() -> Result<Config, String> {
             "--turbo" => turbo = true,
             "-h" | "--help" => {
                 println!(
-                    "kern-emu [options]\n  --firmware <elf|bin>\n  --flash <flash.img>\n  --ephemeral\n  --flash-mode <normal|blank|blank-no-calib|corrupt>\n  --serial-port <port> (default 4446)\n  --ctl-port <port>    (default 4445)\n  --boot-key <key> [--boot-key-ms <ms>]\n  --turbo"
+                    "farad-emu [options]\n  --firmware <elf|bin>\n  --flash <flash.img>\n  --ephemeral\n  --flash-mode <normal|blank|blank-no-calib|corrupt>\n  --serial-port <port> (default 4446)\n  --ctl-port <port>    (default 4445)\n  --boot-key <key> [--boot-key-ms <ms>]\n  --turbo"
                 );
                 std::process::exit(0);
             }
@@ -484,7 +484,7 @@ fn main() {
     let cfg = match parse_args() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("kern-emu error: {e}");
+            eprintln!("farad-emu error: {e}");
             std::process::exit(2);
         }
     };
@@ -492,7 +492,7 @@ fn main() {
     let fw_bytes = match fs::read(&cfg.firmware) {
         Ok(b) => b,
         Err(e) => {
-            eprintln!("kern-emu: failed to read firmware {}: {e}", cfg.firmware.display());
+            eprintln!("farad-emu: failed to read firmware {}: {e}", cfg.firmware.display());
             std::process::exit(1);
         }
     };
@@ -501,7 +501,7 @@ fn main() {
         Some(ref p) => match fs::read(p) {
             Ok(b) => Some(b),
             Err(e) => {
-                eprintln!("kern-emu: failed to read bootloader {}: {e}", p.display());
+                eprintln!("farad-emu: failed to read bootloader {}: {e}", p.display());
                 std::process::exit(1);
             }
         },
@@ -517,7 +517,7 @@ fn main() {
     ) {
         Ok(s) => s,
         Err(e) => {
-            eprintln!("kern-emu: failed to initialize SoC: {e}");
+            eprintln!("farad-emu: failed to initialize SoC: {e}");
             std::process::exit(1);
         }
     };
@@ -531,7 +531,7 @@ fn main() {
     let serial_listener = match TcpListener::bind(("127.0.0.1", cfg.serial_port)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("kern-emu: failed to bind RigWire port {}: {e}", cfg.serial_port);
+            eprintln!("farad-emu: failed to bind RigWire port {}: {e}", cfg.serial_port);
             std::process::exit(1);
         }
     };
@@ -540,7 +540,7 @@ fn main() {
     let ctl_listener = match TcpListener::bind(("127.0.0.1", cfg.ctl_port)) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("kern-emu: failed to bind control port {}: {e}", cfg.ctl_port);
+            eprintln!("farad-emu: failed to bind control port {}: {e}", cfg.ctl_port);
             std::process::exit(1);
         }
     };

@@ -1,4 +1,4 @@
-//! P1 v2 Block 12 (`PAGE_RGB`): Native Kern RGB Backlight Presets & Custom Channel Editor (`<= 2,048 B`).
+//! P1 v2 Block 12 (`PAGE_RGB`): Native Farad RGB Backlight Presets & Custom Channel Editor (`<= 2,048 B`).
 //!
 //! Single demand-paged block: 0 page faults between Backlight Color presets and Custom Color,
 //! using native `draw_row` / `finish_list_frame` components for 100% firmware visual consistency.

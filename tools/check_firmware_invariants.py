@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-check_firmware_invariants.py — Executable Structural, Safety & ELF Budget Verifier for Kern.
+check_firmware_invariants.py — Executable Structural, Safety & ELF Budget Verifier for Farad.
 
 Inspired by Ferrite's `ferrite-checks` + `slowcheck.py` and RadioFoundry's `check_generic.py`:
   1. Hardware Ownership & Layer Isolation (`kernel` never imports board/PAC/drivers;
@@ -199,7 +199,7 @@ def check_elf_sections(elf_path, strict_80k=False):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Verify Kern architectural, safety, and ELF invariants.")
+    ap = argparse.ArgumentParser(description="Verify Farad architectural, safety, and ELF invariants.")
     ap.add_argument(
         "--elf",
         default=os.path.join(ROOT, "target", "thumbv6m-none-eabi", "release", "firmware"),
@@ -236,7 +236,7 @@ def main():
             print(f"[FAIL] {e}")
         sys.exit(1)
 
-    print("[PASS] Kern hardware-agnosticism, chip-isolation, P0-retirement, TX-gate, and flash-safety invariants verified.")
+    print("[PASS] Farad hardware-agnosticism, chip-isolation, P0-retirement, TX-gate, and flash-safety invariants verified.")
 
 
 if __name__ == "__main__":

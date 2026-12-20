@@ -1,4 +1,4 @@
-//! KRX (KERN Realtime eXecutable) Binary Container & Header Parser
+//! KRX (Farad Realtime eXecutable) Binary Container & Header Parser
 //!
 //! Normative implementation of KRX-ABI 2.5.0 container format and section headers.
 //! Provides zero-allocation, explicit little-endian parsing safe for ARM Cortex-M0+.

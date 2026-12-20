@@ -133,7 +133,7 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     draw_text_body(api, st);
 
-    // Bottom key badges (y = 55, 7px tall, exact standard Kern UI badge geometry)
+    // Bottom key badges (y = 55, 7px tall, exact standard Farad UI badge geometry)
     let by = if st.show_grid != 0 { 56i16 } else { 55i16 };
     if (st.req_flags & FLAG_DIGITS_ONLY) == 0 {
         let star_hint = nth_packed_slice(b"123\0123\0123\0Sym\0Abc\0", st.mode.min(4));

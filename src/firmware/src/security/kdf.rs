@@ -35,7 +35,7 @@ pub fn derive_master_key(
 ) {
     let mut state = AsconPermutation::new();
 
-    // Domain separation IV for KERN Ascon-KDF: 'KERN' | 'KDF1'
+    // Domain separation IV for Farad Ascon-KDF: 'KERN' | 'KDF1' (frozen wire constant)
     state.x[0] = 0x4B45_524E_4B44_4631;
 
     #[cfg(target_endian = "little")]

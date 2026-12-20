@@ -1,13 +1,13 @@
-"""Example drop-in Kern Dock plugin (auto-discovered from `dock/plugins/`).
+"""Example drop-in Farad Dock plugin (auto-discovered from `dock/plugins/`).
 
 Drop any `.py` file exporting `PLUGIN_CLASS` (or a class with `manifest = PluginManifest(...)`)
-into `dock/plugins/` or `~/.config/kern-dock/plugins/` to extend Kern Dock declaratively.
+into `dock/plugins/` or `~/.config/farad-dock/plugins/` to extend Farad Dock declaratively.
 """
 
 from __future__ import annotations
 
-from kern_dock.core.events import Event
-from kern_dock.plugins.api import PluginContext, PluginManifest
+from farad_dock.core.events import Event
+from farad_dock.plugins.api import PluginContext, PluginManifest
 
 
 class ConnectionEventLoggerPlugin:
@@ -15,7 +15,7 @@ class ConnectionEventLoggerPlugin:
         id="connection-notifier",
         name="Connection Audit Notifier",
         version="1.0.0",
-        author="Kern Community",
+        author="Farad Community",
         description="Example drop-in plugin subscribing to radio connect/disconnect events.",
         capabilities=("events.subscribe", "ui.action"),
         icon="dialog-information-symbolic",

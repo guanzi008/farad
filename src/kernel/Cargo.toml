@@ -3,7 +3,7 @@ name = "kernel"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Kern microkernel core: scheduler, capabilities, radio arbitration, and RigWire v2"
+description = "Farad microkernel core: scheduler, capabilities, radio arbitration, and RigWire v2"
 
 [dependencies]
 cortex-m = { workspace = true }

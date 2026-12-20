@@ -3,7 +3,7 @@ name = "firmware"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Kern OS firmware image, resident apps, and KRX runtime for handheld transceivers"
+description = "Farad firmware image, resident apps, and KRX runtime for handheld transceivers"
 
 [dependencies]
 py32-pac = { path = "../mcu/py32f071/pac", package = "py32f071-pac" }
