@@ -7,7 +7,7 @@
 
 use kern_sdk::{
     I2C_FLAG_NO_RESTART, KRX_OP_EXIT, KRX_OP_START, KrxApiTable, KrxBusReq, KrxTunerCfg,
-    KrxTunerStatus, Op, SVC_RF_TUNER, TUNER_BAND_FULL, TUNER_BAND_US_EU, TUNER_CFG_BASS_BOOST,
+    KrxTunerStatus, Op, SVC_RF_TUNER, TUNER_BAND_FULL, TUNER_BAND_US_EU,
     TUNER_CFG_DEEMPH_BYPASS, TUNER_CFG_MONO, TUNER_CFG_SOFT_MUTE_LOW, TUNER_OP_CLOSE,
     TUNER_OP_GET_STATUS, TUNER_OP_OPEN, TUNER_OP_SCAN_STEP, TUNER_OP_SEEK, TUNER_OP_SET_CFG,
     TUNER_OP_TUNE, TUNER_ST_AFC_RAIL, TUNER_ST_PILOT, TUNER_ST_READY, TUNER_ST_SEEK_FAIL,
@@ -24,9 +24,9 @@ const REG_READCHAN: u8 = 0x0B;
 const REG_INTERNAL25: u8 = 0x19;
 const BK4829_REG_GPIO: usize = 0x33;
 
-/// Sparse non-zero BK1080 init table `(reg, val_lo, val_hi)` — skips 16 zero words!
+/// Sparse non-zero BK1080 init table `(reg, val_lo, val_hi)` — exact stock Quansheng/Beken values.
 static INIT_SPARSE: [u8; 66] = [
-    0x00, 0x1E, 0x01, 0x02, 0x01, 0x02, 0x04, 0x10, 0x40, 0x05, 0x0B, 0x00, 0x06, 0x00, 0xCE,
+    0x02, 0x01, 0x02, 0x04, 0xC0, 0x40, 0x05, 0x1F, 0x0A, 0x06, 0x2E, 0x00, 0x07, 0xFF, 0x02,
     0x08, 0x11, 0x5B, 0x0A, 0x1E, 0x41, 0x0C, 0x00, 0xCE, 0x0F, 0x00, 0x10, 0x10, 0x97, 0x31,
     0x12, 0xFF, 0x13, 0x13, 0x52, 0x98, 0x16, 0x08, 0x00, 0x18, 0xE1, 0x51, 0x19, 0xBC, 0xA8,
     0x1A, 0x45, 0x26, 0x1B, 0xE4, 0x00, 0x1C, 0xD8, 0x1C, 0x1D, 0x50, 0x3A, 0x1E, 0xE0, 0xEA,
@@ -154,18 +154,17 @@ fn wr_sparse(api: &KrxApiTable) {
 fn apply_cfg_hw(api: &KrxApiTable, st: &mut Bk1080State, force_mute: bool) {
     let fl = st.cfg.flags;
     let r2: u16 = 0x0201
-        | (u16::from(force_mute || st.cfg.mute != 0) << 14)
-        | (u16::from((fl & TUNER_CFG_MONO) != 0) << 13)
-        | (u16::from((fl & TUNER_CFG_BASS_BOOST) != 0) << 12);
-    let r4: u16 = 0x4080
+        | (u16::from((fl & TUNER_CFG_SOFT_MUTE_LOW) != 0) << 15) // DSMUTE=1 disables soft mute
+        | (u16::from(force_mute || st.cfg.mute != 0) << 14)      // MUTE=1 mutes audio
+        | (u16::from((fl & TUNER_CFG_MONO) != 0) << 13);         // MONO=1 forces mono (bit 12 is CKSEL!)
+    let r4: u16 = 0x40C0                                         // STCIEN=1, BLNDADJ=11 (25-43 dBuV)
         | if (fl & TUNER_CFG_DEEMPH_BYPASS) != 0 || st.cfg.deemph_us == 0 {
             1 << 13
         } else if st.cfg.deemph_us <= 50 {
             1 << 11
         } else {
             0
-        }
-        | (u16::from((fl & TUNER_CFG_SOFT_MUTE_LOW) != 0) << 4);
+        };
     let chip_band: u16 = if st.cfg.band == TUNER_BAND_FULL {
         1 + (u16::from(st.freq_10khz < 7600) << 1)
     } else {
@@ -180,7 +179,7 @@ fn apply_cfg_hw(api: &KrxApiTable, st: &mut Bk1080State, force_mute: bool) {
     let snr_th = st.cfg.seek_snr_th.max(1) & 0x0F;
     let r6 = (((st.cfg.soft_mute_rate & 3) as u16) << 14)
         | (((st.cfg.soft_mute_atten & 3) as u16) << 12)
-        | 0x002E
+        | 0x000E                                                 // SKCNT=14 impulse noise rejection
         | ((snr_th as u16) << 4);
     let vals = [r2, r4, r5, r6];
     let mut i = 0usize;
