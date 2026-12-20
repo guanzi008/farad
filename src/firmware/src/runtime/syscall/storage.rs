@@ -268,39 +268,34 @@ unsafe fn dispatch_fs_write(
     r: &KrxFsReq,
 ) -> usize {
     use ::abi::sub::fs_write;
+    if !matches!(sub, fs_write::FILE | fs_write::APPEND) {
+        return 1;
+    }
     let Some(src) = (unsafe { ptr_slice(r.buf, r.len as usize) }) else {
         return 1;
     };
-    match sub {
-        fs_write::FILE | fs_write::APPEND => {
-            if sub == fs_write::FILE && src.len() == 512 {
-                if let Some(raw_path) = unsafe { parse_str(r.path, r.path_len as usize) } {
-                    if raw_path == crate::services::calibration::CALIB_FILE_PATH
-                        && super::has_cap(::abi::Cap::FactoryCalib)
-                    {
-                        return usize::from(
-                            crate::services::calibration::commit_calib_slice(
-                                crate::calibration_mut(),
-                                st,
-                                src,
-                            )
-                            .is_err(),
-                        );
-                    }
-                }
-            }
-            if let Some(path_str) = parse_non_sys_user_path(r.path, r.path_len) {
-                let ok = if sub == fs_write::APPEND {
-                    st.append_file(path_str, src).is_ok()
-                } else {
-                    crate::security::write_classified_file(st, path_str, src).is_ok()
-                };
-                return usize::from(!ok);
-            }
-            1
-        }
-        _ => 1,
+    let Some(path_str) = (unsafe { parse_str(r.path, r.path_len as usize) }) else {
+        return 1;
+    };
+    if sub == fs_write::FILE
+        && src.len() == 512
+        && path_str == crate::services::calibration::CALIB_FILE_PATH
+        && super::has_cap(::abi::Cap::FactoryCalib)
+    {
+        return usize::from(
+            crate::services::calibration::commit_calib_slice(crate::calibration_mut(), st, src)
+                .is_err(),
+        );
     }
+    if !is_writable_non_sys_path(path_str) {
+        return 1;
+    }
+    let ok = if sub == fs_write::APPEND {
+        st.append_file(path_str, src).is_ok()
+    } else {
+        crate::security::write_classified_file(st, path_str, src).is_ok()
+    };
+    usize::from(!ok)
 }
 
 pub unsafe fn op_fs_read(a0: usize, a1: usize, a2: usize) -> usize {
@@ -370,18 +365,14 @@ pub unsafe fn op_fs_meta(a0: usize, a1: usize, a2: usize) -> usize {
             1
         }
         fs_meta::RENAME => {
-            if !super::has_cap(::abi::Cap::StorageWrite) {
-                return ::abi::Status::PermissionDenied.to_raw();
-            }
             let Some(r) = (unsafe { ptr_ref(a1 as *const KrxFsReq) }) else {
                 return 1;
             };
             if let (Some(o_str), Some(n_str)) = (
                 parse_non_sys_user_path(r.path, r.path_len),
                 parse_non_sys_user_path(r.buf as *const u8, r.len as u8),
-            ) && st.rename(o_str, n_str).is_ok()
-            {
-                0
+            ) {
+                usize::from(st.rename(o_str, n_str).is_err())
             } else {
                 1
             }
