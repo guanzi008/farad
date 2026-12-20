@@ -178,7 +178,7 @@ pub fn draw_lock_sheet(
         text::draw_str(canvas, 17, sheet_y + 17, msg, &TOMTHUMB, Color::Fill);
         draw_progress_bar(canvas, 4, sheet_y + 23, 120, 6, pct, true);
     } else if unlock_hint {
-        text::draw_str(canvas, 32, sheet_y + 23, "HOLD", &TOMTHUMB, Color::Fill);
+        text::draw_str_align(canvas, 47, sheet_y + 23, "HOLD", &TOMTHUMB, Color::Fill, Align::Right);
         draw_key_badge(canvas, 50, sheet_y + 18, "#", "TO UNLOCK");
     } else {
         let total_w = 11 + text::str_width(msg, &TOMTHUMB);

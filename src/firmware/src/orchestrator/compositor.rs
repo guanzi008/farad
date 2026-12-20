@@ -554,8 +554,10 @@ fn render_f_shortcut_drawer(
     canvas.draw_rect(8, top as u8, 112, h, gfx::Color::Fill);
     let mut label = ShortString::empty();
     label.push_str("F: ");
-    label.push_str(crate::apps::shortcut::context_label(cur_ctx));
-    label.push_str(" (press key)");
+    label.push_str(gfx::text::localize_scratch(
+        crate::apps::shortcut::context_label(cur_ctx),
+        true,
+    ));
     gfx::text::draw_str_align(
         canvas,
         64,

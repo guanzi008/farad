@@ -481,7 +481,6 @@ pub(crate) fn render_list_item_row(
 
     let mut buf_uninit = core::mem::MaybeUninit::<[u8; 16]>::uninit();
     let mut value = "";
-    let mut localize_value = false;
 
     match &item.kind {
         ListItemKind::Shortcut(action_label) => {
@@ -490,12 +489,10 @@ pub(crate) fn render_list_item_row(
         }
         ListItemKind::Value(v) => {
             value = v.as_str();
-            localize_value = true;
         }
         ListItemKind::Choice { selected, options } => {
             let sel = *selected as usize;
             value = options.get(sel);
-            localize_value = true;
             if sel > 0 {
                 row_flags |= ROW_ARROW_LEFT;
             }
@@ -550,8 +547,7 @@ pub(crate) fn render_list_item_row(
             crate::icons::draw_icon_8(canvas, tx, row_y + 2, bmp, tc);
             tx += 11;
         }
-        let act_lbl = text::localize_scratch(value, false);
-        text::draw_str_ellipsis(canvas, tx, row_y + 9, act_lbl, &crate::fonts::mumatrix_regular::FONT, tc, 114);
+        text::draw_str_ellipsis(canvas, tx, row_y + 9, value, &crate::fonts::mumatrix_regular::FONT, tc, 114);
         crate::icons::draw_icon_8(canvas, 116, row_y + 3, crate::icons::ARROW_RIGHT, tc);
         return 0;
     }
@@ -562,7 +558,6 @@ pub(crate) fn render_list_item_row(
     spec.icon = icon;
     spec.marquee_x = marquee_x;
     spec.marquee_enabled = marquee_enabled;
-    spec.localize_value = localize_value;
     spec.clip_top = 8;
     if is_selected && is_editing {
         spec.flags |= ROW_OUTLINE;

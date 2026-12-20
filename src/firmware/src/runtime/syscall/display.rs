@@ -92,8 +92,8 @@ pub unsafe fn draw_text_req(req: *const KrxTextReq) -> i16 {
     let Some(raw) = (unsafe { parse_str(r.text, r.len as usize) }) else {
         return 0;
     };
-    let s = if (r.flags & kernel::proc::abi::KRX_TEXT_LOCALIZE) != 0 {
-        gfx::text::localize_scratch(raw, (r.flags & kernel::proc::abi::KRX_TEXT_SHORT) != 0)
+    let s = if (r.flags & kernel::proc::abi::KRX_TEXT_SHORT) != 0 {
+        gfx::text::localize_scratch(raw, true)
     } else {
         raw
     };

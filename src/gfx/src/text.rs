@@ -42,10 +42,14 @@ pub fn has_localize_hook() -> bool {
 }
 
 /// Translate an English UI key via the active language pack hook (if registered),
-/// falling back to `key` untouched on miss, empty input, or numeric strings.
+/// falling back to `key` untouched on miss, empty input, non-alphabetic strings, or
+/// already-localized `LOC_SCRATCH` slices (100% idempotent, zero double lookups).
 pub fn localize<'a>(key: &'a str, prefer_short: bool, out: &'a mut [u8]) -> &'a str {
     let bytes = key.as_bytes();
-    if bytes.is_empty() || bytes[0].is_ascii_digit() {
+    if bytes.is_empty()
+        || bytes.as_ptr() == out.as_ptr()
+        || !bytes[0].is_ascii_alphabetic()
+    {
         return key;
     }
     if let Some(hook) = unsafe { LOCALIZE_HOOK }
@@ -58,6 +62,7 @@ pub fn localize<'a>(key: &'a str, prefer_short: bool, out: &'a mut [u8]) -> &'a 
 
 /// Zero-stack-buffer localization into the shared Thread-mode `LOC_SCRATCH` buffer.
 /// Callers must finish using the returned `&str` before invoking `localize_scratch` again.
+#[inline(never)]
 pub fn localize_scratch<'a>(key: &'a str, prefer_short: bool) -> &'a str {
     let out = unsafe { &mut *core::ptr::addr_of_mut!(LOC_SCRATCH) };
     localize(key, prefer_short, out)
@@ -80,17 +85,7 @@ fn decode_utf8_at(bytes: &[u8], i: usize) -> (u32, usize) {
         let cp = (((b0 & 0x0F) as u32) << 12) | (((b1 & 0x3F) as u32) << 6) | ((b2 & 0x3F) as u32);
         return (cp, 3);
     }
-    if (b0 & 0xF8) == 0xF0 && rem >= 4 {
-        let b1 = unsafe { *bytes.get_unchecked(i + 1) };
-        let b2 = unsafe { *bytes.get_unchecked(i + 2) };
-        let b3 = unsafe { *bytes.get_unchecked(i + 3) };
-        let cp = (((b0 & 0x07) as u32) << 18)
-            | (((b1 & 0x3F) as u32) << 12)
-            | (((b2 & 0x3F) as u32) << 6)
-            | ((b3 & 0x3F) as u32);
-        return (cp, 4);
-    }
-    (0xFFFD, 1)
+    (0xFFFD, if (b0 & 0xF8) == 0xF0 && rem >= 4 { 4 } else { 1 })
 }
 
 /// Draw a single ASCII character clipped horizontally to `[min_x, max_x)`.
@@ -171,6 +166,7 @@ pub fn draw_str_clipped(
     font: &GfxFont,
     color: Color,
 ) -> i16 {
+    let text = localize_scratch(text, false);
     let mut x = min_x - scroll_x;
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -212,6 +208,7 @@ pub fn draw_str_clipped(
 }
 
 /// Draw a string clipped to `max_x`, appending `".."` when truncated so overflow is legible.
+#[inline(never)]
 pub fn draw_str_ellipsis(
     canvas: &mut Canvas,
     x: i16,
@@ -257,7 +254,9 @@ pub fn draw_str_max_x(
 }
 
 /// Calculate the total pixel width of a string formatted with the specified GfxFont.
+#[inline(never)]
 pub fn str_width(text: &str, font: &GfxFont) -> i16 {
+    let text = localize_scratch(text, false);
     let mut width = 0i16;
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -299,6 +298,7 @@ pub enum Align {
 }
 
 /// Draw aligned text (Left, Center, or Right) onto the canvas.
+#[inline(never)]
 pub fn draw_str_align(
     canvas: &mut Canvas,
     x: i16,

@@ -502,7 +502,7 @@ impl View<ToastState> for ToastBanner {
         if !model.is_active || model.message.is_empty() {
             return;
         }
-        let text_w = (model.message.len() as i16 * 4).min(112);
+        let text_w = text::str_width(model.message.as_str(), &TOMTHUMB).min(112);
         let badge_w = (text_w + 12).min(124) as u8;
         let badge_x = (128 - badge_w) >> 1;
         canvas.fill_rect(badge_x, 26, badge_w, 13, Color::Fill);

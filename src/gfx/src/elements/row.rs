@@ -29,8 +29,6 @@ pub struct ListRowSpec<'a> {
     pub icon: Option<&'a [u8; 8]>,
     pub marquee_x: i16,
     pub chevron_dx: i8,
-    pub localize_title: bool,
-    pub localize_value: bool,
     pub marquee_enabled: bool,
     pub clip_top: i16,
 }
@@ -49,8 +47,6 @@ impl<'a> ListRowSpec<'a> {
             icon: None,
             marquee_x: 0,
             chevron_dx: 0,
-            localize_title: true,
-            localize_value: false,
             marquee_enabled: false,
             clip_top: 0,
         }
@@ -102,11 +98,7 @@ fn draw_row_title(
     is_sel: bool,
     tc: Color,
 ) -> u8 {
-    let title_str = if s.localize_title {
-        text::localize_scratch(s.title, prefer_short)
-    } else {
-        s.title
-    };
+    let title_str = text::localize_scratch(s.title, prefer_short);
     if is_sel && s.marquee_enabled {
         let avail = (title_max - tx).max(0);
         let overflow = (text::str_width(title_str, &MUMATRIX) - avail).clamp(0, 255) as u8;
@@ -183,17 +175,10 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
         }
     }
 
-    let val_str = if s.value.is_empty() {
-        ""
-    } else if s.localize_value {
-        text::localize_scratch(s.value, true)
-    } else {
-        s.value
-    };
-    let sw = if val_str.is_empty() {
+    let sw = if s.value.is_empty() {
         0
     } else {
-        text::str_width(val_str, &TOMTHUMB)
+        text::str_width(text::localize_scratch(s.value, true), &TOMTHUMB)
     };
     let title_max = if is_toggle {
         right_edge - 19
@@ -254,7 +239,14 @@ pub fn draw_list_row(canvas: &mut Canvas, s: &ListRowSpec<'_>) -> u8 {
             tc,
         );
     } else if sw > 0 {
-        draw_row_right_value(canvas, s, val_str, right_edge, sw, tc);
+        draw_row_right_value(
+            canvas,
+            s,
+            text::localize_scratch(s.value, true),
+            right_edge,
+            sw,
+            tc,
+        );
     }
 
     overflow
