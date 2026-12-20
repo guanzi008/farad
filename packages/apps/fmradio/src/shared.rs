@@ -12,6 +12,7 @@ pub const PAGE_RENDER: u8 = 0;
 pub const PAGE_OPS: u8 = 1;
 pub const PAGE_MENU: u8 = 2;
 pub const PAGE_VIEWS: u8 = 3;
+pub const PAGE_CTRL: u8 = 4;
 
 // View modes
 pub const VIEW_VERNIER: u8 = 0;
@@ -45,6 +46,10 @@ pub const MENU_ACTIVATE: u8 = 1; // activate selected menu row (st.menu_sel)
 pub const MENU_RENAME_DONE: u8 = 2;
 pub const MENU_LIST_ACTION: u8 = 3; // 0=fav, 1=del, 2=save_cur, 3=start_scan, 4=toggle_mr, 5=cycle_view
 pub const MENU_STEP: u8 = 4;        // st.op_arg: 1=down, 0=up
+
+// `page_ctrl` opcodes
+pub const CTRL_BIND: u8 = 0;
+pub const CTRL_SLEEP_TICK: u8 = 1;
 
 // Preset flags (matches `abi::FmStationRecord`)
 pub const PF_OCCUPIED: u8 = 1 << 0;
@@ -92,6 +97,8 @@ pub struct FmState {
     pub standby_en: u8,    // 1=auto-duck FM when VFO squelch opens!
     pub ducked: u8,        // 1=currently ducked for incoming VFO RX
     pub duck_hold: u8,     // hangover ticks before resuming FM
+    pub hold_dir: u8,      // 0=none, 1=hold UP (+), 2=hold DOWN (-)
+    pub hold_dwell: u8,    // pause ticks when smart manual tune lands on a station
     pub input_digits: [u8; 5],
     pub sleep_sub: u16,    // tick counter within current minute
     pub freq_10khz: u16,

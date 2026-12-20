@@ -23,6 +23,7 @@ blocks = [
     "page_ops.rs",
     "page_menu.rs",
     "page_views.rs",
+    "page_ctrl.rs",
 ]
 
 icon_8 = """

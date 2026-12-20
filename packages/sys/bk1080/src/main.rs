@@ -65,7 +65,7 @@ static mut STATE: Bk1080State = Bk1080State {
     chip_id: 0,
     shadow: [0; 4],
     cfg: KrxTunerCfg {
-        volume: 8,
+        volume: 15,
         mute: 0,
         band: TUNER_BAND_US_EU,
         step_10khz: 10,
@@ -157,7 +157,7 @@ fn apply_cfg_hw(api: &KrxApiTable, st: &mut Bk1080State, force_mute: bool) {
         | (u16::from(force_mute || st.cfg.mute != 0) << 14)
         | (u16::from((fl & TUNER_CFG_MONO) != 0) << 13)
         | (u16::from((fl & TUNER_CFG_BASS_BOOST) != 0) << 12);
-    let r4: u16 = 0x0080
+    let r4: u16 = 0x4080
         | if (fl & TUNER_CFG_DEEMPH_BYPASS) != 0 || st.cfg.deemph_us == 0 {
             1 << 13
         } else if st.cfg.deemph_us <= 50 {
@@ -180,7 +180,7 @@ fn apply_cfg_hw(api: &KrxApiTable, st: &mut Bk1080State, force_mute: bool) {
     let snr_th = st.cfg.seek_snr_th.max(1) & 0x0F;
     let r6 = (((st.cfg.soft_mute_rate & 3) as u16) << 14)
         | (((st.cfg.soft_mute_atten & 3) as u16) << 12)
-        | 0x0E04
+        | 0x002E
         | ((snr_th as u16) << 4);
     let vals = [r2, r4, r5, r6];
     let mut i = 0usize;
