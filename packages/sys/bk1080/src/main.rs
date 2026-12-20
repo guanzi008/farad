@@ -277,7 +277,9 @@ extern "C" fn svc_handler(op: u32, api: *const KrxApiTable, param: *const ()) ->
                 st.cfg.seek_rssi_th = th;
             }
             apply_cfg_hw(api, st, true);
-            let r2 = (st.shadow[0] & !0x4300) | (u16::from((p & 1) != 0) << 9);
+            let r2 = (st.shadow[0] & !0x4700)
+                | (u16::from((p & 2) != 0) << 10) // SKMODE: 0=wrap, 1=stop at band limit
+                | (u16::from((p & 1) != 0) << 9); // SEEKUP: 0=down, 1=up
             wr_reg(api, REG_POWER_CFG, r2);
             wr_reg(api, REG_POWER_CFG, r2 | (1 << 8));
             let mut found = 0u32;
@@ -308,12 +310,15 @@ extern "C" fn svc_handler(op: u32, api: *const KrxApiTable, param: *const ()) ->
             delay_ms(api, 22);
             let s1 = rd_reg(api, REG_STATUS1);
             let s2 = rd_reg(api, REG_STATUS2);
+            let impc = (rd_reg(api, REG_READCHAN) >> 10) & 0x0F;
             let dev = (s1 >> 4) & 0x0FFF;
+            let rssi = (s2 & 0xFF) as u8;
             u32::from(
                 (s2 & (1 << 12)) == 0
                     && (s1 & 0x0F) as u8 > st.cfg.seek_snr_th.max(1)
-                    && (s2 & 0xFF) as u8 >= st.cfg.seek_rssi_th.max(1)
-                    && (dev < 280 || dev > 3815),
+                    && rssi >= st.cfg.seek_rssi_th.max(1)
+                    && (impc < 12 || rssi >= 40)
+                    && (dev < 240 || dev > 3855),
             )
         }
         TUNER_OP_SET_CFG => {
