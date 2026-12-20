@@ -1,5 +1,6 @@
-//! P1 v2 Block 8 (`PAGE_RDS`): Contiguous 48-Symbol (40 ms) 9,500 Hz `PA4` PCM Capture +
-//! 8-Phase Matched-Filter Manchester Clock Recovery + 2x-Confirmed `g(x)=0x5B9` RDS Decoder.
+//! P1 v2 Block 8 (`PAGE_RDS`): Zero-Gap Continuous 64-Symbol (54 ms) 9,500 Hz `PA4` PCM Capture
+//! with 8-Sample Overlap Carry, 8-Phase Manchester Clock Lock, 4-Slot PI Confirmation, and
+//! Live Block B/D 8-Char PS Station Name Decoder (`g(x) = 0x5B9`).
 #![no_std]
 #![no_main]
 
@@ -56,6 +57,14 @@ fn rds_syndrome(word26: u32) -> u16 {
     reg
 }
 
+#[inline(always)]
+fn is_ps_char(c: u8) -> bool {
+    (c >= b'A' && c <= b'Z')
+        || (c >= b'a' && c <= b'z')
+        || (c >= b'0' && c <= b'9')
+        || c == b' ' || c == b'-' || c == b'.' || c == b'/' || c == b'+' || c == b'&'
+}
+
 fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, valid_bits: u8) {
     *shift = ((*shift << 1) | (bit & 1)) & 0x03FF_FFFF;
     if valid_bits < 26 { return; }
@@ -63,20 +72,21 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32, valid_bits: u8) {
     let data = ((*shift >> 10) & 0xFFFF) as u16;
     if syn == 0x0FC && data != 0 && data != 0xFFFF {
         st.rds_hits = st.rds_hits.saturating_add(1);
-        // Require 2x exact PI match to eliminate 1/1024 single-hit CRC false positives!
         if st.rds_cand_pi == data {
             st.rds_pi = data;
-        } else {
+        } else if st.rds_pi == 0 {
             st.rds_cand_pi = data;
         }
-    } else if syn == 0x198 && (data >> 12) == 0 && st.rds_pi != 0 {
+    } else if syn == 0x198 && (data >> 12) == 0 {
+        // Group 0A/0B Block B: capture PS segment index (0..3) immediately!
         st.rds_seg = (data & 3) as u8;
-        st.rds_seg_age = 36;
+        st.rds_seg_age = 56; // Block D arrives 52 bits after Block B
         st.rds_hits = st.rds_hits.saturating_add(1);
-    } else if syn == 0x1B4 && st.rds_seg_age > 0 && st.rds_pi != 0 {
+    } else if syn == 0x1B4 && st.rds_seg_age > 0 && st.rds_seg_age <= 10 {
+        // Block D landed right at the expected 52-bit offset after Block B!
         let c0 = (data >> 8) as u8;
         let c1 = (data & 0xFF) as u8;
-        if c0 >= 0x20 && c0 <= 0x7E && c1 >= 0x20 && c1 <= 0x7E {
+        if is_ps_char(c0) && is_ps_char(c1) {
             let off = (st.rds_seg as usize & 3) * 2;
             st.rds_ps[off] = c0;
             st.rds_ps[off + 1] = c1;
@@ -116,7 +126,6 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     let mut i = 0usize;
     while i < 8 { st.rds_ps[i] = 0; i += 1; }
 
-    // 6.25 kHz narrowband IF filter + unmute BK4829 discriminator AF onto shared PA4 audio bus
     rf_wr(api, REG_43, 0x2058);
     rf_wr(api, REG_47, 0x6140);
     let fc_10hz = (st.freq_10khz as u32) * 1000;
@@ -139,22 +148,20 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
         st.rds_on = 2;
     }
 
-    // Start 9,500 Hz (8x 1187.5 bps) hardware ADC1 CH4 (PA4) baseband PCM capture
     let _ = api.call_op(Op::Aud, sub::aud::CAP_START as usize, 9500, 0);
 }
 
-/// Capture 6 back-to-back 64-sample chunks (384 contiguous samples = 40.4 ms = 48 RDS symbols,
-/// spanning nearly 2 full 26-bit RDS blocks without any inter-tick gap!), auto-lock to the
-/// strongest of 8 Manchester symbol phases, and decode 2x-confirmed PI + PS.
+/// Zero-gap continuous 8-chunk (512-sample = 53.9 ms = 64 contiguous RDS symbols!) PA4 capture.
+/// Uses an 8-sample overlap carry (`buf[0..8]` + `buf[8..72]`) so ZERO bits are ever dropped
+/// across chunk boundaries, allowing full 78-bit Block B -> Block D PS pairs to decode intact!
 fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
     if st.rds_on == 0 { return; }
 
-    // Gate out loud main-carrier sweeps before spending 40 ms capturing
     let dev = st.st.dev_raw & 0x0FFF;
     let dev_abs = if (dev & 0x800) != 0 { 4096 - dev } else { dev };
-    if dev_abs > 220 { return; }
+    if dev_abs > 320 { return; }
 
-    let mut pcm = [0i16; 64];
+    let mut buf = [0i16; 72];
     let mut phase = (st.rds_prev_s as usize) & 7;
     let mut best_p2p = 0i32;
     let mut shift = 0u32;
@@ -162,18 +169,22 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
     let mut valid_bits = 0u8;
 
     let mut chunk = 0u8;
-    while chunk < 6 {
-        let n = api.call_op(Op::Aud, sub::aud::CAP_READ as usize, pcm.as_mut_ptr() as usize, 64);
+    while chunk < 8 {
+        // Carry last 8 samples from previous chunk into buf[0..8] for bit-exact continuity!
+        if chunk > 0 {
+            let mut k = 0usize;
+            while k < 8 { buf[k] = buf[64 + k]; k += 1; }
+        }
+        let n = api.call_op(Op::Aud, sub::aud::CAP_READ as usize, buf[8..72].as_mut_ptr() as usize, 64);
         if n < 64 { break; }
 
         if chunk == 0 {
-            // Find strongest Manchester phase (0..8) + peak-to-peak amplitude on chunk 0
-            let mut mn = pcm[0];
-            let mut mx = pcm[0];
-            let mut i = 1usize;
-            while i < 64 {
-                if pcm[i] < mn { mn = pcm[i]; }
-                if pcm[i] > mx { mx = pcm[i]; }
+            let mut mn = buf[8];
+            let mut mx = buf[8];
+            let mut i = 9usize;
+            while i < 72 {
+                if buf[i] < mn { mn = buf[i]; }
+                if buf[i] > mx { mx = buf[i]; }
                 i += 1;
             }
             best_p2p = (mx as i32 - mn as i32) >> 7;
@@ -184,11 +195,11 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
                 let mut e = 0i32;
                 let mut s = 0usize;
                 while s < 7 {
-                    let b = ph + s * 8;
-                    let h0 = (pcm[b] as i32) + (pcm[b + 1] as i32)
-                        + (pcm[b + 2] as i32) + (pcm[b + 3] as i32);
-                    let h1 = (pcm[b + 4] as i32) + (pcm[b + 5] as i32)
-                        + (pcm[b + 6] as i32) + (pcm[b + 7] as i32);
+                    let b = 8 + ph + s * 8;
+                    let h0 = (buf[b] as i32) + (buf[b + 1] as i32)
+                        + (buf[b + 2] as i32) + (buf[b + 3] as i32);
+                    let h1 = (buf[b + 4] as i32) + (buf[b + 5] as i32)
+                        + (buf[b + 6] as i32) + (buf[b + 7] as i32);
                     e += (h0 - h1).abs();
                     s += 1;
                 }
@@ -198,14 +209,16 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
             st.rds_prev_s = phase as u16;
         }
 
-        // Correlate 7 contiguous symbols from this chunk at the locked phase
+        // Chunk 0 starts at 8 + phase (7 symbols); chunks 1..7 start at phase (8 exact contiguous symbols!)
+        let start = if chunk == 0 { 8 + phase } else { phase };
+        let count = if chunk == 0 { 7usize } else { 8usize };
         let mut s = 0usize;
-        while s < 7 {
-            let b = phase + s * 8;
-            let h0 = (pcm[b] as i32) + (pcm[b + 1] as i32)
-                + (pcm[b + 2] as i32) + (pcm[b + 3] as i32);
-            let h1 = (pcm[b + 4] as i32) + (pcm[b + 5] as i32)
-                + (pcm[b + 6] as i32) + (pcm[b + 7] as i32);
+        while s < count {
+            let b = start + s * 8;
+            let h0 = (buf[b] as i32) + (buf[b + 1] as i32)
+                + (buf[b + 2] as i32) + (buf[b + 3] as i32);
+            let h1 = (buf[b + 4] as i32) + (buf[b + 5] as i32)
+                + (buf[b + 6] as i32) + (buf[b + 7] as i32);
             let pol = u32::from(h0 >= h1);
             if valid_bits > 0 {
                 let bit = pol ^ prev_pol;

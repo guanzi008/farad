@@ -72,21 +72,30 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
 
     if st.rds_on != 0 {
         let mut p = copy_bytes(&mut b, 0, if st.rds_on == 1 { b"+57 " } else { b"-57 " });
-        if st.rds_pi != 0 {
-            p = copy_bytes(&mut b, p, b"PI:");
-            b[p] = HEX[((st.rds_pi >> 12) & 0xF) as usize];
-            b[p + 1] = HEX[((st.rds_pi >> 8) & 0xF) as usize];
-            b[p + 2] = HEX[((st.rds_pi >> 4) & 0xF) as usize];
-            b[p + 3] = HEX[(st.rds_pi & 0xF) as usize];
-            p += 4;
-            if st.rds_ps[0] != 0 {
-                b[p] = b' ';
-                p += 1;
+        let mut has_ps = false;
+        let mut k = 0usize;
+        while k < 8 { if st.rds_ps[k] != 0 { has_ps = true; break; } k += 1; }
+        if st.rds_pi != 0 || has_ps {
+            if st.rds_pi != 0 {
+                b[p] = HEX[((st.rds_pi >> 12) & 0xF) as usize];
+                b[p + 1] = HEX[((st.rds_pi >> 8) & 0xF) as usize];
+                b[p + 2] = HEX[((st.rds_pi >> 4) & 0xF) as usize];
+                b[p + 3] = HEX[(st.rds_pi & 0xF) as usize];
+                p += 4;
+                b[p] = b' '; p += 1;
+            }
+            if has_ps {
                 let mut k = 0usize;
-                while k < 8 && st.rds_ps[k] != 0 { b[p] = st.rds_ps[k]; p += 1; k += 1; }
+                while k < 8 {
+                    b[p] = if st.rds_ps[k] != 0 { st.rds_ps[k] } else { b'_' };
+                    p += 1;
+                    k += 1;
+                }
+            } else {
+                p = copy_bytes(&mut b, p, b"H");
+                p = push_u16_dec(&mut b, p, st.rds_hits as u16, 1);
             }
         } else {
-            // Live PA4 9.5kHz PCM debug telemetry: Symbols, CRC Hits, Peak-to-Peak amplitude
             b[p] = b'S'; p += 1;
             p = push_u16_dec(&mut b, p, st.rds_syms.min(999), 1);
             b[p] = b' '; b[p + 1] = b'H'; p += 2;
