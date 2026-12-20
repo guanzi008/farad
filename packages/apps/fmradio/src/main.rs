@@ -110,6 +110,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 if st.ducked != 0 { st.cfg.mute = 0; }
                 let _ = call_paged(api, PAGE_OPS, st, OPS_SAVE_PRESETS);
                 if st.bg_listen == 0 {
+                    let _ = call_paged(api, PAGE_RDS, st, 4);
                     let _ = TUNER.call(api, TUNER_OP_CLOSE, core::ptr::null());
                 }
             }

@@ -134,16 +134,25 @@ fn set_audio_iso(api: &KrxApiTable, st: &mut FmState, iso: bool) {
 }
 
 #[inline(never)]
-fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
+fn toggle_rds(api: &KrxApiTable, st: &mut FmState, mode: u8) {
+    // mode: 1 = toggle, 3 = stop inside FM Radio (preserve VHF LNA!), 4 = app exit (restore VFO)
+    let force_off = mode >= 3;
     if st.rds_on != 0 || force_off {
         if st.rds_on != 0 {
             let _ = api.call_op(Op::Aud, sub::aud::CAP_STOP as usize, 0, 0);
             let _ = api.prop_set(prop::RF_MONITOR, 0);
+            let _ = api.prop_set(prop::RF_AF_MODE, 0);
+            if mode != 4 {
+                set_audio_iso(api, st, false);
+            }
+        }
+        if mode == 4 {
             let saved_hz = (st.rds_saved_r38 as u32) | ((st.rds_saved_r39 as u32) << 16);
             if saved_hz != 0 {
                 rf_tune_hz(api, saved_hz, st.rds_saved_r43 as usize);
+                st.rds_saved_r38 = 0;
+                st.rds_saved_r39 = 0;
             }
-            set_audio_iso(api, st, false);
         }
         st.rds_on = 0;
         return;
@@ -322,9 +331,10 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut FmState) };
     match op as u8 {
-        1 => toggle_rds(api, st, false),
+        1 => toggle_rds(api, st, 1),
         2 => poll_pcm_rds(api, st),
-        _ => toggle_rds(api, st, true),
+        4 => toggle_rds(api, st, 4),
+        _ => toggle_rds(api, st, 3),
     }
     1
 }
