@@ -355,15 +355,13 @@ pub fn finish_fault_cleanup() {
         pcb.health.record_fault();
     }
     let _ = crate::orchestrator::reap_pid_resources(pid.0);
-    #[cfg(feature = "app_hibernation")]
-    {
-        let ino = super::native_runner::slot_ref().pkg_ino;
-        if ino != 0 {
-            super::swap::AppSwapManager::purge_swap(
-                (ino as usize) & 0x7F,
-                Some(crate::services::storage_mut()),
-            );
-        }
+    let ino = super::native_runner::slot_ref().pkg_ino;
+    if ino != 0 {
+        let _ = super::syscall::service::dispatch_kernel_hook(
+            ::abi::SVC_SWAP,
+            ::abi::SWAP_OP_CLEAR,
+            (ino as usize & 0x7F) as *const (),
+        );
     }
     super::native_runner::teardown_slot_and_hw(pid, false);
     #[cfg(feature = "filesystem")]

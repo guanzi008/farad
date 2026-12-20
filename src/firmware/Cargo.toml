@@ -62,7 +62,6 @@ filesystem = ["drivers/filesystem"]
 secure_fs = ["kernfs/secure_fs", "kernel/secure_fs"]
 passcode = ["secure_fs", "gfx/passcode"]
 i18n = ["filesystem"]
-app_hibernation = ["filesystem"]
 
 # 🎨 Display, Sound & Asset Bundles
 boot_assets = []

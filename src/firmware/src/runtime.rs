@@ -13,11 +13,8 @@ pub mod fault;
 pub mod loader;
 #[cfg(feature = "krx_native")]
 pub mod native_runner;
-#[cfg(any(test, feature = "app_hibernation"))]
-pub mod swap;
 #[cfg(feature = "krx_native")]
 pub mod syscall;
-
 pub use crate::data::arena::{
     TRANSIENT_ARENA_BYTES, TRANSIENT_ARENA_WORDS, arena_base_ptr, transient_arena_bytes_mut,
 };
@@ -26,8 +23,6 @@ pub use crate::data::arena::{
 pub use loader::*;
 #[cfg(feature = "krx_native")]
 pub use native_runner::*;
-#[cfg(any(test, feature = "app_hibernation"))]
-pub use swap::*;
 #[cfg(feature = "krx_native")]
 pub use syscall::*;
 

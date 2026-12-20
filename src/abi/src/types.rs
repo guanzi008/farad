@@ -1987,6 +1987,28 @@ pub const KRX_SYS_INFO_FLAG_HAS_BLUETOOTH: u16 = 1 << 8;
 
 /// Well-known `ServiceRegistry` ID for the Zone A push-notification daemon (`notifyd.dmn`).
 pub const SVC_NOTIFY: u16 = 0x4E54; // "NT"
+/// Well-known `ServiceRegistry` ID for the modular zero-wear swap daemon (`swap.dmn`).
+pub const SVC_SWAP: u16 = 0x5357; // "SW"
+pub const SWAP_OP_PUT: u32 = 1;
+pub const SWAP_OP_GET: u32 = 2;
+pub const SWAP_OP_CLEAR: u32 = 3;
+pub const SWAP_OP_STATS: u32 = 4;
+
+/// Fixed 16-byte (`2^4`) request descriptor passed to `SVC_SWAP` (`swap.dmn`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct KrxSwapReq {
+    /// Caller/actor key (`0..=127` foreground apps, `128..=255` Zone A daemons).
+    pub key: u16,
+    /// Payload length in bytes (`1..=480`).
+    pub len: u16,
+    /// Guest buffer pointer (`*const u8` for `PUT`, `*mut u8` for `GET`).
+    pub ptr: u32,
+    pub reserved: [u32; 2],
+}
+
+const _: () = assert!(core::mem::size_of::<KrxSwapReq>() == 16);
+
 /// Well-known `ServiceRegistry` ID for external RF tuner / coprocessor drivers
 /// (`bk1080.drv`, `si4732.drv`, `rda5807.drv`, `sx1278.drv`).
 pub const SVC_RF_TUNER: u16 = 0x5246; // "RF"

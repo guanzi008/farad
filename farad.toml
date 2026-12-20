@@ -37,7 +37,6 @@ usb_msc_fat = false     # 📁 Virtual FAT16 filesystem (Disabled - prefer CDC p
 filesystem = true       # 📂 KernFS flash filesystem
 secure_fs = false       # 🔒 Ascon-128 encrypted storage
 passcode = false        # 🔑 Security enclave boot PIN lock & KDF stretching
-app_hibernation = false # 📦 Two-tier KRX app hibernation (Tier-1 RAM RLE + Tier-2 KernFS /sys/swap/)
 
 [features.runtime]
 krx_native = true       # 🚀 Class N0/N1/P0 Thumb-1 Native & Structured-Leaf Execution

@@ -283,10 +283,9 @@ impl BgManager {
             if s.active && s.pkg_ino != 0 {
                 out[n] = s.pkg_ino;
                 n += 1;
-                // Evict cleanly (hibernating mutable tail when `app_hibernation` is enabled),
-                // without adding to `SUSPENDED_INOS` because we reload immediately.
-                #[cfg(feature = "app_hibernation")]
-                Self::hibernate_slot_tail(&s);
+                // Evict cleanly (hibernating mutable tail), without adding to `SUSPENDED_INOS`
+                // because we reload immediately.
+                Self::swap_slot_tail(&s, false);
                 Self::evict_slot(idx, false);
             }
         }
@@ -394,8 +393,7 @@ impl BgManager {
             return;
         }
         if suspend && s.pkg_ino != 0 {
-            #[cfg(feature = "app_hibernation")]
-            Self::hibernate_slot_tail(&s);
+            Self::swap_slot_tail(&s, false);
             Self::record_suspended_ino(s.pkg_ino);
         }
         if s.entry_point != 0 {
@@ -407,32 +405,8 @@ impl BgManager {
         }
     }
 
-    #[cfg(feature = "app_hibernation")]
-    fn hibernate_slot_tail(s: &BgSlot) {
-        let arena_base = crate::data::arena::arena_base_ptr() as usize;
-        let slot_start = arena_base + s.arena_off as usize;
-        let slot_end = arena_base + s.end_off();
-        let got = s.got_base as usize;
-        if got > slot_start && got < slot_end {
-            let len = slot_end - got;
-            if len <= 480 {
-                let tail = unsafe { core::slice::from_raw_parts(got as *const u8, len) };
-                let _ = super::swap::AppSwapManager::swap_out_tiered(
-                    0x80 | (s.pkg_ino as usize & 0x7F),
-                    tail,
-                    Some(crate::services::storage_mut()),
-                    super::swap::SwapPolicy::RamThenFlash,
-                );
-            }
-        }
-    }
-
-    /// Restore a previously hibernated Zone A daemon's mutable tail (zero-cost no-op if none).
-    #[cfg(feature = "app_hibernation")]
-    pub fn restore_slot_tail(slot_idx: usize) {
-        let Some(s) = slots_ref().get(slot_idx).copied() else {
-            return;
-        };
+    #[inline(never)]
+    fn swap_slot_tail(s: &BgSlot, is_in: bool) {
         if !s.active || s.pkg_ino == 0 {
             return;
         }
@@ -443,13 +417,31 @@ impl BgManager {
         if got > slot_start && got < slot_end {
             let len = slot_end - got;
             if len <= 480 {
-                let tail = unsafe { core::slice::from_raw_parts_mut(got as *mut u8, len) };
-                let _ = super::swap::AppSwapManager::swap_in_tiered(
-                    0x80 | (s.pkg_ino as usize & 0x7F),
-                    tail,
-                    Some(crate::services::storage_mut()),
+                let req = ::abi::KrxSwapReq {
+                    key: 0x80 | (s.pkg_ino & 0x7F),
+                    len: len as u16,
+                    ptr: got as u32,
+                    reserved: [0; 2],
+                };
+                let op = if is_in {
+                    ::abi::SWAP_OP_GET
+                } else {
+                    ::abi::SWAP_OP_PUT
+                };
+                let _ = super::syscall::service::dispatch_kernel_hook(
+                    ::abi::SVC_SWAP,
+                    op,
+                    &raw const req as *const (),
                 );
             }
+        }
+    }
+
+    /// Restore a previously hibernated Zone A daemon's mutable tail (zero-cost no-op if none).
+    #[inline(always)]
+    pub fn restore_slot_tail(slot_idx: usize) {
+        if let Some(s) = slots_ref().get(slot_idx).copied() {
+            Self::swap_slot_tail(&s, true);
         }
     }
 

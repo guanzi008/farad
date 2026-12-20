@@ -65,7 +65,6 @@ fn activate_bg_slot(
 ) -> Result<LoadedSlot, KrxLaunchError> {
     use super::background::BgManager;
     BgManager::activate(bg_slot_idx, entry_thumb, got_base);
-    #[cfg(feature = "app_hibernation")]
     BgManager::restore_slot_tail(bg_slot_idx);
     if let Some(pcb) = crate::orchestrator::proc_table_mut().find_mut(pid) {
         pcb.mem_bytes = dst_cap as u16;

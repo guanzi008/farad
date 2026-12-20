@@ -311,8 +311,34 @@ impl Orchestrator {
         crate::AppRegistry::unregister_dynamic();
     }
 
-    pub fn force_close_active_app(&mut self) {
+    #[inline(always)]
+    pub fn is_home_active(&self) -> bool {
         if self.active_app_id == APP_ID_LAUNCHER {
+            return true;
+        }
+        #[cfg(all(not(test), feature = "krx_native"))]
+        {
+            crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg")
+        }
+        #[cfg(not(all(not(test), feature = "krx_native")))]
+        false
+    }
+
+    fn return_to_home(&mut self) {
+        #[cfg(all(not(test), feature = "filesystem", feature = "krx_native"))]
+        if !crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg")
+            && crate::services::storage_mut()
+                .file_size("/apps/home.pkg")
+                .is_ok()
+            && launch_krx_shortcut("/apps/home.pkg")
+        {
+            return;
+        }
+        self.switch_app_internal(APP_ID_LAUNCHER, false);
+    }
+
+    pub fn force_close_active_app(&mut self) {
+        if self.is_home_active() {
             return;
         }
         let closing_app = self.active_app_id;
@@ -323,12 +349,12 @@ impl Orchestrator {
         self.lock_mgr.reset_input_tracking();
         self.nav_stack.clear();
         clear_krx_return_stack();
-        self.switch_app_internal(APP_ID_LAUNCHER, false);
         if closing_app >= crate::AppRegistry::count() {
             Self::reap_dynamic_app(closing_app);
         } else if let Some(pcb) = proc_table_mut().find_mut_by_app(closing_app) {
             pcb.set_state(ProcState::Stopped);
         }
+        self.return_to_home();
         // `switch_app_internal` already sinks MENU/5/EXIT; the trailing EXIT release of the
         // completed hold is therefore swallowed and can never pop Home or reach the launcher.
         crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Success);
@@ -341,9 +367,9 @@ impl Orchestrator {
     fn handle_f_key_action(&mut self, code: KeyCode) {
         self.lock_mgr.clear_f_active();
         if code == KeyCode::Exit {
-            if self.active_app_id != APP_ID_LAUNCHER {
+            if !self.is_home_active() {
                 self.nav_stack.clear();
-                self.switch_app_internal(APP_ID_LAUNCHER, false);
+                self.return_to_home();
                 crate::services::play_dialog_sound(
                     crate::services::melody::DialogSoundType::Success,
                 );
@@ -412,7 +438,7 @@ impl Orchestrator {
 
         let is_modal_active = crate::orchestrator::compositor::active_modal_mut().is_active();
         let can_sleep =
-            !self.lock_mgr.is_locked && self.active_app_id == APP_ID_LAUNCHER && !is_modal_active;
+            !self.lock_mgr.is_locked && self.is_home_active() && !is_modal_active;
 
         let cfg = crate::services::config();
         let intercepted = self.lock_mgr.handle_event(
@@ -685,7 +711,7 @@ impl Orchestrator {
     }
 
     fn pop_active_app(&mut self) {
-        if self.active_app_id == APP_ID_LAUNCHER {
+        if self.is_home_active() {
             return;
         }
         sink_modal_keys();
@@ -708,11 +734,15 @@ impl Orchestrator {
                 false
             };
             if prev != self.active_app_id && is_valid {
-                self.switch_app_internal(prev, false);
+                if prev == APP_ID_LAUNCHER {
+                    self.return_to_home();
+                } else {
+                    self.switch_app_internal(prev, false);
+                }
                 return;
             }
         }
-        self.switch_app_internal(APP_ID_LAUNCHER, false);
+        self.return_to_home();
     }
 
     #[cold]
@@ -916,66 +946,6 @@ impl Orchestrator {
         }
     }
 
-    #[cfg(feature = "app_hibernation")]
-    fn swap_app_state(
-        app_id: usize,
-        storage: Option<
-            &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-        >,
-        is_out: bool,
-    ) -> bool {
-        if app_id != APP_ID_LAUNCHER {
-            return false;
-        }
-        let ptr = crate::apps::AppRegistry::launcher_mut() as *mut crate::apps::LauncherApp;
-        let size = core::mem::size_of::<crate::apps::LauncherApp>();
-        if is_out {
-            let slice = unsafe { core::slice::from_raw_parts(ptr as *const u8, size) };
-            if let Ok(comp_len) = crate::runtime::AppSwapManager::swap_out_tiered(
-                app_id,
-                slice,
-                storage,
-                crate::runtime::SwapPolicy::RamThenFlash,
-            ) {
-                if let Some(pcb) = proc_table_mut().find_mut_by_app(app_id) {
-                    pcb.hibernate(comp_len);
-                }
-                return true;
-            }
-        } else {
-            let slice = unsafe { core::slice::from_raw_parts_mut(ptr as *mut u8, size) };
-            if crate::runtime::AppSwapManager::swap_in_tiered(app_id, slice, storage).is_ok() {
-                if let Some(pcb) = proc_table_mut().find_mut_by_app(app_id) {
-                    pcb.resume();
-                }
-                return true;
-            }
-        }
-        false
-    }
-
-    #[cfg(feature = "app_hibernation")]
-    #[inline(always)]
-    pub fn hibernate_app_state(
-        app_id: usize,
-        storage: Option<
-            &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-        >,
-    ) -> bool {
-        Self::swap_app_state(app_id, storage, true)
-    }
-
-    #[cfg(feature = "app_hibernation")]
-    #[inline(always)]
-    pub fn resume_app_state(
-        app_id: usize,
-        storage: Option<
-            &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-        >,
-    ) -> bool {
-        Self::swap_app_state(app_id, storage, false)
-    }
-
     pub fn switch_app(&mut self, app_id: usize) {
         self.switch_app_internal(app_id, true);
     }
@@ -1002,15 +972,7 @@ impl Orchestrator {
 
                     // Dynamic Max Foreground Apps & RAM cache trimming
                     let max_apps = kernel::sys::SystemDiagnostics::dynamic_max_foreground_apps();
-                    if let Some(_evicted_app) =
-                        self.nav_stack.trim_oldest(max_apps.saturating_sub(1))
-                    {
-                        #[cfg(feature = "app_hibernation")]
-                        Self::hibernate_app_state(
-                            _evicted_app,
-                            Some(crate::services::storage_mut()),
-                        );
-                    }
+                    let _ = self.nav_stack.trim_oldest(max_apps.saturating_sub(1));
                 }
                 self.previous_app = Some(self.active_app_id);
             }
@@ -1023,10 +985,6 @@ impl Orchestrator {
             self.lock_mgr.reset_input_tracking();
             self.lock_mgr.reset_hold_tracking();
             sink_modal_keys();
-
-            // Resume app if hibernated in Tier-1 RAM or Tier-2 KernFS swap
-            #[cfg(feature = "app_hibernation")]
-            Self::resume_app_state(app_id, Some(crate::services::storage_mut()));
 
             // Track process activation in PCB table
             let table = proc_table_mut();
@@ -1062,6 +1020,10 @@ impl Orchestrator {
             Shortcut::LaunchApp(id) => {
                 #[cfg(all(not(test), feature = "filesystem", feature = "krx_native"))]
                 {
+                    if id as usize == APP_ID_LAUNCHER {
+                        self.return_to_home();
+                        return;
+                    }
                     let pkg_path = match id as usize {
                         APP_ID_VFO => Some("/apps/vfo.pkg"),
                         APP_ID_SETTINGS => Some("/apps/settings.pkg"),
