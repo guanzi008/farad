@@ -126,7 +126,7 @@ fn post_krx_notify(
     );
 }
 
-#[cfg(feature = "krx_native")]
+#[cfg(all(feature = "krx_native", not(test)))]
 pub(crate) fn post_fw_toast(msg: &str, duration_ms: u16) {
     post_krx_notify(
         0x5453,

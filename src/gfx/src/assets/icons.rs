@@ -56,10 +56,10 @@ pub fn resolve_icon_8<'a>(id: u8, scratch: &'a mut [u8; 8]) -> Option<&'a [u8; 8
     None
 }
 
-/// Compact Tier-0 ROM core glyph IDs (~26 glyphs = ~208 B `.rodata`, saving ~610 B vs full
+/// Compact Tier-0 ROM core glyph IDs (29 glyphs = 232 B `.rodata`, saving ~590 B vs full
 /// 106-glyph `SYSTEM_ICONS_8` table). All remaining `abi::icon` glyphs stream from `/sys/icons.icn`.
 #[cfg(not(test))]
-const TIER0_IDS: [u8; 25] = [
+const TIER0_IDS: [u8; 29] = [
     icon::FOLDER,
     icon::CH,
     icon::VFO,
@@ -69,6 +69,10 @@ const TIER0_IDS: [u8; 25] = [
     icon::APP_TORCH,
     icon::APP_DIAG,
     icon::APP_ABOUT,
+    icon::CHECKBOX_OFF,
+    icon::CHECKBOX_ON,
+    icon::RADIO_OFF,
+    icon::RADIO_ON,
     icon::ARROW_RIGHT,
     icon::ARROW_LEFT,
     icon::GEAR,
@@ -243,13 +247,14 @@ pub const ICON_APP_TORCH: &[u8; 8] = sys(icon::APP_TORCH);
 pub const ICON_APP_DIAG: &[u8; 8] = sys(icon::APP_DIAG);
 pub const ICON_APP_ABOUT: &[u8; 8] = sys(icon::APP_ABOUT);
 
-pub const CHECKBOX_OFF: &[u8; 8] = FALLBACK_QMARK_8;
-pub const CHECKBOX_ON: &[u8; 8] = FALLBACK_QMARK_8;
-pub const RADIO_OFF: &[u8; 8] = FALLBACK_QMARK_8;
-pub const RADIO_ON: &[u8; 8] = FALLBACK_QMARK_8;
+pub const CHECKBOX_OFF: &[u8; 8] = sys(icon::CHECKBOX_OFF);
+pub const CHECKBOX_ON: &[u8; 8] = sys(icon::CHECKBOX_ON);
+pub const RADIO_OFF: &[u8; 8] = sys(icon::RADIO_OFF);
+pub const RADIO_ON: &[u8; 8] = sys(icon::RADIO_ON);
 pub const ARROW_RIGHT: &[u8; 8] = sys(icon::ARROW_RIGHT);
 pub const ARROW_LEFT: &[u8; 8] = sys(icon::ARROW_LEFT);
-pub const SELECT_ARROWS: &[u8; 8] = FALLBACK_QMARK_8;
+#[cfg(test)]
+pub const SELECT_ARROWS: &[u8; 8] = sys(icon::SELECT_ARROWS);
 pub const ICON_GEAR: &[u8; 8] = sys(icon::GEAR);
 pub const FILE_DOC: &[u8; 8] = sys(icon::FILE_DOC);
 pub const FILE_FOLDER: &[u8; 8] = sys(icon::FILE_FOLDER);
@@ -262,7 +267,8 @@ pub const ICON_DEVICE: &[u8; 8] = sys(icon::DEVICE);
 pub const ICON_APPS: &[u8; 8] = sys(icon::APPS);
 pub const ICON_SECURITY: &[u8; 8] = sys(icon::SECURITY);
 pub const ICON_SYSTEM: &[u8; 8] = sys(icon::SYSTEM);
-pub const ICON_UPLOAD: &[u8; 8] = FALLBACK_QMARK_8;
+#[cfg(test)]
+pub const ICON_UPLOAD: &[u8; 8] = sys(icon::UPLOAD);
 pub const ICON_HOME: &[u8; 8] = sys(icon::HOME);
 pub const ICON_MOON: &[u8; 8] = sys(icon::SLEEP);
 /// 8x8 aspect-compensated Globe icon for Language / Region settings.
