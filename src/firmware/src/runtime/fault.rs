@@ -75,6 +75,18 @@ pub fn clear_loaded_pkg() {
     st.loaded_pid = 0;
 }
 
+/// Active loaded foreground package path (stored in `.bss`, immune to `.uninit` stack overflow).
+#[inline(always)]
+pub fn loaded_pkg_path() -> &'static str {
+    let st = fault_state_mut();
+    let len = st.loaded_pkg.len as usize;
+    if len == 0 || len > st.loaded_pkg.buf.len() {
+        return "";
+    }
+    let bytes = unsafe { core::slice::from_raw_parts(st.loaded_pkg.buf.as_ptr(), len) };
+    utils::format::ascii_str(bytes).unwrap_or("")
+}
+
 /// Returns true when executing in Thread mode inside a fault-guarded KRX guest trampoline.
 #[cfg(all(target_arch = "arm", not(test)))]
 #[inline(always)]
@@ -328,7 +340,6 @@ pub fn finish_fault_cleanup() {
         return;
     }
 
-    let slot = super::native_runner::slot_mut();
     let pid = if fault.pid.0 != 0 {
         fault.pid
     } else {
@@ -336,12 +347,9 @@ pub fn finish_fault_cleanup() {
     };
     let app_name = super::native_runner::active_native_app_name();
 
-    // Prefer the `.bss` load-time path snapshot (immune to stack overflow into `NATIVE_SLOT`),
-    // falling back to `slot.pkg_path_str()` only when not snapshotted (e.g. unit tests).
+    // `.bss` load-time path snapshot is immune to stack overflow into `.uninit` (`NATIVE_SLOT`).
     if !st.loaded_pkg.is_empty() {
         st.fault_pkg = st.loaded_pkg;
-    } else {
-        st.fault_pkg.set(slot.pkg_path_str());
     }
     clear_loaded_pkg();
 
@@ -366,22 +374,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn corrupted_native_slot_pkg_path_never_panics_and_preserves_loaded_snapshot() {
+    fn loaded_pkg_snapshot_in_bss_survives_native_slot_corruption() {
         super::super::native_runner::init_native_slot();
-        let slot = super::super::native_runner::slot_mut();
-        slot.set_pkg_path("/apps/settings.pkg");
         note_loaded_pkg(kernel::proc::Pid(7), "/apps/settings.pkg");
-
-        // Simulate a Cortex-M0+ stack overflow clobbering `NATIVE_SLOT` fields with stack garbage.
-        slot.pkg_path.len = 0xFF;
-        slot.pkg_path.buf[0] = 0xFE;
-        assert_eq!(slot.pkg_path_str(), "");
+        assert_eq!(loaded_pkg_path(), "/apps/settings.pkg");
 
         // `.bss` load-time snapshot stays intact far below `_stack_end`.
         let st = fault_state_mut();
         assert_eq!(st.loaded_pid, 7);
         assert_eq!(st.loaded_pkg.as_str(), "/apps/settings.pkg");
         clear_loaded_pkg();
+        assert_eq!(loaded_pkg_path(), "");
         super::super::native_runner::init_native_slot();
     }
 }

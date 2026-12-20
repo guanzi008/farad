@@ -54,12 +54,16 @@ pub fn zone_b_base_ptr() -> *mut u8 {
     unsafe { arena_base_ptr().add(zone_a_used_bytes()) }
 }
 
+/// Remaining contiguous Zone B byte span above active Zone A services/caches.
+#[inline(always)]
+pub fn zone_b_free_bytes() -> usize {
+    TRANSIENT_ARENA_BYTES.saturating_sub(zone_a_used_bytes())
+}
+
 /// Maximum byte span available to Zone B's P1 v2 demand-paged cache without overlapping Zone A.
 #[inline(always)]
 pub fn zone_b_cache_bytes() -> usize {
-    TRANSIENT_ARENA_BYTES
-        .saturating_sub(zone_a_used_bytes())
-        .min(4096)
+    zone_b_free_bytes().min(4096)
 }
 
 #[inline(always)]

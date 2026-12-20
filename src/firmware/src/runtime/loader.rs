@@ -305,40 +305,23 @@ fn setup_paged_slot(
     Ok(pending)
 }
 
-/// Shared header validation, capability/RAM check, and 3-Zone package loader.
 #[inline(never)]
-fn load_krx_into_slot(
+fn validate_and_reclaim<'a>(
     storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
     path: &str,
+    summary: &'a kernel::runtime::KrxSummary<'a>,
     enforce_caps: bool,
-    spawn: bool,
-    start_arg: u32,
-) -> Result<LoadedSlot, KrxLaunchError> {
+    is_bg: bool,
+) -> Result<
+    (
+        &'a kernel::runtime::SectionExecution,
+        kernel::runtime::KrxProfile,
+        usize,
+        ::abi::CapabilitySet,
+    ),
+    KrxLaunchError,
+> {
     use super::background::BgManager;
-    const HDR_RESERVE: usize = kernel::runtime::KrxPreamble::MAX_HEADER_SIZE;
-    const SUMMARY_RESERVE: usize =
-        (core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7;
-    // Tear down any running foreground app BEFORE writing the new header into the arena's
-    // scratch tail (protecting >5 KiB apps during KRX_EV_EXIT) and BEFORE sampling `zone_a_off`
-    // (preventing `lang::unbind_app()` from allocating `LangArenaCache` under the new app).
-    let is_bg_path = path.as_bytes().last().is_some_and(|&b| matches!(b, b'n' | b'c' | b'v'));
-    if spawn && !is_bg_path && super::native_runner::slot_ref().is_loaded {
-        let old_pid = super::native_runner::slot_ref().pid;
-        unsafe { super::native_runner::native_on_exit_inner(false) };
-        if old_pid.0 != 0 {
-            crate::orchestrator::reap_pid_only(old_pid);
-        }
-    }
-    let (hdr_buf, summary) = super::read_krx_summary_in_scratch(storage, path)?;
-    // Capture inode + file size right after summary read (0 extra path walks on flash).
-    let (cached_ino, cached_fsz) = storage
-        .cur_inode_extents(&mut [])
-        .map_or((0, 0), |e| (e.0, e.2));
-    let header_len = summary.preamble.header_len as usize;
-    let is_bg = spawn && summary.exec_type.is_service_or_daemon();
-    if is_bg && let Some(existing_idx) = BgManager::find_slot_by_ino(cached_ino) {
-        return Ok(LoadedSlot::Background(existing_idx));
-    }
     let mut zone_a_off = crate::data::arena::zone_a_used_bytes();
     let mut user_grant = 0u32;
     let mut cap_mask = u32::MAX;
@@ -386,6 +369,45 @@ fn load_krx_into_slot(
         Err(e) => return Err(e),
     };
     let required_caps = ::abi::CapabilitySet::from_raw(summary.caps.raw() & cap_mask);
+    Ok((exec, profile, zone_a_off, required_caps))
+}
+
+/// Shared header validation, capability/RAM check, and 3-Zone package loader.
+#[inline(never)]
+fn load_krx_into_slot(
+    storage: &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+    path: &str,
+    enforce_caps: bool,
+    spawn: bool,
+    start_arg: u32,
+) -> Result<LoadedSlot, KrxLaunchError> {
+    use super::background::BgManager;
+    const HDR_RESERVE: usize = kernel::runtime::KrxPreamble::MAX_HEADER_SIZE;
+    const SUMMARY_RESERVE: usize =
+        (core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7;
+    // Tear down any running foreground app BEFORE writing the new header into the arena's
+    // scratch tail (protecting >5 KiB apps during KRX_EV_EXIT) and BEFORE sampling `zone_a_off`
+    // (preventing `lang::unbind_app()` from allocating `LangArenaCache` under the new app).
+    let is_bg_path = path.as_bytes().last().is_some_and(|&b| matches!(b, b'n' | b'c' | b'v'));
+    if spawn && !is_bg_path && super::native_runner::slot_ref().is_loaded {
+        let old_pid = super::native_runner::slot_ref().pid;
+        unsafe { super::native_runner::native_on_exit_inner(false) };
+        if old_pid.0 != 0 {
+            crate::orchestrator::reap_pid_only(old_pid);
+        }
+    }
+    let (hdr_buf, summary) = super::read_krx_summary_in_scratch(storage, path)?;
+    // Capture inode + file size right after summary read (0 extra path walks on flash).
+    let (cached_ino, cached_fsz) = storage
+        .cur_inode_extents(&mut [])
+        .map_or((0, 0), |e| (e.0, e.2));
+    let header_len = summary.preamble.header_len as usize;
+    let is_bg = spawn && summary.exec_type.is_service_or_daemon();
+    if is_bg && let Some(existing_idx) = BgManager::find_slot_by_ino(cached_ino) {
+        return Ok(LoadedSlot::Background(existing_idx));
+    }
+    let (exec, profile, mut zone_a_off, required_caps) =
+        validate_and_reclaim(storage, path, summary, enforce_caps, is_bg)?;
     let pay_sz = exec.payload_size as usize;
 
     let raw_name = summary.title.unwrap_or("App");
@@ -524,7 +546,6 @@ fn load_krx_into_slot(
         slot.profile = profile;
         slot.got_base = got_base;
         slot.caps = required_caps;
-        slot.set_pkg_path(path);
         slot.inline_bmap_len = 0;
         slot.pkg_ino = cached_ino;
         slot.arena_off = dst_off as u16;
@@ -626,7 +647,8 @@ pub fn try_launch_boot_module(
 
 #[cfg(feature = "filesystem")]
 fn spawn_apps_matching(inos: Option<&[u16; super::background::MAX_BG_SLOTS]>) {
-    let mut paths = [*b"/apps/\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"; super::background::MAX_BG_SLOTS];
+    // Store bare <= 16 B filenames (`96 B` instead of `144 B` full paths) to keep boot/resume stack lean.
+    let mut names = [[0u8; 16]; super::background::MAX_BG_SLOTS];
     let mut n = 0usize;
     let _ = crate::services::storage_mut().list_dir("/apps", 0, &mut |name, size, _, is_dir, ino| {
         let b = name.as_bytes();
@@ -635,15 +657,17 @@ fn spawn_apps_matching(inos: Option<&[u16; super::background::MAX_BG_SLOTS]>) {
         } else {
             b.ends_with(b".dmn")
         };
-        if !is_dir && size != 0 && b.len() <= 18 && matched {
-            paths[n][6..6 + b.len()].copy_from_slice(b);
+        if !is_dir && size != 0 && b.len() <= 16 && matched {
+            names[n][..b.len()].copy_from_slice(b);
             n += 1;
         }
-        n < paths.len()
+        n < names.len()
     });
-    for p in &paths[..n] {
-        let len = p.iter().position(|&b| b == 0).unwrap_or(24);
-        if let Some(path) = utils::format::ascii_str(&p[..len]) {
+    for name in &names[..n] {
+        let len = name.iter().position(|&b| b == 0).unwrap_or(16);
+        let mut path_buf = *b"/apps/\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
+        path_buf[6..6 + len].copy_from_slice(&name[..len]);
+        if let Some(path) = utils::format::ascii_str(&path_buf[..6 + len]) {
             let _ = launch_krx_package(path, 0);
         }
     }

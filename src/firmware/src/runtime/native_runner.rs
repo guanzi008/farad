@@ -61,26 +61,10 @@ pub(crate) struct NativeExecSlot {
     // ── Cold arrays & sub-structs at tail ───────────────────────────────────
     #[cfg(feature = "krx_paged")]
     pub(crate) inline_bmap: [kernel::runtime::BlockEntry; INLINE_BMAP_CAP],
-    pub(crate) pkg_path: utils::format::InlineStr<31>,
     pub(crate) status_bar: kernel::proc::abi::KrxStatusBar,
 }
 
 impl NativeExecSlot {
-    #[inline]
-    pub(crate) fn pkg_path_str(&self) -> &str {
-        let len = self.pkg_path.len as usize;
-        if len > self.pkg_path.buf.len() {
-            return "";
-        }
-        let bytes = unsafe { core::slice::from_raw_parts(self.pkg_path.buf.as_ptr(), len) };
-        utils::format::ascii_str(bytes).unwrap_or("")
-    }
-
-    #[inline(always)]
-    pub(crate) fn set_pkg_path(&mut self, path: &str) {
-        self.pkg_path.set(path);
-    }
-
     #[inline(never)]
     pub(crate) fn arena_base(&self) -> usize {
         crate::data::arena::arena_base_ptr() as usize + self.arena_off as usize
@@ -334,7 +318,7 @@ fn read_slot_pkg_bytes(
     let res = if slot.pkg_ino >= 2 {
         storage.read_ino_at(slot.pkg_ino, offset, dst)
     } else {
-        storage.read_file_at(slot.pkg_path.as_str(), offset, dst)
+        storage.read_file_at(super::fault::loaded_pkg_path(), offset, dst)
     };
     res == Ok(dst.len())
 }
@@ -778,15 +762,13 @@ fn take_pending_start_arg() -> u32 {
 
 #[inline(always)]
 pub fn active_pkg_matches(path: &str) -> bool {
-    let slot = slot_ref();
-    slot.is_loaded && slot.pkg_path.as_bytes() == path.as_bytes()
+    slot_ref().is_loaded && super::fault::loaded_pkg_path().as_bytes() == path.as_bytes()
 }
 
 #[inline(always)]
 pub fn active_pkg_path() -> &'static str {
-    let slot = slot_ref();
-    if slot.is_loaded {
-        slot.pkg_path.as_str()
+    if slot_ref().is_loaded {
+        super::fault::loaded_pkg_path()
     } else {
         ""
     }

@@ -160,7 +160,17 @@ impl BgManager {
     /// Returns `true` if at least one Zone A daemon is queued for automatic respawn.
     #[inline(always)]
     pub fn has_suspended() -> bool {
-        suspended_mut().iter().any(|&v| v != 0)
+        Self::suspended_count() > 0
+    }
+
+    /// Number of Zone A daemons currently suspended awaiting Zone B return to idle.
+    #[inline(always)]
+    pub fn suspended_count() -> usize {
+        let mut n = 0usize;
+        for &v in suspended_mut().iter() {
+            n += usize::from(v != 0);
+        }
+        n
     }
 
     /// Atomically take and clear all suspended daemon inodes.
@@ -756,7 +766,7 @@ impl BgManager {
         let mut has_ov = false;
         for idx in Self::prio_order() {
             let idx = idx as usize;
-            let reason = {
+            let (reason, is_safety) = {
                 let s = &mut slots_mut()[idx];
                 if s.active && (s.wake_mask & ::abi::sub::wake::OVERLAY) != 0 {
                     has_ov = true;
@@ -769,9 +779,10 @@ impl BgManager {
                 if (r & ::abi::sub::wake::TICK) != 0 {
                     s.last_tick_ms = now_ms;
                 }
-                r
+                (r, s.priority == Priority::Safety)
             };
-            if kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256 {
+            let min_margin = if is_safety { 256 } else { 320 };
+            if kernel::sys::SystemDiagnostics::stack_margin_bytes() < min_margin {
                 continue;
             }
             let tick_ev = kernel::proc::abi::KrxEvent {
