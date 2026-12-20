@@ -236,7 +236,15 @@ fn step_vm(api: &KrxApiTable, st: &mut ScriptState) -> u32 {
                     BI_KEYS => push(st, api.call_op(Op::IoKey, sub::io_key::MATRIX as usize, 0, 0) as i32),
                     BI_TICK => push(st, st.tick_ctr as i32),
                     BI_ABS => push(st, st.bi_args[0].abs()),
-                    _ => return if bi < 36 { 2 } else { 3 },
+                    _ => {
+                        return if bi < 36 {
+                            PAGE_BI as u32
+                        } else if bi < 57 {
+                            PAGE_BI2 as u32
+                        } else {
+                            PAGE_BI3 as u32
+                        };
+                    }
                 }
             }
             OP_UCALL => {

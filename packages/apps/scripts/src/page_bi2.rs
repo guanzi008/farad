@@ -68,7 +68,7 @@ fn val_slice<'a>(api: &KrxApiTable, pool: &'a [u8], v: i32, tmp: &'a mut [u8; 12
 
 fn exec_bi2(api: &KrxApiTable, st: &mut ScriptState) {
     let bi = st.bi_id;
-    if bi < 36 || bi >= BI_COUNT {
+    if bi < 36 || bi >= 57 {
         return;
     }
     let req = unsafe { *BI2_PERM.get_unchecked((bi - 36) as usize) };

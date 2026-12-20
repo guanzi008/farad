@@ -21,6 +21,7 @@ pub const PAGE_GFX: u8 = 10;
 pub const PAGE_BLOCK: u8 = 11;
 pub const PAGE_BI2: u8 = 12;
 pub const PAGE_TOOLBOX: u8 = 13;
+pub const PAGE_BI3: u8 = 14;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -152,7 +153,22 @@ pub const BI_SHL: u8 = 53;
 pub const BI_SHR: u8 = 54;
 pub const BI_BT_TX: u8 = 55;
 pub const BI_BT_RX: u8 = 56;
-pub const BI_COUNT: u8 = 57;
+pub const BI_SQRT: u8 = 57;
+pub const BI_SIN: u8 = 58;
+pub const BI_COS: u8 = 59;
+pub const BI_MAP: u8 = 60;
+pub const BI_POW: u8 = 61;
+pub const BI_SIGN: u8 = 62;
+pub const BI_BNOT: u8 = 63;
+pub const BI_BTEST: u8 = 64;
+pub const BI_BSET: u8 = 65;
+pub const BI_BCLR: u8 = 66;
+pub const BI_STRLEN: u8 = 67;
+pub const BI_STRBYTE: u8 = 68;
+pub const BI_STRCMP: u8 = 69;
+pub const BI_VFO: u8 = 70;
+pub const BI_TEMP: u8 = 71;
+pub const BI_COUNT: u8 = 72;
 pub const MAX_LINE_MAP: usize = 16;
 pub const MAX_UNDO: usize = 48;
 
@@ -263,22 +279,24 @@ pub fn win_slot(st: &ScriptState, idx: u8) -> usize {
     (idx.wrapping_sub(st.win_base) as usize) & (WIN_SCRIPTS - 1)
 }
 
-/// Build a flat, non-nested sandboxed data path `/data/<name>` (max 14-char name, no traversal).
+/// Build a flat sandboxed data path `/user/<name>.dat` using existing `/user/` (zero new folders,
+/// max 10-char name, no path traversal, isolated from `.ch`/`.vfo`/`.ct`/`.zn`).
 #[inline(never)]
 pub fn build_flat_data_path(path_buf: &mut [u8], name: &[u8]) -> usize {
-    if name.is_empty() || name.len() > 14 {
+    if name.is_empty() || name.len() > 10 {
         return 0;
     }
     let mut i = 0usize;
     while i < name.len() {
         let b = byte_at(name, i);
-        if b == b'/' || b == b'\\' || (b == b'.' && i + 1 < name.len() && byte_at(name, i + 1) == b'.') {
+        if b == b'/' || b == b'\\' || b == b'.' {
             return 0;
         }
         i += 1;
     }
-    let p = copy_bytes(path_buf, 0, b"/data/");
-    copy_bytes(path_buf, p, name)
+    let p = copy_bytes(path_buf, 0, b"/user/");
+    let p = copy_bytes(path_buf, p, name);
+    copy_bytes(path_buf, p, b".dat")
 }
 
 #[inline(never)]

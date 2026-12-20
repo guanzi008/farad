@@ -115,12 +115,12 @@ fn open_edit_sheet(api: &KrxApiTable) {
 
 #[inline(never)]
 fn open_snip_sheet(api: &KrxApiTable, st: &mut ScriptState) {
-    // Clear toolbox submenu state (high nibble of edit_t9_mode) and open root folder sheet.
+    // Clear snippet folder state (high nibble of edit_t9_mode) and open minimalist NumWorks-style categories.
     st.edit_t9_mode &= 3;
     api.show_sheet(
         MODAL_EDIT_SNIP,
-        b"Toolbox",
-        b"Flow & Loops\0Radio & RF\0Graphics & UI\0System & IO\0Math & Bits\0Files (/data/)\0Templates\0",
+        b"Snippets",
+        b"Loops\0Radio\0Graphics\0System\0Math\0Files\0Templates\0",
         0,
         false,
     );

@@ -11,7 +11,7 @@ mod shared;
 use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice};
 use shared::*;
 
-const CAT_TITLES: &[u8] = b"Flow\0Radio\0Gfx & UI\0System\0Math\0Files\0Templates\0";
+const CAT_TITLES: &[u8] = b"Loops\0Radio\0Graphics\0System\0Math\0Files\0Templates\0";
 
 /// All 7 nested folders packed in one PIC-safe byte table (`\x02` separates folders, `\0` items, `\x01` cursor).
 const FOLDERS: &[u8] = b"\
