@@ -227,6 +227,78 @@ impl BgManager {
         (max_end + 7) & !7
     }
 
+    /// Total live bytes actually occupied by active Zone A slots (excluding fragmented holes).
+    pub fn live_bytes() -> usize {
+        let mut sum = 0usize;
+        for s in slots_ref() {
+            if s.active {
+                sum += s.arena_len as usize;
+            }
+        }
+        (sum + 7) & !7
+    }
+
+    /// Returns `true` when Zone A contains reclaimable hole bytes below a live slot and at least
+    /// one active slot is backed by a KernFS inode (`pkg_ino != 0`) so compaction can reload it.
+    pub fn is_fragmented() -> bool {
+        let used = Self::zone_a_used_bytes();
+        let live = Self::live_bytes();
+        used > live && slots_ref().iter().any(|s| s.active && s.pkg_ino != 0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn compact_in_place_for_test() {
+        let mut cursor = 0usize;
+        for idx in Self::prio_order() {
+            let s = &mut slots_mut()[idx as usize];
+            if s.active && s.pkg_ino != 0 {
+                s.arena_off = cursor as u16;
+                cursor = (cursor + s.arena_len as usize + 7) & !7;
+            }
+        }
+    }
+    /// cleanly unloads all KernFS-backed active slots and returns their `pkg_ino`s in descending
+    /// priority order (`Safety > Capture > Radio > Ui > Idle`) so reloading packs high-priority
+    /// services at `[0..]` and eliminates every fragmented hole.
+    #[inline(never)]
+    pub fn prepare_compact_inos() -> ([u16; MAX_BG_SLOTS], usize) {
+        let mut out = [0u16; MAX_BG_SLOTS];
+        if super::native_runner::slot_ref().is_loaded
+            || Self::active_bg_slot().is_some()
+            || !Self::is_fragmented()
+        {
+            return (out, 0);
+        }
+        #[cfg(feature = "filesystem")]
+        crate::services::lang::reset_arena_cache();
+
+        let mut n = 0usize;
+        for idx in Self::prio_order() {
+            let idx = idx as usize;
+            let s = slots_ref()[idx];
+            if s.active && s.pkg_ino != 0 {
+                out[n] = s.pkg_ino;
+                n += 1;
+                // Evict cleanly (hibernating mutable tail when `app_hibernation` is enabled),
+                // without adding to `SUSPENDED_INOS` because we reload immediately.
+                #[cfg(feature = "app_hibernation")]
+                Self::hibernate_slot_tail(&s);
+                if s.entry_point != 0 {
+                    let _ = Self::invoke_slot_op(
+                        idx,
+                        kernel::proc::abi::KRX_OP_EXIT,
+                        core::ptr::null(),
+                    );
+                }
+                Self::stop_pid(s.pid);
+                if s.pid.0 != 0 {
+                    crate::orchestrator::reap_pid_only(s.pid);
+                }
+            }
+        }
+        (out, n)
+    }
+
     #[inline(always)]
     fn zone_a_limit() -> usize {
         let fg = super::native_runner::slot_ref();
@@ -577,14 +649,18 @@ impl BgManager {
         true
     }
 
-    /// Reclaim Zone A RAM from the top watermark downward until at least `needed_zone_b` bytes are
-    /// available for a foreground app (never evicting `Priority::Safety`). Evicts the rebuildable
-    /// `.lng` arena cache first, then suspends highest-`end_off` non-`Safety` daemons cleanly
-    /// (`KRX_OP_EXIT` + atomic reap + suspend record for automatic respawn). Returns the new
-    /// `zone_a_used_bytes()`.
+    /// Reclaim Zone A RAM until at least `needed_zone_b` bytes are available for a foreground app
+    /// (never evicting `Priority::Safety`):
+    /// 1. Evicts rebuildable `.lng` cache first (zero service disruption).
+    /// 2. If Zone A is fragmented and compacting holes alone satisfies `needed_zone_b`, compacts
+    ///    without suspending ANY service.
+    /// 3. Suspends lowest-priority non-`Safety` slots first (`Idle` before `Ui` before `Radio`,
+    ///    ties broken by highest `end_off`), recording their inodes for auto-respawn, and compacts
+    ///    any surviving higher-priority slots down to `[0..]` so e.g. `bk1080.drv` (`Radio`)
+    ///    coexists with `fmradio.pkg` even if it originally loaded above `notifyd.dmn` (`Idle`).
     #[inline(never)]
     pub fn reclaim_for_foreground(needed_zone_b: usize) -> usize {
-        // 1. Always evict the rebuildable `.lng` cache before suspending any live service.
+        // 1. Always evict the rebuildable `.lng` cache before touching any live service.
         #[cfg(feature = "filesystem")]
         if crate::data::arena::TRANSIENT_ARENA_BYTES
             .saturating_sub(crate::data::arena::zone_a_used_bytes())
@@ -593,13 +669,39 @@ impl BgManager {
         {
             crate::services::lang::reset_arena_cache();
         }
+        // 2. If compacting fragmented holes alone frees enough Zone B, keep ALL services alive!
+        #[cfg(feature = "filesystem")]
+        if crate::data::arena::TRANSIENT_ARENA_BYTES
+            .saturating_sub(crate::data::arena::zone_a_used_bytes())
+            < needed_zone_b
+            && crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(Self::live_bytes())
+                >= needed_zone_b
+            && Self::is_fragmented()
+        {
+            super::loader::compact_zone_a();
+        }
+        // 3. Suspend lowest-priority non-Safety slots until live bytes fit, then compact if needed.
         loop {
             let used = crate::data::arena::zone_a_used_bytes();
             if crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(used) >= needed_zone_b {
                 return used;
             }
-            // Pick the active non-Safety slot with the highest end_off (ties broken by lowest priority)
-            // so evicting it directly lowers the Zone A watermark.
+            // If surviving live bytes ALREADY fit once holes are compacted, compact now!
+            #[cfg(feature = "filesystem")]
+            if crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(Self::live_bytes())
+                >= needed_zone_b
+                && Self::is_fragmented()
+            {
+                super::loader::compact_zone_a();
+                let compacted = crate::data::arena::zone_a_used_bytes();
+                if compacted < used {
+                    continue;
+                }
+            }
+            // Pick the lowest-priority active non-Safety slot (ties broken by highest end_off).
+            // When `pkg_ino == 0` (synthetic test slots that cannot reload), prefer highest end_off
+            // so evicting directly lowers the watermark.
+            let can_compact = slots_ref().iter().any(|s| s.active && s.pkg_ino != 0);
             let mut victim: Option<usize> = None;
             for (idx, s) in slots_ref().iter().enumerate() {
                 if !s.active || s.priority == Priority::Safety {
@@ -609,9 +711,14 @@ impl BgManager {
                     None => true,
                     Some(v) => {
                         let cur = &slots_ref()[v];
-                        s.end_off() > cur.end_off()
-                            || (s.end_off() == cur.end_off()
-                                && (s.priority as u8) < (cur.priority as u8))
+                        if can_compact {
+                            (s.priority as u8) < (cur.priority as u8)
+                                || (s.priority == cur.priority && s.end_off() > cur.end_off())
+                        } else {
+                            s.end_off() > cur.end_off()
+                                || (s.end_off() == cur.end_off()
+                                    && (s.priority as u8) < (cur.priority as u8))
+                        }
                     }
                 };
                 if replace {
@@ -624,7 +731,7 @@ impl BgManager {
                 return used;
             }
             let after = crate::data::arena::zone_a_used_bytes();
-            if after >= used {
+            if after >= used && !Self::is_fragmented() {
                 return after;
             }
         }
@@ -1469,6 +1576,75 @@ pub(crate) mod tests {
 
         super::super::native_runner::init_native_slot();
         super::super::fault::clear_loaded_pkg();
+        BgManager::reset();
+    }
+
+    #[test]
+    fn zone_a_priority_eviction_and_compaction_preserves_radio_driver_above_idle_daemon() {
+        let _guard = BgTestGuard::lock();
+        super::super::native_runner::init_native_slot();
+        BgManager::reset();
+
+        // Simulate boot: notifyd.dmn (Idle, 1840 B) loads at [0..1840), then bk1080.drv
+        // (Radio, 1920 B) loads above it at [1840..3760).
+        let (s_idle, off_idle) = BgManager::alloc_slot(
+            Pid(50),
+            KrxExecType::Daemon,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            1840,
+            100,
+        )
+        .unwrap();
+        BgManager::set_slot_ino(s_idle, 201);
+        assert_eq!(off_idle, 0);
+
+        let (s_radio, off_radio) = BgManager::alloc_slot(
+            Pid(51),
+            KrxExecType::Driver,
+            Priority::Radio,
+            CapabilitySet::NONE,
+            1920,
+            100,
+        )
+        .unwrap();
+        BgManager::set_slot_ino(s_radio, 202);
+        assert_eq!(off_radio, 1840);
+        assert_eq!(BgManager::zone_a_used_bytes(), 3760);
+        assert_eq!(BgManager::live_bytes(), 3760);
+        assert!(!BgManager::is_fragmented());
+
+        // Foreground fmradio.pkg needs 3,912 B. Priority-first eviction suspends Idle (201)
+        // FIRST and compacts surviving Radio (202) down to offset 0, yielding 4,224 B >= 3,912 B.
+        let after = BgManager::reclaim_for_foreground(3912);
+        assert_eq!(after, 1920);
+        assert!(BgManager::has_suspended());
+        let susp = BgManager::take_suspended_inos();
+        assert!(susp.contains(&201), "Idle notifyd.dmn must be suspended first");
+        assert!(!susp.contains(&202), "Radio bk1080.drv must survive when live bytes fit");
+        assert_eq!(BgManager::active_count(), 1);
+        assert_eq!(BgManager::live_bytes(), 1920);
+        assert!(!BgManager::is_fragmented());
+        assert!(crate::data::arena::zone_b_free_bytes() >= 3912);
+
+        // Also verify `prepare_compact_inos` preserves descending priority order (`Safety > Radio`).
+        let (s_safe, _) = BgManager::alloc_slot(
+            Pid(53),
+            KrxExecType::Service,
+            Priority::Safety,
+            CapabilitySet::NONE,
+            512,
+            100,
+        )
+        .unwrap();
+        BgManager::set_slot_ino(s_safe, 203);
+        assert!(BgManager::stop_pid(Pid(51)));
+        assert!(BgManager::is_fragmented());
+        let (inos, cnt) = BgManager::prepare_compact_inos();
+        assert_eq!(cnt, 1);
+        assert_eq!(inos[0], 203);
+        assert_eq!(BgManager::active_count(), 0);
+
         BgManager::reset();
     }
 }
