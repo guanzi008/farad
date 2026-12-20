@@ -17,9 +17,10 @@ use kernel::runtime::fault::{AppFault, Exception};
 #[unsafe(no_mangle)]
 pub static mut GUEST_IN_FLIGHT: u8 = 0;
 
-/// Saved host MSP inside `invoke_krx_trampoline` so `krx_fault_landing` can unwind cleanly.
+/// Saved host MSP stack inside `invoke_krx_trampoline` (depth 0 = outer guest, depth 1 = nested
+/// Zone A hook invoked from a Zone B syscall) so a faulting service unwinds only its own frame.
 #[unsafe(no_mangle)]
-pub static mut FAULT_HOST_SP: u32 = 0;
+pub static mut FAULT_HOST_SP: [u32; 2] = [0; 2];
 
 /// Guest GOT base (`r9`) passed to `invoke_krx_trampoline`.
 #[unsafe(no_mangle)]
@@ -48,6 +49,9 @@ fn fault_state_mut() -> &'static mut FaultState {
 }
 
 fn current_fault_pid(st: &FaultState) -> kernel::proc::Pid {
+    if let Some(bg) = super::background::BgManager::active_bg_slot() {
+        return bg.pid;
+    }
     if st.loaded_pid != 0 {
         kernel::proc::Pid(st.loaded_pid)
     } else {
@@ -78,7 +82,10 @@ pub fn can_contain_guest_in_thread() -> bool {
     let ipsr: u32;
     unsafe {
         core::arch::asm!("mrs {}, IPSR", out(reg) ipsr, options(nomem, nostack));
-        (ipsr & 0x3F) == 0 && GUEST_IN_FLIGHT != 0 && FAULT_HOST_SP != 0
+        let depth = GUEST_IN_FLIGHT;
+        (ipsr & 0x3F) == 0
+            && depth != 0
+            && FAULT_HOST_SP[(depth.saturating_sub(1) as usize).min(1)] != 0
     }
 }
 
@@ -87,10 +94,12 @@ pub fn can_contain_guest_in_thread() -> bool {
 #[cfg(all(target_arch = "arm", not(test)))]
 #[inline(never)]
 pub unsafe fn unwind_guest_fault(kind: Exception, op: u8) -> ! {
-    unsafe {
+    let target_sp = unsafe {
         cortex_m::interrupt::disable();
-        GUEST_IN_FLIGHT = 0;
-    }
+        let next_depth = GUEST_IN_FLIGHT.saturating_sub(1);
+        GUEST_IN_FLIGHT = next_depth;
+        FAULT_HOST_SP[(next_depth as usize).min(1)]
+    };
     <bsp::BspSafety as bsp::BoardSafety>::emergency_tx_off(&mut bsp::BspSafety);
     let st = fault_state_mut();
     st.active = AppFault {
@@ -102,15 +111,13 @@ pub unsafe fn unwind_guest_fault(kind: Exception, op: u8) -> ! {
         _pad2: 0,
         addr: 0,
     };
-    // Rewind MSP to `FAULT_HOST_SP` first so `paint_stack` paints safely below the host frame.
+    // Rewind MSP to the faulting frame's saved host SP first so `paint_stack` paints safely below it.
     unsafe {
         core::arch::asm!(
-            "ldr r0, ={host_sp}",
-            "ldr r0, [r0]",
             "mov sp, r0",
             "bl {paint}",
             "bl {landing}",
-            host_sp = sym FAULT_HOST_SP,
+            in("r0") target_sp,
             paint = sym kernel::sys::SystemDiagnostics::paint_stack,
             landing = sym krx_fault_landing,
             options(noreturn)
@@ -121,8 +128,9 @@ pub unsafe fn unwind_guest_fault(kind: Exception, op: u8) -> ! {
 /// Record a synchronous runtime contract violation (e.g. capability denied, bad pointer).
 #[inline(never)]
 pub fn raise_contract_fault(kind: Exception, op: u8, addr: u32) {
-    fault_state_mut().active = AppFault {
-        pid: super::native_runner::slot_ref().pid,
+    let st = fault_state_mut();
+    st.active = AppFault {
+        pid: current_fault_pid(st),
         kind,
         op,
         _pad: 0,
@@ -130,6 +138,16 @@ pub fn raise_contract_fault(kind: Exception, op: u8, addr: u32) {
         _pad2: 0,
         addr,
     };
+}
+
+/// Consume a pending fault attributed to a Zone A background slot so it never leaks into
+/// an innocent Zone B foreground app on its next tick.
+#[inline(never)]
+pub fn consume_bg_fault(pid: kernel::proc::Pid) {
+    let st = fault_state_mut();
+    if st.active.is_active() && (st.active.pid == pid || pid.0 == 0) {
+        st.active = AppFault::NONE;
+    }
 }
 
 /// Returns true if an unconsumed app fault is pending.
@@ -158,7 +176,7 @@ pub fn clear_fault_pkg() {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn try_contain_app_fault(frame: *mut u32, is_stack_ovf: u32) -> u32 {
     unsafe {
-        GUEST_IN_FLIGHT = 0;
+        GUEST_IN_FLIGHT = GUEST_IN_FLIGHT.saturating_sub(1);
     }
     <bsp::BspSafety as bsp::BoardSafety>::emergency_tx_off(&mut bsp::BspSafety);
 
@@ -197,15 +215,22 @@ pub unsafe extern "C" fn try_contain_app_fault(frame: *mut u32, is_stack_ovf: u3
 }
 
 /// ARMv6-M Thread-mode unwind landing pad entered via `HardFault` exception return.
-/// Restores the host `sp`, callee-saved registers `r4..r11`, re-enables IRQs, and
-/// returns `KRX_FAULT_SENTINEL` from `invoke_krx_trampoline`.
+/// Restores the faulting nesting level's host `sp` and callee-saved registers `r4..r11`,
+/// re-enables IRQs, and returns `KRX_FAULT_SENTINEL` from `invoke_krx_trampoline`.
 #[cfg(all(target_arch = "arm", not(test)))]
 #[unsafe(naked)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn krx_fault_landing() -> ! {
     core::arch::naked_asm!(
+        "ldr r5, ={in_flight}",
+        "ldrb r4, [r5]",
+        "cmp r4, #1",
+        "bls 4f",
+        "movs r4, #1",
+        "4:",
+        "lsls r4, r4, #2",
         "ldr r5, ={host_sp}",
-        "ldr r4, [r5]",
+        "ldr r4, [r5, r4]",
         "mov sp, r4",
         "ldr r0, ={sentinel}",
         "cpsie i",
@@ -215,14 +240,15 @@ pub unsafe extern "C" fn krx_fault_landing() -> ! {
         "mov r10, r6",
         "mov r11, r7",
         "pop {{r4-r7, pc}}",
+        in_flight = sym GUEST_IN_FLIGHT,
         host_sp = sym FAULT_HOST_SP,
         sentinel = const KRX_FAULT_SENTINEL,
     );
 }
 
 /// ARMv6-M fault-guarded trampoline for invoking a KRX native entry point.
-/// Saves host `r4..r11`, `lr`, and outer `sp` so any `HardFault` inside guest code
-/// (including nested P0 leaf overlays) unwinds cleanly to the outermost host frame.
+/// Saves host `r4..r11`, `lr`, and per-level `sp` (`depth 0..=1`) so any `HardFault`
+/// inside a nested Zone A service unwinds only that service without harming Zone B.
 #[cfg(all(target_arch = "arm", not(test)))]
 #[unsafe(naked)]
 pub unsafe extern "C" fn invoke_krx_trampoline(
@@ -240,10 +266,12 @@ pub unsafe extern "C" fn invoke_krx_trampoline(
         "push {{r4-r7}}",
         "ldr r5, ={in_flight}",
         "ldrb r4, [r5]",
-        "cmp r4, #0",
-        "bne 2f",
-        "mov r6, sp",
+        "cmp r4, #2",
+        "bhs 2f",
+        "lsls r6, r4, #2",
         "ldr r7, ={host_sp}",
+        "adds r7, r7, r6",
+        "mov r6, sp",
         "str r6, [r7]",
         "2:",
         "adds r4, #1",
@@ -324,6 +352,8 @@ pub fn finish_fault_cleanup() {
     }
     let _ = crate::orchestrator::reap_pid_resources(pid.0);
     super::native_runner::teardown_slot_and_hw(pid, false);
+    #[cfg(feature = "filesystem")]
+    super::loader::resume_suspended_daemons();
     #[cfg(not(test))]
     crate::system_canvas().clear();
 

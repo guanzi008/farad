@@ -1031,7 +1031,7 @@ pub(crate) fn teardown_slot_and_hw(pid: kernel::proc::Pid, persist_tray: bool) {
     super::fault::clear_loaded_pkg();
 }
 
-pub unsafe fn native_on_exit() {
+pub(crate) unsafe fn native_on_exit_inner(resume_bg: bool) {
     let slot = slot_mut();
     let pid = slot.pid;
     if slot.is_loaded && slot.entry_point != 0 {
@@ -1040,6 +1040,16 @@ pub unsafe fn native_on_exit() {
     let persist_tray = slot.status_bar_has_custom
         && (slot.status_bar.custom_flags & kernel::proc::abi::KRX_CUSTOM_TRAY_PERSIST) != 0;
     teardown_slot_and_hw(pid, persist_tray);
+    #[cfg(feature = "filesystem")]
+    if resume_bg {
+        super::loader::resume_suspended_daemons();
+    }
+    #[cfg(not(feature = "filesystem"))]
+    let _ = resume_bg;
+}
+
+pub unsafe fn native_on_exit() {
+    unsafe { native_on_exit_inner(true) };
 }
 
 #[cfg(test)]

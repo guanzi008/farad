@@ -125,6 +125,21 @@ fn validate_krx_layout<'a>(
     if !is_bg && !exec.can_execute(avail, 64) {
         return Err(KrxLaunchError::InsufficientRam);
     }
+    if is_p1 {
+        let cache_base = if exec.got_offset > 0 {
+            ((exec.got_offset as usize) + 7) & !7
+        } else {
+            0
+        };
+        let min_way = if exec.page_size > 0 {
+            exec.page_size as usize
+        } else {
+            512
+        };
+        if cache_base.saturating_add(min_way) > avail {
+            return Err(KrxLaunchError::InsufficientRam);
+        }
+    }
     let pay_sz = exec.payload_size as usize;
     let max_pay = if is_p1 {
         kernel::runtime::MAX_STREAMED_IMAGE_BYTES as usize
@@ -307,7 +322,7 @@ fn load_krx_into_slot(
     let is_bg_path = path.as_bytes().last().is_some_and(|&b| matches!(b, b'n' | b'c' | b'v'));
     if spawn && !is_bg_path && super::native_runner::slot_ref().is_loaded {
         let old_pid = super::native_runner::slot_ref().pid;
-        unsafe { super::native_runner::native_on_exit() };
+        unsafe { super::native_runner::native_on_exit_inner(false) };
         if old_pid.0 != 0 {
             crate::orchestrator::reap_pid_only(old_pid);
         }
@@ -319,6 +334,9 @@ fn load_krx_into_slot(
         .map_or((0, 0), |e| (e.0, e.2));
     let header_len = summary.preamble.header_len as usize;
     let is_bg = spawn && summary.exec_type.is_service_or_daemon();
+    if is_bg && let Some(existing_idx) = BgManager::find_slot_by_ino(cached_ino) {
+        return Ok(LoadedSlot::Background(existing_idx));
+    }
     let mut zone_a_off = crate::data::arena::zone_a_used_bytes();
     let mut user_grant = 0u32;
     let mut cap_mask = u32::MAX;
@@ -399,6 +417,10 @@ fn load_krx_into_slot(
     let payload_crc32 = summary.preamble.payload_crc32;
     let link_base = summary.preamble.link_base;
     let has_svc_exports = summary.aux.service_exports.is_some_and(|s| !s.is_empty());
+    let arena_start = crate::data::arena::arena_base_ptr() as usize;
+    let hdr_ptr = hdr_buf.as_ptr() as usize;
+    let hdr_in_arena = hdr_ptr >= arena_start
+        && hdr_ptr < arena_start + crate::data::arena::TRANSIENT_ARENA_BYTES;
     (|| -> Result<LoadedSlot, KrxLaunchError> {
         let mut bg_slot_idx = 0usize;
         let (dst_off, dst_cap) = if is_bg {
@@ -410,11 +432,12 @@ fn load_krx_into_slot(
             else {
                 return Err(KrxLaunchError::InsufficientRam);
             };
+            BgManager::set_slot_ino(idx, cached_ino);
             bg_slot_idx = idx;
             (off, (slot_bytes + 7) & !7)
-        } else if !is_paged && !has_svc_exports {
-            // Resident foreground apps without service exports no longer need hdr_buf/summary
-            // once exec_copy/crc/link_base are on the stack, unlocking the full Zone B arena.
+        } else if !hdr_in_arena || (!is_paged && !has_svc_exports) {
+            // Header is in disjoint `KERNEL_IO_SCRATCH` (or already copied onto the stack),
+            // unlocking the full Zone B arena without artificial scratch-tail truncation.
             (zone_a_off, max_arena)
         } else {
             let scratch_start =
@@ -585,18 +608,18 @@ pub fn try_launch_boot_module(
     Ok(res)
 }
 
-/// Boot-start every installed `/apps/*.dmn` daemon into Zone A (`notifyd`, BLE, codecs, …).
-///
-/// Daemons are opt-in by installation: no registry, no config, `0 B` resident cost when none are
-/// installed. Names are collected first (the walk borrows KernFS), then each is launched; a daemon
-/// that fails to load (caps, arena) is skipped so one bad image never blocks boot.
 #[cfg(feature = "filesystem")]
-pub fn autostart_daemons() {
+fn spawn_apps_matching(inos: Option<&[u16; super::background::MAX_BG_SLOTS]>) {
     let mut paths = [*b"/apps/\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"; super::background::MAX_BG_SLOTS];
     let mut n = 0usize;
-    let _ = crate::services::storage_mut().list_dir("/apps", 0, &mut |name, size, _, is_dir, _| {
+    let _ = crate::services::storage_mut().list_dir("/apps", 0, &mut |name, size, _, is_dir, ino| {
         let b = name.as_bytes();
-        if !is_dir && size != 0 && b.len() <= 18 && b.ends_with(b".dmn") {
+        let matched = if let Some(filter) = inos {
+            ino != 0 && filter.contains(&ino)
+        } else {
+            b.ends_with(b".dmn")
+        };
+        if !is_dir && size != 0 && b.len() <= 18 && matched {
             paths[n][6..6 + b.len()].copy_from_slice(b);
             n += 1;
         }
@@ -608,6 +631,28 @@ pub fn autostart_daemons() {
             let _ = launch_krx_package(path, 0);
         }
     }
+}
+
+/// Boot-start every installed `/apps/*.dmn` daemon into Zone A (`notifyd`, BLE, codecs, …).
+///
+/// Daemons are opt-in by installation: no registry, no config, `0 B` resident cost when none are
+/// installed. Names are collected first (the walk borrows KernFS), then each is launched; a daemon
+/// that fails to load (caps, arena) is skipped so one bad image never blocks boot.
+#[cfg(feature = "filesystem")]
+pub fn autostart_daemons() {
+    spawn_apps_matching(None);
+}
+
+/// Automatically respawn Zone A daemons that were temporarily suspended to satisfy a heavy
+/// foreground app's RAM demand once Zone B returns to idle.
+#[cfg(feature = "filesystem")]
+pub fn resume_suspended_daemons() {
+    if !super::background::BgManager::has_suspended() || super::native_runner::slot_ref().is_loaded
+    {
+        return;
+    }
+    let inos = super::background::BgManager::take_suspended_inos();
+    spawn_apps_matching(Some(&inos));
 }
 
 /// Display a concise, actionable error popup for KRX package launch failures.
@@ -730,6 +775,7 @@ mod tests {
     #[test]
     fn zone_a_daemon_loads_with_own_pid_and_caps_and_coexists_with_zone_b() {
         let _bg_guard = crate::runtime::background::tests::BgTestGuard::lock();
+        crate::orchestrator::init_proc_table();
         BgManager::reset();
         crate::runtime::native_runner::init_native_slot();
 

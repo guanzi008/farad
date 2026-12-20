@@ -31,8 +31,12 @@ pub use swap::*;
 #[cfg(feature = "krx_native")]
 pub use syscall::*;
 
-/// Read and parse a KRX package header from storage into the top of `TRANSIENT_ARENA`'s scratch
-/// tail, returning `(hdr_buf, summary)` without touching P0 root code or allocating stack frames.
+/// Read and parse a KRX package header from storage without clobbering live foreground RAM.
+///
+/// Prefers the dedicated `512 B` `KERNEL_IO_SCRATCH` buffer (strictly disjoint from
+/// `TRANSIENT_ARENA`, holding both the header and `KrxSummary` for every standard `.pkg`/`.dmn`/
+/// `.svc`/`.drv` package). Falls back to `TRANSIENT_ARENA`'s top scratch tail only for oversized
+/// headers when no resident `N1` foreground app is live, preventing live RAM corruption.
 pub fn read_krx_summary_in_scratch<D: kernfs::BlockDevice>(
     storage: &mut kernfs::KernFS<'_, D>,
     path: &str,
@@ -48,6 +52,41 @@ pub fn read_krx_summary_in_scratch<D: kernfs::BlockDevice>(
             <= crate::data::arena::TRANSIENT_ARENA_BYTES
                 - crate::data::arena::TRANSIENT_SCRATCH_OFFSET
     );
+
+    if let Some(staging) = crate::data::arena::try_staging_buf() {
+        let disjoint_cap = staging.len().saturating_sub(SUMMARY_RESERVE);
+        if disjoint_cap >= kernel::runtime::KrxPreamble::SIZE {
+            let (hdr_buf, sum_bytes) = staging.split_at_mut(disjoint_cap);
+            let read_len = storage
+                .read_file_at(path, 0, hdr_buf)
+                .map_err(|e| match e {
+                    kernfs::FsError::NotFound => kernel::runtime::KrxLaunchError::FileNotFound,
+                    _ => kernel::runtime::KrxLaunchError::ReadFailed,
+                })?;
+            if read_len >= kernel::runtime::KrxPreamble::SIZE {
+                let hdr_len = u16::from_le_bytes([hdr_buf[8], hdr_buf[9]]) as usize;
+                if hdr_len >= kernel::runtime::KrxPreamble::SIZE && hdr_len <= read_len {
+                    let hdr: &'static [u8] =
+                        unsafe { core::slice::from_raw_parts(hdr_buf.as_ptr(), read_len) };
+                    let summary_slot = unsafe {
+                        &mut *(sum_bytes.as_mut_ptr()
+                            as *mut core::mem::MaybeUninit<kernel::runtime::KrxSummary<'static>>)
+                    };
+                    let summary = kernel::runtime::KrxPreamble::summarize_into(hdr, summary_slot)?;
+                    return Ok((hdr, summary));
+                }
+            }
+        }
+    }
+
+    // Fallback to `TRANSIENT_ARENA`'s top scratch tail: refuse to clobber a live resident N1 app.
+    #[cfg(feature = "krx_native")]
+    {
+        let fg = native_runner::slot_ref();
+        if fg.is_loaded && !fg.is_paged {
+            return Err(kernel::runtime::KrxLaunchError::InsufficientRam);
+        }
+    }
     #[cfg(feature = "krx_paged")]
     native_runner::invalidate_paged_cache();
     let tail = crate::data::arena::scratch_tail_bytes_mut();

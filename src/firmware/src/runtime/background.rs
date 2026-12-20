@@ -1,7 +1,7 @@
 //! Cooperative Multi-Slot Background Task Runtime (Zone A: Daemons, Services, Drivers, Modules).
 //!
-//! Hosts up to [`MAX_BG_SLOTS`] concurrent resident background packages in the lower
-//! [`ZONE_A_MAX_BYTES`] (`2,048 B`) partition of `TRANSIENT_ARENA`, while foreground
+//! Hosts up to [`MAX_BG_SLOTS`] concurrent resident background packages in the elastic
+//! [`ZONE_A_MAX_BYTES`] (`4,096 B`) partition of `TRANSIENT_ARENA`, while foreground
 //! applications and P1 demand-paged windows execute cleanly in Zone B above `zone_a_used_bytes()`.
 
 use ::abi::CapabilitySet;
@@ -9,8 +9,8 @@ use kernel::proc::Pid;
 use kernel::runtime::KrxExecType;
 use kernel::sched::Priority;
 
-/// Maximum concurrent resident background packages / driver modules in Zone A.
-pub const MAX_BG_SLOTS: usize = 4;
+/// Maximum concurrent resident background packages / driver modules in Zone A (matches `ServiceRegistry<6>`).
+pub const MAX_BG_SLOTS: usize = 6;
 
 /// Maximum SRAM reservation for Zone A background daemons, services, drivers, and modules.
 pub use crate::data::arena::ZONE_A_MAX_BYTES;
@@ -22,7 +22,7 @@ pub enum BgError {
     InvalidSize,
 }
 
-/// Compact resident background task slot (`28 B` on 32-bit Cortex-M0+).
+/// Compact resident background task slot (`32 B` on 32-bit Cortex-M0+).
 #[derive(Debug, Clone, Copy)]
 #[repr(C, align(4))]
 pub struct BgSlot {
@@ -33,9 +33,11 @@ pub struct BgSlot {
     pub arena_off: u16,
     pub arena_len: u16,
     pub period_ms: u16,
-    /// Bitmask of `abi::sub::wake::*` sources that wake this slot (`0 B` SRAM growth over `_pad`).
+    /// KernFS inode of the backing `.dmn`/`.svc`/`.drv` package (`0` if synthetic/test).
+    pub pkg_ino: u16,
+    /// Bitmask of `abi::sub::wake::*` sources that wake this slot.
     pub wake_mask: u8,
-    /// Latched wake bits awaiting next dispatch (`0 B` SRAM growth over `_pad`).
+    /// Latched wake bits awaiting next dispatch.
     pub wake_pending: u8,
     pub entry_point: usize,
     pub got_base: u32,
@@ -56,6 +58,7 @@ impl BgSlot {
             arena_off: 0,
             arena_len: 0,
             period_ms: 0,
+            pkg_ino: 0,
             wake_mask: 0,
             wake_pending: 0,
             entry_point: 0,
@@ -94,6 +97,9 @@ impl BgSlot {
 
 static mut BG_SLOTS: [BgSlot; MAX_BG_SLOTS] = [const { BgSlot::empty() }; MAX_BG_SLOTS];
 static mut ACTIVE_BG_IDX: u8 = 0xFF;
+/// KernFS inodes of Zone A daemons temporarily suspended to satisfy foreground RAM demand
+/// (`12 B` SRAM). Automatically respawned when the foreground app exits back to idle.
+static mut SUSPENDED_INOS: [u16; MAX_BG_SLOTS] = [0; MAX_BG_SLOTS];
 
 #[inline(always)]
 fn slots_ref() -> &'static [BgSlot; MAX_BG_SLOTS] {
@@ -102,6 +108,10 @@ fn slots_ref() -> &'static [BgSlot; MAX_BG_SLOTS] {
 
 fn slots_mut() -> &'static mut [BgSlot; MAX_BG_SLOTS] {
     unsafe { &mut *core::ptr::addr_of_mut!(BG_SLOTS) }
+}
+
+fn suspended_mut() -> &'static mut [u16; MAX_BG_SLOTS] {
+    unsafe { &mut *core::ptr::addr_of_mut!(SUSPENDED_INOS) }
 }
 
 /// Cooperative multi-slot Zone A background manager for daemons, services, drivers, and modules.
@@ -113,10 +123,70 @@ impl BgManager {
         for s in slots_mut().iter_mut() {
             s.active = false;
             s.pid = Pid(0);
+            s.pkg_ino = 0;
             s.entry_point = 0;
         }
+        *suspended_mut() = [0; MAX_BG_SLOTS];
         #[cfg(feature = "filesystem")]
         crate::services::lang::reset_arena_cache();
+    }
+
+    /// Record a suspended Zone A package inode for automatic respawn once Zone B clears.
+    pub fn record_suspended_ino(ino: u16) {
+        if ino == 0 {
+            return;
+        }
+        let list = suspended_mut();
+        if list.contains(&ino) {
+            return;
+        }
+        if let Some(slot) = list.iter_mut().find(|v| **v == 0) {
+            *slot = ino;
+        }
+    }
+
+    /// Remove `ino` from the suspended respawn list (e.g. when relaunched manually).
+    pub fn clear_suspended_ino(ino: u16) {
+        if ino == 0 {
+            return;
+        }
+        for v in suspended_mut().iter_mut() {
+            if *v == ino {
+                *v = 0;
+            }
+        }
+    }
+
+    /// Returns `true` if at least one Zone A daemon is queued for automatic respawn.
+    #[inline(always)]
+    pub fn has_suspended() -> bool {
+        suspended_mut().iter().any(|&v| v != 0)
+    }
+
+    /// Atomically take and clear all suspended daemon inodes.
+    pub fn take_suspended_inos() -> [u16; MAX_BG_SLOTS] {
+        let list = suspended_mut();
+        let copy = *list;
+        *list = [0; MAX_BG_SLOTS];
+        copy
+    }
+
+    /// Locate an already-running Zone A slot backed by KernFS inode `ino` (idempotent launch).
+    pub fn find_slot_by_ino(ino: u16) -> Option<usize> {
+        if ino == 0 {
+            return None;
+        }
+        slots_ref()
+            .iter()
+            .position(|s| s.active && s.pkg_ino == ino && s.entry_point != 0)
+    }
+
+    /// Bind the backing KernFS inode `ino` to an allocated Zone A slot.
+    pub fn set_slot_ino(slot_idx: usize, ino: u16) {
+        if let Some(s) = slots_mut().get_mut(slot_idx) {
+            s.pkg_ino = ino;
+        }
+        Self::clear_suspended_ino(ino);
     }
 
     /// Returns the currently executing Zone A background slot during its start or tick callback.
@@ -147,39 +217,94 @@ impl BgManager {
         (max_end + 7) & !7
     }
 
-    /// Find the lowest 8-byte-aligned disjoint Zone A offset of length `aligned_len` (first-fit,
-    /// reusing gaps left by unloaded driver modules without heap fragmentation).
-    fn find_zone_a_gap(aligned_len: usize) -> Option<usize> {
-        // Never grow Zone A into an active foreground app's pinned Zone B arena range.
+    #[inline(always)]
+    fn zone_a_limit() -> usize {
         let fg = super::native_runner::slot_ref();
-        let zone_a_limit = if fg.is_loaded {
+        if fg.is_loaded {
             (fg.arena_off as usize).min(ZONE_A_MAX_BYTES)
         } else {
             ZONE_A_MAX_BYTES
-        };
-        Self::find_zone_a_gap_within(aligned_len, zone_a_limit)
+        }
+    }
+
+    /// Find the lowest 8-byte-aligned disjoint Zone A offset of length `aligned_len` (first-fit,
+    /// reusing gaps left by unloaded driver modules without heap fragmentation).
+    fn find_zone_a_gap(aligned_len: usize) -> Option<usize> {
+        Self::find_zone_a_gap_within(aligned_len, Self::zone_a_limit())
+    }
+
+    /// Check whether evicting strictly lower-priority non-`Safety` slots (and `.lng` cache) would
+    /// actually yield a contiguous gap of `aligned_len` within `zone_a_limit`, preventing pointless
+    /// evictions on doomed allocations.
+    fn can_fit_after_evicting_lower(aligned_len: usize, priority: Priority) -> bool {
+        let limit = Self::zone_a_limit();
+        if aligned_len > limit {
+            return false;
+        }
+        let slots = slots_ref();
+        for k in 0..=MAX_BG_SLOTS {
+            let cand = if k == 0 {
+                0
+            } else {
+                let s = &slots[k - 1];
+                if !s.active || (s.priority != Priority::Safety && (s.priority as u8) < (priority as u8)) {
+                    continue;
+                }
+                (s.end_off() + 7) & !7
+            };
+            let cand_end = cand + aligned_len;
+            if cand_end > limit {
+                continue;
+            }
+            let mut overlaps = false;
+            for other in slots {
+                if other.active
+                    && (other.priority == Priority::Safety
+                        || (other.priority as u8) >= (priority as u8))
+                    && cand < other.end_off()
+                    && cand_end > other.arena_off as usize
+                {
+                    overlaps = true;
+                    break;
+                }
+            }
+            if !overlaps {
+                return true;
+            }
+        }
+        false
     }
 
     fn find_zone_a_gap_within(aligned_len: usize, zone_a_limit: usize) -> Option<usize> {
+        const LANG_CACHE_MAX_BYTES: usize = 272;
         let slots = slots_ref();
         #[cfg(feature = "filesystem")]
         let lang_end = (crate::services::lang::zone_a_end_bytes() + 7) & !7;
         #[cfg(not(feature = "filesystem"))]
         let lang_end = 0usize;
+        let lang_start = lang_end.saturating_sub(LANG_CACHE_MAX_BYTES) & !7;
 
         let mut best: Option<usize> = None;
-        for k in 0..=MAX_BG_SLOTS {
+        for k in 0..=(MAX_BG_SLOTS + 1) {
             let cand = if k == 0 {
+                0
+            } else if k == MAX_BG_SLOTS + 1 {
+                if lang_end == 0 {
+                    continue;
+                }
                 lang_end
             } else {
                 let s = &slots[k - 1];
                 if !s.active {
                     continue;
                 }
-                ((s.end_off() + 7) & !7).max(lang_end)
+                (s.end_off() + 7) & !7
             };
             let cand_end = cand + aligned_len;
             if cand_end > zone_a_limit {
+                continue;
+            }
+            if lang_end > 0 && cand < lang_end && cand_end > lang_start {
                 continue;
             }
             let mut overlaps = false;
@@ -196,8 +321,31 @@ impl BgManager {
         best
     }
 
+    /// Cleanly evict Zone A slot `idx` (invoking `KRX_OP_EXIT`, recording its `pkg_ino` for
+    /// auto-respawn if `suspend` is true, and atomically reaping PCB/services/leases/IPC).
+    #[inline(never)]
+    fn evict_slot(idx: usize, suspend: bool) {
+        let Some(s) = slots_ref().get(idx).copied() else {
+            return;
+        };
+        if !s.active {
+            return;
+        }
+        if suspend && s.pkg_ino != 0 {
+            Self::record_suspended_ino(s.pkg_ino);
+        }
+        if s.entry_point != 0 {
+            let _ = Self::invoke_slot_op(idx, kernel::proc::abi::KRX_OP_EXIT, core::ptr::null());
+        }
+        Self::stop_pid(s.pid);
+        if s.pid.0 != 0 {
+            crate::orchestrator::reap_pid_only(s.pid);
+        }
+    }
+
     /// Reserve a disjoint 8-byte-aligned Zone A sub-slice for a resident background task or driver module.
-    /// Returns `(slot_idx, arena_offset)` on success.
+    /// Automatically reclaims the rebuildable `.lng` cache or strictly lower-priority non-`Safety`
+    /// slots if needed to prevent OOM. Returns `(slot_idx, arena_offset)` on success.
     pub fn alloc_slot(
         pid: Pid,
         exec_type: KrxExecType,
@@ -210,27 +358,71 @@ impl BgManager {
             return Err(BgError::InvalidSize);
         }
         let aligned_len = (size_bytes + 7) & !7;
-        let free_idx = slots_ref().iter().position(|s| !s.active).ok_or(BgError::SlotsFull)?;
-        let base_off = Self::find_zone_a_gap(aligned_len).ok_or(BgError::OutOfArena)?;
-        let slot = &mut slots_mut()[free_idx];
-        slot.pid = pid;
-        slot.exec_type = exec_type as u8;
-        slot.priority = priority;
-        slot.active = true;
-        slot.arena_off = base_off as u16;
-        slot.arena_len = aligned_len as u16;
-        slot.period_ms = period_ms;
-        slot.wake_mask = if period_ms > 0 {
-            ::abi::sub::wake::TICK | ::abi::sub::wake::IPC
-        } else {
-            ::abi::sub::wake::IPC
-        };
-        slot.wake_pending = 0;
-        slot.entry_point = 0;
-        slot.got_base = 0;
-        slot.caps = caps;
-        slot.last_tick_ms = 0;
-        Ok((free_idx, base_off))
+        for _ in 0..=MAX_BG_SLOTS {
+            let free_idx = slots_ref().iter().position(|s| !s.active);
+            let gap = free_idx.and_then(|_| Self::find_zone_a_gap(aligned_len));
+            if let (Some(idx), Some(base_off)) = (free_idx, gap) {
+                let slot = &mut slots_mut()[idx];
+                slot.pid = pid;
+                slot.exec_type = exec_type as u8;
+                slot.priority = priority;
+                slot.active = true;
+                slot.arena_off = base_off as u16;
+                slot.arena_len = aligned_len as u16;
+                slot.period_ms = period_ms;
+                slot.pkg_ino = 0;
+                slot.wake_mask = if period_ms > 0 {
+                    ::abi::sub::wake::TICK | ::abi::sub::wake::IPC
+                } else {
+                    ::abi::sub::wake::IPC
+                };
+                slot.wake_pending = 0;
+                slot.entry_point = 0;
+                slot.got_base = 0;
+                slot.caps = caps;
+                slot.last_tick_ms = 0;
+                return Ok((idx, base_off));
+            }
+            // Step 1: evict rebuildable `.lng` arena cache before touching any live service.
+            #[cfg(feature = "filesystem")]
+            if free_idx.is_some() && crate::services::lang::zone_a_end_bytes() > 0 {
+                crate::services::lang::reset_arena_cache();
+                continue;
+            }
+            // Step 2: only evict strictly lower-priority non-Safety slots if eviction can succeed.
+            let mut victim: Option<usize> = None;
+            if Self::can_fit_after_evicting_lower(aligned_len, priority) {
+                for (i, s) in slots_ref().iter().enumerate() {
+                    if !s.active
+                        || s.priority == Priority::Safety
+                        || (s.priority as u8) >= (priority as u8)
+                    {
+                        continue;
+                    }
+                    let replace = match victim {
+                        None => true,
+                        Some(v) => {
+                            let cur = &slots_ref()[v];
+                            (s.priority as u8) < (cur.priority as u8)
+                                || (s.priority == cur.priority && s.end_off() > cur.end_off())
+                        }
+                    };
+                    if replace {
+                        victim = Some(i);
+                    }
+                }
+            }
+            if let Some(v) = victim {
+                Self::evict_slot(v, true);
+                continue;
+            }
+            return Err(if free_idx.is_none() {
+                BgError::SlotsFull
+            } else {
+                BgError::OutOfArena
+            });
+        }
+        Err(BgError::OutOfArena)
     }
 
     fn slot_by_pid_mut(pid: u8) -> Option<&'static mut BgSlot> {
@@ -292,16 +484,27 @@ impl BgManager {
         };
         slot.active = false;
         slot.pid = Pid(0);
+        slot.pkg_ino = 0;
         slot.entry_point = 0;
         true
     }
 
     /// Reclaim Zone A RAM from the top watermark downward until at least `needed_zone_b` bytes are
-    /// available for a foreground app (never evicting `Priority::Safety`). Cleanly invokes
-    /// `KRX_OP_EXIT` and reaps services/leases before freeing each slot, and releases the `.lng`
-    /// arena cache if it pins the watermark. Returns the new `zone_a_used_bytes()`.
+    /// available for a foreground app (never evicting `Priority::Safety`). Evicts the rebuildable
+    /// `.lng` arena cache first, then suspends highest-`end_off` non-`Safety` daemons cleanly
+    /// (`KRX_OP_EXIT` + atomic reap + suspend record for automatic respawn). Returns the new
+    /// `zone_a_used_bytes()`.
     #[inline(never)]
     pub fn reclaim_for_foreground(needed_zone_b: usize) -> usize {
+        // 1. Always evict the rebuildable `.lng` cache before suspending any live service.
+        #[cfg(feature = "filesystem")]
+        if crate::data::arena::TRANSIENT_ARENA_BYTES
+            .saturating_sub(crate::data::arena::zone_a_used_bytes())
+            < needed_zone_b
+            && crate::services::lang::zone_a_end_bytes() > 0
+        {
+            crate::services::lang::reset_arena_cache();
+        }
         loop {
             let used = crate::data::arena::zone_a_used_bytes();
             if crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(used) >= needed_zone_b {
@@ -328,21 +531,9 @@ impl BgManager {
                 }
             }
             if let Some(idx) = victim {
-                let pid = slots_ref()[idx].pid;
-                if slots_ref()[idx].entry_point != 0 {
-                    let _ = Self::invoke_slot_op(
-                        idx,
-                        kernel::proc::abi::KRX_OP_EXIT,
-                        core::ptr::null(),
-                    );
-                }
-                Self::stop_pid(pid);
-                if pid.0 != 0 {
-                    crate::orchestrator::reap_pid_only(pid);
-                }
+                Self::evict_slot(idx, true);
             } else {
-                #[cfg(feature = "filesystem")]
-                crate::services::lang::reset_arena_cache();
+                return used;
             }
             let after = crate::data::arena::zone_a_used_bytes();
             if after >= used {
@@ -354,7 +545,7 @@ impl BgManager {
     /// Return slot indices ordered from highest to lowest priority.
     fn prio_order() -> [u8; MAX_BG_SLOTS] {
         let s = slots_ref();
-        let mut ord = [0u8, 1, 2, 3];
+        let mut ord = [0u8, 1, 2, 3, 4, 5];
         let mut i = 1usize;
         while i < MAX_BG_SLOTS {
             let mut j = i;
@@ -386,6 +577,15 @@ impl BgManager {
     }
 
     #[inline(never)]
+    fn contain_bg_fault(pid: Pid) {
+        if let Some(pcb) = crate::orchestrator::proc_table_mut().find_mut(pid) {
+            pcb.health.record_fault();
+        }
+        super::fault::consume_bg_fault(pid);
+        crate::orchestrator::reap_pid_only(pid);
+    }
+
+    #[inline(never)]
     fn invoke_slot_fn(slot_idx: usize, fn_ptr: usize, op: u32, param: *const ()) -> u32 {
         let Some(s) = slots_ref().get(slot_idx) else {
             return 0xFFFF_FFFF;
@@ -393,12 +593,13 @@ impl BgManager {
         if !s.active || fn_ptr == 0 {
             return 0xFFFF_FFFF;
         }
+        let pid = s.pid;
         let api =
             kernel::proc::abi::KrxApiTable::with_call(s.caps.raw(), super::syscall::kern_call);
-        unsafe {
+        let res = unsafe {
             let prev = *core::ptr::addr_of!(ACTIVE_BG_IDX);
             *core::ptr::addr_of_mut!(ACTIVE_BG_IDX) = slot_idx as u8;
-            let res = super::native_runner::invoke_krx_native(
+            let r = super::native_runner::invoke_krx_native(
                 fn_ptr,
                 s.got_base,
                 op,
@@ -406,8 +607,12 @@ impl BgManager {
                 param,
             );
             *core::ptr::addr_of_mut!(ACTIVE_BG_IDX) = prev;
-            res
+            r
+        };
+        if res == kernel::runtime::fault::KRX_FAULT_SENTINEL {
+            Self::contain_bg_fault(pid);
         }
+        res
     }
 
     /// Invoke an op (`KRX_OP_START` or `KRX_OP_EVENT`) on a resident Zone A slot with its
@@ -426,7 +631,12 @@ impl BgManager {
         if fn_ptr == 0 {
             return None;
         }
-        Some(Self::invoke_slot_fn(idx, fn_ptr, op, param))
+        let res = Self::invoke_slot_fn(idx, fn_ptr, op, param);
+        if res == kernel::runtime::fault::KRX_FAULT_SENTINEL {
+            None
+        } else {
+            Some(res)
+        }
     }
 
     /// Generic Zone A overlay dispatcher (`0 B` SRAM):
@@ -447,8 +657,15 @@ impl BgManager {
         let mut i = 0usize;
         while i < MAX_BG_SLOTS {
             let s = &slots_ref()[i];
-            if s.active && (s.wake_mask & mask) != 0 && Self::invoke_slot_op(i, op, param) != 0 && is_ev {
-                return true;
+            if s.active && (s.wake_mask & mask) != 0 {
+                let rc = Self::invoke_slot_op(i, op, param);
+                if is_ev
+                    && rc != 0
+                    && rc != 0xFFFF_FFFF
+                    && rc != kernel::runtime::fault::KRX_FAULT_SENTINEL
+                {
+                    return true;
+                }
             }
             i += 1;
         }
@@ -461,7 +678,7 @@ impl BgManager {
         let mut has_ov = false;
         for idx in Self::prio_order() {
             let idx = idx as usize;
-            let (pid, reason) = {
+            let reason = {
                 let s = &mut slots_mut()[idx];
                 if s.active && (s.wake_mask & ::abi::sub::wake::OVERLAY) != 0 {
                     has_ov = true;
@@ -474,8 +691,11 @@ impl BgManager {
                 if (r & ::abi::sub::wake::TICK) != 0 {
                     s.last_tick_ms = now_ms;
                 }
-                (s.pid, r)
+                r
             };
+            if kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256 {
+                continue;
+            }
             let tick_ev = kernel::proc::abi::KrxEvent {
                 kind: kernel::proc::abi::KRX_EV_TICK,
                 key: 0,
@@ -483,22 +703,11 @@ impl BgManager {
                 reserved: 0,
                 payload: reason as u32,
             };
-            let low_stack = kernel::sys::SystemDiagnostics::stack_margin_bytes() < 256;
-            let res = if low_stack {
-                0
-            } else {
-                Self::invoke_slot_op(
-                    idx,
-                    kernel::proc::abi::KRX_OP_EVENT,
-                    &raw const tick_ev as *const (),
-                )
-            };
-            if !low_stack && res == kernel::runtime::fault::KRX_FAULT_SENTINEL {
-                if let Some(pcb) = crate::orchestrator::proc_table_mut().find_mut(pid) {
-                    pcb.health.record_fault();
-                }
-                Self::stop_pid(pid);
-            }
+            let _ = Self::invoke_slot_op(
+                idx,
+                kernel::proc::abi::KRX_OP_EVENT,
+                &raw const tick_ev as *const (),
+            );
         }
         has_ov
     }
@@ -573,7 +782,7 @@ pub(crate) mod tests {
         );
         assert_eq!(crate::data::arena::zone_b_cache_bytes(), 4096);
 
-        // Slots 2 and 3 allow up to 4 concurrent compact driver/hook modules in Zone A.
+        // Slots 2..5 allow up to 6 concurrent compact driver/hook modules in Zone A.
         let (s2, off2) = BgManager::alloc_slot(
             Pid(12),
             KrxExecType::Driver,
@@ -594,6 +803,26 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!((s3, off3), (3, 640));
+        let (s4, off4) = BgManager::alloc_slot(
+            Pid(15),
+            KrxExecType::Module,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            128,
+            100,
+        )
+        .unwrap();
+        assert_eq!((s4, off4), (4, 768));
+        let (s5, off5) = BgManager::alloc_slot(
+            Pid(16),
+            KrxExecType::Module,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            128,
+            100,
+        )
+        .unwrap();
+        assert_eq!((s5, off5), (5, 896));
 
         assert_eq!(
             BgManager::alloc_slot(
@@ -614,7 +843,7 @@ pub(crate) mod tests {
                 KrxExecType::Module,
                 Priority::Idle,
                 CapabilitySet::NONE,
-                ZONE_A_MAX_BYTES - 640,
+                ZONE_A_MAX_BYTES - 896,
                 100
             ),
             Err(BgError::OutOfArena)
@@ -631,6 +860,8 @@ pub(crate) mod tests {
         assert_eq!((s2_reused, off2_reused), (2, 512));
         assert!(BgManager::stop_pid(Pid(14)));
         assert!(BgManager::stop_pid(Pid(13)));
+        assert!(BgManager::stop_pid(Pid(15)));
+        assert!(BgManager::stop_pid(Pid(16)));
 
         assert!(BgManager::activate(s0, 0x2000_0001, 0x2000_0100));
         assert!(BgManager::activate(s1, 0x2000_0201, 0x2000_0300));
@@ -781,7 +1012,10 @@ pub(crate) mod tests {
                             0x2000_0001 + off,
                             (0x2000_0040 + off) as u32
                         ));
-                        live[idx] = (true, pid.0, off as u16, aligned, prio);
+                        // Resync shadow table (alloc_slot may have evicted lower-priority slots).
+                        for (k, s) in slots_ref().iter().enumerate() {
+                            live[k] = (s.active, s.pid.0, s.arena_off, s.arena_len, s.priority);
+                        }
                         alloc_ok += 1;
                     }
                 }
@@ -1017,6 +1251,131 @@ pub(crate) mod tests {
             }
         }
 
+        BgManager::reset();
+    }
+
+    #[test]
+    fn zone_a_priority_eviction_suspend_and_idempotency() {
+        let _guard = BgTestGuard::lock();
+        BgManager::reset();
+
+        // Fill all 6 slots: 1 Safety, 2 Radio, 3 Idle with distinct KernFS inodes.
+        let specs = [
+            (Pid(30), Priority::Safety, 101u16, 512usize),
+            (Pid(31), Priority::Radio, 102u16, 512usize),
+            (Pid(32), Priority::Radio, 103u16, 512usize),
+            (Pid(33), Priority::Idle, 104u16, 512usize),
+            (Pid(34), Priority::Idle, 105u16, 512usize),
+            (Pid(35), Priority::Idle, 106u16, 512usize),
+        ];
+        for (pid, prio, ino, sz) in specs {
+            let (idx, off) = BgManager::alloc_slot(
+                pid,
+                KrxExecType::Daemon,
+                prio,
+                CapabilitySet::NONE,
+                sz,
+                100,
+            )
+            .unwrap();
+            BgManager::set_slot_ino(idx, ino);
+            assert!(BgManager::activate(idx, 0x2000_0001 + off, 0x2000_0100));
+        }
+        assert_eq!(BgManager::active_count(), 6);
+        assert_eq!(BgManager::zone_a_used_bytes(), 3072);
+        assert_eq!(BgManager::find_slot_by_ino(102), Some(1));
+
+        // Incoming Radio service preempts the top Idle slot (ino 106) and records it as suspended.
+        let (idx_new, _) = BgManager::alloc_slot(
+            Pid(36),
+            KrxExecType::Service,
+            Priority::Radio,
+            CapabilitySet::NONE,
+            512,
+            100,
+        )
+        .unwrap();
+        BgManager::set_slot_ino(idx_new, 107);
+        assert!(BgManager::has_suspended());
+        let susp = BgManager::take_suspended_inos();
+        assert!(susp.contains(&106));
+        assert!(!BgManager::has_suspended());
+
+        // Foreground app needing 5,632 B evicts every non-Safety slot (recording their inodes),
+        // leaving ONLY Safety (Pid 30, 512 B).
+        let after = BgManager::reclaim_for_foreground(5632);
+        assert_eq!(after, 512);
+        assert_eq!(BgManager::active_count(), 1);
+        assert!(BgManager::has_suspended());
+        let susp2 = BgManager::take_suspended_inos();
+        assert!(susp2.contains(&102));
+        assert!(susp2.contains(&103));
+        assert!(susp2.contains(&104));
+        assert!(susp2.contains(&105));
+        assert!(susp2.contains(&107));
+        assert!(!susp2.contains(&101));
+
+        BgManager::reset();
+    }
+
+    extern "C" fn faulting_bg_entry(
+        _op: u32,
+        _api: *const kernel::proc::abi::KrxApiTable,
+        _param: *const (),
+    ) -> u32 {
+        super::super::fault::raise_contract_fault(
+            kernel::runtime::fault::Exception::Fault,
+            0,
+            0xDEAD_BEEF,
+        );
+        kernel::runtime::fault::KRX_FAULT_SENTINEL
+    }
+
+    #[test]
+    fn zone_a_fault_is_isolated_from_running_foreground_app() {
+        let _guard = BgTestGuard::lock();
+        BgManager::reset();
+        super::super::native_runner::init_native_slot();
+        super::super::fault::clear_loaded_pkg();
+
+        // Pretend a Zone B foreground app (Pid 5) is loaded and running.
+        let fg = super::super::native_runner::slot_mut();
+        fg.is_loaded = true;
+        fg.pid = Pid(5);
+        fg.arena_off = 512;
+        super::super::fault::note_loaded_pkg(Pid(5), "/apps/scripts.pkg");
+
+        // Allocate a Zone A daemon (Pid 42) in [0..64) with a host trampoline that faults.
+        let (idx, off) = BgManager::alloc_slot(
+            Pid(42),
+            KrxExecType::Daemon,
+            Priority::Ui,
+            CapabilitySet::NONE,
+            64,
+            10,
+        )
+        .unwrap();
+        let arena = crate::data::arena::transient_arena_bytes_mut();
+        arena[off..off + 4].copy_from_slice(&[0x00, 0x4b, 0x18, 0x47]);
+        let fn_addr = faulting_bg_entry as *const () as usize;
+        let fn_bytes = fn_addr.to_ne_bytes();
+        arena[off + 4..off + 4 + fn_bytes.len()].copy_from_slice(&fn_bytes);
+        let entry = (crate::data::arena::arena_base_ptr() as usize + off) | 1;
+        assert!(BgManager::activate(idx, entry, 0));
+
+        // Ticking the faulting Zone A daemon must contain & reap ONLY Pid 42, leaving
+        // zero pending fault and keeping the foreground app (Pid 5) completely intact.
+        let _ = BgManager::tick_system(100);
+        assert_eq!(BgManager::active_count(), 0);
+        assert!(
+            !super::super::fault::has_pending_fault(),
+            "Zone A fault must never leak into Zone B foreground app"
+        );
+        assert!(super::super::native_runner::slot_ref().is_loaded);
+        assert_eq!(super::super::native_runner::slot_ref().pid, Pid(5));
+
+        super::super::native_runner::init_native_slot();
+        super::super::fault::clear_loaded_pkg();
         BgManager::reset();
     }
 }
