@@ -214,27 +214,32 @@ class FirmwareView:
         self.grp_local.set_header_suffix(ref_builds)
         page.add(self.grp_local)
 
-        # === REMOTE SOURCES & GITHUB RELEASES ===
-        self.grp_remote = Adw.PreferencesGroup(
+        # === REMOTE SOURCES & GITHUB RELEASES (collapsible to keep Flasher uncluttered) ===
+        grp_remote_wrap = Adw.PreferencesGroup()
+        self.grp_remote = Adw.ExpanderRow(
             title="Remote Sources &amp; GitHub Releases",
-            description="Fetch .xfw / .bin releases from GitHub or download &amp; validate a direct image URL",
+            subtitle="Fetch .xfw / .bin releases from GitHub or a direct URL",
         )
+        self.grp_remote.add_prefix(Gtk.Image.new_from_icon_name("folder-download-symbolic"))
+
         self.remote_src_row = Adw.EntryRow(title="GitHub Repo (owner/repo) or Firmware URL")
         self.remote_src_row.connect("entry-activated", lambda _w: self._fetch_remote())
         fetch_btn = Gtk.Button(label="Fetch", valign=Gtk.Align.CENTER)
         fetch_btn.connect("clicked", lambda _b: self._fetch_remote())
         self.remote_src_row.add_suffix(fetch_btn)
-        self.grp_remote.add(self.remote_src_row)
+        self.grp_remote.add_row(self.remote_src_row)
 
         self.remote_sha_row = Adw.EntryRow(title="Expected SHA-256 (optional)")
-        self.grp_remote.add(self.remote_sha_row)
+        self.grp_remote.add_row(self.remote_sha_row)
 
         self.remote_prog_row = Adw.ActionRow(title="Downloading…", visible=False)
         self.remote_prog = Gtk.ProgressBar(valign=Gtk.Align.CENTER)
         self.remote_prog.set_size_request(140, -1)
         self.remote_prog_row.add_suffix(self.remote_prog)
-        self.grp_remote.add(self.remote_prog_row)
-        page.add(self.grp_remote)
+        self.grp_remote.add_row(self.remote_prog_row)
+
+        grp_remote_wrap.add(self.grp_remote)
+        page.add(grp_remote_wrap)
 
         root.append(page)
 
@@ -319,13 +324,13 @@ class FirmwareView:
                 return
             port = lk.port
             self.runtime.flashing_active = True
-            self._on_progress(0.02, "Backing up K8 CPS SPI flash…")
+            self._on_progress(True, 0.02, "Backing up K8 CPS SPI flash…")
 
             def _worker() -> None:
                 try:
                     r = k8_cps_backup_flash(
                         port,
-                        progress_cb=lambda f, t: GLib.idle_add(self._on_progress, f, t),
+                        progress_cb=lambda f, t: GLib.idle_add(self._on_progress, True, f, t),
                     )
                     Path(out_path).write_bytes(r["data"])
                     GLib.idle_add(
@@ -336,7 +341,7 @@ class FirmwareView:
                     GLib.idle_add(self._on_toast, f"K8 CPS backup failed: {exc}")
                 finally:
                     self.runtime.flashing_active = False
-                    GLib.idle_add(self._on_progress, None, "")
+                    GLib.idle_add(self._on_progress, False, 0.0, "")
 
             threading.Thread(target=_worker, daemon=True, name="farad-dock-k8-backup").start()
 
@@ -390,6 +395,13 @@ class FirmwareView:
 
         builds = discover_local_firmware(REPO_ROOT)
         self.grp_local.set_visible(bool(builds))
+        lk = self.runtime.link
+        can_quick = bool(
+            lk.connected
+            and lk.link_mode in ("stock_bl", "rigwire")
+            and not self.runtime.flashing_active
+            and not self.runtime.security.hardened
+        )
         for p in builds:
             try:
                 sz = fmt_size(p.stat().st_size)
@@ -400,10 +412,22 @@ class FirmwareView:
                 subtitle=GLib.markup_escape_text(f"{p.parent.name}/{p.name} · {sz}"),
                 activatable=True,
             )
-            row.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+            qf = Gtk.Button(
+                label="Flash",
+                valign=Gtk.Align.CENTER,
+                sensitive=can_quick,
+                tooltip_text="Load and flash (Shift+Click to skip confirmation)",
+            )
+            qf.connect("clicked", lambda _b, fp=p: self._quick_flash_local(fp))
+            row.add_suffix(qf)
             row.connect("activated", lambda _r, fp=p: self.load_firmware_path(fp, auto_prompt=False))
             self.grp_local.add(row)
             self._local_rows.append(row)
+
+    def _quick_flash_local(self, fpath: Path) -> None:
+        self.load_firmware_path(fpath, auto_prompt=False)
+        if self.selected_fw is not None:
+            self.confirm_flash()
 
     def _clear_remote_rows(self) -> None:
         for r in self._remote_rows:
@@ -448,7 +472,7 @@ class FirmwareView:
         if not releases:
             row = Adw.ActionRow(title="No .xfw / .bin release assets found", subtitle="Check repository name or upload a .xfw/.bin asset")
             row.set_sensitive(False)
-            self.grp_remote.add(row)
+            self.grp_remote.add_row(row)
             self._remote_rows.append(row)
             return
         for rel in releases:
@@ -467,7 +491,7 @@ class FirmwareView:
                 dl_b = Gtk.Button(label="Download", valign=Gtk.Align.CENTER)
                 dl_b.connect("clicked", lambda _b, u=asset["url"], d=asset.get("digest", ""): self._download_remote_asset(u, d))
                 row.add_suffix(dl_b)
-                self.grp_remote.add(row)
+                self.grp_remote.add_row(row)
                 self._remote_rows.append(row)
 
     def _download_remote_asset(self, url: str, expected_sha: str = "") -> None:
@@ -605,11 +629,25 @@ class FirmwareView:
         self.img_icon.set_from_icon_name("object-select-symbolic" if has_fw else "package-x-generic-symbolic")
         self.img_icon.set_css_classes(["success"] if has_fw else ["dim-label"])
 
-        self.flash_row.set_sensitive(bool(in_bl and has_fw and not self.runtime.flashing_active and not hard))
+        can_flash = bool((in_bl or in_rw) and has_fw and not self.runtime.flashing_active and not hard)
+        self.flash_row.set_title("Flash Firmware" if in_bl else ("Reboot &amp; Flash Firmware" if in_rw else "Flash Firmware"))
+        self.flash_row.set_sensitive(can_flash)
         self.flash_row.set_tooltip_text(
             "Disabled in Safe Mode"
             if hard
-            else ("Enter Bootloader mode first" if not in_bl else ("Select a firmware image first" if not has_fw else None))
+            else (
+                "Connect a radio first"
+                if not (in_bl or in_rw)
+                else (
+                    "Select a firmware image first"
+                    if not has_fw
+                    else (
+                        "Automatically restarts into bootloader, flashes & reconnects · Shift+Click to skip confirmation"
+                        if in_rw
+                        else "Flash firmware to bootloader · Shift+Click to skip confirmation"
+                    )
+                )
+            )
         )
         self.emu_hotload_row.set_visible(bool(lk.emu_ctl_port and has_fw and not hard))
         self.emu_hotload_row.set_sensitive(not self.runtime.flashing_active)
@@ -619,6 +657,7 @@ class FirmwareView:
             self.prog_row.set_title("Flash Complete")
             self.prog_row.set_subtitle(GLib.markup_escape_text(self._last_flash_summary))
             self.inline_prog.set_fraction(1.0)
+        self._refresh_local_builds()
 
     def load_firmware_path(self, fpath: Path, *, auto_prompt: bool = True) -> None:
         try:
@@ -659,14 +698,22 @@ class FirmwareView:
         except PermissionError as exc:
             self._on_toast(str(exc))
             return
-        if not (self.runtime.link.connected and self.runtime.link.link_mode == "stock_bl"):
-            self._on_toast("Enter the radio bootloader first")
+        lk = self.runtime.link
+        if not (lk.connected and lk.link_mode in ("stock_bl", "rigwire")):
+            self._on_toast("Connect a radio or enter bootloader first")
             return
+        auto_bl = lk.link_mode == "rigwire"
+        heading = f"Reboot & Flash {fw['version']}?" if auto_bl else f"Flash {fw['version']}?"
+        extra = (
+            "The radio will automatically restart into bootloader mode, flash, and reconnect.\n\n"
+            if auto_bl
+            else ""
+        )
         self._on_confirm(
-            f"Flash {fw['version']}?",
-            f"{fw['summary']}\n\nKeep the radio connected and powered until flashing finishes.",
+            heading,
+            f"{fw['summary']}\n\n{extra}Keep the radio connected and powered until flashing finishes.\n(Tip: Shift+Click to confirm immediately.)",
             "Flash",
-            lambda: self._start_flash(fw),
+            lambda: self._start_flash(fw, auto_enter_bootloader=auto_bl),
         )
 
     def _update_inline_progress(self, frac: float, status: str, page: int, total_pages: int) -> None:
@@ -676,7 +723,7 @@ class FirmwareView:
         self.prog_row.set_subtitle(f"Page {page}/{total_pages} · {elapsed:.1f}s")
         self.inline_prog.set_fraction(max(0.0, min(1.0, frac)))
 
-    def _start_flash(self, info: dict[str, Any]) -> None:
+    def _start_flash(self, info: dict[str, Any], *, auto_enter_bootloader: bool = False) -> None:
         lk = self.runtime.link
         fw_bytes = info["fw_bytes"]
         total_pages = max(1, math.ceil(len(fw_bytes) / 256.0))
@@ -687,10 +734,11 @@ class FirmwareView:
         self._flash_t0 = time.monotonic()
         self._last_flash_summary = ""
         self.refresh()
-        self._update_inline_progress(0.0, f"Flashing {info['version']}…", 0, total_pages)
+        init_msg = "Entering bootloader…" if auto_enter_bootloader else f"Flashing {info['version']}…"
+        self._update_inline_progress(0.02, init_msg, 0, total_pages)
         lk.torch_on = True
         self.runtime.lcd_state.step(bytes(1024), dataclasses.replace(self.runtime.lcd_st, ghosting=False, backlight=0))
-        self._on_progress(True, 0.0, f"Flashing {info['version']} (0/{total_pages} pages)…")
+        self._on_progress(True, 0.02, init_msg)
         self._on_stage_redraw()
 
         cur_page = [0]
@@ -718,6 +766,20 @@ class FirmwareView:
             flashed_ok = False
             result_summary = ""
             try:
+                if auto_enter_bootloader:
+                    _prog(0.04, "Restarting radio into bootloader…")
+                    lk.reboot(REBOOT_BOOTLOADER)
+                    # Wait for USB/emulator bootloader beacon before flashing
+                    deadline = time.monotonic() + 7.0
+                    found_bl = False
+                    while time.monotonic() < deadline:
+                        _prog(0.07, "Waiting for bootloader beacon…")
+                        if probe_bootloader_beacon(port, duration_s=0.65):
+                            found_bl = True
+                            break
+                        time.sleep(0.2)
+                    if not found_bl:
+                        raise RuntimeError("Bootloader beacon not detected — hold PTT while powering on and retry")
                 res = flash_via_stock_bootloader(port, fw_bytes, progress_cb=_prog, page_cb=_page)
                 flashed_ok = True
                 result_summary = f"Flashed {res['pages']} pages ({info['version']}) in {res['elapsed_s']:.1f}s · reconnecting…"

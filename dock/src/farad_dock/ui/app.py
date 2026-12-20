@@ -92,6 +92,12 @@ class DockApp(Adw.Application):
         self.win = Adw.ApplicationWindow(application=self, title=APP_NAME)
         self.win.set_icon_name(APP_ID)
         self.win.set_size_request(360, 480)
+        self._shift_held = False
+        mod_kc = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        mod_kc.connect("key-pressed", self._on_mod_key_press)
+        mod_kc.connect("key-released", self._on_mod_key_release)
+        self.win.add_controller(mod_kc)
+        self.win.connect("notify::is-active", lambda w, _p: setattr(self, "_shift_held", False) if not w.is_active() else None)
 
         self.runtime.on_present_window = lambda: GLib.idle_add(self._present_window)
         self.runtime.on_hide_window = lambda: GLib.idle_add(lambda: (self.win.set_visible(False), False)[1])
@@ -1103,7 +1109,32 @@ class DockApp(Adw.Application):
         t.set_timeout(2)
         self.toast_overlay.add_toast(t)
 
+    def _on_mod_key_press(self, _c: Any, keyval: int, _kc: int, state: Any) -> bool:
+        if keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R) or bool(state & Gdk.ModifierType.SHIFT_MASK):
+            self._shift_held = True
+        return False
+
+    def _on_mod_key_release(self, _c: Any, keyval: int, _kc: int, _state: Any) -> None:
+        if keyval in (Gdk.KEY_Shift_L, Gdk.KEY_Shift_R):
+            self._shift_held = False
+
+    def _is_shift_held(self) -> bool:
+        if self._shift_held:
+            return True
+        try:
+            disp = Gdk.Display.get_default()
+            seat = disp.get_default_seat() if disp else None
+            dev = seat.get_keyboard() if seat else None
+            if dev is not None:
+                return bool(dev.get_modifier_state() & Gdk.ModifierType.SHIFT_MASK)
+        except Exception:
+            pass
+        return False
+
     def _confirm(self, heading: str, body: str, verb: str, on_ok: Callable[[], None], destructive: bool = True) -> None:
+        if self._is_shift_held():
+            on_ok()
+            return
         dlg = Adw.AlertDialog(heading=heading, body=body)
         dlg.add_response("cancel", "Cancel")
         dlg.add_response("ok", verb)
