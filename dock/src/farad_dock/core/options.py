@@ -18,3 +18,4 @@ class DockOptions:
     no_ipc: bool = False             # Disable local IPC / D-Bus control server
     no_plugins: bool = False         # Safe mode: skip loading plugins
     start_hidden: bool = False       # Start minimized in the system tray
+    debug: bool = False              # Print full Python tracebacks on errors

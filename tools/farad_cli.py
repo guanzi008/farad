@@ -315,7 +315,10 @@ def main(argv: list[str] | None = None) -> int:
         cur_pp = os.environ.get("PYTHONPATH", "")
         pp_parts = [dock_src, str(TOOLS_DIR)] + ([cur_pp] if cur_pp else [])
         env = cli_ui.cargo_env({"PYTHONPATH": os.pathsep.join(pp_parts)})
-        return subprocess.call([sys.executable, "-m", "farad_dock", *rest], cwd=str(REPO_ROOT), env=env)
+        try:
+            return subprocess.call([sys.executable, "-m", "farad_dock", *rest], cwd=str(REPO_ROOT), env=env)
+        except KeyboardInterrupt:
+            return 0
     if cmd == "verify":
         return _run_py("verify/runner.py", rest)
     if cmd == "stack":

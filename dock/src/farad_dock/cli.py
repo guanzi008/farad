@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import compileall
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -207,11 +208,29 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-ipc", action="store_true", help="Disable local Unix socket & Session D-Bus IPC")
     ap.add_argument("--no-plugins", action="store_true", help="Disable plugin loading")
     ap.add_argument("--start-hidden", action="store_true", help="Start minimized in the OS system tray")
+    ap.add_argument("--debug", action="store_true", help="Print full Python tracebacks on errors")
     ap.add_argument("--selftest", action="store_true", help="Run headless automated test suite & benchmark")
     args = ap.parse_args(raw)
 
     if args.selftest:
         return _run_tests()
+
+    if args.baud <= 0:
+        cli_ui.err(f"Invalid --baud value ({args.baud}). Baud rate must be a positive integer.")
+        return cli_ui.EXIT_ERR
+
+    if args.port and not args.port.startswith(("tcp://", "socket://")):
+        if args.port.startswith("/") and not Path(args.port).exists():
+            cli_ui.warn(f"Serial port '{args.port}' does not exist yet — Dock will retry when it appears.")
+
+    # Fail fast with a crisp message if no display server is available on Linux/Unix.
+    if sys.platform.startswith(("linux", "freebsd", "openbsd", "netbsd")):
+        if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
+            cli_ui.err(
+                "No graphical display found (WAYLAND_DISPLAY and DISPLAY are unset). "
+                "Run Farad Dock inside a desktop session, or use './farad dock ctl ...' headlessly."
+            )
+            return cli_ui.EXIT_ERR
 
     opts = DockOptions(
         port=args.port,
@@ -225,6 +244,7 @@ def main(argv: list[str] | None = None) -> int:
         no_ipc=args.no_ipc,
         no_plugins=args.no_plugins,
         start_hidden=args.start_hidden,
+        debug=args.debug,
     )
     cli_ui.header("Farad Dock")
     cli_ui.info(f"Launching GTK4 dock (port={opts.port or 'auto-detect'}, mini={opts.mini})")
@@ -232,5 +252,25 @@ def main(argv: list[str] | None = None) -> int:
         from .ui.app import launch
     except (ImportError, ValueError) as exc:
         cli_ui.err(f"GTK4 / PyGObject unavailable ({exc}). Install python3-gobject + gtk4 + libadwaita.")
+        if opts.debug:
+            import traceback
+
+            traceback.print_exc()
         return cli_ui.EXIT_ERR
-    return launch(opts)
+
+    try:
+        return launch(opts)
+    except KeyboardInterrupt:
+        return cli_ui.EXIT_OK
+    except Exception as exc:
+        from .ui.widgets.error_dialog import format_friendly_error, format_traceback, show_fatal_error_dialog
+
+        headline, msg = format_friendly_error(exc)
+        details = format_traceback(exc)
+        cli_ui.err(f"{headline}: {msg}")
+        if opts.debug:
+            print(details, file=sys.stderr)
+        else:
+            cli_ui.info("Re-run with --debug to print the full traceback.")
+        show_fatal_error_dialog(headline, msg, details)
+        return cli_ui.EXIT_ERR

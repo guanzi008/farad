@@ -47,6 +47,12 @@ from .views import (
 )
 from .widgets.command_palette import CommandPaletteDialog
 from .widgets.dialogs import show_about_dialog, show_preferences_dialog, show_shortcuts_dialog
+from .widgets.error_dialog import (
+    format_friendly_error,
+    format_traceback,
+    show_fatal_error_dialog,
+    show_runtime_error_dialog,
+)
 from .widgets.handset_stage import HandsetStage
 from .widgets.keyboard_bridge import KeyboardBridge
 from .widgets.util import battery_icon_name, make_section_heading
@@ -71,12 +77,30 @@ class DockApp(Adw.Application):
         self._quitting = False
         self._updating_nav = False
         self._phone = False
+        self._startup_error: BaseException | None = None
+        self._error_dialog_open = False
 
     def do_activate(self) -> None:
         if self.win is not None:
             self.win.present()
             return
+        try:
+            self._activate_inner()
+        except Exception as exc:
+            self._startup_error = exc
+            try:
+                self.runtime.shutdown()
+            except Exception:
+                pass
+            if self.win is not None:
+                try:
+                    self.win.close()
+                except Exception:
+                    pass
+                self.win = None
+            self.quit()
 
+    def _activate_inner(self) -> None:
         display = Gdk.Display.get_default()
         register_icon_theme_paths(display)
         set_language(str(self.runtime.config.get("ui.language", "auto")))
@@ -1217,35 +1241,83 @@ class DockApp(Adw.Application):
 
     def _force_quit(self) -> bool:
         self._quitting = True
-        self.capture_view.stop_playback()
-        self.hardware_view.shutdown()
+        if hasattr(self, "capture_view"):
+            self.capture_view.stop_playback()
+        if hasattr(self, "hardware_view"):
+            self.hardware_view.shutdown()
         self.runtime.shutdown()
         if self.win is not None:
             self.win.close()
         self.quit()
         return False
 
+    def _handle_uncaught(self, exc_type: type[BaseException], exc: BaseException, tb: Any) -> None:
+        import cli_ui
+
+        if issubclass(exc_type, KeyboardInterrupt):
+            self._force_quit()
+            return
+        exc.__traceback__ = tb
+        headline, msg = format_friendly_error(exc)
+        details = format_traceback(exc)
+        cli_ui.err(f"{headline}: {msg}")
+        if self.opts.debug:
+            print(details, file=__import__("sys").stderr)
+        if self.win is not None and not self._quitting and not self._error_dialog_open:
+            self._error_dialog_open = True
+
+            def _show() -> bool:
+                try:
+                    show_runtime_error_dialog(self.win, headline, msg, details)
+                finally:
+                    self._error_dialog_open = False
+                return False
+
+            GLib.idle_add(_show)
+
     def _on_close_request(self, win: Any) -> bool:
         if not self._quitting and self.runtime.tray.active and bool(self.runtime.config.get("os.close_to_tray", False)):
             win.set_visible(False)
             self.runtime.notifier.send(APP_NAME, "Minimized to system tray — click the radio icon to restore", notif_id="farad-dock-tray")
             return True
-        self.capture_view.stop_playback()
-        self.hardware_view.shutdown()
+        if hasattr(self, "capture_view"):
+            self.capture_view.stop_playback()
+        if hasattr(self, "hardware_view"):
+            self.hardware_view.shutdown()
         self.runtime.shutdown()
         return False
 
 
 def launch(opts: DockOptions) -> int:
     import signal as _signal
+    import sys as _sys
+    import cli_ui
 
     app = DockApp(opts)
+    prev_hook = _sys.excepthook
+    _sys.excepthook = app._handle_uncaught
+    for sig in (_signal.SIGINT, _signal.SIGTERM):
+        try:
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, app._force_quit)
+        except Exception:
+            pass
     try:
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, _signal.SIGINT, app._force_quit)
-    except Exception:
-        pass
-    try:
-        return int(app.run([]))
+        rc = int(app.run([]))
     except KeyboardInterrupt:
         app.runtime.shutdown()
         return 0
+    finally:
+        _sys.excepthook = prev_hook
+
+    if app._startup_error is not None:
+        exc = app._startup_error
+        headline, msg = format_friendly_error(exc)
+        details = format_traceback(exc)
+        cli_ui.err(f"{headline}: {msg}")
+        if opts.debug:
+            print(details, file=_sys.stderr)
+        else:
+            cli_ui.info("Re-run with --debug to print the full traceback.")
+        show_fatal_error_dialog(headline, msg, details)
+        return cli_ui.EXIT_ERR
+    return rc
