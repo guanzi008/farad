@@ -15,6 +15,37 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         return 0;
     }
     let st = unsafe { &mut *(arg as *mut ScriptState) };
+    if cmd == 2 {
+        unsafe {
+            core::ptr::write_volatile(&mut st.view, VIEW_RUN);
+            core::ptr::write_volatile(&mut st.last_key, 0);
+            core::ptr::write_volatile(&mut st.var_count, 0);
+            core::ptr::write_volatile(&mut st.func_count, 0);
+            core::ptr::write_volatile(&mut st.call_depth, 0);
+            core::ptr::write_volatile(&mut st.pc, 0);
+            core::ptr::write_volatile(&mut st.sp, 0);
+            core::ptr::write_volatile(&mut st.wait_ms, 0);
+            core::ptr::write_volatile(&mut st.wait_key, 0);
+            core::ptr::write_volatile(&mut st.gfx_mode, 0);
+            core::ptr::write_volatile(&mut st.gfx_cnt, 0);
+            core::ptr::write_volatile(&mut st.con_count, 0);
+            core::ptr::write_volatile(&mut st.con_top, 0);
+            core::ptr::write_volatile(&mut st.code_len, 0);
+            core::ptr::write_volatile(&mut st.str_len, 0);
+            core::ptr::write_volatile(&mut st.cmp_pos, 0);
+            core::ptr::write_volatile(&mut st.cmp_err, 0);
+            core::ptr::write_volatile(&mut st.err_line, 0);
+            core::ptr::write_volatile(&mut st.line_map_len, 0);
+            core::ptr::write_volatile(&mut st.arr_len, 0);
+            core::ptr::write_volatile(&mut st.cmp_phase, CMP_STMT);
+            core::ptr::write_volatile(&mut st.cmp_resume, RES_NONE);
+            core::ptr::write_volatile(&mut st.cf_sp, 0);
+        }
+        let idx = win_slot(st, st.sel);
+        let nm = unsafe { st.names.get_unchecked(idx) };
+        set_title(api, subslice(nm, 0, cstr_len(nm).min(15)));
+        return 1;
+    }
     if cmd == 1 {
         st.tick_ctr = st.tick_ctr.wrapping_add(1);
         let dt = (st.ev_payload as u16).max(16);
@@ -31,6 +62,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             if st.scanned < 2 {
                 st.scanned += 1;
                 if st.scanned == 2 {
+                    set_title(api, b"Scripts");
                     return ctrl_chain(PAGE_SCAN, 0, CTRL_ALSO_SYNC);
                 }
             }

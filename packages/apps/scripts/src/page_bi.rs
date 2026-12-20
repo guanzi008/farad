@@ -180,7 +180,7 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
         BI_ABS => ret = a0.abs(),
         BI_MIN => ret = a0.min(a1),
         BI_MAX => ret = a0.max(a1),
-        BI_CLAMP => ret = a0.clamp(a1, a2),
+        BI_CLAMP => ret = if a1 <= a2 { a0.max(a1).min(a2) } else { a1 },
         BI_TONE => {
             let hz = (a0 as usize).clamp(100, 4000);
             let ms = (a1 as usize).clamp(10, 2000);

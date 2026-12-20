@@ -74,9 +74,9 @@ fn folder_slice(cat: u8) -> &'static [u8] {
     if cur == cat { subslice(FOLDERS, s, FOLDERS.len()) } else { b"" }
 }
 
-/// Build display-friendly null-separated sheet labels from a folder slice (strips `\x01`, shows `...` on multiline).
+/// Build display-friendly null-separated sheet labels into `out` (strips `\x01`, stops at `\n`).
 #[inline(never)]
-fn build_labels(folder: &[u8], out: &mut [u8; 192]) -> usize {
+fn build_labels(folder: &[u8], out: &mut [u8]) -> usize {
     let mut p = 0usize;
     let mut i = 0usize;
     while i < folder.len() && p + 2 < out.len() {
@@ -222,12 +222,12 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if cat_state == 0 {
         let cat = pick.min(6);
         st.edit_t9_mode = (st.edit_t9_mode & 3) | ((cat + 1) << 4);
-        let mut lbuf = [0u8; 192];
-        let n = build_labels(folder_slice(cat), &mut lbuf);
+        // Build sheet labels in idle `st.code[48..224]` (arena-backed, preserves `st.code[0..48]` undo!).
+        let n = build_labels(folder_slice(cat), subslice_mut(&mut st.code, 48, 224));
         api.show_sheet(
             MODAL_EDIT_SNIP,
             nth_packed_slice(CAT_TITLES, cat),
-            subslice(&lbuf, 0, n),
+            subslice(&st.code, 48, 48 + n),
             0,
             false,
         );

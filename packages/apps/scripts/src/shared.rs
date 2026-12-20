@@ -48,17 +48,17 @@ pub const MODAL_EDIT_LINE: u8 = 72;
 pub const MODAL_NEW_NAME: u8 = 73;
 
 /// Sliding viewport window of cached script metadata (unbounded total count up to 255).
-pub const WIN_SCRIPTS: usize = 8;
-pub const MAX_SRC: usize = 768;
-pub const MAX_CODE: usize = 640;
-pub const MAX_STRS: usize = 192;
-pub const MAX_VARS: usize = 24;
-pub const MAX_FUNCS: usize = 12;
-pub const MAX_CALL_DEPTH: usize = 12;
-pub const MAX_STACK: usize = 32;
-pub const MAX_CON_LINES: usize = 6;
-pub const CON_COLS: usize = 24;
-pub const MAX_ARR: usize = 32;
+pub const WIN_SCRIPTS: usize = 4;
+pub const MAX_SRC: usize = 352;
+pub const MAX_CODE: usize = 224;
+pub const MAX_STRS: usize = 64;
+pub const MAX_VARS: usize = 16;
+pub const MAX_FUNCS: usize = 6;
+pub const MAX_CALL_DEPTH: usize = 6;
+pub const MAX_STACK: usize = 16;
+pub const MAX_CON_LINES: usize = 5;
+pub const CON_COLS: usize = 22;
+pub const MAX_ARR: usize = 8;
 
 // Sandbox permission bits
 pub const PERM_CONSOLE: u8 = 1 << 0;
@@ -208,7 +208,7 @@ pub const BI_TPOP: u8 = 93;
 pub const BI_TLEN: u8 = 94;
 pub const BI_TCLR: u8 = 95;
 pub const BI_COUNT: u8 = 96;
-pub const MAX_LINE_MAP: usize = 32;
+pub const MAX_LINE_MAP: usize = 16;
 pub const MAX_UNDO: usize = 48;
 
 pub const MODAL_EDIT_ACT: u8 = 74;
@@ -271,7 +271,7 @@ pub fn line_for_pc(st: &ScriptState, pc: u16) -> u8 {
     let mut i = n;
     while i > 0 {
         i -= 1;
-        if unsafe { *st.line_pcs.get_unchecked(i) } <= pc {
+        if (unsafe { *st.line_pcs.get_unchecked(i) } as u16) <= pc {
             return unsafe { *st.line_nums.get_unchecked(i) };
         }
     }
@@ -280,8 +280,8 @@ pub fn line_for_pc(st: &ScriptState, pc: u16) -> u8 {
 pub const RES_FOR_STEP: u8 = 9;
 pub const RES_COMPOUND: u8 = 10;
 
-pub const MAX_CF: usize = 8;
-pub const MAX_GFX_CMDS: usize = 24;
+pub const MAX_CF: usize = 6;
+pub const MAX_GFX_CMDS: usize = 8;
 
 #[derive(Clone, Copy)]
 #[repr(C)]
@@ -482,9 +482,9 @@ pub struct ScriptState {
     pub undo_len: u8,
     pub undo_dirty: u8,
     pub line_map_len: u8,
-    pub line_pcs: [u16; MAX_LINE_MAP],
+    pub line_pcs: [u8; MAX_LINE_MAP],
     pub line_nums: [u8; MAX_LINE_MAP],
-    /// Dynamic 32-element Lua array/table (`tbl.tget`/`tset`/`tpush`/`tpop`/`tlen`/`tclr`).
+    /// Dynamic 12-element Lua array/table (`tbl.tget`/`tset`/`tpush`/`tpop`/`tlen`/`tclr`).
     pub arr_len: u8,
     pub ev_kind: u8,
     pub ev_key: u8,

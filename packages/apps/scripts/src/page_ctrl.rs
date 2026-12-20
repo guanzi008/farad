@@ -17,11 +17,11 @@ use shared::*;
 fn sync_scroll(api: &KrxApiTable, st: &mut ScriptState) {
     let tgt = if st.view == VIEW_LIST && st.layout_mode == 1 {
         let row = (st.sel / 3) as i16;
-        (row.saturating_sub(1)) * 27
+        (row - 1).max(0) * 27
     } else {
-        let sel = if st.view == VIEW_PERMS { st.perm_sel } else { st.sel } as i16;
-        let cnt = if st.view == VIEW_PERMS { PERM_COUNT } else { st.count } as i16;
-        sel.saturating_sub(1).clamp(0, cnt.saturating_sub(4)) * 11
+        let sel = if st.view == VIEW_PERMS { st.perm_sel } else { st.sel };
+        let cnt = if st.view == VIEW_PERMS { PERM_COUNT } else { st.count };
+        (sel.saturating_sub(1).min(cnt.saturating_sub(4)) as i16) * 11
     };
     st.target_y = tgt;
     if api.prop_get(prop::UI_ANIMATIONS) == 0 {

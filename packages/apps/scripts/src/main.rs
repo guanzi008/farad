@@ -42,32 +42,7 @@ fn start_script(api: &KrxApiTable, st: &mut ScriptState) {
     if run_pg(api, st, PAGE_SCAN, 1) == 0 {
         return;
     }
-    unsafe {
-        core::ptr::write_volatile(&mut st.view, VIEW_RUN);
-        core::ptr::write_volatile(&mut st.last_key, 0);
-        core::ptr::write_volatile(&mut st.var_count, 0);
-        core::ptr::write_volatile(&mut st.func_count, 0);
-        core::ptr::write_volatile(&mut st.call_depth, 0);
-        core::ptr::write_volatile(&mut st.pc, 0);
-        core::ptr::write_volatile(&mut st.sp, 0);
-        core::ptr::write_volatile(&mut st.wait_ms, 0);
-        core::ptr::write_volatile(&mut st.wait_key, 0);
-        core::ptr::write_volatile(&mut st.gfx_mode, 0);
-        core::ptr::write_volatile(&mut st.gfx_cnt, 0);
-        core::ptr::write_volatile(&mut st.con_count, 0);
-        core::ptr::write_volatile(&mut st.con_top, 0);
-        core::ptr::write_volatile(&mut st.code_len, 0);
-        core::ptr::write_volatile(&mut st.str_len, 0);
-        core::ptr::write_volatile(&mut st.cmp_pos, 0);
-        core::ptr::write_volatile(&mut st.cmp_err, 0);
-        core::ptr::write_volatile(&mut st.err_line, 0);
-        core::ptr::write_volatile(&mut st.line_map_len, 0);
-        core::ptr::write_volatile(&mut st.arr_len, 0);
-        core::ptr::write_volatile(&mut st.cmp_phase, CMP_STMT);
-        core::ptr::write_volatile(&mut st.cmp_resume, RES_NONE);
-        core::ptr::write_volatile(&mut st.cf_sp, 0);
-    }
-
+    let _ = run_pg(api, st, PAGE_DBG, 2);
     let mut guard = 512u16;
     while st.cmp_err == 0 && st.cmp_phase != CMP_DONE && guard > 0 {
         guard -= 1;
@@ -78,9 +53,6 @@ fn start_script(api: &KrxApiTable, st: &mut ScriptState) {
         };
         let _ = run_pg(api, st, pg, 0);
     }
-    let idx = win_slot(st, st.sel);
-    let nm = unsafe { st.names.get_unchecked(idx) };
-    set_title(api, subslice(nm, 0, cstr_len(nm).min(15)));
     if st.vm_state == VM_RUNNING {
         let _ = step_vm_loop(api, st);
     }
@@ -97,7 +69,6 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 zi += 1;
             }
             st.rng_state = 0x5A17_C0DE;
-            set_title(api, b"Scripts");
             1
         }
         KRX_OP_EVENT => {

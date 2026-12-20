@@ -5,7 +5,7 @@ type = "app"
 runtime = "paged"
 page_size = 2048
 cache_blocks = 0
-root_max = 4096
+root_max = 2048
 icon = "APPS"
 caps = [
     "DISPLAY_DIRECT",

@@ -119,9 +119,9 @@ fn exec_bi2(api: &KrxApiTable, st: &mut ScriptState) {
         BI_SHL => ret = a0.wrapping_shl((a1 & 31) as u32),
         BI_SHR => ret = ((a0 as u32).wrapping_shr((a1 & 31) as u32)) as i32,
         BI_SWEEP => {
-            // rf.sweep(start_khz, step_hz, count) -> sweeps up to 12 bins into st.con_lines[5], returns peak dBm
-            let cnt = (a2 as u16).clamp(1, 12);
-            let mut bins = [-130i16; 12];
+            // rf.sweep(start_khz, step_hz, count) -> sweeps up to 11 bins into st.con_lines[last], returns peak dBm
+            let cnt = (a2 as u16).clamp(1, 11);
+            let mut bins = [-130i16; 11];
             let req_s = KrxSweepReq {
                 out_rssi: bins.as_mut_ptr(),
                 start_hz: (a0 as u32).saturating_mul(1000),
@@ -136,9 +136,9 @@ fn exec_bi2(api: &KrxApiTable, st: &mut ScriptState) {
                 0,
             );
             let mut peak = -130i16;
-            let dst = unsafe { st.con_lines.get_unchecked_mut(5) };
+            let dst = unsafe { st.con_lines.get_unchecked_mut(MAX_CON_LINES - 1) };
             let mut i = 0usize;
-            while i < 12 {
+            while i < 11 {
                 let v = unsafe { *bins.get_unchecked(i) };
                 if i < (cnt as usize) && v > peak {
                     peak = v;
@@ -151,8 +151,8 @@ fn exec_bi2(api: &KrxApiTable, st: &mut ScriptState) {
             ret = peak as i32;
         }
         BI_BIN => {
-            let idx = (a0 as usize).min(11);
-            let src = unsafe { st.con_lines.get_unchecked(5) };
+            let idx = (a0 as usize).min(10);
+            let src = unsafe { st.con_lines.get_unchecked(MAX_CON_LINES - 1) };
             let v = i16::from_le_bytes([byte_at(src, idx * 2), byte_at(src, idx * 2 + 1)]);
             ret = v as i32;
         }

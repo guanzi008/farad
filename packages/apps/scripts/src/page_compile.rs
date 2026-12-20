@@ -214,9 +214,9 @@ fn step_compile(st: &mut ScriptState) -> u32 {
         }
         let save = st.cmp_pos;
         let n = st.line_map_len as usize;
-        if n < MAX_LINE_MAP && (n == 0 || unsafe { *st.line_pcs.get_unchecked(n - 1) } != st.code_len) {
+        if n < MAX_LINE_MAP && (n == 0 || (unsafe { *st.line_pcs.get_unchecked(n - 1) } as u16) != st.code_len) {
             unsafe {
-                *st.line_pcs.get_unchecked_mut(n) = st.code_len;
+                *st.line_pcs.get_unchecked_mut(n) = st.code_len as u8;
                 *st.line_nums.get_unchecked_mut(n) = line_at_pos(st, save);
             }
             st.line_map_len = (n + 1) as u8;
