@@ -1993,6 +1993,14 @@ pub const SWAP_OP_PUT: u32 = 1;
 pub const SWAP_OP_GET: u32 = 2;
 pub const SWAP_OP_CLEAR: u32 = 3;
 pub const SWAP_OP_STATS: u32 = 4;
+/// Configure swap policy (`param` = `SWAP_MODE_* | (1 << 8)` to persist `/pref/swap.cfg`, or `usize::MAX` to read).
+pub const SWAP_OP_CFG: u32 = 5;
+/// Permanently remove Tier-1 RAM + Tier-2 `/sys/swap/aXX.swp` checkpoint for `key = param as u16`.
+pub const SWAP_OP_PURGE: u32 = 6;
+
+pub const SWAP_MODE_AUTO: u8 = 0;     // Tier-1 RAM + CRC-32 deduplicated Tier-2 Flash spill
+pub const SWAP_MODE_RAM_ONLY: u8 = 1; // Volatile Tier-1 RAM only (0 Flash wear guaranteed)
+pub const SWAP_MODE_DISABLED: u8 = 2; // Passthrough disabled (instant no-op)
 
 /// Fixed 16-byte (`2^4`) request descriptor passed to `SVC_SWAP` (`swap.dmn`).
 #[repr(C)]
