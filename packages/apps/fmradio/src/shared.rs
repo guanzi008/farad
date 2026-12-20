@@ -112,7 +112,8 @@ pub struct FmState {
     pub font_off: u16,     // byte offset of streamed Matoz 11x12 digit atlas in fmradio.pkg
     pub freq_10khz: u16,
     pub scan_cur: u16,
-    pub rds_pi: u16,       // harvested 16-bit RDS PI code (0 if none)
+    pub rds_pi: u16,       // confirmed 16-bit RDS PI code (2x match, 0 if none)
+    pub rds_cand_pi: u16,  // candidate PI waiting for 2nd confirmation hit
     pub rds_saved_r38: u16,
     pub rds_saved_r39: u16,
     pub rds_saved_r43: u16,
