@@ -11,7 +11,7 @@ use kern_sdk::{KrxApiTable, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
 use shared::*;
 
 const BW_NARROW_6K25: usize = 2; // Bandwidth::Narrow6k25 in Op::RfTune
-const AF_MODE_BASEBAND1: u8 = 4; // AfType::Baseband1 (unfiltered discriminator)
+const AF_MODE_FM: u8 = 1; // AfType::Fm (stable BK4829 FM discriminator; mode 4 is unstable on BK4829!)
 
 fn delay_us(api: &KrxApiTable, us: usize) {
     let _ = api.call_op(Op::SysCtl, sub::sys_ctl::DELAY_US as usize, us, 0);
@@ -96,7 +96,7 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, mode: u8) {
     }
 
     let _ = api.prop_set(prop::RF_MONITOR, 1);
-    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_BASEBAND1);
+    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_FM);
     let _ = api.prop_set(prop::AUD_PATH, 0);
     let _ = api.call_op(Op::Aud, sub::aud::CAP_START as usize, 10500, 0);
 }

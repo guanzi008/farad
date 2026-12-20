@@ -8,7 +8,7 @@ mod shared;
 use kern_sdk::{KrxApiTable, Op, krx_entry, prop, sub};
 use shared::*;
 
-const AF_MODE_BASEBAND1: u8 = 4; // AfType::Baseband1 (unfiltered discriminator)
+const AF_MODE_FM: u8 = 1; // AfType::Fm (stable BK4829 FM discriminator; mode 4 is unstable on BK4829!)
 
 /// Exact EN 50067 RDS CRC-10 remainder (`word26 mod g(x)`, `g(x) = 0x5B9`).
 /// Matches raw offset words directly: A=0x0FC, B=0x198, C=0x168, D=0x1B4.
@@ -147,12 +147,12 @@ fn harvest_mod104(st: &mut FmState) {
 }
 
 #[inline(always)]
-fn edge(buf: &[i16; 80], p: usize) -> i32 {
+fn edge(buf: &[i16; 60], p: usize) -> i32 {
     ((buf[p] as i32) - (buf[p - 1] as i32)).abs()
 }
 
 #[inline(never)]
-fn peak3(buf: &[i16; 80], p: usize) -> (i32, i32, i32, i32) {
+fn peak3(buf: &[i16; 60], p: usize) -> (i32, i32, i32, i32) {
     let l = edge(buf, p - 1);
     let c = edge(buf, p);
     let r = edge(buf, p + 1);
@@ -165,10 +165,10 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
         return;
     }
 
-    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_BASEBAND1);
+    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_FM);
     let _ = api.prop_set(prop::AUD_PATH, 0);
 
-    let mut buf = [0i16; 80];
+    let mut buf = [0i16; 60]; // 12-sample overlap carry + 48 new samples (120 B stack)
     let mut period_q4 = (st.rds_prev_s as i32).clamp(108, 148);
     let mut pos_q4 = 0i32;
     let mut best_p2p = 0i32;
@@ -176,14 +176,14 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
     let mut valid_bits = 0u8;
 
     let mut chunk = 0u8;
-    while chunk < 12 {
+    while chunk < 16 {
         if chunk > 0 {
             let mut k = 0usize;
-            while k < 16 {
-                buf[k] = buf[64 + k];
+            while k < 12 {
+                buf[k] = buf[48 + k];
                 k += 1;
             }
-            pos_q4 -= 64 << 4;
+            pos_q4 -= 48 << 4;
             if pos_q4 < (2 << 4) {
                 pos_q4 = 2 << 4;
             }
@@ -191,16 +191,16 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
         let n = api.call_op(
             Op::Aud,
             sub::aud::CAP_READ as usize,
-            buf[16..80].as_mut_ptr() as usize,
-            64,
+            buf[12..60].as_mut_ptr() as usize,
+            48,
         );
-        if n < 64 {
+        if n < 48 {
             break;
         }
 
         if chunk == 0 {
-            let mut i = 17usize;
-            while i < 80 {
+            let mut i = 13usize;
+            while i < 60 {
                 let a = edge(&buf, i);
                 if a > best_p2p {
                     best_p2p = a;
@@ -208,15 +208,15 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
                 i += 1;
             }
             let mut best_sc = -1i32;
-            let mut best_ph = 18usize;
+            let mut best_ph = 14usize;
             let sps = (period_q4 >> 4) as usize;
             let mut ph = 0usize;
             while ph < sps {
                 let mut mn = 0x7FFF_FFFFi32;
                 let mut tot = 0i32;
                 let mut s = 0usize;
-                while s < 7 {
-                    let m = 17 + ((((ph << 4) as i32) + (s as i32) * period_q4) >> 4) as usize;
+                while s < 5 {
+                    let m = 13 + ((((ph << 4) as i32) + (s as i32) * period_q4) >> 4) as usize;
                     let (_, _, _, em) = peak3(&buf, m);
                     if em < mn {
                         mn = em;
@@ -227,14 +227,14 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
                 let sc = (mn << 2) + (tot >> 3);
                 if sc > best_sc {
                     best_sc = sc;
-                    best_ph = 17 + ph;
+                    best_ph = 13 + ph;
                 }
                 ph += 1;
             }
             pos_q4 = (best_ph as i32) << 4;
         }
 
-        while (pos_q4 >> 4) + 12 < 80 {
+        while (pos_q4 >> 4) + 10 < 60 {
             let m = (pos_q4 >> 4) as usize;
             let b = m + (((period_q4 + 16) >> 5) as usize);
             let (el, ec, er, em) = peak3(&buf, m);
