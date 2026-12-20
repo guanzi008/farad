@@ -48,7 +48,7 @@ from .widgets.command_palette import CommandPaletteDialog
 from .widgets.dialogs import show_about_dialog, show_preferences_dialog, show_shortcuts_dialog
 from .widgets.handset_stage import HandsetStage
 from .widgets.keyboard_bridge import KeyboardBridge
-from .widgets.util import battery_icon_name
+from .widgets.util import battery_icon_name, make_section_heading
 
 
 class DockApp(Adw.Application):
@@ -758,10 +758,7 @@ class DockApp(Adw.Application):
         for pop in (self.new_tab_popover, self.phone_new_tab_popover):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
             for idx, (sec, specs) in enumerate(sections):
-                hdr = Gtk.Label(label=tr(sec), xalign=0, margin_start=8, margin_top=(6 if idx > 0 else 2), margin_bottom=2)
-                hdr.add_css_class("caption-heading")
-                hdr.add_css_class("dim-label")
-                box.append(hdr)
+                box.append(make_section_heading(tr(sec), margin_top=(6 if idx > 0 else 2)))
                 lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
                 lb.add_css_class("navigation-sidebar")
                 for spec in specs:

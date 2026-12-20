@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-from pathlib import Path
 from typing import Any, Callable
 
 import gi
@@ -13,6 +11,13 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gtk  # noqa: E402
 
+from ...device.lua_tools import (
+    LANGUAGE_CHOICES,
+    detect_source_language,
+    is_text_editable,
+    lint_lua_source,
+)
+
 try:
     gi.require_version("GtkSource", "5")
     from gi.repository import GtkSource  # noqa: E402
@@ -21,133 +26,6 @@ try:
 except (ImportError, ValueError):
     GtkSource = None  # type: ignore[assignment]
     HAS_GTKSOURCE = False
-
-
-_EXT_TO_LANG: dict[str, str] = {
-    ".lua": "lua",
-    ".luau": "lua",
-    ".toml": "toml",
-    ".json": "json",
-    ".c": "c",
-    ".h": "chdr",
-    ".cpp": "cpp",
-    ".rs": "rust",
-    ".py": "python3",
-    ".sh": "sh",
-    ".md": "markdown",
-    ".xml": "xml",
-    ".yaml": "yaml",
-    ".yml": "yaml",
-    ".ini": "ini",
-    ".cfg": "ini",
-    ".css": "css",
-    ".js": "js",
-    ".ts": "typescript",
-    ".zig": "c",
-}
-
-LANGUAGE_CHOICES: tuple[tuple[str | None, str], ...] = (
-    ("lua", "Lua"),
-    ("toml", "TOML"),
-    ("json", "JSON"),
-    ("rust", "Rust"),
-    ("c", "C"),
-    ("python3", "Python"),
-    ("sh", "Shell"),
-    ("markdown", "Markdown"),
-    (None, "Plain Text"),
-)
-
-TEXT_EDITABLE_EXTENSIONS: frozenset[str] = frozenset(_EXT_TO_LANG.keys()) | frozenset({".txt", ".log", ".csv"})
-
-
-def detect_source_language(filename: str) -> str | None:
-    """Map a filename or path to a GtkSourceView language ID (e.g. 'lua', 'toml', 'rust')."""
-    ext = Path(filename).suffix.lower()
-    return _EXT_TO_LANG.get(ext)
-
-
-def is_text_editable(filename: str) -> bool:
-    """Return True if a file extension is suitable for opening in the Code Editor."""
-    return Path(filename).suffix.lower() in TEXT_EDITABLE_EXTENSIONS
-
-
-def lint_lua_source(source: str) -> list[str]:
-    """Lightweight offline Lua syntax sanity check (unclosed strings, parens, and block/end balance)."""
-    errors: list[str] = []
-    block_stack: list[tuple[str, int]] = []
-    paren_stack: list[tuple[str, int]] = []
-    pairs = {"(": ")", "[": "]", "{": "}"}
-    closers = {")": "(", "]": "[", "}": "{"}
-    word_re = re.compile(r"\b(?:function|if|for|while|repeat|do|then|end|until)\b")
-
-    for lineno, raw_line in enumerate(source.splitlines(), start=1):
-        # Strip comments and string literals while tracking unclosed quotes
-        cleaned: list[str] = []
-        i, n = 0, len(raw_line)
-        while i < n:
-            ch = raw_line[i]
-            if ch == "-" and i + 1 < n and raw_line[i + 1] == "-":
-                break
-            if ch in ('"', "'"):
-                q = ch
-                i += 1
-                closed = False
-                while i < n:
-                    if raw_line[i] == "\\" and i + 1 < n:
-                        i += 2
-                        continue
-                    if raw_line[i] == q:
-                        closed = True
-                        i += 1
-                        break
-                    i += 1
-                if not closed:
-                    errors.append(f"Line {lineno}: unclosed string literal")
-                cleaned.append(" ")
-                continue
-            if ch in pairs:
-                paren_stack.append((ch, lineno))
-            elif ch in closers:
-                if not paren_stack or paren_stack[-1][0] != closers[ch]:
-                    errors.append(f"Line {lineno}: unexpected '{ch}'")
-                else:
-                    paren_stack.pop()
-            cleaned.append(ch)
-            i += 1
-
-        line_code = "".join(cleaned)
-        tokens = word_re.findall(line_code)
-        j = 0
-        while j < len(tokens):
-            tok = tokens[j]
-            if tok in ("if", "function", "for", "while"):
-                block_stack.append((tok, lineno))
-            elif tok == "repeat":
-                block_stack.append(("repeat", lineno))
-            elif tok == "do":
-                # Standalone `do ... end` (not attached to `for`/`while` on same line)
-                if not (j > 0 and tokens[j - 1] in ("for", "while")):
-                    if not (block_stack and block_stack[-1][0] in ("for", "while") and block_stack[-1][1] == lineno):
-                        block_stack.append(("do", lineno))
-            elif tok == "end":
-                if not block_stack or block_stack[-1][0] == "repeat":
-                    errors.append(f"Line {lineno}: unexpected 'end'")
-                else:
-                    block_stack.pop()
-            elif tok == "until":
-                if not block_stack or block_stack[-1][0] != "repeat":
-                    errors.append(f"Line {lineno}: 'until' without matching 'repeat'")
-                else:
-                    block_stack.pop()
-            j += 1
-
-    for opener, ln in paren_stack:
-        errors.append(f"Line {ln}: unclosed '{opener}'")
-    for opener, ln in block_stack:
-        closer = "until" if opener == "repeat" else "end"
-        errors.append(f"Line {ln}: '{opener}' missing matching '{closer}'")
-    return errors
 
 
 def _pick_style_scheme(dark: bool) -> Any:

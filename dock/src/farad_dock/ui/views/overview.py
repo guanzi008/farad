@@ -17,7 +17,7 @@ from ...device.link import REBOOT_BOOTLOADER, REBOOT_FIRMWARE, REBOOT_RECOVERY
 from ...render.handset.catalog import radio_model
 from ...system.icons import make_radio_image
 from ..runtime import DockRuntime
-from ..widgets.util import battery_icon_name, fmt_duration, set_pill, wrap_actions
+from ..widgets.util import battery_icon_name, clear_container, fmt_duration, set_pill, wrap_actions
 
 
 class OverviewView:
@@ -291,11 +291,7 @@ class OverviewView:
             self.refresh_security()
 
     def rebuild_port_list(self) -> None:
-        c = self.usb_list.get_first_child()
-        while c is not None:
-            n = c.get_next_sibling()
-            self.usb_list.remove(c)
-            c = n
+        clear_container(self.usb_list)
         ports = self.runtime.port_monitor.ports
         emus = self.runtime.discover_emulators()
         probes = discover_swd_probes()

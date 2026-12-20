@@ -13,101 +13,12 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from ...device.lua_tools import API_SNIPPET_GROUPS, SCRIPT_TEMPLATES, detect_source_language, lint_lua_source
 from ..runtime import DockRuntime
-from ..widgets.code_editor import CodeEditor, detect_source_language, lint_lua_source
-from ..widgets.util import fmt_size
+from ..widgets.code_editor import CodeEditor
+from ..widgets.util import clear_container, fmt_size, make_section_heading
 
 REMOTE_SCRIPTS_DIR = "/user/scripts"
-
-SCRIPT_TEMPLATES: tuple[tuple[str, str, str], ...] = (
-    (
-        "smeter.lua",
-        "Live S-Meter",
-        "-- Live RSSI S-Meter bar for Farad scripts.pkg\n"
-        "ui.title(\"S-Meter\")\n"
-        "while key() == 0 do\n"
-        "  local rssi = rf.rssi()\n"
-        "  local pct = math.clamp(rssi + 130, 0, 99)\n"
-        "  gfx.clear()\n"
-        "  gfx.text(4, 16, \"RSSI dBm:\")\n"
-        "  gfx.text(72, 16, rssi)\n"
-        "  gfx.bar(4, 34, 120, 10, pct)\n"
-        "  sys.wait(60)\n"
-        "end\n",
-    ),
-    (
-        "sweep.lua",
-        "Band Sweep",
-        "-- 8-bin RF spectrum sweep\n"
-        "ui.title(\"Sweep\")\n"
-        "local base = rf.freq()\n"
-        "while key() == 0 do\n"
-        "  rf.sweep(base - 100000, 25000, 8)\n"
-        "  gfx.clear()\n"
-        "  for i = 0, 7 do\n"
-        "    local h = math.clamp(rf.bin(i) + 130, 2, 40)\n"
-        "    gfx.fill(4 + i * 15, 56 - h, 11, h, 1)\n"
-        "  end\n"
-        "  sys.wait(100)\n"
-        "end\n",
-    ),
-    (
-        "beacon.lua",
-        "Tone Beacon",
-        "-- Simple CW / Tone Beacon loop\n"
-        "ui.title(\"Beacon\")\n"
-        "for i = 1, 3 do\n"
-        "  sys.tone(880, 120)\n"
-        "  sys.wait(80)\n"
-        "end\n"
-        "ui.toast(\"Beacon done\", 900)\n",
-    ),
-    (
-        "dtmf.lua",
-        "DTMF Sequence",
-        "-- Send a short DTMF test sequence\n"
-        "ui.title(\"DTMF\")\n"
-        "for d = 1, 4 do\n"
-        "  rf.dtmf(d, 90)\n"
-        "  sys.wait(60)\n"
-        "end\n"
-        "print(\"DTMF sent\")\n",
-    ),
-)
-
-# Categorized Farad Lua API snippets for the Insert popover (replaces noisy pill bars)
-API_SNIPPET_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
-    (
-        "Radio",
-        (
-            ("rf.freq() — Current RX frequency", "rf.freq()"),
-            ("rf.rssi() — Signal strength (dBm)", "rf.rssi()"),
-            ("rf.tune(hz) — Set frequency", "rf.tune(\x01)"),
-            ("rf.sweep(base, step, bins)", "rf.sweep(\x01, 25000, 8)"),
-            ("rf.dtmf(digit, ms)", "rf.dtmf(\x01, 80)"),
-        ),
-    ),
-    (
-        "Graphics & UI",
-        (
-            ("gfx.clear() — Clear framebuffer", "gfx.clear()\n"),
-            ("gfx.text(x, y, text)", "gfx.text(4, 18, \"\x01\")"),
-            ("gfx.bar(x, y, w, h, pct)", "gfx.bar(4, 36, 120, 9, \x01)"),
-            ("ui.title(text)", "ui.title(\"\x01\")"),
-            ("ui.toast(text, ms)", "ui.toast(\"\x01\", 800)"),
-        ),
-    ),
-    (
-        "System & Files",
-        (
-            ("sys.wait(ms) — Sleep", "sys.wait(\x01)"),
-            ("sys.tone(hz, ms) — Beep", "sys.tone(880, \x01)"),
-            ("key() / waitkey()", "key()"),
-            ("fs.read(name)", "fs.read(\"\x01\")"),
-            ("fs.write(name, val)", "fs.write(\"\x01\", 0)"),
-        ),
-    ),
-)
 
 
 class ScriptsView:
@@ -261,10 +172,7 @@ class ScriptsView:
         pop = Gtk.Popover()
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
         for idx, (cat, items) in enumerate(API_SNIPPET_GROUPS):
-            lbl = Gtk.Label(label=cat, xalign=0, margin_start=8, margin_top=(6 if idx > 0 else 2), margin_bottom=2)
-            lbl.add_css_class("caption-heading")
-            lbl.add_css_class("dim-label")
-            box.append(lbl)
+            box.append(make_section_heading(cat, margin_top=(6 if idx > 0 else 2)))
             lb = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
             lb.add_css_class("navigation-sidebar")
             for title, snip in items:
@@ -410,11 +318,7 @@ class ScriptsView:
         return False
 
     def _rebuild_remote_list(self) -> None:
-        c = self.remote_list.get_first_child()
-        while c is not None:
-            n = c.get_next_sibling()
-            self.remote_list.remove(c)
-            c = n
+        clear_container(self.remote_list)
         lk = self.runtime.link
         if not (lk.connected and lk.link_mode == "rigwire"):
             row = Gtk.ListBoxRow(selectable=False, activatable=False)

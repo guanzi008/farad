@@ -19,7 +19,7 @@ from ...system.desktop import open_path_in_os
 from ..runtime import DockRuntime
 from ..widgets.code_editor import is_text_editable, show_code_editor_dialog
 from ..widgets.hex_view import show_remote_hex_viewer_dialog
-from ..widgets.util import file_icon_name, fmt_size
+from ..widgets.util import clear_container, file_icon_name, fmt_size
 
 _PLACES: tuple[tuple[str, str, str], ...] = (
     ("/", "Root", "drive-harddisk-symbolic"),
@@ -243,11 +243,7 @@ class FilesView:
         self.browse(parent if parent.startswith("/") else "/")
 
     def _rebuild_breadcrumbs(self) -> None:
-        c = self.crumb_box.get_first_child()
-        while c is not None:
-            n = c.get_next_sibling()
-            self.crumb_box.remove(c)
-            c = n
+        clear_container(self.crumb_box)
         self.up_btn.set_sensitive(self.current_dir != "/")
         segs = [s for s in self.current_dir.strip("/").split("/") if s]
         root_b = Gtk.Button(label="/")
@@ -346,11 +342,7 @@ class FilesView:
         threading.Thread(target=_worker, daemon=True).start()
 
     def _render_filtered(self) -> None:
-        c = self.file_list.get_first_child()
-        while c is not None:
-            n = c.get_next_sibling()
-            self.file_list.remove(c)
-            c = n
+        clear_container(self.file_list)
         q = self.search.get_text().strip().lower()
         shown = [e for e in self._cached_entries if (not q or q in e["name"].lower())]
         shown.sort(key=lambda e: (not bool(e["is_dir"]), e["name"].lower()))

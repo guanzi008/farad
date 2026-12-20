@@ -1,12 +1,9 @@
-"""Languages & Fonts View: Farad OS localization partner for `/user/lang/*.lng` & `/user/fonts/*.fnt`."""
+"""Languages & Fonts View: GNOME HIG partner for `/user/lang/*.lng` & `/user/fonts/*.fnt`."""
 
 from __future__ import annotations
 
-import subprocess
-import sys
 import tempfile
 import threading
-import tomllib
 from pathlib import Path
 from typing import Any, Callable
 
@@ -16,104 +13,22 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
-from ... import REPO_ROOT
+from ...device.lang_packs import (
+    FONT_ASSETS_DIR,
+    REMOTE_FONT_DIR,
+    REMOTE_LANG_DIR,
+    compile_toml_to_lng,
+    discover_local_fonts,
+    discover_local_lang_catalogs,
+    required_fonts_for_hint,
+)
+from ...device.radio_config import SYS_DOMAIN_IDX, patch_system_lang, read_system_lang_path
 from ..runtime import DockRuntime
 from ..widgets.util import fmt_size
 
-LANG_ASSETS_DIR = REPO_ROOT / "assets" / "lang"
-FONT_ASSETS_DIR = REPO_ROOT / "assets" / "media"
-PACK_MEDIA_SCRIPT = REPO_ROOT / "tools" / "pack_media.py"
-REMOTE_LANG_DIR = "/user/lang"
-REMOTE_FONT_DIR = "/user/fonts"
-REMOTE_ACTIVE_LANG = "/sys/lang.active"
-
-# SystemConfig offsets (`src/firmware/src/config/system.rs`)
-_SYS_DOMAIN_IDX = 3
-_SYS_OFF_LANG_ACTIVE = 5
-_SYS_OFF_LANG_PATH = 44
-_SYS_LEN_LANG_PATH = 32
-
-# Companion font bitmask (`tools/pack_media.py` & `src/firmware/src/services/lang.rs`)
-LANG_FONT_TINY5 = 1 << 0
-LANG_FONT_CJK_JA = 1 << 1
-LANG_FONT_CJK_ZH = 1 << 2
-
-
-def required_fonts_for_hint(font_hint: int) -> tuple[str, ...]:
-    """Decode Farad's font_hint bitmask into the required `/user/fonts/*.fnt` filenames."""
-    fonts: list[str] = []
-    if font_hint & LANG_FONT_TINY5:
-        fonts.append("tiny5.fnt")
-    if font_hint & LANG_FONT_CJK_JA:
-        fonts.append("cjk_ja.fnt")
-    if font_hint & LANG_FONT_CJK_ZH:
-        fonts.append("cjk_zh.fnt")
-    return tuple(fonts)
-
-
-def discover_local_lang_catalogs(lang_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Scan `assets/lang/*.toml` and return parsed metadata, string counts & companion fonts."""
-    base = lang_dir or LANG_ASSETS_DIR
-    if not base.is_dir():
-        return []
-    out: list[dict[str, Any]] = []
-    for p in sorted(base.glob("*.toml")):
-        try:
-            data = tomllib.loads(p.read_text(encoding="utf-8"))
-        except Exception:
-            continue
-        meta = data.get("meta", {}) if isinstance(data, dict) else {}
-        strings = data.get("strings", {}) if isinstance(data, dict) else {}
-        code = str(meta.get("code") or p.stem).strip()
-        font_hint = int(meta.get("font_hint", LANG_FONT_TINY5))
-        fonts = required_fonts_for_hint(font_hint)
-        out.append(
-            {
-                "code": code,
-                "name": str(meta.get("name") or code.upper()),
-                "ascii": str(meta.get("ascii") or code.upper()),
-                "font_hint": font_hint,
-                "fonts": fonts,
-                "font_label": ", ".join(fonts) if fonts else "Built-in ASCII",
-                "string_count": len(strings) if isinstance(strings, dict) else 0,
-                "path": p,
-            }
-        )
-    return out
-
-
-def discover_local_fonts(media_dir: Path | None = None) -> list[dict[str, Any]]:
-    """Scan `assets/media/*.fnt` for compiled bitmap font packs."""
-    base = media_dir or FONT_ASSETS_DIR
-    if not base.is_dir():
-        return []
-    out: list[dict[str, Any]] = []
-    for p in sorted(base.glob("*.fnt")):
-        try:
-            size = p.stat().st_size
-        except OSError:
-            continue
-        out.append({"name": p.name, "size": size, "path": p})
-    return out
-
-
-def compile_toml_to_lng(toml_path: Path, out_lng: Path, *, no_bpe: bool = False) -> None:
-    """Compile a Farad `.toml` language catalog into a binary `LNG1` pack via `tools/pack_media.py pack-lang`."""
-    if not PACK_MEDIA_SCRIPT.is_file():
-        raise FileNotFoundError(f"pack_media.py not found at {PACK_MEDIA_SCRIPT}")
-    cmd = [sys.executable, str(PACK_MEDIA_SCRIPT), "pack-lang"]
-    if no_bpe:
-        cmd.append("--no-bpe")
-    cmd.extend([str(toml_path), str(out_lng)])
-    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-    if res.returncode != 0:
-        lines = [ln.strip() for ln in (res.stderr or res.stdout or "").splitlines() if ln.strip()]
-        msg = lines[-1] if lines else f"exit {res.returncode}"
-        raise RuntimeError(f"pack_media pack-lang failed: {msg}")
-
 
 class LanguagesView:
-    """Clean GNOME HIG partner for Farad OS language packs (`/user/lang/*.lng`) and bitmap fonts (`/user/fonts/*.fnt`)."""
+    """Clean GNOME HIG partner for Farad OS language packs (`/user/lang/*.lng`) and bitmap fonts."""
 
     def __init__(
         self,
@@ -169,7 +84,6 @@ class LanguagesView:
         view.add_top_bar(top_wrap)
 
         page = Adw.PreferencesPage()
-
         self.langs_grp = Adw.PreferencesGroup(
             title="Language Packs",
             description="Compile TOML catalogs from assets/lang/, install companion fonts, and activate live on the radio.",
@@ -219,26 +133,15 @@ class LanguagesView:
             langs: dict[str, int] = {}
             fonts: dict[str, int] = {}
             active_path = ""
+            for target_dir, dest in ((REMOTE_LANG_DIR, langs), (REMOTE_FONT_DIR, fonts)):
+                try:
+                    for e in be.ls(target_dir):
+                        if not e.get("is_dir"):
+                            dest[str(e["name"])] = int(e.get("size", 0))
+                except Exception:
+                    pass
             try:
-                for e in be.ls(REMOTE_LANG_DIR):
-                    if not e.get("is_dir"):
-                        langs[str(e["name"])] = int(e.get("size", 0))
-            except Exception:
-                pass
-            try:
-                for e in be.ls(REMOTE_FONT_DIR):
-                    if not e.get("is_dir"):
-                        fonts[str(e["name"])] = int(e.get("size", 0))
-            except Exception:
-                pass
-            try:
-                raw_sys = lk.get_config_domain(_SYS_DOMAIN_IDX)
-                if len(raw_sys) >= _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH and raw_sys[_SYS_OFF_LANG_ACTIVE] != 0:
-                    active_path = (
-                        raw_sys[_SYS_OFF_LANG_PATH : _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH]
-                        .split(b"\x00", 1)[0]
-                        .decode("ascii", errors="ignore")
-                    )
+                active_path = read_system_lang_path(lk.get_config_domain(SYS_DOMAIN_IDX))
             except Exception:
                 pass
 
@@ -329,16 +232,9 @@ class LanguagesView:
             fname = finfo["name"]
             inst_sz = self._installed_fonts.get(fname)
             sub = f"Local {fmt_size(finfo['size'])}" + (f" · Installed ({fmt_size(inst_sz)})" if inst_sz is not None else " · Not installed")
-            row = Adw.ActionRow(
-                title=GLib.markup_escape_text(fname),
-                subtitle=GLib.markup_escape_text(sub),
-            )
+            row = Adw.ActionRow(title=GLib.markup_escape_text(fname), subtitle=GLib.markup_escape_text(sub))
             row.add_prefix(Gtk.Image.new_from_icon_name("font-x-generic-symbolic"))
-            btn = Gtk.Button(
-                label="Update" if inst_sz is not None else "Install",
-                valign=Gtk.Align.CENTER,
-                sensitive=writable,
-            )
+            btn = Gtk.Button(label="Update" if inst_sz is not None else "Install", valign=Gtk.Align.CENTER, sensitive=writable)
             btn.connect("clicked", lambda _b, item=finfo: self._install_font(item))
             row.add_suffix(btn)
             self.fonts_grp.add(row)
@@ -359,8 +255,6 @@ class LanguagesView:
             try:
                 with tempfile.TemporaryDirectory() as td:
                     out_lng = Path(td) / f"{code}.lng"
-                    # Emit flat uncompressed LNG1 so both lean firmware (`lang_lean.rs`) and full `i18n`
-                    # load `/user/lang/<code>.lng` directly with zero `/sys/` writes!
                     compile_toml_to_lng(toml_path, out_lng, no_bpe=True)
                     data = out_lng.read_bytes()
                 for d in ("/user", REMOTE_LANG_DIR, REMOTE_FONT_DIR):
@@ -368,21 +262,14 @@ class LanguagesView:
                         lk.fs_backend.mkdir(d)
                     except Exception:
                         pass
-                # 1. Push flat LNG1 pack to /user/lang/<code>.lng (never touches protected /sys/)
                 lk.push_curated(remote_path, data, kind="lang", label=f"{code}.lng")
-                # 2. Install all required companion fonts from the bitmask if missing
                 for fnt in fonts:
                     if fnt not in self._installed_fonts:
                         local_fnt = FONT_ASSETS_DIR / fnt
                         if local_fnt.is_file():
                             lk.push_curated(f"{REMOTE_FONT_DIR}/{fnt}", local_fnt.read_bytes(), kind="font", label=fnt)
-                # 3. Activate live in SystemConfig (domain 3) -> triggers HW_DIRTY_SYSTEM -> reload_os()
-                raw_sys = bytearray(lk.get_config_domain(_SYS_DOMAIN_IDX))
-                if len(raw_sys) >= _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH:
-                    raw_sys[_SYS_OFF_LANG_ACTIVE] = 1
-                    enc = remote_path.encode("ascii")[: _SYS_LEN_LANG_PATH - 1].ljust(_SYS_LEN_LANG_PATH, b"\x00")
-                    raw_sys[_SYS_OFF_LANG_PATH : _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH] = enc
-                    lk.set_config_domain(_SYS_DOMAIN_IDX, bytes(raw_sys))
+                patched = patch_system_lang(lk.get_config_domain(SYS_DOMAIN_IDX), active=True, lang_path=remote_path)
+                lk.set_config_domain(SYS_DOMAIN_IDX, patched)
                 GLib.idle_add(self._on_toast, f"Activated {item['name']} ({fmt_size(len(data))})")
                 GLib.idle_add(self.refresh)
             except Exception as exc:
@@ -436,14 +323,20 @@ class LanguagesView:
 
         def _worker() -> None:
             try:
-                raw_sys = bytearray(lk.get_config_domain(_SYS_DOMAIN_IDX))
-                if len(raw_sys) >= _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH:
-                    raw_sys[_SYS_OFF_LANG_ACTIVE] = 0
-                    raw_sys[_SYS_OFF_LANG_PATH : _SYS_OFF_LANG_PATH + _SYS_LEN_LANG_PATH] = bytes(_SYS_LEN_LANG_PATH)
-                    lk.set_config_domain(_SYS_DOMAIN_IDX, bytes(raw_sys))
+                patched = patch_system_lang(lk.get_config_domain(SYS_DOMAIN_IDX), active=False)
+                lk.set_config_domain(SYS_DOMAIN_IDX, patched)
                 GLib.idle_add(self._on_toast, "Switched radio language to built-in English")
                 GLib.idle_add(self.refresh)
             except Exception as exc:
                 GLib.idle_add(self._on_toast, f"Switch to English failed: {exc}")
 
         threading.Thread(target=_worker, daemon=True, name="farad-dock-lang-en").start()
+
+
+__all__ = [
+    "LanguagesView",
+    "compile_toml_to_lng",
+    "discover_local_fonts",
+    "discover_local_lang_catalogs",
+    "required_fonts_for_hint",
+]
