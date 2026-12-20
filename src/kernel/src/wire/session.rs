@@ -164,16 +164,16 @@ impl WireSession {
                     return Err(Status::BadLength);
                 }
                 let nonce = self.build_chal_nonce();
-                let expected = ascon_mac(&self.auth_key, &nonce, b"KERN-RW2-AUTH");
+                let expected = ascon_mac(&self.auth_key, &nonce, b"RIGWIRE-V2-AUTH");
                 if !ct_eq_16(&expected, &payload[1..17]) {
                     self.is_authenticated = false;
                     return Err(Status::PermissionDenied);
                 }
-                self.session_key = ascon_mac(&self.auth_key, &nonce, b"KERN-RW2-SESS");
+                self.session_key = ascon_mac(&self.auth_key, &nonce, b"RIGWIRE-V2-SESS");
                 self.is_authenticated = true;
                 self.rx_highest_seq = 0;
                 self.rx_replay_window = 0;
-                let proof = ascon_mac(&self.session_key, &nonce, b"KERN-RW2-OK");
+                let proof = ascon_mac(&self.session_key, &nonce, b"RIGWIRE-V2-OK");
                 out[0] = 1;
                 out[1..17].copy_from_slice(&proof);
                 Ok(17)
@@ -190,7 +190,7 @@ impl WireSession {
         nonce[9] = 0;
         nonce[10..14].copy_from_slice(&epoch.to_le_bytes());
         nonce[14..16].copy_from_slice(&1u16.to_le_bytes());
-        ascon_mac(auth_key, &nonce, b"KERN-RW2-AUTH")
+        ascon_mac(auth_key, &nonce, b"RIGWIRE-V2-AUTH")
     }
 
     fn check_and_advance_replay(&mut self, seq: u16) -> bool {

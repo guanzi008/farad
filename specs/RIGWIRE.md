@@ -316,7 +316,7 @@ self.session_salt.copy_from_slice(&tag[..8]);
 
 // step 1, line ~154
 let nonce = self.build_chal_nonce();          // = session_salt || 0xFE || 0x00 || epoch[4] || seq[2]
-self.session_key = ascon_mac(&self.auth_key, &nonce, b"KERN-RW2-SESS");
+self.session_key = ascon_mac(&self.auth_key, &nonce, b"RIGWIRE-V2-SESS");
 ```
 
 So the session key is a **deterministic function of four inputs**:

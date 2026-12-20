@@ -298,9 +298,9 @@ fn handoff(hw: &mut SystemHardware) {
     {
         #[cfg(feature = "filesystem")]
         let wire_key =
-            crate::security::derive_device_domain_key(Some(hw.filesystem), b"KERN-RW2-UID-KEY");
+            crate::security::derive_device_domain_key(Some(hw.filesystem), b"RIGWIRE-V2-UID-K");
         #[cfg(not(feature = "filesystem"))]
-        let wire_key = crate::security::derive_device_domain_key(None, b"KERN-RW2-UID-KEY");
+        let wire_key = crate::security::derive_device_domain_key(None, b"RIGWIRE-V2-UID-K");
         #[cfg(feature = "filesystem")]
         let require_writes = crate::security::passcode::is_passcode_set(hw.filesystem);
         #[cfg(not(feature = "filesystem"))]

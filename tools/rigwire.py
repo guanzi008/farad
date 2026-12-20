@@ -60,7 +60,7 @@ def derive_uid_auth_key(uid_bytes: bytes) -> bytes:
     """Derive the 16-byte RigWire device auth key from a 12-byte MCU UID."""
     if len(uid_bytes) != 12:
         raise ValueError(f"MCU UID must be 12 bytes (24 hex chars), got {len(uid_bytes)}")
-    return _ascon128_mac(uid_bytes + b"\x00\x00\x00\x00", b"KERN-RW2-UID-KEY", b"RIGWIRE2")
+    return _ascon128_mac(uid_bytes + b"\x00\x00\x00\x00", b"RIGWIRE-V2-UID-K", b"RIGWIRE2")
 MAX_WIRE_FILE_SIZE = 393216
 MAX_APP_PATH_LEN = 24
 
@@ -850,12 +850,12 @@ class RigWireClient:
             raise ValueError(f"Invalid OP_CORE_AUTH challenge reply ({len(r0)} B)")
         salt = r0[1:9]
         chal_nonce = salt + struct.pack("<BBIH", 0xFE, 0, self.session_id, 1)
-        client_proof = _ascon128_mac(auth_key, chal_nonce, b"KERN-RW2-AUTH")
+        client_proof = _ascon128_mac(auth_key, chal_nonce, b"RIGWIRE-V2-AUTH")
         r1 = self.send_record(SERVICE_CORE, OP_CORE_AUTH, b"\x01" + client_proof)
         if len(r1) < 17 or r1[0] != 1:
             raise ValueError(f"Invalid OP_CORE_AUTH verify reply ({len(r1)} B)")
-        session_key = _ascon128_mac(auth_key, chal_nonce, b"KERN-RW2-SESS")
-        expected_proof = _ascon128_mac(session_key, chal_nonce, b"KERN-RW2-OK")
+        session_key = _ascon128_mac(auth_key, chal_nonce, b"RIGWIRE-V2-SESS")
+        expected_proof = _ascon128_mac(session_key, chal_nonce, b"RIGWIRE-V2-OK")
         if r1[1:17] != expected_proof:
             raise ValueError("Radio OP_CORE_AUTH server proof mismatch")
         self.session_salt = salt

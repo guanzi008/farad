@@ -20,8 +20,8 @@ pub const VAULT_FLAG_STEALTH: u8 = 1 << 2;
 pub const VAULT_FLAG_EXPOSE_LEN: u8 = 1 << 3;
 pub const VAULT_FLAG_DIGITS_ONLY: u8 = 1 << 4;
 
-const VAULT_DOMAIN: &[u8; 16] = b"KERN-SECVAULT-V1";
-const MOD_DOMAIN: &[u8; 16] = b"KERN-PASSCODE-V1";
+const VAULT_DOMAIN: &[u8; 16] = b"ASCON-SECVAULT01";
+const MOD_DOMAIN: &[u8; 16] = b"ASCON-PASSCODE01";
 
 #[derive(Clone, Copy)]
 #[repr(C, align(4))]
