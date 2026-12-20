@@ -2,9 +2,8 @@
 
 use super::View;
 use super::animation::{HoldProgress, TransitionProgress};
-use super::repeater::KeyRepeater;
 use crate::elements::{
-    draw_key_badge, draw_key_badge_right, draw_negated_header, draw_progress_bar, draw_scrollbar,
+    draw_key_badge, draw_key_badge_right, draw_negated_header, draw_progress_bar,
     draw_sheet_badges, draw_sheet_slide_up,
 };
 use crate::fonts::mumatrix_regular::FONT as MUMATRIX;
@@ -19,8 +18,6 @@ use utils::format::InlineStr;
 pub struct DialogState {
     pub hold: HoldProgress,
     pub anim: TransitionProgress,
-    pub scroll_offset: u8,
-    pub repeater: KeyRepeater,
     pub confirm_label: Option<&'static str>,
     pub cancel_label: Option<&'static str>,
     pub custom_title: InlineStr<24>,
@@ -32,8 +29,6 @@ impl DialogState {
         Self {
             hold: HoldProgress::new(),
             anim: TransitionProgress::new(4),
-            scroll_offset: 0,
-            repeater: KeyRepeater::new(8, 2),
             confirm_label: None,
             cancel_label: None,
             custom_title: InlineStr::new(),
@@ -93,27 +88,6 @@ fn visible_lines(model: &DialogState) -> usize {
     }
 }
 
-#[inline(always)]
-fn scroll_dir(model: &mut DialogState, down: bool) {
-    let max_scroll =
-        text::count_lines(model.custom_msg.as_str()).saturating_sub(visible_lines(model));
-    if !down {
-        model.scroll_offset = model.scroll_offset.saturating_sub(1);
-    } else if (model.scroll_offset as usize) < max_scroll {
-        model.scroll_offset += 1;
-    }
-}
-
-fn scroll_key(model: &mut DialogState, code: KeyCode) -> bool {
-    let down = match code {
-        KeyCode::Up | KeyCode::Key2 => false,
-        KeyCode::Down | KeyCode::Key8 => true,
-        _ => return false,
-    };
-    scroll_dir(model, down);
-    true
-}
-
 impl View<DialogState> for DialogView {
     fn render(&self, canvas: &mut Canvas, model: &DialogState) {
         let has_badges = model.confirm_label.is_some() || model.cancel_label.is_some();
@@ -150,61 +124,29 @@ impl View<DialogState> for DialogView {
         }
 
         let vis = visible_lines(model);
-        let scroll_offset = (model.scroll_offset as usize).min(total_lines.saturating_sub(vis));
-
         if anim_p >= 8 {
-            for (idx, line) in text::lines(msg).enumerate() {
-                if idx >= scroll_offset && idx < scroll_offset + vis {
-                    let line_y = sheet_y + 14 + ((idx - scroll_offset) as i16 * 7);
-                    if line_y < 64 {
-                        text::draw_str(canvas, 4, line_y, line, &TOMTHUMB, Color::Fill);
-                    }
+            for (idx, line) in text::lines(msg).take(vis).enumerate() {
+                let line_y = sheet_y + 14 + (idx as i16 * 7);
+                if line_y < 64 {
+                    text::draw_str(canvas, 4, line_y, line, &TOMTHUMB, Color::Fill);
                 }
             }
             if model.hold.required_ms > 0 {
                 draw_progress_bar(canvas, 4, sheet_y + 25, 120, 6, model.hold_percent(), true);
             }
         }
-
-        if total_lines > vis && anim_p >= 12 {
-            let track_h = if has_badges { 24u8 } else { 31u8 };
-            draw_scrollbar(
-                canvas,
-                124,
-                (sheet_y + 10) as u8,
-                track_h,
-                scroll_offset,
-                total_lines,
-                vis,
-            );
-        }
     }
 
     fn on_event(&mut self, model: &mut DialogState, event: &Event) -> bool {
         if let Event::Tick = event {
-            let anim_tick = model.anim.tick();
-            let rep_tick = model.repeater.tick().is_some_and(|c| scroll_key(model, c));
-            return anim_tick || rep_tick || model.is_hold_animating();
-        }
-        if let Event::Encoder(delta) = *event {
-            if delta == 0 {
-                return false;
-            }
-            for _ in 0..delta.unsigned_abs().min(8) {
-                scroll_dir(model, delta > 0);
-            }
-            return true;
+            return model.anim.tick() || model.is_hold_animating();
         }
         if let Event::Key { code, state } = event {
-            model.repeater.handle_key(*code, *state);
             if matches!(code, KeyCode::Menu | KeyCode::Key5) && model.hold.required_ms > 0 {
                 model.hold.active = *state != KeyState::Released;
                 return true;
             }
             if *state == KeyState::Pressed {
-                if scroll_key(model, *code) {
-                    return true;
-                }
                 return !matches!(
                     code,
                     KeyCode::Ptt | KeyCode::Menu | KeyCode::Key5 | KeyCode::Exit

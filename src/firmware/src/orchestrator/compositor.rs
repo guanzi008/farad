@@ -142,7 +142,6 @@ impl ModalCompositor {
         unsafe { self.reset_slot(tag, 1) };
         if let ActiveModal::Dialog(model, btn_pool) = &mut self.modal {
             model.anim = TransitionProgress::new(4);
-            model.repeater = KeyRepeater::new(8, 2);
             let mut cur = 0usize;
             model.confirm_label = Self::intern_in(btn_pool, &mut cur, confirm, 10);
             model.cancel_label = Self::intern_in(btn_pool, &mut cur, cancel, 10);

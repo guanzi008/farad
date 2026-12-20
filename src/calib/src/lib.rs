@@ -64,23 +64,18 @@ pub fn normalize_factory_calib(format: FactoryCalibFormat, buf: &mut [u8; 512]) 
             if !CalibrationBlock::is_k1_factory_layout(buf) {
                 return false;
             }
-            if (buf.as_ptr() as usize & 3) == 0 {
-                let blk = unsafe { &mut *(buf.as_mut_ptr() as *mut CalibrationBlock) };
-                let _ = blk.sanitize_in_place();
-            } else {
-                let mut blk =
-                    unsafe { core::ptr::read_unaligned(buf.as_ptr() as *const CalibrationBlock) };
-                let _ = blk.sanitize_in_place();
-                buf.copy_from_slice(blk.to_bytes());
-            }
+            let _ = CalibrationBlock::from_bytes_mut(buf).sanitize_in_place();
             true
         }
         FactoryCalibFormat::QuanshengK10Pro => {
             if !CalibrationBlock::is_k10pro_factory_layout(buf) {
                 return false;
             }
-            let converted = CalibrationBlock::from_k10pro_factory(buf);
-            buf.copy_from_slice(converted.to_bytes());
+            let mut tmp = core::mem::MaybeUninit::<CalibrationBlock>::uninit();
+            CalibrationBlock::from_k10pro_factory_into(buf, tmp.as_mut_ptr());
+            unsafe {
+                core::ptr::copy_nonoverlapping(tmp.as_ptr() as *const u8, buf.as_mut_ptr(), 512);
+            }
             true
         }
     }
@@ -553,8 +548,8 @@ impl CalibrationBlock {
     }
 
     /// Translate a hardware-verified 512 B Quansheng UV-K10 Pro (`0x020000`) factory calibration
-    /// sector into Farad's canonical 512 B `CalibrationBlock` and run `sanitize_in_place()`.
-    pub fn from_k10pro_factory(raw: &[u8; 512]) -> Self {
+    /// sector into `out` in-place (avoiding a 512 B by-value stack return) and run `sanitize_in_place()`.
+    pub fn from_k10pro_factory_into(raw: &[u8; 512], out: *mut Self) {
         #[inline(never)]
         fn copy_le_u16s(src: &[u8], dst: &mut [u16]) {
             for (i, slot) in dst.iter_mut().enumerate() {
@@ -587,7 +582,10 @@ impl CalibrationBlock {
             }
         }
 
-        let mut block: Self = unsafe { core::mem::zeroed() };
+        let block = unsafe {
+            core::ptr::write_bytes(out as *mut u8, 0, 512);
+            &mut *out
+        };
         expand_sql(&raw[5 * 24..5 * 24 + 12], &mut block.squelch_uhf);
         expand_sql(&raw[2 * 24..2 * 24 + 12], &mut block.squelch_vhf);
 
@@ -615,7 +613,14 @@ impl CalibrationBlock {
         block._reserved_end[1] = raw[0x163];
 
         let _ = block.sanitize_in_place();
-        block
+    }
+
+    /// Translate a hardware-verified 512 B Quansheng UV-K10 Pro (`0x020000`) factory calibration
+    /// sector into Farad's canonical 512 B `CalibrationBlock` and run `sanitize_in_place()`.
+    pub fn from_k10pro_factory(raw: &[u8; 512]) -> Self {
+        let mut out = core::mem::MaybeUninit::<Self>::uninit();
+        Self::from_k10pro_factory_into(raw, out.as_mut_ptr());
+        unsafe { out.assume_init() }
     }
 
     /// Battery calibration baseline constant at 7.60V (word 3).
