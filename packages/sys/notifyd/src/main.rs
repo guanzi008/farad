@@ -23,8 +23,9 @@ use kern_sdk::types::{
 };
 use kern_sdk::util::{byte_at, copy_bytes, cstr_slice, subslice};
 use kern_sdk::{
-    ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT,
-    KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, Op, key, krx_entry, prop, sub,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KRX_EV_KEY, KRX_EV_TICK,
+    KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, Op,
+    div_rem_10, key, krx_entry, prop, sub,
 };
 
 /// Card inset from the screen edges (the clear gutter around it is part of the halo).
@@ -34,8 +35,8 @@ const W: u8 = 124;
 const PAD: i16 = 4;
 /// Collapsed: `PAD + title(5) + 2 + body(5) + PAD`.
 const H_SHORT: i16 = 20;
-/// Progress: adds a minimalist 2 px progress bar + 3 px gap below body.
-const H_PROG: i16 = 25;
+/// Progress: `PAD + title(5) + 2 + body(5) + 4 + bar(2) + PAD`.
+const H_PROG: i16 = 26;
 /// Expanded: adds a 7 px key-badge row 3 px below the body.
 const H_LONG: i16 = 30;
 const FRAME_MS: usize = 30;
@@ -54,6 +55,8 @@ struct State {
     expanded: bool,
     /// Key whose press was consumed; its repeat/release is swallowed too (`0` = none).
     eat: u8,
+    /// Smoothly eased displayed progress (0..=100) for fluid bar animation between updates.
+    disp_pct: u8,
     /// Action path scratch (`/apps/<12>.pkg`); lives in `.bss` so no stack clear is emitted.
     path: [u8; 22],
 }
@@ -101,6 +104,7 @@ fn post(api: &KrxApiTable, n: *const u8) -> u32 {
     if !same {
         s.shown = true;
         s.expanded = false;
+        s.disp_pct = byte_at(&s.cur.action_arg, 0).min(100);
         let f = s.cur.flags;
         if f & NOTIFY_FLAG_WAKE != 0 {
             let _ = api.prop_set(prop::BL_WAKE, 1);
@@ -143,6 +147,15 @@ fn card_height(s: &State) -> i16 {
 
 #[inline(never)]
 fn tick(api: &KrxApiTable, s: &mut State) {
+    if s.cur.flags & NOTIFY_FLAG_PROGRESS != 0 {
+        let tgt = byte_at(&s.cur.action_arg, 0).min(100);
+        if s.disp_pct < tgt {
+            let step = ((tgt - s.disp_pct) >> 1).max(1);
+            s.disp_pct = (s.disp_pct + step).min(tgt);
+        } else if s.disp_pct > tgt {
+            s.disp_pct = tgt;
+        }
+    }
     let target = if !s.shown { 0 } else { card_height(s) };
     let d = target - s.y;
     if d != 0 {
@@ -225,26 +238,58 @@ fn render(api: &KrxApiTable, s: &State) {
     api.fill_rect(r, b - 2, 1, 1, COLOR_CLEAR);
 
     let n = &s.cur;
+    let is_prog = !s.expanded && (n.flags & NOTIFY_FLAG_PROGRESS) != 0;
     let mut tx = X + PAD;
     if n.icon_id != 0 {
-        // 8x8 icon vertically centred on the two text lines (rows 4..15).
-        api.draw_icon(X + PAD, top + 6, n.icon_id, COLOR_CLEAR);
+        // 8x8 icon optically aligned with the two text lines.
+        api.draw_icon(X + PAD, top + 5, n.icon_id, COLOR_CLEAR);
         tx = X + PAD + 8 + 4;
     }
     text(api, tx, top + 8, &n.title);
     text(api, tx, top + 15, &n.body);
-    if !s.expanded && (n.flags & NOTIFY_FLAG_PROGRESS) != 0 {
-        // Minimalist 2 px progress bar: hairline rail + crisp filled bar (divisionless pct/100)
+    if is_prog {
+        // Right-aligned crisp percentage on the title row (keeps body dedicated to name + speed).
+        let pct = byte_at(&n.action_arg, 0).min(100);
+        let mut pb = [0u8; 4];
+        let plen = if pct >= 100 {
+            pb[0] = b'O';
+            pb[1] = b'K';
+            2
+        } else if pct >= 10 {
+            let (q, rem) = div_rem_10(pct);
+            pb[0] = b'0' + q;
+            pb[1] = b'0' + rem;
+            pb[2] = b'%';
+            3
+        } else {
+            pb[0] = b'0' + pct;
+            pb[1] = b'%';
+            2
+        };
+        api.draw_text(
+            r - PAD + 1,
+            top + 8,
+            subslice(&pb, 0, plen),
+            FONT_TOMTHUMB,
+            COLOR_CLEAR,
+            ALIGN_RIGHT,
+        );
+
+        // Minimalist 2 px progress bar: 1 px dotted unfilled rail + crisp 2 px solid fill.
         let bx = X + PAD;
         let bw = (W as i16 - PAD * 2) as u16;
-        let by = top + 19;
-        let pct = byte_at(&n.action_arg, 0).min(100) as u32;
-        let fill = ((bw as u32 * pct * 41) >> 12).min(bw as u32) as u8;
-        // 1 px dotted-feel baseline rail + 2 px solid progress fill
-        api.fill_rect(bx, by + 1, bw as u8, 1, COLOR_CLEAR);
-        api.fill_rect(bx + 1, by + 1, (bw - 2) as u8, 1, COLOR_FILL);
+        let by = top + 20;
+        let fill = ((bw as u32 * (s.disp_pct as u32) * 41) >> 12).min(bw as u32) as i16;
+        let mut dx = fill;
+        if (dx & 1) != 0 {
+            dx += 1;
+        }
+        while dx < bw as i16 {
+            api.fill_rect(bx + dx, by + 1, 1, 1, COLOR_CLEAR);
+            dx += 2;
+        }
         if fill > 0 {
-            api.fill_rect(bx, by, fill, 2, COLOR_CLEAR);
+            api.fill_rect(bx, by, fill as u8, 2, COLOR_CLEAR);
         }
     }
     if s.expanded {

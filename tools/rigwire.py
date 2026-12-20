@@ -1723,11 +1723,20 @@ class RigWireClient:
             )
 
         title = "Update App" if is_update else "Install App"
-        short_name = filename if len(filename) <= 12 else (filename[:11] + "~")
+        icon_id = 85 if is_update else 84  # abi::icon::SYNC / DOWNLOAD
+        short_name = filename if len(filename) <= 13 else (filename[:12] + "~")
         t0 = time.monotonic()
         last_nt = [0.0]
 
-        def _try_nt(body: str, pct: int, *, timeout_ms: int = 4000, sticky: bool = True, chime: bool = False) -> None:
+        def _try_nt(
+            body: str,
+            pct: int,
+            *,
+            icon: int = icon_id,
+            timeout_ms: int = 4000,
+            sticky: bool = True,
+            chime: bool = False,
+        ) -> None:
             if not notify_progress:
                 return
             try:
@@ -1735,6 +1744,7 @@ class RigWireClient:
                     title,
                     body[:25],
                     tag_id=0x504B,
+                    icon_id=icon,
                     progress=pct,
                     timeout_ms=timeout_ms,
                     sticky=sticky,
@@ -1750,20 +1760,20 @@ class RigWireClient:
             if notify_progress:
                 now = time.monotonic()
                 pct = int(round((sent / float(max(1, total))) * 100.0))
-                if sent == 0 or (now - last_nt[0]) >= 0.22:
+                if sent == 0 or (now - last_nt[0]) >= 0.18:
                     last_nt[0] = now
-                    body = f"{short_name} {pct}% {speed_kbs:.1f}K/s" if speed_kbs > 0.05 else f"{short_name} {pct}%"
+                    body = f"{short_name} {speed_kbs:.1f}K/s" if speed_kbs > 0.05 else short_name
                     _try_nt(body, pct, sticky=True)
 
         try:
             self.push_bytes(data, remote_path, progress_cb=_cb if (progress_cb or notify_progress) else None, quiet=notify_progress)
         except Exception:
-            _try_nt(f"{short_name} failed", 0, timeout_ms=2500, sticky=False)
+            _try_nt(f"{short_name} failed", 0, icon=89, timeout_ms=2500, sticky=False)
             raise
 
         elapsed = max(time.monotonic() - t0, 0.001)
         avg_kbs = (len(data) / elapsed) / 1024.0
-        _try_nt(f"{short_name} {avg_kbs:.1f}K/s", 100, timeout_ms=2200, sticky=False, chime=True)
+        _try_nt(f"{short_name} {avg_kbs:.1f}K/s", 100, icon=87, timeout_ms=2000, sticky=False, chime=True)
 
         if verify:
             st = self.stat(remote_path)

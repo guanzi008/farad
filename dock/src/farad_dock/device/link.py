@@ -986,32 +986,40 @@ class DockLink:
         if not self.connected or self.link_mode != "rigwire" or self.client is None:
             raise RuntimeError("Connect a RigWire radio first")
 
-        titles = {
-            "app_install": "Install App",
-            "app_update": "Update App",
-            "lang": "Language",
-            "font": "Font Pack",
-            "splash": "Boot Splash",
-            "roger": "Roger Tone",
-            "jingle": "Boot Jingle",
+        meta = {
+            "app_install": ("Install App", 84),  # abi::icon::DOWNLOAD
+            "app_update": ("Update App", 85),    # abi::icon::SYNC
+            "lang": ("Language", 96),            # abi::icon::FONT
+            "font": ("Font Pack", 96),           # abi::icon::FONT
+            "splash": ("Boot Splash", 123),      # abi::icon::EYE
+            "roger": ("Roger Tone", 105),        # abi::icon::FILE_AUDIO
+            "jingle": ("Boot Jingle", 105),      # abi::icon::FILE_AUDIO
         }
-        title = titles.get(kind, "Transfer")
+        title, icon_id = meta.get(kind, ("Transfer", 84))
         short_name = (label or remote_path.rsplit("/", 1)[-1]).strip()
-        if len(short_name) > 12:
-            short_name = short_name[:11] + "~"
+        if len(short_name) > 13:
+            short_name = short_name[:12] + "~"
 
         tag_id = 0x504B  # "PK" coalescing tag
         t0 = time.monotonic()
         last_notify = [0.0]
-        last_speed = [0.0]
 
-        def _try_notify(body: str, pct: int, *, timeout_ms: int = 4000, sticky: bool = True, chime: bool = False) -> None:
+        def _try_notify(
+            body: str,
+            pct: int,
+            *,
+            icon: int = icon_id,
+            timeout_ms: int = 4000,
+            sticky: bool = True,
+            chime: bool = False,
+        ) -> None:
             try:
                 if self.client is not None:
                     self.client.post_notify(
                         title,
                         body,
                         tag_id=tag_id,
+                        icon_id=icon,
                         progress=pct,
                         timeout_ms=timeout_ms,
                         sticky=sticky,
@@ -1023,14 +1031,13 @@ class DockLink:
 
         def _on_chunk(sent: int, total: int, speed_kbs: float) -> None:
             pct = int(round((sent / float(max(1, total))) * 100.0))
-            last_speed[0] = speed_kbs
             if on_progress is not None:
                 speed_txt = f" · {speed_kbs:.1f} KB/s" if speed_kbs > 0.05 else ""
                 on_progress(sent / float(max(1, total)), f"{title}: {short_name} ({pct}%{speed_txt})")
             now = time.monotonic()
-            if sent == 0 or (now - last_notify[0]) >= 0.22:
+            if sent == 0 or (now - last_notify[0]) >= 0.18:
                 last_notify[0] = now
-                body = f"{short_name} {pct}% {speed_kbs:.1f}K/s" if speed_kbs > 0.05 else f"{short_name} {pct}%"
+                body = f"{short_name} {speed_kbs:.1f}K/s" if speed_kbs > 0.05 else short_name
                 _try_notify(body[:25], pct, sticky=True)
 
         self._transfer_active = True
@@ -1042,11 +1049,18 @@ class DockLink:
                 try:
                     cli.push_bytes(data, remote_path, progress_cb=_on_chunk, quiet=True)
                 except Exception:
-                    _try_notify(f"{short_name} failed"[:25], 0, timeout_ms=2500, sticky=False)
+                    _try_notify(f"{short_name} failed"[:25], 0, icon=89, timeout_ms=2500, sticky=False)
                     raise
                 elapsed = max(time.monotonic() - t0, 0.001)
                 avg_kbs = (len(data) / elapsed) / 1024.0
-                _try_notify(f"{short_name} {avg_kbs:.1f}K/s"[:25], 100, timeout_ms=2200, sticky=False, chime=True)
+                _try_notify(
+                    f"{short_name} {avg_kbs:.1f}K/s"[:25],
+                    100,
+                    icon=87,  # abi::icon::CHECK
+                    timeout_ms=2000,
+                    sticky=False,
+                    chime=True,
+                )
                 if self.fs_backend is not None:
                     try:
                         self.fs_backend.invalidate()
