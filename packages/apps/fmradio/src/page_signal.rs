@@ -77,6 +77,7 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         while k < 8 { if st.rds_ps[k] != 0 { has_ps = true; break; } k += 1; }
         if st.rds_pi != 0 || has_ps {
             if st.rds_pi != 0 {
+                p = copy_bytes(&mut b, p, b"PI:");
                 b[p] = HEX[((st.rds_pi >> 12) & 0xF) as usize];
                 b[p + 1] = HEX[((st.rds_pi >> 8) & 0xF) as usize];
                 b[p + 2] = HEX[((st.rds_pi >> 4) & 0xF) as usize];
@@ -87,7 +88,7 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             if has_ps {
                 let mut k = 0usize;
                 while k < 8 {
-                    b[p] = if st.rds_ps[k] != 0 { st.rds_ps[k] } else { b'_' };
+                    b[p] = if st.rds_ps[k] != 0 { st.rds_ps[k] } else { b'.' };
                     p += 1;
                     k += 1;
                 }

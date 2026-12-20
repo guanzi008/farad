@@ -14,6 +14,7 @@ const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
 const REG_39: usize = 0x39; // Freq high 16 bits
 const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
 const REG_47: usize = 0x47; // AF output select (0x6140 = FM demod AF out)
+const REG_48: usize = 0x48; // RX AF gain (attenuate so BK4829 hiss stays quiet in speaker)
 const REG_65: usize = 0x65; // Ex-noise indicator
 
 #[inline(never)]
@@ -102,6 +103,7 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
         if st.rds_on != 0 {
             let _ = api.call_op(Op::Aud, sub::aud::CAP_STOP as usize, 0, 0);
             rf_wr(api, REG_47, 0x0000);
+            rf_wr(api, REG_48, 0x338F);
             rf_wr(api, REG_43, st.rds_saved_r43);
             rf_wr(api, REG_38, st.rds_saved_r38);
             rf_wr(api, REG_39, st.rds_saved_r39);
@@ -127,6 +129,7 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     while i < 8 { st.rds_ps[i] = 0; i += 1; }
 
     rf_wr(api, REG_43, 0x2058);
+    rf_wr(api, REG_48, 0x3024); // low AF gain so BK4829 sideband stays quiet in speaker
     rf_wr(api, REG_47, 0x6140);
     let fc_10hz = (st.freq_10khz as u32) * 1000;
 

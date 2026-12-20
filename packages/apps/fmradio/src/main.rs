@@ -164,9 +164,12 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                     }
                 }
                 if st.has_drv != 0 && st.scanning == 0 && st.spec_scanning == 0 && (st.poll_mode != 0 || st.view_mode == VIEW_SIGNAL) {
-                    if (st.tick_div & if st.rds_on != 0 { 1 } else { 3 }) == 0 {
+                    if (st.tick_div & 7) == 0 {
                         poll_status(api, st);
-                        if st.rds_on != 0 { let _ = call_paged(api, PAGE_RDS, st, 2); }
+                        dirty = true;
+                    }
+                    if st.rds_on != 0 && (st.tick_div & 3) == 0 {
+                        let _ = call_paged(api, PAGE_RDS, st, 2);
                         dirty = true;
                     }
                 }
