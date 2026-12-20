@@ -16,11 +16,67 @@ pub fn system_icon_8(icon_id: u8) -> Option<&'static [u8; 8]> {
     gfx::icons::system_icon(icon_id)
 }
 
+#[cfg(all(feature = "filesystem", not(test)))]
+static mut ICON_PACK_INO: u16 = 0;
+#[cfg(all(feature = "filesystem", not(test)))]
+static mut ICON_PACK_BASE: u8 = 0;
+#[cfg(all(feature = "filesystem", not(test)))]
+static mut ICON_PACK_COUNT: u8 = 0;
+
+#[cfg(all(feature = "filesystem", not(test)))]
+fn stream_external_icon(id: u8, out: &mut [u8; 8]) -> bool {
+    let ino = unsafe { ICON_PACK_INO };
+    if ino < 2 {
+        return false;
+    }
+    let base = unsafe { ICON_PACK_BASE };
+    let count = unsafe { ICON_PACK_COUNT };
+    let slot = id.wrapping_sub(base);
+    if slot >= count {
+        return false;
+    }
+    crate::kern_fs()
+        .read_ino_at(ino, 16 + ((slot as usize) << 3), out)
+        .unwrap_or(0)
+        == 8
+}
+
+/// Bind `/sys/icons.icn` (`ICN1`, 8x8 stride=8) for zero-allocation external glyph streaming.
+#[cfg(all(feature = "filesystem", not(test)))]
+pub fn bind_external_icon_pack<D: kernfs::BlockDevice>(storage: &mut kernfs::KernFS<'_, D>) {
+    let mut hdr_buf = [0u8; 16];
+    let mut hook: Option<gfx::icons::IconHookFn> = None;
+    unsafe {
+        ICON_PACK_INO = 0;
+        ICON_PACK_BASE = 0;
+        ICON_PACK_COUNT = 0;
+    }
+    if let Ok(ino) = storage.lookup_ino("/sys/icons.icn")
+        && storage.read_ino_at(ino, 0, &mut hdr_buf).unwrap_or(0) == 16
+    {
+        let hdr = gfx::media::IconPackHeader::from_bytes(&hdr_buf);
+        if hdr.is_valid() && hdr.record_stride == 8 && hdr.count <= 255 && hdr.base_id <= 255 {
+            unsafe {
+                ICON_PACK_INO = ino;
+                ICON_PACK_BASE = hdr.base_id as u8;
+                ICON_PACK_COUNT = hdr.count as u8;
+            }
+            hook = Some(stream_external_icon);
+        }
+    }
+    gfx::icons::set_icon_hook(hook);
+}
+
+#[cfg(any(test, not(feature = "filesystem")))]
+#[inline(always)]
+pub fn bind_external_icon_pack<D: kernfs::BlockDevice>(_storage: &mut kernfs::KernFS<'_, D>) {}
+
 fn draw_icon(canvas: &mut gfx::Canvas, x: i16, y: i16, icon_id: u8, col: gfx::Color) {
     if icon_id == kernel::proc::abi::KRX_ICON_NONE {
         return;
     }
-    if let Some(bits) = system_icon_8(icon_id) {
+    let mut ext = [0u8; 8];
+    if let Some(bits) = gfx::icons::resolve_icon_8(icon_id, &mut ext) {
         gfx::icons::draw_icon_8(canvas, x, y, bits, col);
     } else if let Some(icon) = kernel::ui::Icon::from_u8(icon_id) {
         gfx::icons::draw_icon(canvas, x, y, icon, col);

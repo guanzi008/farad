@@ -316,6 +316,7 @@ fn handoff(hw: &mut SystemHardware) {
 
     #[cfg(feature = "filesystem")]
     let launch_vfo = {
+        crate::runtime::syscall::display::bind_external_icon_pack(hw.filesystem);
         let cat = crate::apps::launcher::catalog::get_catalog();
         cat.scan(hw.filesystem);
         #[cfg(feature = "krx_native")]

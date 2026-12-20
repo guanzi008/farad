@@ -29,7 +29,93 @@ pub const ICON_HEIGHT: u8 = 8;
 pub const ICON_ANTENNA: &[u8; 8] = &status::ICONS_8[Icon::Antenna as usize];
 pub const ICON_KEYPAD: &[u8; 8] = &status::ICONS_8[Icon::Keypad as usize];
 
+/// External 8x8 icon-pack hook (`ICN1` at `/sys/icons.icn`).
+/// Returns `true` when `out` has been populated with the glyph bitmap for `id`.
+pub type IconHookFn = fn(id: u8, out: &mut [u8; 8]) -> bool;
+
+static mut ICON_HOOK: Option<IconHookFn> = None;
+
+/// Register (or clear) the external `/sys/icons.icn` streaming callback.
+#[inline(always)]
+pub fn set_icon_hook(hook: Option<IconHookFn>) {
+    unsafe {
+        ICON_HOOK = hook;
+    }
+}
+
+/// Resolve an 8x8 glyph from the Tier-0 ROM core or the external `/sys/icons.icn` hook.
+pub fn resolve_icon_8<'a>(id: u8, scratch: &'a mut [u8; 8]) -> Option<&'a [u8; 8]> {
+    if let Some(bits) = system_icon(id) {
+        return Some(bits);
+    }
+    if let Some(hook) = unsafe { ICON_HOOK }
+        && hook(id, scratch)
+    {
+        return Some(scratch);
+    }
+    None
+}
+
+/// Compact Tier-0 ROM core glyph IDs (~26 glyphs = ~208 B `.rodata`, saving ~610 B vs full
+/// 106-glyph `SYSTEM_ICONS_8` table). All remaining `abi::icon` glyphs stream from `/sys/icons.icn`.
+#[cfg(not(test))]
+const TIER0_IDS: [u8; 25] = [
+    icon::FOLDER,
+    icon::CH,
+    icon::VFO,
+    icon::APP_RADIO,
+    icon::APP_SETTINGS,
+    icon::APP_EXPLORER,
+    icon::APP_TORCH,
+    icon::APP_DIAG,
+    icon::APP_ABOUT,
+    icon::ARROW_RIGHT,
+    icon::ARROW_LEFT,
+    icon::GEAR,
+    icon::FILE_DOC,
+    icon::FILE_FOLDER,
+    icon::DISPLAY,
+    icon::BUTTONS,
+    icon::AUDIO,
+    icon::BATTERY,
+    icon::DEVICE,
+    icon::APPS,
+    icon::SECURITY,
+    icon::SYSTEM,
+    icon::HOME,
+    icon::SLEEP,
+    icon::MISSING,
+];
+
+#[cfg(not(test))]
+const fn tier0_idx(id: u8) -> Option<usize> {
+    let mut i = 0;
+    while i < TIER0_IDS.len() {
+        if TIER0_IDS[i] == id {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg(not(test))]
+static TIER0_BITMAPS: [[u8; 8]; TIER0_IDS.len()] = {
+    let mut out = [[0u8; 8]; TIER0_IDS.len()];
+    let mut i = 0;
+    while i < TIER0_IDS.len() {
+        let slot = TIER0_IDS[i].wrapping_sub(icon::SYSTEM_BASE) as usize;
+        out[i] = SYSTEM_ICONS_8[slot];
+        i += 1;
+    }
+    out
+};
+
 /// 8x8 system glyph for an `abi::icon` identifier in `SYSTEM_BASE..`.
+///
+/// On hardware builds (`#[cfg(not(test))]`), only the Tier-0 core set (~25 glyphs) stays
+/// in internal Flash ROM; all other glyphs stream on demand from `/sys/icons.icn` via
+/// [`resolve_icon_8`].
 #[inline(always)]
 pub const fn system_icon(id: u8) -> Option<&'static [u8; 8]> {
     if id == icon::GLOBE {
@@ -38,11 +124,21 @@ pub const fn system_icon(id: u8) -> Option<&'static [u8; 8]> {
     if id == icon::DATABASE {
         return Some(ICON_DATABASE);
     }
-    let slot = id.wrapping_sub(icon::SYSTEM_BASE) as usize;
-    if slot < icon::SYSTEM_COUNT {
-        Some(&SYSTEM_ICONS_8[slot])
-    } else {
-        None
+    #[cfg(test)]
+    {
+        let slot = id.wrapping_sub(icon::SYSTEM_BASE) as usize;
+        if slot < icon::SYSTEM_COUNT {
+            Some(&SYSTEM_ICONS_8[slot])
+        } else {
+            None
+        }
+    }
+    #[cfg(not(test))]
+    {
+        match tier0_idx(id) {
+            Some(i) => Some(&TIER0_BITMAPS[i]),
+            None => None,
+        }
     }
 }
 
@@ -147,13 +243,13 @@ pub const ICON_APP_TORCH: &[u8; 8] = sys(icon::APP_TORCH);
 pub const ICON_APP_DIAG: &[u8; 8] = sys(icon::APP_DIAG);
 pub const ICON_APP_ABOUT: &[u8; 8] = sys(icon::APP_ABOUT);
 
-pub const CHECKBOX_OFF: &[u8; 8] = sys(icon::CHECKBOX_OFF);
-pub const CHECKBOX_ON: &[u8; 8] = sys(icon::CHECKBOX_ON);
-pub const RADIO_OFF: &[u8; 8] = sys(icon::RADIO_OFF);
-pub const RADIO_ON: &[u8; 8] = sys(icon::RADIO_ON);
+pub const CHECKBOX_OFF: &[u8; 8] = FALLBACK_QMARK_8;
+pub const CHECKBOX_ON: &[u8; 8] = FALLBACK_QMARK_8;
+pub const RADIO_OFF: &[u8; 8] = FALLBACK_QMARK_8;
+pub const RADIO_ON: &[u8; 8] = FALLBACK_QMARK_8;
 pub const ARROW_RIGHT: &[u8; 8] = sys(icon::ARROW_RIGHT);
 pub const ARROW_LEFT: &[u8; 8] = sys(icon::ARROW_LEFT);
-pub const SELECT_ARROWS: &[u8; 8] = sys(icon::SELECT_ARROWS);
+pub const SELECT_ARROWS: &[u8; 8] = FALLBACK_QMARK_8;
 pub const ICON_GEAR: &[u8; 8] = sys(icon::GEAR);
 pub const FILE_DOC: &[u8; 8] = sys(icon::FILE_DOC);
 pub const FILE_FOLDER: &[u8; 8] = sys(icon::FILE_FOLDER);
@@ -166,7 +262,7 @@ pub const ICON_DEVICE: &[u8; 8] = sys(icon::DEVICE);
 pub const ICON_APPS: &[u8; 8] = sys(icon::APPS);
 pub const ICON_SECURITY: &[u8; 8] = sys(icon::SECURITY);
 pub const ICON_SYSTEM: &[u8; 8] = sys(icon::SYSTEM);
-pub const ICON_UPLOAD: &[u8; 8] = sys(icon::UPLOAD);
+pub const ICON_UPLOAD: &[u8; 8] = FALLBACK_QMARK_8;
 pub const ICON_HOME: &[u8; 8] = sys(icon::HOME);
 pub const ICON_MOON: &[u8; 8] = sys(icon::SLEEP);
 /// 8x8 aspect-compensated Globe icon for Language / Region settings.

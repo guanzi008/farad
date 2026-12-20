@@ -86,11 +86,12 @@ unsafe fn draw_menu_item_widget(canvas: &mut gfx::Canvas, d: &KrxWidget) {
     } else {
         0
     };
+    let mut ext = [0u8; 8];
     let mut spec = ListRowSpec::new(2, d.y, 120, row_h, s0);
     spec.flags = d.a;
     spec.value = s1;
     spec.icon = if d.b != 0 {
-        super::display::system_icon_8(d.b)
+        gfx::icons::resolve_icon_8(d.b, &mut ext)
     } else {
         None
     };
