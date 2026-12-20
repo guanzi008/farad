@@ -8,6 +8,7 @@
 pub mod hooks;
 pub mod notify;
 pub mod svc;
+pub mod swap;
 pub mod textinput;
 pub mod util;
 pub use abi::{

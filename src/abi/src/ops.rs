@@ -372,8 +372,6 @@ abi_sub! {
         SVC_RES    = 7,
         SVC_REL    = 8,
         WAIT_MASK  = 9,
-        SWAP_PUT   = 10,
-        SWAP_GET   = 11,
     }
     proc_exec {
         LEAF        = 0,

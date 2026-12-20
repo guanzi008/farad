@@ -589,36 +589,6 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
                 pid, target, a1 as u16,
             ))
         }
-        proc_ctl::SWAP_PUT | proc_ctl::SWAP_GET => {
-            if a2 == 0 || (sub == proc_ctl::SWAP_PUT && a2 > 480) {
-                return if sub == proc_ctl::SWAP_PUT { 1 } else { 0 };
-            }
-            let valid = if sub == proc_ctl::SWAP_PUT {
-                super::guest_range_valid(a1, a2, false)
-            } else {
-                super::guest_range_valid(a1, a2, true)
-            };
-            if !valid {
-                return if sub == proc_ctl::SWAP_PUT { 1 } else { 0 };
-            }
-            let req = ::abi::KrxSwapReq {
-                key: (target & 0x7F) as u16,
-                len: a2.min(480) as u16,
-                ptr: a1 as u32,
-                reserved: [0; 2],
-            };
-            let op = if sub == proc_ctl::SWAP_PUT {
-                ::abi::SWAP_OP_PUT
-            } else {
-                ::abi::SWAP_OP_GET
-            };
-            let res = dispatch_kernel_hook(::abi::SVC_SWAP, op, &raw const req as *const ());
-            if sub == proc_ctl::SWAP_PUT {
-                usize::from(!matches!(res, Some(0)))
-            } else {
-                res.unwrap_or(0) as usize
-            }
-        }
         _ => 1,
     }
 }
@@ -824,22 +794,17 @@ mod tests {
     }
 
     #[test]
-    fn proc_ctl_swap_put_and_get_graceful_when_module_absent_and_bounds_checked() {
-        let src = [0x5Au8; 32];
-        let a0_put = (sub::proc_ctl::SWAP_PUT as usize) | (7usize << 8);
-        // Oversized (> 480 B), zero-length, or absent `swap.dmn` returns clean failure (1).
-        assert_eq!(unsafe { op_proc_ctl(a0_put, src.as_ptr() as usize, 0) }, 1);
-        assert_eq!(unsafe { op_proc_ctl(a0_put, src.as_ptr() as usize, 500) }, 1);
+    fn proc_ctl_svc_res_swap_absent_returns_sentinel() {
+        let req = ::abi::KrxSwapReq {
+            key: 7,
+            len: 32,
+            ptr: 0,
+            reserved: [0; 2],
+        };
+        let a0 = (sub::proc_ctl::SVC_RES as usize) | ((::abi::SVC_SWAP as usize) << 8);
         assert_eq!(
-            unsafe { op_proc_ctl(a0_put, src.as_ptr() as usize, src.len()) },
-            1
-        );
-
-        let mut dst = [0u8; 32];
-        let a0_get = (sub::proc_ctl::SWAP_GET as usize) | (7usize << 8);
-        assert_eq!(
-            unsafe { op_proc_ctl(a0_get, dst.as_mut_ptr() as usize, dst.len()) },
-            0
+            unsafe { op_proc_ctl(a0, ::abi::SWAP_OP_PUT as usize, &raw const req as usize) },
+            usize::MAX
         );
     }
 }
