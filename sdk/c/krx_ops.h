@@ -86,6 +86,8 @@
 #define SUB_PROC_CTL_SVC_RES       7u
 #define SUB_PROC_CTL_SVC_REL       8u
 #define SUB_PROC_CTL_WAIT_MASK     9u
+#define SUB_PROC_CTL_SWAP_PUT      10u
+#define SUB_PROC_CTL_SWAP_GET      11u
 
 /* proc_exec */
 #define SUB_PROC_EXEC_LEAF         0u

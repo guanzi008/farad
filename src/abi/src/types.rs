@@ -1253,6 +1253,24 @@ impl KrxApiTable {
         self.call_op(Op::ProcCtl, a0, 0, 0) == 0
     }
 
+    /// Checkpoint compact app/daemon state into two-tier zero-wear swap (`Op::ProcCtl(SWAP_PUT)`).
+    /// Keyed by `slot_key` (`0..=127`). Uses Tier-1 RAM first (0 flash wear), spilling to
+    /// CRC-32 deduplicated Tier-2 `/sys/swap/` only when needed.
+    #[inline(always)]
+    pub fn swap_put(&self, slot_key: u8, data: &[u8]) -> bool {
+        let a0 = (crate::sub::proc_ctl::SWAP_PUT as usize) | (((slot_key & 0x7F) as usize) << 8);
+        self.call_op(Op::ProcCtl, a0, data.as_ptr() as usize, data.len()) == 0
+    }
+
+    /// Restore a previously checkpointed state from two-tier swap (`Op::ProcCtl(SWAP_GET)`).
+    /// Returns restored byte length (`0` if no live checkpoint exists).
+    #[inline(always)]
+    pub fn swap_get(&self, slot_key: u8, out: &mut [u8]) -> usize {
+        let a0 = (crate::sub::proc_ctl::SWAP_GET as usize) | (((slot_key & 0x7F) as usize) << 8);
+        let r = self.call_op(Op::ProcCtl, a0, out.as_mut_ptr() as usize, out.len());
+        if r == usize::MAX || (r as isize) < 0 { 0 } else { r }
+    }
+
     #[inline(always)]
     pub fn ipc_send(&self, msg: &KrxIpcMessage) -> bool {
         self.call_op(

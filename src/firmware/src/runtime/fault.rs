@@ -359,6 +359,16 @@ pub fn finish_fault_cleanup() {
         pcb.health.record_fault();
     }
     let _ = crate::orchestrator::reap_pid_resources(pid.0);
+    #[cfg(feature = "app_hibernation")]
+    {
+        let ino = super::native_runner::slot_ref().pkg_ino;
+        if ino != 0 {
+            super::swap::AppSwapManager::purge_swap(
+                (ino as usize) & 0x7F,
+                Some(crate::services::storage_mut()),
+            );
+        }
+    }
     super::native_runner::teardown_slot_and_hw(pid, false);
     #[cfg(feature = "filesystem")]
     super::loader::resume_suspended_daemons();

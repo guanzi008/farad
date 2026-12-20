@@ -589,6 +589,51 @@ pub unsafe fn op_proc_ctl(a0: usize, a1: usize, a2: usize) -> usize {
                 pid, target, a1 as u16,
             ))
         }
+        proc_ctl::SWAP_PUT | proc_ctl::SWAP_GET => {
+            #[cfg(any(test, feature = "app_hibernation"))]
+            {
+                let key = (target as usize) & 0x7F;
+                if sub == proc_ctl::SWAP_PUT {
+                    if a2 == 0 || a2 > 480 {
+                        return 1;
+                    }
+                    let Some(src) = (unsafe { ptr_slice(a1 as *const u8, a2) }) else {
+                        return 1;
+                    };
+                    #[cfg(not(test))]
+                    let res = super::super::swap::AppSwapManager::swap_out_tiered(
+                        key,
+                        src,
+                        Some(crate::services::storage_mut()),
+                        super::super::swap::SwapPolicy::RamThenFlash,
+                    );
+                    #[cfg(test)]
+                    let res = super::super::swap::AppSwapManager::swap_out(key, src);
+                    usize::from(res.is_err())
+                } else {
+                    if a2 == 0 {
+                        return 0;
+                    }
+                    let Some(dst) = (unsafe { ptr_slice_mut(a1 as *mut u8, a2) }) else {
+                        return 0;
+                    };
+                    #[cfg(not(test))]
+                    let res = super::super::swap::AppSwapManager::swap_in_tiered(
+                        key,
+                        dst,
+                        Some(crate::services::storage_mut()),
+                    );
+                    #[cfg(test)]
+                    let res = super::super::swap::AppSwapManager::swap_in(key, dst);
+                    res.unwrap_or(0)
+                }
+            }
+            #[cfg(not(any(test, feature = "app_hibernation")))]
+            {
+                let _ = (target, a1, a2);
+                ::abi::Status::Unsupported.to_raw()
+            }
+        }
         _ => 1,
     }
 }
@@ -791,5 +836,38 @@ mod tests {
             state: KeyState::Pressed,
         }));
         crate::orchestrator::clear_sunk_keys();
+    }
+
+    #[test]
+    fn proc_ctl_swap_put_and_get_roundtrip_and_bounds() {
+        let _g = crate::runtime::swap::tests::SwapTestGuard::lock();
+        let src = [0x5Au8; 32];
+        let a0_put = (sub::proc_ctl::SWAP_PUT as usize) | (7usize << 8);
+        assert_eq!(
+            unsafe { op_proc_ctl(a0_put, src.as_ptr() as usize, src.len()) },
+            0
+        );
+        // Oversized (> 480 B) or zero-length put must fail cleanly.
+        assert_eq!(
+            unsafe { op_proc_ctl(a0_put, src.as_ptr() as usize, 0) },
+            1
+        );
+        assert_eq!(
+            unsafe { op_proc_ctl(a0_put, src.as_ptr() as usize, 500) },
+            1
+        );
+
+        let mut dst = [0u8; 32];
+        let a0_get = (sub::proc_ctl::SWAP_GET as usize) | (7usize << 8);
+        assert_eq!(
+            unsafe { op_proc_ctl(a0_get, dst.as_mut_ptr() as usize, dst.len()) },
+            32
+        );
+        assert_eq!(dst, src);
+        // Second get without another put returns 0 (no stale resurrection).
+        assert_eq!(
+            unsafe { op_proc_ctl(a0_get, dst.as_mut_ptr() as usize, dst.len()) },
+            0
+        );
     }
 }

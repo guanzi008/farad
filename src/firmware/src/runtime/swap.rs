@@ -32,6 +32,7 @@ static mut TIER2_DEDUP: SwapDedupTracker<TIER2_BUCKETS> = SwapDedupTracker::new(
 /// restores require **0 flash writes** while preventing stale-state resurrection.
 static mut TIER2_LIVE_MASK: u16 = 0;
 static mut SWAP_LRU_CLOCK: u16 = 1;
+static mut TIER2_WRITES: u32 = 0;
 
 /// Hibernation placement policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +281,10 @@ fn write_tier2_dedup<D: kernfs::BlockDevice>(
     vfs.write_file(format_swap_path(app_id, &mut pbuf), raw_frame)
         .map_err(|_| ())?;
     dedup.record_written(bucket, payload_crc, raw_frame.len() as u16);
+    unsafe {
+        let w = &mut *core::ptr::addr_of_mut!(TIER2_WRITES);
+        *w = w.wrapping_add(1);
+    }
     set_tier2_live(app_id, true);
     Ok(())
 }
@@ -298,7 +303,14 @@ impl AppSwapManager {
             (*core::ptr::addr_of_mut!(TIER2_DEDUP)).clear();
             *core::ptr::addr_of_mut!(TIER2_LIVE_MASK) = 0;
             *core::ptr::addr_of_mut!(SWAP_LRU_CLOCK) = 1;
+            *core::ptr::addr_of_mut!(TIER2_WRITES) = 0;
         }
+    }
+
+    /// Cumulative Tier-2 SPI flash writes performed since boot (excludes CRC-32 dedup hits).
+    #[inline(always)]
+    pub fn tier2_write_count() -> u32 {
+        unsafe { *core::ptr::addr_of!(TIER2_WRITES) }
     }
 
     /// Hibernate state into Tier-1 RAM (fast RLE/raw/all-zero slot, 0 flash wear).
@@ -475,14 +487,14 @@ impl AppSwapManager {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use core::sync::atomic::{AtomicBool, Ordering};
 
     static SWAP_TEST_LOCK: AtomicBool = AtomicBool::new(false);
-    struct SwapTestGuard;
+    pub(crate) struct SwapTestGuard;
     impl SwapTestGuard {
-        fn lock() -> Self {
+        pub(crate) fn lock() -> Self {
             while SWAP_TEST_LOCK
                 .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
                 .is_err()
@@ -660,6 +672,7 @@ mod tests {
             fs.dev.writes, writes_after_first,
             "50 unchanged suspend/resume cycles must perform 0 extra flash writes"
         );
+        assert_eq!(AppSwapManager::tier2_write_count(), 1);
         assert_eq!(fs.dev.erases, erases_before, "0 flash sector erases expected");
 
         // 3. Overflowing Tier-1 (4 slots) with 5 distinct apps spills the LRU victim (app 2)
