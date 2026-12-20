@@ -82,7 +82,7 @@ def compute_ascon128_mac(key: bytes, nonce: bytes, aad: bytes, msg: bytes) -> by
 
 # Resident arena limits (must match `TRANSIENT_ARENA_BYTES` and `ZONE_A_MAX_BYTES` in firmware).
 RESIDENT_ARENA_BYTES = 6144
-ZONE_A_ARENA_BYTES = 2048
+ZONE_A_ARENA_BYTES = 4096
 # Scratch reserve at top of TRANSIENT_ARENA when a resident app also exports services.
 LOADER_SCRATCH_RESERVE_BYTES = 512 + 160
 
@@ -610,6 +610,11 @@ class KrxPackageBuilder:
         hdr_pad = (4 - (total_header_len % 4)) % 4
         total_header_len += hdr_pad
         assert total_header_len == tot_hdr, f"Precomputed header len {tot_hdr} != actual {total_header_len}"
+        if total_header_len > 768:
+            raise ValueError(
+                f"KRX header too large: {total_header_len} B exceeds KrxPreamble::MAX_HEADER_SIZE (768 B); "
+                f"reduce paged leaf count or move bulk data to /user/."
+            )
 
         # Serialize Section Headers
         encoded_sections = bytearray()

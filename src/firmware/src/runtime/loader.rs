@@ -258,6 +258,7 @@ fn setup_paged_slot(
             cnt as u16,
         )
     });
+    let arena_base = slot.arena_base();
     let win = &mut slot.window;
     win.shadow_stack.clear();
     win.cache.configure(
@@ -274,10 +275,8 @@ fn setup_paged_slot(
     if win.cache.active_slots == 0 {
         return Err(KrxLaunchError::InsufficientRam);
     }
-    super::native_runner::reset_way_tags(
-        crate::data::arena::zone_b_base_ptr() as usize + cache_base_off as usize,
-        win.cache.page_size(),
-    );
+    let page_size = win.cache.page_size();
+    super::native_runner::reset_way_tags(arena_base + cache_base_off as usize, page_size);
     let pending = if win.cache.page_count > 0 && (exec.entry_point & !1) >= cache_base_off as u32 {
         let rel_ep = (exec.entry_point & !1) - cache_base_off as u32;
         let init_page = (rel_ep >> win.cache.page_shift) as u16;
@@ -302,6 +301,17 @@ fn load_krx_into_slot(
     const HDR_RESERVE: usize = kernel::runtime::KrxPreamble::MAX_HEADER_SIZE;
     const SUMMARY_RESERVE: usize =
         (core::mem::size_of::<kernel::runtime::KrxSummary<'static>>() + 7) & !7;
+    // Tear down any running foreground app BEFORE writing the new header into the arena's
+    // scratch tail (protecting >5 KiB apps during KRX_EV_EXIT) and BEFORE sampling `zone_a_off`
+    // (preventing `lang::unbind_app()` from allocating `LangArenaCache` under the new app).
+    let is_bg_path = path.as_bytes().last().is_some_and(|&b| matches!(b, b'n' | b'c' | b'v'));
+    if spawn && !is_bg_path && super::native_runner::slot_ref().is_loaded {
+        let old_pid = super::native_runner::slot_ref().pid;
+        unsafe { super::native_runner::native_on_exit() };
+        if old_pid.0 != 0 {
+            crate::orchestrator::reap_pid_only(old_pid);
+        }
+    }
     let (hdr_buf, summary) = super::read_krx_summary_in_scratch(storage, path)?;
     // Capture inode + file size right after summary read (0 extra path walks on flash).
     let (cached_ino, cached_fsz) = storage
@@ -309,7 +319,7 @@ fn load_krx_into_slot(
         .map_or((0, 0), |e| (e.0, e.2));
     let header_len = summary.preamble.header_len as usize;
     let is_bg = spawn && summary.exec_type.is_service_or_daemon();
-    let zone_a_off = crate::data::arena::zone_a_used_bytes();
+    let mut zone_a_off = crate::data::arena::zone_a_used_bytes();
     let mut user_grant = 0u32;
     let mut cap_mask = u32::MAX;
     #[cfg(feature = "filesystem")]
@@ -320,25 +330,40 @@ fn load_krx_into_slot(
     let priv_missing = (summary.caps.raw() & kernel::runtime::PRIVILEGED_CAP_MASK) & !user_grant;
     let vflags =
         u8::from(enforce_caps) | (u8::from(is_bg) << 1) | (u8::from(priv_missing == 0) << 2);
-    let (exec, profile) = validate_with_seal(
+    let (exec, profile) = match validate_with_seal(
         storage,
         summary,
         vflags,
         zone_a_off,
         enforce_caps && priv_missing != 0,
-    )?;
+    ) {
+        Ok(ok) => ok,
+        Err(KrxLaunchError::InsufficientRam | KrxLaunchError::PayloadTooLarge)
+            if !is_bg && zone_a_off > 0 =>
+        {
+            // Dynamically reclaim evictable Zone A daemons/caches to satisfy foreground RAM demand.
+            let needed = summary.exec().map_or(crate::data::arena::TRANSIENT_ARENA_BYTES, |e| {
+                if e.page_size > 0 {
+                    (((e.got_offset as usize) + 7) & !7).saturating_add(e.page_size as usize)
+                } else {
+                    e.payload_size as usize
+                }
+            });
+            zone_a_off = BgManager::reclaim_for_foreground(needed);
+            validate_with_seal(
+                storage,
+                summary,
+                vflags,
+                zone_a_off,
+                enforce_caps && priv_missing != 0,
+            )?
+        }
+        Err(e) => return Err(e),
+    };
     let required_caps = ::abi::CapabilitySet::from_raw(summary.caps.raw() & cap_mask);
     let pay_sz = exec.payload_size as usize;
 
     let raw_name = summary.title.unwrap_or("App");
-
-    if spawn && !is_bg && super::native_runner::slot_ref().is_loaded {
-        let old_pid = super::native_runner::slot_ref().pid;
-        unsafe { super::native_runner::native_on_exit() };
-        if old_pid.0 != 0 {
-            crate::orchestrator::reap_pid_only(old_pid);
-        }
-    }
 
     let (app_name, app_id, prio) = if is_bg {
         (
@@ -463,6 +488,7 @@ fn load_krx_into_slot(
         slot.set_pkg_path(path);
         slot.inline_bmap_len = 0;
         slot.pkg_ino = cached_ino;
+        slot.arena_off = dst_off as u16;
         slot.file_size = cached_fsz;
 
         #[cfg(feature = "krx_paged")]

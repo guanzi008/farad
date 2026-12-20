@@ -120,6 +120,7 @@ impl BgManager {
     }
 
     /// Returns the currently executing Zone A background slot during its start or tick callback.
+    #[inline(never)]
     pub fn active_bg_slot() -> Option<&'static BgSlot> {
         let idx = unsafe { *core::ptr::addr_of!(ACTIVE_BG_IDX) } as usize;
         slots_ref().get(idx).filter(|s| s.active)
@@ -149,6 +150,17 @@ impl BgManager {
     /// Find the lowest 8-byte-aligned disjoint Zone A offset of length `aligned_len` (first-fit,
     /// reusing gaps left by unloaded driver modules without heap fragmentation).
     fn find_zone_a_gap(aligned_len: usize) -> Option<usize> {
+        // Never grow Zone A into an active foreground app's pinned Zone B arena range.
+        let fg = super::native_runner::slot_ref();
+        let zone_a_limit = if fg.is_loaded {
+            (fg.arena_off as usize).min(ZONE_A_MAX_BYTES)
+        } else {
+            ZONE_A_MAX_BYTES
+        };
+        Self::find_zone_a_gap_within(aligned_len, zone_a_limit)
+    }
+
+    fn find_zone_a_gap_within(aligned_len: usize, zone_a_limit: usize) -> Option<usize> {
         let slots = slots_ref();
         #[cfg(feature = "filesystem")]
         let lang_end = (crate::services::lang::zone_a_end_bytes() + 7) & !7;
@@ -167,7 +179,7 @@ impl BgManager {
                 ((s.end_off() + 7) & !7).max(lang_end)
             };
             let cand_end = cand + aligned_len;
-            if cand_end > ZONE_A_MAX_BYTES {
+            if cand_end > zone_a_limit {
                 continue;
             }
             let mut overlaps = false;
@@ -282,6 +294,61 @@ impl BgManager {
         slot.pid = Pid(0);
         slot.entry_point = 0;
         true
+    }
+
+    /// Reclaim Zone A RAM from the top watermark downward until at least `needed_zone_b` bytes are
+    /// available for a foreground app (never evicting `Priority::Safety`). Cleanly invokes
+    /// `KRX_OP_EXIT` and reaps services/leases before freeing each slot, and releases the `.lng`
+    /// arena cache if it pins the watermark. Returns the new `zone_a_used_bytes()`.
+    #[inline(never)]
+    pub fn reclaim_for_foreground(needed_zone_b: usize) -> usize {
+        loop {
+            let used = crate::data::arena::zone_a_used_bytes();
+            if crate::data::arena::TRANSIENT_ARENA_BYTES.saturating_sub(used) >= needed_zone_b {
+                return used;
+            }
+            // Pick the active non-Safety slot with the highest end_off (ties broken by lowest priority)
+            // so evicting it directly lowers the Zone A watermark.
+            let mut victim: Option<usize> = None;
+            for (idx, s) in slots_ref().iter().enumerate() {
+                if !s.active || s.priority == Priority::Safety {
+                    continue;
+                }
+                let replace = match victim {
+                    None => true,
+                    Some(v) => {
+                        let cur = &slots_ref()[v];
+                        s.end_off() > cur.end_off()
+                            || (s.end_off() == cur.end_off()
+                                && (s.priority as u8) < (cur.priority as u8))
+                    }
+                };
+                if replace {
+                    victim = Some(idx);
+                }
+            }
+            if let Some(idx) = victim {
+                let pid = slots_ref()[idx].pid;
+                if slots_ref()[idx].entry_point != 0 {
+                    let _ = Self::invoke_slot_op(
+                        idx,
+                        kernel::proc::abi::KRX_OP_EXIT,
+                        core::ptr::null(),
+                    );
+                }
+                Self::stop_pid(pid);
+                if pid.0 != 0 {
+                    crate::orchestrator::reap_pid_only(pid);
+                }
+            } else {
+                #[cfg(feature = "filesystem")]
+                crate::services::lang::reset_arena_cache();
+            }
+            let after = crate::data::arena::zone_a_used_bytes();
+            if after >= used {
+                return after;
+            }
+        }
     }
 
     /// Return slot indices ordered from highest to lowest priority.
@@ -787,6 +854,169 @@ pub(crate) mod tests {
         assert_eq!(BgManager::zone_a_used_bytes(), 0);
         pids[0] = Pid(0);
         let _ = pids;
+        BgManager::reset();
+    }
+
+    #[test]
+    fn zone_a_alloc_never_overwrites_loaded_foreground_zone_b() {
+        let _guard = BgTestGuard::lock();
+        BgManager::reset();
+
+        // Simulate a foreground app loaded at pinned Zone B offset 256 (immune to parallel
+        // host tests touching global `NATIVE_SLOT` by using `find_zone_a_gap_within` directly).
+        let fg_limit = 256usize;
+        assert_eq!(BgManager::find_zone_a_gap_within(256, fg_limit), Some(0));
+        assert!(BgManager::alloc_slot(
+            Pid(10),
+            KrxExecType::Daemon,
+            Priority::Ui,
+            CapabilitySet::NONE,
+            256,
+            100,
+        )
+        .is_ok());
+        // Any further Zone A allocation would overlap Zone B [256..) and must be refused.
+        assert_eq!(BgManager::find_zone_a_gap_within(64, fg_limit), None);
+        // Stopping the daemon frees [0..256) so Zone A can allocate below `fg_limit` again,
+        // while a local `NativeExecSlot` with pinned `arena_off = 256` never shifts its base.
+        let mut fg: super::super::native_runner::NativeExecSlot = unsafe { core::mem::zeroed() };
+        fg.is_loaded = true;
+        fg.arena_off = fg_limit as u16;
+        let pinned = fg.arena_base();
+        assert!(BgManager::stop_pid(Pid(10)));
+        assert_eq!(BgManager::zone_a_used_bytes(), 0);
+        assert_eq!(BgManager::find_zone_a_gap_within(64, fg_limit), Some(0));
+        assert_eq!(fg.arena_base(), pinned);
+
+        BgManager::reset();
+    }
+
+    #[test]
+    fn elastic_zone_a_hosts_multiple_services_and_reclaims_for_foreground() {
+        let _guard = BgTestGuard::lock();
+        BgManager::reset();
+
+        // 1. Elastic Zone A hosts 3 concurrent 1 KiB services (3,072 B > old 2 KiB wall)
+        assert!(BgManager::alloc_slot(
+            Pid(20),
+            KrxExecType::Daemon,
+            Priority::Safety,
+            CapabilitySet::NONE,
+            1024,
+            100,
+        )
+        .is_ok());
+        assert!(BgManager::alloc_slot(
+            Pid(21),
+            KrxExecType::Service,
+            Priority::Radio,
+            CapabilitySet::NONE,
+            1024,
+            100,
+        )
+        .is_ok());
+        assert!(BgManager::alloc_slot(
+            Pid(22),
+            KrxExecType::Daemon,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            1024,
+            100,
+        )
+        .is_ok());
+        assert_eq!(BgManager::zone_a_used_bytes(), 3072);
+
+        // 2. Foreground app needing 4,096 B reclaims top Idle (Pid 22), leaving Safety + Radio (2,048 B)
+        let after_4k = BgManager::reclaim_for_foreground(4096);
+        assert_eq!(after_4k, 2048);
+        assert_eq!(BgManager::active_count(), 2);
+
+        // 3. Foreground app needing 5,120 B reclaims Radio (Pid 21), but NEVER evicts Safety (Pid 20)
+        let after_5k = BgManager::reclaim_for_foreground(5120);
+        assert_eq!(after_5k, 1024);
+        assert_eq!(BgManager::active_count(), 1);
+        assert!(BgManager::stop_pid(Pid(20)));
+        BgManager::reset();
+    }
+
+    #[test]
+    fn fuzz_zone_a_zone_b_fg_lifecycle_interleaving() {
+        let _guard = BgTestGuard::lock();
+        BgManager::reset();
+
+        let mut rng = 0x9E37_79B9u32;
+        let mut next = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        let mut live_pids: [u8; MAX_BG_SLOTS] = [0; MAX_BG_SLOTS];
+        let mut next_pid = 2u8;
+        let mut fg_arena_off: Option<usize> = None;
+
+        for _ in 0..2000usize {
+            let op = next() % 10;
+            if op < 3 {
+                // Spawn or replace foreground app at current zone_a_used_bytes().
+                let z = BgManager::zone_a_used_bytes();
+                assert_eq!(z & 7, 0, "Zone A watermark must stay 8-byte aligned");
+                fg_arena_off = Some(z);
+            } else if op == 3 {
+                // Unload foreground app.
+                fg_arena_off = None;
+            } else if op < 7 {
+                // Attempt Zone A daemon/service allocation of random size (1..=640 B).
+                let sz = ((next() as usize) % 640) + 1;
+                let aligned = (sz + 7) & !7;
+                let limit = fg_arena_off.map_or(ZONE_A_MAX_BYTES, |o| o.min(ZONE_A_MAX_BYTES));
+                let free_idx = slots_ref().iter().position(|s| !s.active);
+                if let (Some(idx), Some(off)) = (free_idx, BgManager::find_zone_a_gap_within(aligned, limit)) {
+                    let pid = next_pid;
+                    next_pid = if next_pid >= 240 { 2 } else { next_pid + 1 };
+                    let s = &mut slots_mut()[idx];
+                    s.active = true;
+                    s.pid = Pid(pid);
+                    s.arena_off = off as u16;
+                    s.arena_len = aligned as u16;
+                    assert_eq!(off & 7, 0);
+                    live_pids[idx] = pid;
+                }
+            } else {
+                // Stop a random live Zone A slot.
+                let idx = (next() as usize) % MAX_BG_SLOTS;
+                if live_pids[idx] != 0 {
+                    assert!(BgManager::stop_pid(Pid(live_pids[idx])));
+                    live_pids[idx] = 0;
+                }
+            }
+
+            // Global invariant check at EVERY step:
+            let slots = slots_ref();
+            for i in 0..MAX_BG_SLOTS {
+                if !slots[i].active {
+                    continue;
+                }
+                let a0 = slots[i].arena_off as usize;
+                let a1 = slots[i].end_off();
+                assert!(a0 & 7 == 0 && a1 <= ZONE_A_MAX_BYTES && a0 < a1);
+                if let Some(fg_off) = fg_arena_off {
+                    assert!(
+                        a1 <= fg_off,
+                        "Zone A [{a0}..{a1}) overlapped Zone B fg at {fg_off}"
+                    );
+                }
+                for j in (i + 1)..MAX_BG_SLOTS {
+                    if slots[j].active {
+                        let b0 = slots[j].arena_off as usize;
+                        let b1 = slots[j].end_off();
+                        assert!(a1 <= b0 || b1 <= a0, "Zone A slots {i} and {j} overlapped");
+                    }
+                }
+            }
+        }
+
         BgManager::reset();
     }
 }

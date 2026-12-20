@@ -10,9 +10,11 @@
 pub const TRANSIENT_ARENA_WORDS: usize = 1536; // 6.0 KiB aligned arena
 pub const TRANSIENT_ARENA_BYTES: usize = TRANSIENT_ARENA_WORDS * 4;
 pub const TRANSIENT_SCRATCH_OFFSET: usize = 5120;
-/// Zone A ceiling for concurrent resident background tasks + the `.lng` cache. This is a partition
-/// of the fixed 6 KiB `TRANSIENT_ARENA` (no extra SRAM); Zone B (foreground) keeps the remainder.
-pub const ZONE_A_MAX_BYTES: usize = 2048;
+/// Elastic Zone A ceiling for concurrent resident background tasks + the `.lng` cache.
+/// Partition of the fixed 6 KiB `TRANSIENT_ARENA` (0 B extra SRAM): Zone A expands dynamically up
+/// to 4 KiB while idle/alongside compact apps, and automatically yields back to Zone B via
+/// `BgManager::reclaim_for_foreground()` whenever a larger foreground app launches.
+pub const ZONE_A_MAX_BYTES: usize = 4096;
 
 #[repr(align(8))]
 pub struct AlignedArena(pub [u32; TRANSIENT_ARENA_WORDS]);
