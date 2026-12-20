@@ -1,0 +1,70 @@
+name = "Thermo"
+output = "thermo.pkg"
+author = "FARAD-APP"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
+icon = "MONITOR"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "AUDIO_OUTPUT",
+    "REAL_TIME_CLOCK",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+]
+root = "main.rs"
+blocks = [
+    "page_live.rs",
+    "page_graph.rs",
+    "page_logs.rs",
+    "page_diag.rs",
+    "page_calib.rs",
+    "page_engine.rs",
+    "page_storage.rs",
+    "page_hero.rs",
+]
+
+[[asset]]
+kind = 16
+width = 11
+height = 12
+file = "assets/matoz_11x12.bin"
+
+[[action]]
+id = 1
+scope = ["SHORTCUT", "DRAWER"]
+label = "Thermo"
+
+icon_8 = """
+...##...
+..#..#..
+..#.##..
+..#.##..
+..#.##..
+.#.####.
+.#.####.
+..####..
+"""
+
+icon_16 = """
+................
+......####......
+.....##..##.....
+.....##..##.....
+.....##.##......
+.....##..##.....
+.....##.##......
+.....##..##.....
+.....##.##......
+....###.###.....
+...##.####.##...
+...##.####.##...
+...##.####.##...
+....#######.....
+.....#####......
+................
+"""

@@ -1,0 +1,69 @@
+name = "Fox Hunt"
+output = "foxhunt.pkg"
+author = "FARAD-APP"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
+icon = "SIGNAL"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "PREFERENCES",
+    "AUDIO_OUTPUT",
+    "RADIO_RX",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+]
+root = "main.rs"
+blocks = [
+    "page_hunt.rs",
+    "page_sweep.rs",
+    "page_bearings.rs",
+    "page_radar.rs",
+    "page_settings.rs",
+    "page_engine.rs",
+    "page_storage.rs",
+]
+
+[[asset]]
+kind = 16
+width = 11
+height = 12
+file = "assets/matoz_11x12.bin"
+
+[[action]]
+id = 1
+scope = ["SHORTCUT", "DRAWER"]
+label = "Fox Hunt"
+
+icon_8 = """
+...##...
+..#..#..
+.#.##.#.
+#.#..#.#
+#..##..#
+.#.##.#.
+..#..#..
+...##...
+"""
+
+icon_16 = """
+................
+......####......
+....##....##....
+...#..####..#...
+..#.##....##.#..
+..#.#..##..#.#..
+.#.#..####..#.#.
+.#.#.#.##.#.#.#.
+.#.#.#.##.#.#.#.
+.#.#..####..#.#.
+..#.#..##..#.#..
+..#.##....##.#..
+...#..####..#...
+....##....##....
+......####......
+................
+"""

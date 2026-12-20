@@ -99,9 +99,11 @@ Instead of baking every radio UI, maintenance utility, and diagnostic screen int
 | `apps/bench/` | `bench.pkg` | C-ABI v5 and capability enforcement validation suite |
 | `apps/buddy/` | `buddy.pkg` | Interactive radio companion |
 | `apps/explorer/` | `explorer.pkg` | Full KernFS v2.1 file browser |
+| [`apps/foxhunt/`](apps/foxhunt/krx.toml) | `foxhunt.pkg` | Advanced ARDF Fox Hunt: Matoz S/dBm hero, Peak/Null bar, Geiger audio, Sweep chart, 360° Polar Radar & `/user/foxhunt.csv` bearing log |
 | `apps/gallery/` | `gallery.pkg` | Image viewer & multi-select gallery |
 | `apps/hexview/` | `hexview.pkg` | Binary hex inspector |
 | [`apps/scripts/`](apps/scripts/krx.toml) | `scripts.pkg` | Real Lua compiler & sandboxed bytecode VM (console + graphics + editor + permissions) |
+| [`apps/thermo/`](apps/thermo/krx.toml) | `thermo.pkg` | Ambient thermometer, dual-tau self-heating & warm-start model, 112-pt scrubbable graph, alarms & `/user/thermo.csv` logger |
 | [`examples/`](examples/README.md) | `hello_rust`, `hello_c` | Minimal contributor starter templates in Rust (`sdk/rust`) and C (`krx.h`) |
 
 ---
