@@ -13,8 +13,8 @@ use kern_sdk::{
 };
 use shared::*;
 
-/// 5x5 iconic broadcast FM wave glyph (fagci-style clean status bar, zero text clutter).
-static FM_ICON_5X5: [u8; 5] = [0b10101, 0b01110, 0b00100, 0b00100, 0b01110];
+/// 5x5 iconic broadcast FM wave glyph (MSB-first in bits 7..3 per `gfx::draw_bitmap`).
+static FM_ICON_5X5: [u8; 5] = [0xA8, 0x70, 0x20, 0x20, 0x70];
 
 fn update_status_bar(api: &KrxApiTable, st: &mut FmState) {
     let sb = &mut st.sb;

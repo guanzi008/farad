@@ -18,10 +18,10 @@ const FLAG_TOGGLE_ON: u8 = 1 << 4;
 
 const LABELS: &[u8] = b"Stations\0Spectrum\0Save Preset\0Auto-Scan\0Standby RX\0Band\0Step\0Audio\0Force Mono\0Soft-Mute\0Seek Sens\0Meters\0Sleep\0Bg Play\0Rename\0Sort Presets\0";
 static ICONS: [u8; 16] = [
-    icon::DATABASE, icon::SCAN, icon::DATABASE, icon::SCAN,
-    icon::SIGNAL, icon::SIGNAL, icon::SIGNAL, icon::AUDIO,
-    icon::AUDIO, icon::AUDIO, icon::GEAR, icon::GEAR,
-    icon::BATTERY, icon::AUDIO, icon::EDIT, icon::GEAR,
+    icon::FILE_FM, icon::SPECTRUM, icon::STAR, icon::SEARCH,
+    icon::BROADCAST, icon::TOWER, icon::GEAR, icon::AUDIO,
+    icon::SPEAKER, icon::VOLUME_MUTE, icon::SIGNAL, icon::LEVELS,
+    icon::CLOCK, icon::PLAY, icon::EDIT, icon::STORAGE,
 ];
 
 #[inline(never)]

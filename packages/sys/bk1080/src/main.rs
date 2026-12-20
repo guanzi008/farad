@@ -153,8 +153,8 @@ fn wr_sparse(api: &KrxApiTable) {
 #[inline(never)]
 fn apply_cfg_hw(api: &KrxApiTable, st: &mut Bk1080State, force_mute: bool) {
     let fl = st.cfg.flags;
-    let r2: u16 = 0x0001
-        | (u16::from(!force_mute && st.cfg.mute == 0) << 14)
+    let r2: u16 = 0x0201
+        | (u16::from(force_mute || st.cfg.mute != 0) << 14)
         | (u16::from((fl & TUNER_CFG_MONO) != 0) << 13)
         | (u16::from((fl & TUNER_CFG_BASS_BOOST) != 0) << 12);
     let r4: u16 = 0x0080
@@ -303,10 +303,10 @@ extern "C" fn svc_handler(op: u32, api: *const KrxApiTable, param: *const ()) ->
             delay_ms(api, 22);
             let s1 = rd_reg(api, REG_STATUS1);
             let s2 = rd_reg(api, REG_STATUS2);
-            let dev = s1 & 0x0FFF;
+            let dev = (s1 >> 4) & 0x0FFF;
             u32::from(
                 (s2 & (1 << 12)) == 0
-                    && ((s1 >> 12) & 0x0F) as u8 > st.cfg.seek_snr_th.max(1)
+                    && (s1 & 0x0F) as u8 > st.cfg.seek_snr_th.max(1)
                     && (s2 & 0xFF) as u8 >= st.cfg.seek_rssi_th.max(1)
                     && (dev < 280 || dev > 3815),
             )
@@ -332,9 +332,9 @@ extern "C" fn svc_handler(op: u32, api: *const KrxApiTable, param: *const ()) ->
             out.band_min_10khz = bmin;
             out.band_max_10khz = bmax;
             out.chip_id = st.chip_id;
-            out.dev_raw = s1 & 0x0FFF;
+            out.dev_raw = (s1 >> 4) & 0x0FFF;
             out.rssi = (s2 & 0xFF) as u8;
-            out.snr = ((s1 >> 12) & 0x0F) as u8;
+            out.snr = (s1 & 0x0F) as u8;
             out.flags = u8::from(st.open != 0) * TUNER_ST_READY
                 | u8::from((s2 & (1 << 8)) != 0) * TUNER_ST_PILOT
                 | u8::from((s2 & (1 << 9)) != 0) * TUNER_ST_STEREO
