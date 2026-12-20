@@ -9,13 +9,13 @@ mod shared;
 use kern_sdk::{KrxApiTable, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
 use shared::*;
 
-const REG_2B: usize = 0x2B; // AF filter disables (0xC300 = DEEMPH_DIS + LPF3K_DIS, +7.8 dB @ 2.5 kHz)
 const REG_30: usize = 0x30; // System power / VCO calibration (0xBFF1 RX)
 const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
 const REG_39: usize = 0x39; // Freq high 16 bits
 const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
-const REG_47: usize = 0x47; // AF output select (0x6140 = FM demod AF out)
+const REG_47: usize = 0x47; // AF output select (0x6940 = raw +4dB FM discriminator!)
 const REG_48: usize = 0x48; // RX AF gain (0x33AF = full gain into PA4 while speaker PA is off)
+const REG_50: usize = 0x50; // AF mute (0x3B18 = unmuted, 0xBB18 = muted)
 const REG_65: usize = 0x65; // Ex-noise indicator
 
 #[inline(never)]
@@ -107,8 +107,8 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     if st.rds_on != 0 || force_off {
         if st.rds_on != 0 {
             let _ = api.call_op(Op::Aud, sub::aud::CAP_STOP as usize, 0, 0);
+            rf_wr(api, REG_50, 0xBB18);
             rf_wr(api, REG_47, 0x0000);
-            rf_wr(api, REG_2B, 0xC000);
             rf_wr(api, REG_48, 0x338F);
             rf_wr(api, REG_43, st.rds_saved_r43);
             rf_wr(api, REG_38, st.rds_saved_r38);
@@ -140,9 +140,9 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     set_audio_iso(api, st, true);
 
     rf_wr(api, REG_43, 0x2058); // 6.25 kHz narrowband IF
-    rf_wr(api, REG_2B, 0xC300); // DEEMPH_DIS + LPF3K_DIS (+7.8 dB @ 2.5 kHz, 300 Hz HPF still ON)
     rf_wr(api, REG_48, 0x33AF); // Full RX AF gain into PA4 (speaker PA is muted!)
-    rf_wr(api, REG_47, 0x6140); // FM discriminator AF out
+    rf_wr(api, REG_47, 0x6940); // AF_SELECT=9: raw +4dB FM discriminator (pre-HPF/deemph)!
+    rf_wr(api, REG_50, 0x3B18); // Clear REG_50[15] AF_MUTE so BK4829 drives PA4!
     let fc_10hz = (st.freq_10khz as u32) * 1000;
 
     tune_bk4829_10hz(api, fc_10hz + 5700, true);
