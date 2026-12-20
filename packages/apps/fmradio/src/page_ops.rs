@@ -136,21 +136,39 @@ fn step_autoscan(api: &KrxApiTable, st: &mut FmState) {
     let (_, bmax) = band_lim(st.cfg.band);
     let step = st.cfg.step_10khz as u16;
     let mut k = 0u8;
-    while k < 3 && st.scanning != 0 {
+    while k < 4 && st.scanning != 0 {
         let f = st.scan_cur;
         st.freq_10khz = f;
         let hit = TUNER.call(api, TUNER_OP_SCAN_STEP, f as usize as *const ()).unwrap_or(0) != 0;
         let _ = TUNER.call(api, TUNER_OP_GET_STATUS, &mut st.st as *mut KrxTunerStatus as *const ());
-        if hit && (st.preset_count as usize) < MAX_PRESETS {
+        if hit {
             let n = st.preset_count as usize;
-            st.presets[n] = f;
-            st.preset_flags[n] = PF_OCCUPIED;
-            st.preset_rssi[n] = st.st.rssi;
-            zero_slice(&mut st.preset_names[n]);
-            st.preset_count += 1;
+            let mut slot = n;
+            if n > 0 && f.saturating_sub(st.presets[n - 1]) <= step {
+                if st.st.rssi <= st.preset_rssi[n - 1] { slot = MAX_PRESETS; }
+                else { slot = n - 1; }
+            } else if n >= MAX_PRESETS {
+                let mut wi = 0usize;
+                let mut i = 1usize;
+                while i < MAX_PRESETS {
+                    if st.preset_rssi[i] < st.preset_rssi[wi] { wi = i; }
+                    i += 1;
+                }
+                slot = if st.st.rssi > st.preset_rssi[wi] { wi } else { MAX_PRESETS };
+            }
+            if slot < MAX_PRESETS {
+                st.presets[slot] = f;
+                st.preset_rssi[slot] = st.st.rssi;
+                if slot == n {
+                    st.preset_flags[slot] = PF_OCCUPIED;
+                    zero_slice(&mut st.preset_names[slot]);
+                    st.preset_count += 1;
+                }
+            }
         }
-        if f + step > bmax || (st.preset_count as usize) >= MAX_PRESETS {
+        if f + step > bmax {
             st.scanning = 0;
+            sort_presets(st);
             save_presets(api, st);
             if st.preset_count > 0 {
                 st.mr_mode = 1;

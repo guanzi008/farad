@@ -49,6 +49,8 @@ struct Bk1080State {
     saved_gpio: u16,
     freq_10khz: u16,
     chip_id: u16,
+    last_scan_freq: u16,
+    last_scan_dev: u16,
     shadow: [u16; 4], // [REG_02, REG_04, REG_05, REG_06] (0 = uncached)
     cfg: KrxTunerCfg,
 }
@@ -59,6 +61,8 @@ static mut STATE: Bk1080State = Bk1080State {
     saved_gpio: 0,
     freq_10khz: 9800,
     chip_id: 0,
+    last_scan_freq: 0,
+    last_scan_dev: 0,
     shadow: [0; 4],
     cfg: KrxTunerCfg {
         volume: 15,
@@ -69,8 +73,8 @@ static mut STATE: Bk1080State = Bk1080State {
         flags: 0, // DSMUTE=0 (soft mute enabled) for clean noise floor
         soft_mute_rate: 1,
         soft_mute_atten: 1, // 14 dB clean soft-mute attenuation
-        seek_rssi_th: 10,
-        seek_snr_th: 2,
+        seek_rssi_th: 14,
+        seek_snr_th: 3,
         reserved: [0; 6],
     },
 };
@@ -306,20 +310,44 @@ extern "C" fn svc_handler(op: u32, api: *const KrxApiTable, param: *const ()) ->
             found
         }
         TUNER_OP_SCAN_STEP => {
-            st.scanning = 1;
-            write_channel(api, st, param as usize as u16, true);
-            delay_ms(api, 4);
+            let f = param as usize as u16;
+            if st.scanning == 0 {
+                st.scanning = 1;
+                st.last_scan_freq = 0;
+                st.last_scan_dev = 0;
+                apply_cfg_hw(api, st, true);
+            }
+            let (bmin, bmax) = lim(st.cfg.band);
+            let f = f.clamp(bmin, bmax);
+            st.freq_10khz = f;
+            let (_, step_10k) = step_info(st.cfg.step_10khz);
+            let chan = udiv32(api, f.saturating_sub(band_base(st.cfg.band, f)) as u32, step_10k as u32) as u16 & 0x03FF;
+            wr_reg(api, REG_CHANNEL, chan);
+            wr_reg(api, REG_CHANNEL, chan | 0x8000);
+            let _ = poll_stc(api, 8, 3);
+            wr_reg(api, REG_CHANNEL, chan);
             let (s1, s2) = rd_status(api);
             let impc = (rd_reg(api, REG_READCHAN) >> 10) & 0x0F;
             let dev = (s1 >> 4) & 0x0FFF;
             let rssi = (s2 & 0xFF) as u8;
-            u32::from(
-                (s2 & (1 << 12)) == 0
-                    && (s1 & 0x0F) as u8 > (st.cfg.seek_snr_th | 1)
-                    && rssi >= (st.cfg.seek_rssi_th | 1)
-                    && (impc < 12 || rssi >= 40)
-                    && (dev < 240 || dev > 3855),
-            )
+            let snr = (s1 & 0x0F) as u8;
+            let prev_f = st.last_scan_freq;
+            let prev_dev = st.last_scan_dev;
+            st.last_scan_freq = f;
+            st.last_scan_dev = dev;
+
+            // Real deltafw/f4hwn FM_CheckFrequencyLock with zero-crossing edge rejection
+            let mut lock = (s2 & (1 << 12)) == 0
+                && snr > st.cfg.seek_snr_th.max(2)
+                && rssi >= st.cfg.seek_rssi_th.max(12)
+                && (impc < 11 || rssi >= 40)
+                && (dev < 260 || dev > 3835);
+            if lock && prev_f != 0 && f.wrapping_sub(prev_f) == step_10k {
+                if (prev_dev & 0x0800) != 0 || prev_dev < 20 {
+                    lock = false;
+                }
+            }
+            u32::from(lock)
         }
         TUNER_OP_SET_CFG => {
             let mut i = 0usize;

@@ -1,15 +1,15 @@
 //! P1 v2 Block 5 (`PAGE_SIGNAL`): Live BK1080 Signal Lab, AFC Discriminator Scope,
-//! and ±57 kHz Sideband RDS Sniffer Display with Native Rounded Farad Pills & Badges.
+//! and ±57 kHz Sideband RDS Sniffer Display with Native Farad Key Badges.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, Op,
+    ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
     TUNER_ST_AFC_RAIL, TUNER_ST_PILOT, TUNER_ST_STEREO, div_rem_10_u16, icon, krx_entry,
-    nth_packed_slice, sub,
-    util::{copy_bytes, push_u16_dec, subslice},
+    nth_packed_slice,
+    util::{copy_bytes, draw_key_badge, draw_key_badge_right, push_u16_dec, subslice},
 };
 use shared::*;
 
@@ -21,24 +21,8 @@ fn rect(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8, c: u8) {
 }
 
 #[inline(never)]
-fn pill_bg(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8) {
-    rect(api, x, y, w, h, COLOR_FILL);
-    let a1 = ((x as u16) as usize) | (((y as u16) as usize) << 16);
-    let a2 = (w as usize) | ((h as usize) << 16);
-    let _ = api.call_op(Op::GfxDraw, sub::gfx_draw::CLR_CORNER as usize, a1, a2);
-}
-
-#[inline(never)]
 fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], c: u8, align: i16) {
     api.draw_text(x, y, s, FONT_TOMTHUMB, c, align);
-}
-
-#[inline(never)]
-fn badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], lbl: &[u8]) {
-    let kw = (key.len() as u8) * 4 + 5;
-    pill_bg(api, x, y, kw, 9);
-    txt(api, x + 3, y + 7, key, COLOR_CLEAR, ALIGN_LEFT);
-    txt(api, x + kw as i16 + 3, y + 7, lbl, COLOR_FILL, ALIGN_LEFT);
 }
 
 #[inline(never)]
@@ -69,9 +53,9 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         else if (fl & TUNER_ST_PILOT) != 0 { 2 }
         else { 3 };
     let st_lbl = nth_packed_slice(b"Rail\0Stereo\0Pilot\0Mono\0", ti);
-    let pw = (st_lbl.len() as u8) * 4 + 5;
-    pill_bg(api, 126 - pw as i16, 9, pw, 9);
-    txt(api, 123, 16, st_lbl, COLOR_CLEAR, ALIGN_RIGHT);
+    let pw = (st_lbl.len() as u8) * 4 + 4;
+    rect(api, 126 - pw as i16, 10, pw, 7, COLOR_FILL);
+    txt(api, 124, 15, st_lbl, COLOR_CLEAR, ALIGN_RIGHT);
 
     let rssi = st.st.rssi.min(75);
     meter(api, 20, b"RSSI ", rssi, (((rssi as u32) * 273) >> 8).min(80) as u8);
@@ -104,13 +88,14 @@ fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         } else {
             p = copy_bytes(&mut b, p, if signed.abs() <= 180 { b"Quiet" } else { b"Audio" });
         }
-        badge(api, 3, 44, b"RDS", subslice(&b, 0, p));
+        draw_key_badge(api, 2, 46, b"RDS", subslice(&b, 0, p));
     } else {
-        badge(api, 3, 44, b"RDS", b"Idle (+/-57k)");
+        draw_key_badge(api, 2, 46, b"RDS", b"Idle (+/-57k)");
     }
 
-    badge(api, 3, 54, b"M", if st.rds_on != 0 { b"Stop" } else { b"Sniff" });
-    badge(api, 72, 54, b"EXIT", b"Back");
+    // Native Farad 7px keycap badges (exact y=56 baseline & padding)
+    draw_key_badge(api, 2, 56, b"M", if st.rds_on != 0 { b"Stop" } else { b"Sniff" });
+    draw_key_badge_right(api, 126, 56, b"EXIT", b"Back");
     1
 }
 

@@ -7,8 +7,8 @@ mod shared;
 
 use kern_sdk::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
-    Op, TUNER_OP_OPEN, TUNER_OP_SET_CFG, div_rem_10_u16, icon, krx_entry, nth_packed_slice, sub,
-    util::{copy_bytes, push_u16_dec, subslice, udiv32},
+    TUNER_OP_OPEN, TUNER_OP_SET_CFG, div_rem_10_u16, icon, krx_entry, nth_packed_slice,
+    util::{copy_bytes, draw_key_badge, push_u16_dec, subslice, udiv32},
 };
 use shared::*;
 
@@ -40,8 +40,8 @@ fn bind_driver(api: &KrxApiTable, st: &mut FmState) {
         st.cfg.deemph_us = 50;
         st.cfg.soft_mute_rate = 1;
         st.cfg.soft_mute_atten = 1;
-        st.cfg.seek_rssi_th = 10;
-        st.cfg.seek_snr_th = 2;
+        st.cfg.seek_rssi_th = 14;
+        st.cfg.seek_snr_th = 3;
     }
     locate_font_asset(api, st);
     let err: u8 = if !TUNER.available(api) {
@@ -119,37 +119,21 @@ fn fmt_freq(b: &mut [u8], f: u16) -> usize {
     copy_bytes(b, p + 3, b" MHz")
 }
 
-#[inline(never)]
-fn pill_bg(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8) {
-    rect(api, x, y, w, h, COLOR_FILL);
-    let a1 = ((x as u16) as usize) | (((y as u16) as usize) << 16);
-    let a2 = (w as usize) | ((h as usize) << 16);
-    let _ = api.call_op(Op::GfxDraw, sub::gfx_draw::CLR_CORNER as usize, a1, a2);
-}
-
-#[inline(never)]
-fn badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], lbl: &[u8]) {
-    let kw = (key.len() as u8) * 4 + 5;
-    pill_bg(api, x, y, kw, 9);
-    txt(api, x + 3, y + 7, key, COLOR_CLEAR, ALIGN_LEFT);
-    txt(api, x + kw as i16 + 3, y + 7, lbl, COLOR_FILL, ALIGN_LEFT);
-}
-
 /// Animated live-waterfall Automatic Scanner: builds real-time band spectrum as beam sweeps,
-/// drops lock markers above discovered stations, shows progress bar + Found + rounded Stop badge.
+/// drops lock markers above discovered stations, shows progress bar + Found + native Stop badge.
 fn draw_autoscan(api: &KrxApiTable, st: &mut FmState) {
     api.clear();
     let (bmin, bmax) = band_lim(st.cfg.band);
     let span = bmax.saturating_sub(bmin).max(1) as u32;
     let mut b = [0u8; 20];
 
-    // Animated ROM SCAN icon + header + rounded frequency pill
+    // Animated SCAN icon + header + 7px inverted frequency tag
     let bob = ((st.tick_div >> 2) & 1) as i16;
     api.draw_icon(3, 10 + bob, icon::SCAN, COLOR_FILL);
     txt(api, 13, 16, b"Auto-Scan", COLOR_FILL, ALIGN_LEFT);
     let p = fmt_freq(&mut b, st.scan_cur);
-    pill_bg(api, 79, 9, 47, 9);
-    txt(api, 123, 16, subslice(&b, 0, p), COLOR_CLEAR, ALIGN_RIGHT);
+    rect(api, 81, 10, 45, 7, COLOR_FILL);
+    txt(api, 124, 15, subslice(&b, 0, p), COLOR_CLEAR, ALIGN_RIGHT);
 
     // Live band spectrum viewport (X=4..124, Y=22..41)
     rect(api, 4, 41, 120, 1, COLOR_FILL);
@@ -188,18 +172,18 @@ fn draw_autoscan(api: &KrxApiTable, st: &mut FmState) {
         rect(api, 4, 44, prog + 1, 3, COLOR_FILL);
     }
 
-    // Band limits & centered Found count (Y=52)
+    // Band limits & centered Found count (Y=53)
     let l1 = push_u16_dec(&mut b, 0, udiv32(api, bmin as u32, 100) as u16, 1);
-    txt(api, 4, 52, subslice(&b, 0, l1), COLOR_FILL, ALIGN_LEFT);
+    txt(api, 4, 53, subslice(&b, 0, l1), COLOR_FILL, ALIGN_LEFT);
     let l2 = push_u16_dec(&mut b, 0, udiv32(api, bmax as u32, 100) as u16, 1);
-    txt(api, 124, 52, subslice(&b, 0, l2), COLOR_FILL, ALIGN_RIGHT);
+    txt(api, 124, 53, subslice(&b, 0, l2), COLOR_FILL, ALIGN_RIGHT);
 
     let p = push_u16_dec(&mut b, 0, st.preset_count as u16, 1);
     let p = copy_bytes(&mut b, p, b" Found");
-    txt(api, 64, 52, subslice(&b, 0, p), COLOR_FILL, ALIGN_CENTER);
+    txt(api, 64, 53, subslice(&b, 0, p), COLOR_FILL, ALIGN_CENTER);
 
-    // Bottom bar: rounded [EXIT] Stop badge on left + Last locked frequency on right
-    badge(api, 4, 54, b"EXIT", b"Stop");
+    // Native Farad 7px keycap badge (exact y=56 baseline & padding)
+    draw_key_badge(api, 2, 56, b"EXIT", b"Stop");
     if st.preset_count > 0 {
         let p = fmt_freq(&mut b, st.presets[st.preset_count as usize - 1]);
         txt(api, 124, 61, subslice(&b, 0, p), COLOR_FILL, ALIGN_RIGHT);

@@ -87,8 +87,8 @@ fn activate_sel(api: &KrxApiTable, st: &mut FmState) {
         }
         13 => {
             st.seek_sens = if st.seek_sens >= 2 { 0 } else { st.seek_sens + 1 };
-            st.cfg.seek_rssi_th = if st.seek_sens == 1 { 6 } else if st.seek_sens == 2 { 20 } else { 10 };
-            st.cfg.seek_snr_th = if st.seek_sens == 1 { 1 } else if st.seek_sens == 2 { 4 } else { 2 };
+            st.cfg.seek_rssi_th = if st.seek_sens == 1 { 8 } else if st.seek_sens == 2 { 24 } else { 14 };
+            st.cfg.seek_snr_th = if st.seek_sens == 1 { 2 } else if st.seek_sens == 2 { 5 } else { 3 };
             st.need_cfg = 1;
         }
         14 => st.poll_mode = if st.poll_mode >= 2 { 0 } else { st.poll_mode + 1 },

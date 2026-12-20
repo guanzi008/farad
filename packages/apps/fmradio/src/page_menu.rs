@@ -6,8 +6,8 @@
 mod shared;
 
 use kern_sdk::{
-    COLOR_CLEAR, COLOR_FILL, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxWidget, Op,
-    TUNER_CFG_MONO, TUNER_CFG_SOFT_MUTE_LOW, krx_entry, nth_packed_slice, sub,
+    ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, KRX_WIDGET_MENU_ITEM, KrxApiTable,
+    KrxWidget, Op, TUNER_CFG_MONO, TUNER_CFG_SOFT_MUTE_LOW, krx_entry, nth_packed_slice, sub,
 };
 use shared::*;
 
@@ -49,16 +49,13 @@ fn draw_bmp8(api: &KrxApiTable, x: i16, y: i16, bmp: &[u8; 8], col: u8) {
 
 #[inline(never)]
 fn draw_row(api: &KrxApiTable, y: i16, lbl: &[u8], val: &[u8], flags: u8, ic_idx: usize, anim: u16) {
-    let mut padded = [b' '; 20];
-    let n = lbl.len().min(15);
-    let mut i = 0usize;
-    while i < n { padded[4 + i] = lbl[i]; i += 1; }
+    // Draw native rounded capsule, toggle, chevron, and right-aligned value pill with empty title
     let desc = KrxWidget {
-        p0: padded.as_ptr(),
+        p0: core::ptr::null(),
         p1: val.as_ptr(),
         x: 2,
         y,
-        len0: (4 + n) as u16,
+        len0: 0,
         len1: val.len() as u16,
         extra: anim,
         w: 120,
@@ -68,8 +65,10 @@ fn draw_row(api: &KrxApiTable, y: i16, lbl: &[u8], val: &[u8], flags: u8, ic_idx
         _pad: [0; 2],
     };
     let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const desc as usize, 0);
+    // Exact native `draw_list_row` geometry: 8x8 icon at (5, y+2), MuMatrix label at (16, y+9)
     let col = if (flags & FLAG_SELECTED) != 0 { COLOR_CLEAR } else { COLOR_FILL };
     draw_bmp8(api, 5, y + 2, &MENU_ICONS[ic_idx & 15], col);
+    api.draw_text(16, y + 9, lbl, FONT_MUMATRIX, col, ALIGN_LEFT);
 }
 
 fn render_menu(api: &KrxApiTable, st: &FmState) {

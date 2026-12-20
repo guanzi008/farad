@@ -1,21 +1,21 @@
-//! P1 v2 Block 3 (`PAGE_VIEWS`): Status Bar Updater, Standby RX Auto-Ducking,
-//! and Native Farad Scrollable Stations Manager with Crisp 5-Point Star Icons & Rounded Badges.
+//! P1 v2 Block 3 (`PAGE_VIEWS`): Status Bar (`hawk5`/`k1-fw` `SYM_BROADCAST` wave icon),
+//! Standby RX Auto-Ducking, and Native Farad Stations Manager with Zero-Collision Icons & Badges.
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB,
+    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_MUMATRIX, FONT_TOMTHUMB,
     KRX_CUSTOM_TRAY_ACTIVE, KRX_CUSTOM_TRAY_PERSIST, KRX_ICON_CUSTOM_0, KRX_STATUS_DIVIDER,
     KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KRX_WIDGET_MENU_ITEM, KrxApiTable, KrxRadioState,
     KrxStatusBar, KrxWidget, Op, div_rem_10_u16, icon, krx_entry, prop, sub,
-    util::{copy_bytes, push_u16_dec},
+    util::{copy_bytes, draw_key_badge, draw_key_badge_right, push_u16_dec},
 };
 use shared::*;
 
-/// 5x5 iconic broadcast FM wave glyph (MSB-first in bits 7..3 per `gfx::draw_bitmap`).
-static FM_ICON_5X5: [u8; 5] = [0xA8, 0x70, 0x20, 0x20, 0x70];
+/// Exact `hawk5` / `k1-fw` `SYM_BROADCAST` 5x5 broadcast FM wave glyph (MSB-first in bits 7..3).
+static FM_ICON_5X5: [u8; 5] = [0xE0, 0x10, 0xC8, 0x28, 0xA8];
 static STAR_FULL_8X8: [u8; 8] = [0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x66, 0x42, 0x00];
 static STAR_OUTLINE_8X8: [u8; 8] = [0x18, 0x24, 0xE7, 0x42, 0x24, 0x5A, 0x42, 0x00];
 
@@ -40,16 +40,6 @@ fn update_status_bar(api: &KrxApiTable, st: &FmState) {
 }
 
 #[inline(never)]
-fn rect(api: &KrxApiTable, x: i16, y: i16, w: u8, h: u8, c: u8) {
-    api.fill_rect(x, y, w, h, c);
-}
-
-#[inline(never)]
-fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], c: u8, align: i16) {
-    api.draw_text(x, y, s, FONT_TOMTHUMB, c, align);
-}
-
-#[inline(never)]
 fn draw_bmp8(api: &KrxApiTable, x: i16, y: i16, bmp: &[u8; 8], col: u8) {
     let a0 = (sub::gfx_draw::BITMAP as usize)
         | ((col as usize) << 8)
@@ -59,23 +49,12 @@ fn draw_bmp8(api: &KrxApiTable, x: i16, y: i16, bmp: &[u8; 8], col: u8) {
     let _ = api.call_op(Op::GfxDraw, a0, a1, bmp.as_ptr() as usize);
 }
 
-#[inline(never)]
-fn badge(api: &KrxApiTable, x: i16, y: i16, key: &[u8], lbl: &[u8]) {
-    let kw = (key.len() as u8) * 4 + 5;
-    rect(api, x, y, kw, 9, COLOR_FILL);
-    let a1 = ((x as u16) as usize) | (((y as u16) as usize) << 16);
-    let a2 = (kw as usize) | (9usize << 16);
-    let _ = api.call_op(Op::GfxDraw, sub::gfx_draw::CLR_CORNER as usize, a1, a2);
-    txt(api, x + 3, y + 7, key, COLOR_CLEAR, ALIGN_LEFT);
-    txt(api, x + kw as i16 + 3, y + 7, lbl, COLOR_FILL, ALIGN_LEFT);
-}
-
 fn draw_list_view(api: &KrxApiTable, st: &mut FmState) {
     if st.preset_count == 0 {
         api.draw_icon(60, 15, icon::SCAN, COLOR_FILL);
-        txt(api, 64, 31, b"No Saved Stations", COLOR_FILL, ALIGN_CENTER);
-        badge(api, 22, 40, b"HOLD *", b"Auto-Scan");
-        badge(api, 38, 54, b"EXIT", b"Back");
+        api.draw_text(64, 31, b"No Saved Stations", FONT_TOMTHUMB, COLOR_FILL, ALIGN_CENTER);
+        draw_key_badge(api, 26, 42, b"*", b"Hold to Auto-Scan");
+        draw_key_badge_right(api, 126, 56, b"EXIT", b"Back");
         return;
     }
     if st.mr_idx < st.list_scroll {
@@ -84,20 +63,18 @@ fn draw_list_view(api: &KrxApiTable, st: &mut FmState) {
         st.list_scroll = st.mr_idx - 2;
     }
 
-    let mut lbl = [b' '; 18];
+    let mut lbl = [0u8; 12];
     let mut val = [0u8; 8];
     let mut row = 0u8;
     while row < 3 {
         let idx = (st.list_scroll + row) as usize;
         if idx >= st.preset_count as usize { break; }
-        lbl[0] = b' '; lbl[1] = b' '; lbl[2] = b' '; lbl[3] = b' ';
         let name = &st.preset_names[idx];
-        let mut lp = 4usize;
+        let mut lp = 0usize;
         if name[0] != 0 {
-            let mut k = 0usize;
-            while k < 8 && name[k] != 0 { lbl[lp] = name[k]; lp += 1; k += 1; }
+            while lp < 8 && name[lp] != 0 { lbl[lp] = name[lp]; lp += 1; }
         } else {
-            lp = copy_bytes(&mut lbl, 4, b"Station ");
+            lp = copy_bytes(&mut lbl, 0, b"Station ");
             lp = push_u16_dec(&mut lbl, lp, idx as u16 + 1, 2);
         }
         let (q1, d0) = div_rem_10_u16(st.presets[idx]);
@@ -108,12 +85,13 @@ fn draw_list_view(api: &KrxApiTable, st: &mut FmState) {
         val[vp + 2] = b'0' + d0;
         let is_sel = idx == st.mr_idx as usize;
         let y = 10 + (row as i16) * 14;
+        // Empty title in native widget so icon + MuMatrix text use exact Settings spacing
         let desc = KrxWidget {
-            p0: lbl.as_ptr(),
+            p0: core::ptr::null(),
             p1: val.as_ptr(),
             x: 2,
             y,
-            len0: lp as u16,
+            len0: 0,
             len1: (vp + 3) as u16,
             extra: st.tick_div as u16,
             w: 120,
@@ -123,22 +101,18 @@ fn draw_list_view(api: &KrxApiTable, st: &mut FmState) {
             _pad: [0; 2],
         };
         let _ = api.call_op(Op::UiWidget, KRX_WIDGET_MENU_ITEM as usize, &raw const desc as usize, 0);
+        let col = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
         let fav = (st.preset_flags[idx] & PF_FAVORITE) != 0;
-        draw_bmp8(
-            api,
-            5,
-            y + 2,
-            if fav { &STAR_FULL_8X8 } else { &STAR_OUTLINE_8X8 },
-            if is_sel { COLOR_CLEAR } else { COLOR_FILL },
-        );
+        draw_bmp8(api, 5, y + 2, if fav { &STAR_FULL_8X8 } else { &STAR_OUTLINE_8X8 }, col);
+        api.draw_text(16, y + 9, &lbl[..lp], FONT_MUMATRIX, col, ALIGN_LEFT);
         row += 1;
     }
     api.draw_scrollbar(125, 10, 41, (st.list_scroll as u16) * 14, (st.preset_count as u16) * 14, 41);
 
-    // Clean Farad rounded keycap badge bar (Y=54..63)
-    badge(api, 3, 54, b"*", b"Fav");
-    badge(api, 40, 54, b"#", b"Del");
-    badge(api, 78, 54, b"M", b"Tune");
+    // Native Farad 7px keycap badges (exact y=56 baseline & padding)
+    draw_key_badge(api, 2, 56, b"*", b"Fav");
+    draw_key_badge(api, 34, 56, b"#", b"Del");
+    draw_key_badge_right(api, 126, 56, b"M", b"Tune");
 }
 
 fn standby_tick(api: &KrxApiTable, st: &mut FmState) -> u32 {
