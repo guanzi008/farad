@@ -16,7 +16,7 @@ use kern_sdk::{
     KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, KrxStatusBar, KrxTunerCfg, KrxTunerStatus,
     MODAL_RESULT_TEXT_DONE, TUNER_BAND_US_EU, TUNER_CFG_SOFT_MUTE_LOW, TUNER_OP_CLOSE,
     TUNER_OP_GET_STATUS, TUNER_OP_SEEK, TUNER_OP_SET_CFG, TUNER_OP_TUNE, key,
-    krx_entry, util::call_paged,
+    krx_entry, prop, util::call_paged,
 };
 use shared::*;
 
@@ -170,6 +170,8 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         KRX_OP_RENDER => {
             let (p, cmd) = if st.view_mode == VIEW_SETTINGS {
                 (PAGE_MENU, MENU_RENDER)
+            } else if st.scanning != 0 {
+                (PAGE_CTRL, CTRL_RENDER_SCAN)
             } else if st.view_mode == VIEW_VERNIER || st.has_drv == 0 {
                 (PAGE_RENDER, 0)
             } else {
@@ -273,11 +275,20 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 }
                 match ev.key {
                     key::UP | key::DOWN => {
-                        let is_up = ev.key == key::UP;
-                        if ev.payload == 2 {
-                            st.hold_dir = if is_up { 1 } else { 2 };
+                        let nav = api.prop_get(prop::NAV_LAYOUT) != 0;
+                        // Match Farad NAV_LAYOUT convention (settings/main.rs):
+                        //   nav == 0 (UV-K1 Left/Right): UP(◀)=-1 (tune down), DOWN(▶)=+1 (tune up)
+                        //   nav == 1 (UV-K5 Up/Down):    UP(▲)=+1 (tune up),   DOWN(▼)=-1 (tune down)
+                        //   In VIEW_SETTINGS:            UP=-1 (prev row),     DOWN=+1 (next row)
+                        let up = if st.view_mode == VIEW_SETTINGS {
+                            ev.key == key::UP
                         } else {
-                            step_dir(api, st, is_up);
+                            (ev.key == key::UP) == nav
+                        };
+                        if ev.payload == 2 {
+                            st.hold_dir = if up { 1 } else { 2 };
+                        } else {
+                            step_dir(api, st, up);
                         }
                         return 1;
                     }

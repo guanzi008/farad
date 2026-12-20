@@ -133,12 +133,13 @@ fn activate_sel(api: &KrxApiTable, st: &mut FmState) {
         11 => st.poll_mode = if st.poll_mode >= 2 { 0 } else { st.poll_mode + 1 },
         12 => { st.sleep_min = if st.sleep_min >= 60 { 0 } else { st.sleep_min + 15 }; st.sleep_sub = 0; }
         13 => st.bg_listen ^= 1,
-        14 if st.preset_count > 0 => {
+        14 => {
+            if st.preset_count == 0 { save_current(st); }
             let idx = (st.mr_idx as usize).min(st.preset_count as usize - 1);
             let name = &st.preset_names[idx];
             let mut nlen = 0usize;
             while nlen < 8 && name[nlen] != 0 { nlen += 1; }
-            api.prompt_text(MODAL_RENAME, b"Station Name", &name[..nlen], 8);
+            api.prompt_text(MODAL_RENAME, b"Name", &name[..nlen], 8);
         }
         15 => { st.need_sort = 1; st.view_mode = VIEW_VERNIER; }
         _ => {}

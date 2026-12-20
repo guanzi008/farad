@@ -1,8 +1,6 @@
-//! P1 v2 Block 0 (`PAGE_RENDER`): 3-View Flagship FM Radio UI:
-//! - View 0: 8x13 Big Digital Frequency, Preset Name / Sleep Badge, 14-seg Log VU + SNR/RSSI,
-//!           and Smooth Spring-Animated Vernier Dial with Favorite/Preset Pips.
-//! - View 1: 64-Bin Silent-Swept Band Spectrum Analyzer with Live Tuning Cursor.
-//! - View 2: Scrollable Preset Station Manager List (`CH01..CH20` with Favorite & RSSI).
+//! P1 v2 Block 0 (`PAGE_RENDER`): Flagship FM Radio Vernier Tuner & Band-Scaled Auto-Scan UI.
+//! Uses exact Terminus `gFontBigDigitsCompact` (`10x14` from Olafi/F4HWN/DeltaFW), clean
+//! dual-meter telemetry strip, balanced Vernier dial, and animated band-width auto-scan card.
 #![no_std]
 #![no_main]
 
@@ -11,23 +9,24 @@ mod shared;
 use kern_sdk::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
     div_rem_10_u16, krx_entry, nth_packed_slice,
-    util::{copy_bytes, push_u16_dec, subslice},
+    util::{push_u16_dec, subslice},
 };
 use shared::*;
 
-/// Compact 6x10 Olafi-inspired digits (100 B total, 1 byte/row, MSB-first).
+/// Exact Terminus `gFontBigDigitsCompact[0]` (`10 cols x 2 pages`, column-major, 200 B).
+/// Source: `inspo/uvk10pro-Olafi-firmware/App/font.c:414-423`.
 #[rustfmt::skip]
-static DIGITS_6X10: [[u8; 10]; 10] = [
-    [0x70,0xF8,0x88,0x88,0x88,0x88,0x88,0x88,0xF8,0x70], // 0
-    [0x20,0x60,0xE0,0x20,0x20,0x20,0x20,0x20,0xF8,0xF8], // 1
-    [0x70,0xF8,0x08,0x08,0x30,0x60,0xC0,0x80,0xF8,0xF8], // 2
-    [0xF0,0xF8,0x08,0x08,0x70,0x70,0x08,0x08,0xF8,0xF0], // 3
-    [0x18,0x38,0x58,0x98,0xF8,0xF8,0x18,0x18,0x18,0x18], // 4
-    [0xF8,0xF8,0x80,0x80,0xF0,0xF8,0x08,0x08,0xF8,0xF0], // 5
-    [0x70,0xF8,0x80,0x80,0xF0,0xF8,0x88,0x88,0xF8,0x70], // 6
-    [0xF8,0xF8,0x08,0x10,0x10,0x20,0x20,0x40,0x40,0x40], // 7
-    [0x70,0xF8,0x88,0x88,0x70,0x70,0x88,0x88,0xF8,0x70], // 8
-    [0x70,0xF8,0x88,0x88,0xF8,0x78,0x08,0x08,0xF8,0x70], // 9
+static DIGITS_TERM: [[u8; 20]; 10] = [
+    [0xFC,0xFE,0xFE,0x06,0x06,0x06,0x06,0xFE,0xFE,0xFC, 0x3F,0x7F,0x7F,0x60,0x60,0x60,0x60,0x7F,0x7F,0x3F],
+    [0x00,0x00,0x18,0x1C,0xFE,0xFE,0xFE,0x00,0x00,0x00, 0x00,0x00,0x60,0x60,0x7F,0x7F,0x7F,0x60,0x60,0x00],
+    [0x1C,0x1E,0x1E,0x06,0x06,0x06,0x86,0xFE,0xFE,0x7C, 0x60,0x70,0x78,0x7C,0x6E,0x67,0x63,0x61,0x60,0x60],
+    [0x0C,0x0E,0x0E,0x86,0x86,0x86,0x86,0xFE,0xFE,0x7C, 0x30,0x70,0x70,0x61,0x61,0x61,0x61,0x7F,0x7F,0x3E],
+    [0x80,0xC0,0xE0,0x70,0x38,0x1C,0x0E,0xFE,0xFE,0xFE, 0x0F,0x0F,0x0F,0x0C,0x0C,0x0C,0x0C,0x7F,0x7F,0x7F],
+    [0xFE,0xFE,0xFE,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0x86, 0x30,0x70,0x70,0x60,0x60,0x60,0x60,0x7F,0x7F,0x3F],
+    [0xF8,0xFC,0xFE,0xC6,0xC6,0xC6,0xC6,0xC6,0xC6,0x80, 0x3F,0x7F,0x7F,0x60,0x60,0x60,0x60,0x7F,0x7F,0x3F],
+    [0x0E,0x0E,0x0E,0x06,0x06,0x86,0xE6,0xFE,0x7E,0x1E, 0x00,0x00,0x00,0x00,0x7C,0x7F,0x7F,0x03,0x00,0x00],
+    [0x7C,0xFE,0xFE,0x86,0x86,0x86,0x86,0xFE,0xFE,0x7C, 0x3F,0x7F,0x7F,0x61,0x61,0x61,0x61,0x7F,0x7F,0x3F],
+    [0xFC,0xFE,0xFE,0x06,0x06,0x06,0x06,0xFE,0xFE,0xFC, 0x01,0x63,0x63,0x63,0x63,0x63,0x63,0x7F,0x3F,0x1F],
 ];
 
 #[inline(never)]
@@ -40,6 +39,26 @@ fn txt(api: &KrxApiTable, x: i16, y: i16, s: &[u8], align: i16) {
     api.draw_text(x, y, s, FONT_TOMTHUMB, COLOR_FILL, align);
 }
 
+/// Draw one 10x14 Terminus digit from column-major 2-page data using vertical run-length fills.
+fn draw_term_digit(api: &KrxApiTable, x0: i16, y0: i16, g: &[u8; 20]) {
+    let mut cx = 0usize;
+    while cx < 10 {
+        let mut bits = (((g[cx] as u16) | ((g[10 + cx] as u16) << 8)) >> 1) & 0x3FFF;
+        let mut r = 0u8;
+        while bits != 0 {
+            if (bits & 1) != 0 {
+                let start = r;
+                while (bits & 1) != 0 { bits >>= 1; r += 1; }
+                rect(api, x0 + cx as i16, y0 + start as i16, 1, r - start, COLOR_FILL);
+            } else {
+                bits >>= 1;
+                r += 1;
+            }
+        }
+        cx += 1;
+    }
+}
+
 fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
     let y = 12i16;
     if st.input_len > 0 {
@@ -49,7 +68,7 @@ fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
             buf[i] = b'0' + st.input_digits[i];
             i += 1;
         }
-        txt(api, 64, 21, subslice(&buf, 0, i + 1), ALIGN_CENTER);
+        txt(api, 64, 22, subslice(&buf, 0, i + 1), ALIGN_CENTER);
         return;
     }
     let (q1, d0) = div_rem_10_u16(st.freq_10khz);
@@ -58,46 +77,54 @@ fn draw_big_freq(api: &KrxApiTable, st: &FmState) {
     let (d4, d3) = div_rem_10_u16(q3);
     let digs = [d4 as u8, d3, d2, d1, d0];
     let start_i = usize::from(d4 == 0);
-    let total_w = ((5 - start_i) as i16) * 7 + 19;
+    let total_w = ((5 - start_i) as i16) * 11 + 19;
     let mut x = (128 - total_w) >> 1;
     let mut idx = start_i;
     while idx < 5 {
         if idx == 3 {
-            rect(api, x, y + 8, 2, 2, COLOR_FILL);
-            x += 3;
+            rect(api, x, y + 12, 2, 2, COLOR_FILL);
+            x += 4;
         }
-        api.draw_bitmap(x, y, 6, 10, &DIGITS_6X10[digs[idx] as usize]);
-        x += 7;
+        draw_term_digit(api, x, y, &DIGITS_TERM[digs[idx] as usize]);
+        x += 11;
         idx += 1;
     }
-    txt(api, x + 2, y + 10, b"MHz", ALIGN_LEFT);
+    txt(api, x + 1, y + 14, b"MHz", ALIGN_LEFT);
 }
 
 fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
-    let mut lb = unsafe { core::mem::MaybeUninit::<[u8; 22]>::uninit().assume_init() };
+    let mut lb = unsafe { core::mem::MaybeUninit::<[u8; 12]>::uninit().assume_init() };
     let mut p = 0usize;
     if st.mr_mode != 0 && (st.mr_idx as usize) < st.preset_count as usize && st.preset_names[st.mr_idx as usize][0] != 0 {
         let name = &st.preset_names[st.mr_idx as usize];
         while p < 8 && name[p] != 0 { lb[p] = name[p]; p += 1; }
     } else {
-        p = push_u16_dec(&mut lb, 0, st.st.rssi as u16, 2);
-        p = copy_bytes(&mut lb, p, b"uV ");
-        p = push_u16_dec(&mut lb, p, st.st.snr as u16, 2);
-        p = copy_bytes(&mut lb, p, nth_packed_slice(b"dB Q\0dB L\0", u8::from(st.poll_mode != 0)));
+        let (rq, rr) = div_rem_10_u16(st.st.rssi as u16);
+        let (sq, sr) = div_rem_10_u16(st.st.snr as u16);
+        lb[0] = b'0' + rq as u8;
+        lb[1] = b'0' + rr;
+        lb[2] = b' ';
+        lb[3] = b'0' + sq as u8;
+        lb[4] = b'0' + sr;
+        p = 5;
     }
-    txt(api, 2, 30, subslice(&lb, 0, p), ALIGN_LEFT);
+    txt(api, 3, 33, subslice(&lb, 0, p), ALIGN_LEFT);
 
-    let rp = copy_bytes(&mut lb, 0, nth_packed_slice(b"50uV\075uV\0RAWV\0BASV\0", st.audio_prof));
-    let rp = push_u16_dec(&mut lb, rp, st.cfg.volume as u16, 1);
-    txt(api, 126, 30, subslice(&lb, 0, rp), ALIGN_RIGHT);
+    if st.cfg.mute != 0 {
+        txt(api, 125, 33, b"MUTE", ALIGN_RIGHT);
+    } else {
+        let (vq, vr) = div_rem_10_u16(st.cfg.volume as u16);
+        lb[0] = b'V'; lb[1] = b'0' + vq as u8; lb[2] = b'0' + vr;
+        txt(api, 125, 33, subslice(&lb, 0, 3), ALIGN_RIGHT);
+    }
     if st.sleep_min > 0 {
-        lb[0] = b'Z';
-        let zp = push_u16_dec(&mut lb, 1, st.sleep_min as u16, 1);
-        txt(api, 126, 16, subslice(&lb, 0, zp), ALIGN_RIGHT);
+        let (zq, zr) = div_rem_10_u16(st.sleep_min as u16);
+        lb[0] = b'Z'; lb[1] = b'0' + zq as u8; lb[2] = b'0' + zr;
+        txt(api, 125, 17, subslice(&lb, 0, 3), ALIGN_RIGHT);
     }
 
-    static WIDTHS: [u8; 14] = [7, 6, 5, 5, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2];
-    static TH4: [u8; 14] = [1, 3, 7, 11, 17, 24, 33, 43, 56, 73, 95, 125, 165, 220];
+    // Left: 12-seg uniform modulation VU bar (X=3..73, Y=36..41)
+    static TH4: [u8; 12] = [2, 5, 10, 17, 26, 38, 52, 70, 94, 125, 165, 220];
     let dev_abs = if (st.st.dev_raw & 0x800) != 0 {
         4096u16.saturating_sub(st.st.dev_raw)
     } else {
@@ -105,31 +132,27 @@ fn draw_metrics(api: &KrxApiTable, st: &mut FmState) {
     };
     let khz4 = ((dev_abs as u32 * 151) >> 12).min(255) as u8;
     let mut segs = 0u8;
-    while (segs as usize) < 14 && khz4 >= TH4[segs as usize] { segs += 1; }
+    while (segs as usize) < 12 && khz4 >= TH4[segs as usize] { segs += 1; }
     if segs > st.vu_peak { st.vu_peak = segs; st.vu_hold = 10; }
     else if st.vu_hold > 0 { st.vu_hold -= 1; }
     else if st.vu_peak > 0 { st.vu_peak -= 1; }
 
-    let mut x = 2i16;
     let mut i = 0u8;
-    while i < 14 {
-        let w = WIDTHS[i as usize];
+    while i < 12 {
         let lit = i < segs || i + 1 == st.vu_peak;
-        rect(api, x, if lit { 33 } else { 37 }, w, if lit { 5 } else { 1 }, COLOR_FILL);
-        x += w as i16 + 1;
+        rect(api, 3 + (i as i16) * 6, if lit { 36 } else { 40 }, 4, if lit { 5 } else { 1 }, COLOR_FILL);
         i += 1;
     }
 
-    let snr_c = (st.st.snr as u32).min(15);
-    let snr_w = ((snr_c * snr_c * 11_650) >> 16) as u8;
-    rect(api, 126 - snr_w as i16, 33, snr_w, 2, COLOR_FILL);
-    let rssi_c = (st.st.rssi as u32).min(64);
-    let rssi_w = ((rssi_c * rssi_c * 40) >> 12) as u8;
-    rect(api, 126 - rssi_w as i16, 36, rssi_w, 2, COLOR_FILL);
+    // Right: paired compact SNR (top) & RSSI (bottom) micro-bars (X=81..125)
+    let snr_w = ((st.st.snr as u8).min(15) * 3).min(44);
+    let rssi_w = (((st.st.rssi as u32).min(64) * 44) >> 6) as u8;
+    rect(api, 125 - snr_w as i16, 36, snr_w, 2, COLOR_FILL);
+    rect(api, 125 - rssi_w as i16, 39, rssi_w, 2, COLOR_FILL);
 }
 
 fn draw_vernier_dial(api: &KrxApiTable, st: &FmState) {
-    const Y_RAIL: i16 = 45;
+    const Y_RAIL: i16 = 49;
     let (bmin, bmax) = band_lim(st.cfg.band);
     let (min_100k, _) = div_rem_10_u16(bmin);
     let (max_100k, _) = div_rem_10_u16(bmax);
@@ -140,36 +163,36 @@ fn draw_vernier_dial(api: &KrxApiTable, st: &FmState) {
     let cur_100k = cur_100k_u as i32;
     let frac_px = (((cur_10k_x16 - cur_100k * 160) << z_sh) * 410) >> 16;
 
-    rect(api, 0, Y_RAIL, 128, 1, COLOR_FILL);
+    rect(api, 2, Y_RAIL, 124, 1, COLOR_FILL);
 
-    // Preset pips above rail (favorite stations stand 1px taller!)
+    // Preset pips above rail (favorites stand 1px taller)
     let mut pi = 0usize;
     while pi < st.preset_count as usize {
         let d16 = ((st.presets[pi] as i32) << 4) - cur_10k_x16;
         let px = 64 + (((d16 << z_sh) * 410) >> 16);
-        if px >= 2 && px <= 125 {
+        if px >= 4 && px <= 123 {
             let h = 2 + ((st.preset_flags[pi] >> 1) & 1);
             rect(api, px as i16 - 1, Y_RAIL - 1 - h as i16, 3, h, COLOR_FILL);
         }
         pi += 1;
     }
 
-    let half = (64i32 >> z_sh) + 2;
+    let half = (62i32 >> z_sh) + 2;
     let mut f = (cur_100k - half).max(min_100k as i32);
     let end_f = (cur_100k + half).min(max_100k as i32);
     let mut mb = unsafe { core::mem::MaybeUninit::<[u8; 4]>::uninit().assume_init() };
     while f <= end_f {
         let x = 64 + ((f - cur_100k) << z_sh) - frac_px;
-        if x >= 0 && x <= 127 {
+        if x >= 2 && x <= 125 {
             let (mhz, rem10) = div_rem_10_u16(f as u16);
             if rem10 == 0 {
                 rect(api, x as i16, Y_RAIL, 1, 6, COLOR_FILL);
                 if z_sh < 2 || (mhz & 1) == 0 {
                     let ml = push_u16_dec(&mut mb, 0, mhz, 1);
                     let w = (ml as i16) << 2;
-                    let lx = (x as i16 - (w >> 1)).clamp(0, 127 - w);
-                    rect(api, lx - 1, Y_RAIL + 8, (w + 2) as u8, 7, COLOR_CLEAR);
-                    txt(api, lx, Y_RAIL + 14, subslice(&mb, 0, ml), ALIGN_LEFT);
+                    let lx = (x as i16 - (w >> 1)).clamp(2, 125 - w);
+                    rect(api, lx - 1, Y_RAIL + 7, (w + 2) as u8, 6, COLOR_CLEAR);
+                    txt(api, lx, Y_RAIL + 13, subslice(&mb, 0, ml), ALIGN_LEFT);
                 }
             } else if rem10 == 5 && z_sh >= 1 {
                 rect(api, x as i16, Y_RAIL, 1, 4, COLOR_FILL);
@@ -181,14 +204,14 @@ fn draw_vernier_dial(api: &KrxApiTable, st: &FmState) {
     }
 
     rect(api, 63, Y_RAIL - 4, 3, 2, COLOR_FILL);
-    rect(api, 64, Y_RAIL - 2, 1, 19, COLOR_FILL);
+    rect(api, 64, Y_RAIL - 2, 1, 16, COLOR_FILL);
 }
 
 fn entry(_op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut FmState) };
     api.clear();
     if st.has_drv == 0 {
-        txt(api, 64, 28, nth_packed_slice(b"No BK1080\0Loading FM...\0", u8::from(st.drv_wait > 0)), ALIGN_CENTER);
+        txt(api, 64, 30, nth_packed_slice(b"No BK1080\0Loading FM...\0", u8::from(st.drv_wait > 0)), ALIGN_CENTER);
     } else {
         draw_big_freq(api, st);
         draw_metrics(api, st);

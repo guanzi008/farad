@@ -404,11 +404,14 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.write_reg(REG_TONE_GAIN, restored_tone_gain);
         self.set_af(AfType::Mute);
         self.restore_tone_mod_dev();
-        self.bus.disable();
+        if !crate::audio::AudioAmplifier::<B>::is_ext_path_held() {
+            self.bus.disable();
+        }
     }
 
     /// Complete tone teardown after the settle delay (while PA is disabled), pulsing VCO calib
-    /// (`0x0000 -> rx_pwr | 0x8000`) cleanly and re-enabling the PA only if RX squelch is open.
+    /// (`0x0000 -> rx_pwr | 0x8000`) cleanly and re-enabling the PA if RX squelch is open
+    /// or an external audio source (`prop::AUD_PATH = 1`, e.g. BK1080 FM) owns the PA.
     pub fn finish_tone_teardown(&mut self, rx_pwr: u16) {
         self.write_reg(REG_SYS_POWER, 0x0000);
         self.write_reg(REG_SYS_POWER, rx_pwr | 0x8000);
@@ -417,6 +420,8 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.apply_demod_af(unmuted);
         if unmuted {
             crate::audio::AudioAmplifier::<B>::clear_hangover();
+            self.bus.enable();
+        } else if crate::audio::AudioAmplifier::<B>::is_ext_path_held() {
             self.bus.enable();
         }
     }

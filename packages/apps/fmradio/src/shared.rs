@@ -50,6 +50,7 @@ pub const MENU_STEP: u8 = 4;        // st.op_arg: 1=down, 0=up
 // `page_ctrl` opcodes
 pub const CTRL_BIND: u8 = 0;
 pub const CTRL_SLEEP_TICK: u8 = 1;
+pub const CTRL_RENDER_SCAN: u8 = 2;
 
 // Preset flags (matches `abi::FmStationRecord`)
 pub const PF_OCCUPIED: u8 = 1 << 0;

@@ -13,7 +13,7 @@
 //!    - BK4829 REG_70: Tone generator synthesis gain (bits 6:0, 0..=127).
 //!    - BK1080 REG_05: Digital volume attenuation for the FM broadcast receiver.
 
-use core::sync::atomic::{AtomicU16, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use kern_platform_traits::audio::{AudioPa, VoiceAdcBackend};
 use kern_platform_traits::time::Delay;
 
@@ -41,6 +41,7 @@ pub use kernel::service::ToneNote;
 // ── Audio Amplifier Hardware Control ────────────────────────────────────────
 
 static HANGOVER_MS: AtomicU16 = AtomicU16::new(0);
+static EXT_PATH_HELD: AtomicBool = AtomicBool::new(false);
 
 /// Hardware driver for the external LN4898 Audio Power Amplifier.
 pub struct AudioAmplifier<P> {
@@ -70,9 +71,10 @@ impl<P: AudioPa> AudioAmplifier<P> {
         self.disable();
     }
 
-    /// Enable LN4898 power amplifier.
+    /// Enable LN4898 power amplifier and hold it against RF/tone teardown (e.g. BK1080 FM).
     pub fn enable(&mut self) {
         self.enabled = true;
+        EXT_PATH_HELD.store(true, Ordering::Relaxed);
         HANGOVER_MS.store(0, Ordering::Relaxed);
         self.pa.enable();
     }
@@ -80,8 +82,15 @@ impl<P: AudioPa> AudioAmplifier<P> {
     /// Disable LN4898 power amplifier (ultra-low power shutdown).
     pub fn disable(&mut self) {
         self.enabled = false;
+        EXT_PATH_HELD.store(false, Ordering::Relaxed);
         HANGOVER_MS.store(0, Ordering::Relaxed);
         self.pa.disable();
+    }
+
+    /// Returns `true` when an external audio source (`prop::AUD_PATH = 1`) owns the shared PA.
+    #[inline(always)]
+    pub fn is_ext_path_held() -> bool {
+        EXT_PATH_HELD.load(Ordering::Relaxed)
     }
 
     /// Keep amplifier energized after tone playback to eliminate key repeat pops.

@@ -14,7 +14,9 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfChannel for Bk4829<'a, B> {
     fn configure_channel(&mut self, config: &kernel::service::radio::ChannelRecord) {
         let was_rx_active = self.rx_demod_active;
         if was_rx_active {
-            if !crate::audio::AudioAmplifier::<B>::is_hangover_active() {
+            if !crate::audio::AudioAmplifier::<B>::is_hangover_active()
+                && !crate::audio::AudioAmplifier::<B>::is_ext_path_held()
+            {
                 self.bus.disable();
             }
             self.set_af(AfType::Mute);
@@ -564,7 +566,9 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAudioPath for Bk4829<'a, B> {
         self.rx_demod_active = !mute;
         self.apply_demod_af(!mute);
         if mute {
-            if !crate::audio::AudioAmplifier::<B>::is_hangover_active() {
+            if !crate::audio::AudioAmplifier::<B>::is_hangover_active()
+                && !crate::audio::AudioAmplifier::<B>::is_ext_path_held()
+            {
                 self.bus.disable();
             }
         } else if self.read_reg(REG_AF_LEVEL) & 0x000F != 0 {
