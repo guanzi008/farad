@@ -111,10 +111,13 @@ fn scan_scripts(api: &KrxApiTable, st: &mut ScriptState) {
                 let short = subslice(&ent.name, start, len);
                 let _ = copy_bytes(dst, 0, subslice(short, 0, short.len().min(15)));
                 let plen = build_script_path(st, filled);
-                let n = api.read_file(subslice(&st.path_buf, 0, plen), &mut st.scratch);
+                let n = api.read_file(
+                    subslice(&st.path_buf, 0, plen),
+                    subslice_mut(&mut st.code, 0, 48),
+                );
                 let prev_slot = unsafe { st.previews.get_unchecked_mut(filled) };
                 let pi = if n > 0 {
-                    parse_meta(&st.scratch, (n as usize).min(st.scratch.len()), prev_slot)
+                    parse_meta(subslice(&st.code, 0, 48), (n as usize).min(48), prev_slot)
                 } else {
                     fill_bytes(prev_slot, 0);
                     PERM_DEFAULT as u16

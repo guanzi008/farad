@@ -191,6 +191,17 @@ fn step_compile(st: &mut ScriptState) -> u32 {
             return 1;
         }
         let save = st.cmp_pos;
+        if st.code_len == 0 {
+            st.line_map_len = 0;
+        }
+        let n = st.line_map_len as usize;
+        if n < MAX_LINE_MAP && (n == 0 || (unsafe { *st.line_pcs.get_unchecked(n - 1) } as u16) != st.code_len) {
+            unsafe {
+                *st.line_pcs.get_unchecked_mut(n) = st.code_len as u8;
+                *st.line_nums.get_unchecked_mut(n) = line_at_pos(st, save);
+            }
+            st.line_map_len = (n + 1) as u8;
+        }
         let h = read_hash(st);
         if h == 0 {
             fail(st, ERR_SYNTAX);

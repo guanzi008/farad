@@ -113,20 +113,51 @@ fn lookup_var(st: &mut ScriptState, h: u16) -> u8 {
 
 #[inline(never)]
 fn lookup_builtin(st: &ScriptState, s: usize, e: usize) -> u8 {
-    const BUILTINS: &[u8] =
-        b"print\0cls\0clear\0pixel\0rect\0fill\0line\0text\0key\0wait\0beep\0torch\0prop\0batt\0tick\0rand\0prop_set\0launch\0handoff\0mv\0rssi\0tune\0abs\0waitkey\0keys\0pin_r\0pin_w\0";
-    let mut id = 0u8;
-    let mut p = 0usize;
-    while p < BUILTINS.len() {
-        let mut q = p;
-        while q < BUILTINS.len() && byte_at(BUILTINS, q) != 0 {
-            q += 1;
+    const BUILTIN_HASHES: [u16; BI_COUNT as usize] = [
+        0x0912, //  0: print
+        0x6667, //  1: cls
+        0x6D8C, //  2: clear
+        0x5847, //  3: pixel
+        0x4D93, //  4: rect
+        0xCB2C, //  5: fill
+        0x15AD, //  6: line
+        0x690A, //  7: text
+        0x878E, //  8: key
+        0xFB3A, //  9: wait
+        0x87C1, // 10: beep
+        0xEAC5, // 11: torch
+        0x6DA6, // 12: prop
+        0x78B0, // 13: batt
+        0x7750, // 14: tick
+        0x3DEA, // 15: rand
+        0xDF51, // 16: prop_set
+        0x7B00, // 17: launch
+        0xF3DB, // 18: handoff
+        0x78C8, // 19: mv
+        0x8B26, // 20: rssi
+        0xABC1, // 21: tune
+        0x5C9B, // 22: abs
+        0xBDA3, // 23: waitkey
+        0x79C1, // 24: keys
+        0x2CFD, // 25: pin_r
+        0x2D02, // 26: pin_w
+        0x9089, // 27: min
+        0x8F8B, // 28: max
+        0x5E12, // 29: clamp
+        0xF093, // 30: freq
+        0xAB15, // 31: sql
+        0x923B, // 32: tone
+        0xE150, // 33: dtmf
+        0x4D41, // 34: read
+        0xB550, // 35: write
+    ];
+    let h = hash_id(&st.src, s, e);
+    let mut i = 0usize;
+    while i < BUILTIN_HASHES.len() {
+        if unsafe { *BUILTIN_HASHES.get_unchecked(i) } == h {
+            return i as u8;
         }
-        if eq_s(st, s, e, subslice(BUILTINS, p, q)) {
-            return id;
-        }
-        p = q + 1;
-        id += 1;
+        i += 1;
     }
     0xFF
 }

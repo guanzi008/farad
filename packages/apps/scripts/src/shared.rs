@@ -120,6 +120,18 @@ pub const BI_WAITKEY: u8 = 23;
 pub const BI_KEYS: u8 = 24;
 pub const BI_PIN_R: u8 = 25;
 pub const BI_PIN_W: u8 = 26;
+pub const BI_MIN: u8 = 27;
+pub const BI_MAX: u8 = 28;
+pub const BI_CLAMP: u8 = 29;
+pub const BI_FREQ: u8 = 30;
+pub const BI_SQL: u8 = 31;
+pub const BI_TONE: u8 = 32;
+pub const BI_DTMF: u8 = 33;
+pub const BI_FS_READ: u8 = 34;
+pub const BI_FS_WRITE: u8 = 35;
+pub const BI_COUNT: u8 = 36;
+pub const MAX_LINE_MAP: usize = 16;
+pub const MAX_UNDO: usize = 48;
 
 pub const MODAL_EDIT_ACT: u8 = 74;
 pub const MODAL_EDIT_SNIP: u8 = 75;
@@ -172,6 +184,20 @@ pub fn line_at_pos(st: &ScriptState, pos: u16) -> u8 {
         i += 1;
     }
     line
+}
+
+/// Resolve 1-based source line for a bytecode PC using the compiler's statement PC map.
+#[inline(never)]
+pub fn line_for_pc(st: &ScriptState, pc: u16) -> u8 {
+    let n = (st.line_map_len as usize).min(MAX_LINE_MAP);
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        if (unsafe { *st.line_pcs.get_unchecked(i) } as u16) <= pc {
+            return unsafe { *st.line_nums.get_unchecked(i) };
+        }
+    }
+    0
 }
 pub const RES_FOR_STEP: u8 = 9;
 
@@ -342,7 +368,7 @@ pub struct ScriptState {
     pub ret_pcs: [u16; MAX_CALL_DEPTH],
     pub stack: [i32; MAX_STACK],
     pub path_buf: [u8; 32],
-    pub scratch: [u8; 48],
+    pub scratch: [u8; 8],
     pub str_pool: [u8; MAX_STRS],
     pub code: [u8; MAX_CODE],
     pub src: [u8; MAX_SRC],
@@ -352,6 +378,11 @@ pub struct ScriptState {
     pub icons: [u8; WIN_SCRIPTS],
     pub previews: [[u8; 8]; WIN_SCRIPTS],
     pub err_line: u8,
+    pub undo_len: u8,
+    pub undo_dirty: u8,
+    pub line_map_len: u8,
+    pub line_pcs: [u8; MAX_LINE_MAP],
+    pub line_nums: [u8; MAX_LINE_MAP],
 }
 
 // ── Shared bytecode emitters (PAGE_COMPILE / PAGE_BLOCK / PAGE_EXPR) ──

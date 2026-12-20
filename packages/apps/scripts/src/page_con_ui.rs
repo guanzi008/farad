@@ -136,17 +136,15 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         api.draw_line(0, fy, 127, fy, COLOR_FILL);
         if st.edit_sub != 0 && st.tap_key != 0 && st.tap_ms > 0 {
             draw_t9_strip(api, st, fy);
+        } else if st.edit_sub != 0 {
+            badge(api, 2, fy + 2, b"*", nth_packed_slice(T9_MODES, st.edit_t9_mode & 3));
+            badge(api, 34, fy + 2, b"F", b"Snip");
+            badge(api, 68, fy + 2, b"M", b"Ok");
+            badge(api, 94, fy + 2, b"X~", b"Can");
         } else {
-            let (ll, rl): (&[u8], &[u8]) = if st.edit_sub != 0 {
-                (nth_packed_slice(T9_MODES, st.edit_t9_mode & 3), b"Done")
-            } else {
-                (b"Menu", b"Edit")
-            };
-            badge(api, 2, fy + 2, b"*", ll);
-            if st.edit_sub != 0 {
-                badge(api, 40, fy + 2, b"F", b"Snip");
-            }
-            badge(api, 92, fy + 2, b"M", rl);
+            badge(api, 2, fy + 2, b"*", b"Menu");
+            badge(api, 46, fy + 2, b"F", b"Snip");
+            badge(api, 92, fy + 2, b"M", b"Edit");
         }
     }
     1

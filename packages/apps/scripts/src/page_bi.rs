@@ -9,7 +9,7 @@ use shared::*;
 
 const STR_TAG: i32 = 0x4000_0000;
 
-const BI_PERM: [u8; 27] = [
+const BI_PERM: [u8; BI_COUNT as usize] = [
     PERM_CONSOLE, PERM_CONSOLE,
     PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX, PERM_GFX,
     PERM_INPUT, 0,
@@ -18,7 +18,28 @@ const BI_PERM: [u8; 27] = [
     PERM_SYS, PERM_SYS, PERM_SYS,
     PERM_SYS, PERM_SYS, PERM_SYS, 0,
     PERM_INPUT, PERM_INPUT, PERM_SYS, PERM_SYS,
+    0, 0, 0,
+    PERM_SYS, PERM_SYS,
+    PERM_AUDIO, PERM_AUDIO,
+    PERM_FS, PERM_FS,
 ];
+
+#[inline(never)]
+fn build_data_path(path_buf: &mut [u8], name: &[u8]) -> usize {
+    if name.is_empty() || name.len() > 12 {
+        return 0;
+    }
+    let mut i = 0usize;
+    while i < name.len() {
+        let b = byte_at(name, i);
+        if b == b'/' || b == b'\\' || b == b'.' && i + 1 < name.len() && byte_at(name, i + 1) == b'.' {
+            return 0;
+        }
+        i += 1;
+    }
+    let p = copy_bytes(path_buf, 0, b"/user/scripts/data/");
+    copy_bytes(path_buf, p, name)
+}
 
 #[inline(never)]
 fn str_arg<'a>(pool: &'a [u8], v: i32) -> &'a [u8] {
@@ -67,13 +88,13 @@ fn val_slice<'a>(api: &KrxApiTable, pool: &'a [u8], v: i32, tmp: &'a mut [u8; 12
 fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
     let bi = st.bi_id;
     let n = (st.bi_argc as usize).min(5);
-    if bi >= 27 {
+    if bi >= BI_COUNT {
         return;
     }
     let req = unsafe { *BI_PERM.get_unchecked(bi as usize) };
     if req != 0 && (st.active_perms & req) == 0 {
         st.cmp_err = ERR_PERM;
-        st.err_line = 0;
+        st.err_line = line_for_pc(st, st.pc.saturating_sub(1));
         st.gfx_mode = 0;
         st.vm_state = VM_ERR;
         return;
@@ -81,7 +102,7 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
     if req == PERM_GFX {
         st.gfx_mode = 1;
     }
-    let (a0, a1) = (st.bi_args[0], st.bi_args[1]);
+    let (a0, a1, a2) = (st.bi_args[0], st.bi_args[1], st.bi_args[2]);
     let mut ret: i32 = 0;
     match bi {
         BI_PRINT => {
@@ -151,7 +172,11 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
         }
         BI_LAUNCH => ret = i32::from(api.launch_pkg(str_arg(&st.str_pool, a0))),
         BI_HANDOFF => ret = i32::from(api.ipc_handoff_put(a0 as u8, str_arg(&st.str_pool, a1))),
-        BI_RSSI => {
+        BI_FREQ => {
+            let hz = api.call_op(Op::SysProp, prop::RF_FREQ as usize, 0, 0) as u32;
+            ret = udiv_mod(api, hz, 1000).0 as i32;
+        }
+        BI_RSSI | BI_SQL => {
             let mut rs_u = core::mem::MaybeUninit::<KrxRadioState>::uninit();
             let rs = unsafe { rs_u.assume_init_mut() };
             let _ = api.call_op(
@@ -160,12 +185,64 @@ fn exec_bi(api: &KrxApiTable, st: &mut ScriptState) {
                 (rs as *mut KrxRadioState) as usize,
                 0,
             );
-            ret = rs.rssi_dbm as i32;
+            ret = if bi == BI_RSSI {
+                rs.rssi_dbm as i32
+            } else {
+                i32::from(rs.squelch_open != 0)
+            };
         }
         BI_TUNE => {
             let _ = api.call_op(Op::RfTune, (a0 as u32).saturating_mul(1000) as usize, 0, 12_500);
         }
         BI_ABS => ret = a0.abs(),
+        BI_MIN => ret = a0.min(a1),
+        BI_MAX => ret = a0.max(a1),
+        BI_CLAMP => ret = a0.clamp(a1, a2),
+        BI_TONE => {
+            let hz = (a0 as usize).clamp(100, 4000);
+            let ms = (a1 as usize).clamp(10, 2000);
+            let _ = api.call_op(Op::Aud, (sub::aud::TONE as usize) | (hz << 8), ms, 0);
+        }
+        BI_DTMF => {
+            let code = (a0 as usize) & 0x0F;
+            let ms = (a1 as usize).clamp(20, 500);
+            let _ = api.call_op(Op::RfTune, (sub::rf_tune::DTMF as usize) | (code << 8), ms, 0);
+        }
+        BI_FS_READ => {
+            let name = str_arg(&st.str_pool, a0);
+            let plen = build_data_path(&mut st.path_buf, name);
+            if plen > 0 {
+                let mut buf = [0u8; 16];
+                let got = api.read_file(subslice(&st.path_buf, 0, plen), &mut buf);
+                if got > 0 {
+                    // Parse signed decimal integer from sandboxed data file
+                    let mut p = 0usize;
+                    let neg = byte_at(&buf, 0) == b'-';
+                    if neg {
+                        p = 1;
+                    }
+                    let mut v: i32 = 0;
+                    while p < got {
+                        let c = byte_at(&buf, p);
+                        if c < b'0' || c > b'9' {
+                            break;
+                        }
+                        v = v.wrapping_mul(10).wrapping_add((c - b'0') as i32);
+                        p += 1;
+                    }
+                    ret = if neg { v.wrapping_neg() } else { v };
+                }
+            }
+        }
+        BI_FS_WRITE => {
+            let name = str_arg(&st.str_pool, a0);
+            let plen = build_data_path(&mut st.path_buf, name);
+            if plen > 0 {
+                let mut tmp = [0u8; 12];
+                let data = val_slice(api, &st.str_pool, a1, &mut tmp);
+                ret = i32::from(api.write_file(subslice(&st.path_buf, 0, plen), data));
+            }
+        }
         BI_PIN_R => ret = api.call_op(Op::IoBus, sub::io_bus::GPIO_GET as usize, a0 as usize, 0) as i32,
         BI_PIN_W => {
             let _ = api.call_op(

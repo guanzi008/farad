@@ -129,10 +129,18 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         }
         7 => match st.edit_key {
             0 => {
-                let (_, e) = line_bounds(st);
-                splice_src(st, e, e, b"\n");
+                // Insert Line with auto-indent matching current line's leading spaces
+                let (s, e) = line_bounds(st);
+                let mut ind = 0usize;
+                while s + ind < e && ind < 8 && byte_at(&st.src, s + ind) == b' ' {
+                    ind += 1;
+                }
+                let mut ins = [0u8; 12];
+                fill_bytes(&mut ins, b' ');
+                set_byte(&mut ins, 0, b'\n');
+                splice_src(st, e, e, subslice(&ins, 0, 1 + ind));
                 st.edit_line = st.edit_line.saturating_add(1).min(st.edit_lines_total.saturating_sub(1));
-                st.edit_col = 0;
+                st.edit_col = ind as u8;
             }
             1 => {
                 let (s, e) = line_bounds(st);
@@ -143,11 +151,26 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 }
                 st.edit_col = 0;
             }
+            3 => {
+                // Duplicate current line directly below
+                let (s, e) = line_bounds(st);
+                let n = (e - s).min(47);
+                let mut dup = [0u8; 48];
+                set_byte(&mut dup, 0, b'\n');
+                let mut i = 0usize;
+                while i < n {
+                    set_byte(&mut dup, 1 + i, byte_at(&st.src, s + i));
+                    i += 1;
+                }
+                splice_src(st, e, e, subslice(&dup, 0, 1 + n));
+                st.edit_line = st.edit_line.saturating_add(1).min(st.edit_lines_total.saturating_sub(1));
+                st.edit_col = n as u8;
+            }
             _ => save_selected(api, st),
         },
         10 => {
-            const SNIPS: &[u8] = b"local \0if  then\0while true do\0end\0print()\0gfx.clear()\0sys.wait(40)\0rf.rssi()\0";
-            let sn = kern_sdk::nth_packed_slice(SNIPS, st.edit_key.min(7));
+            const SNIPS: &[u8] = b"local \0if  then\0while true do\0for i=1,10 do\0break\0end\0print()\0gfx.clear()\0sys.wait(40)\0rf.rssi()\0rf.freq()\0fs.write(\"k\",1)\0";
+            let sn = kern_sdk::nth_packed_slice(SNIPS, st.edit_key.min(11));
             let (s, e) = line_bounds(st);
             let col = (st.edit_col as usize).min(e - s);
             splice_src(st, s + col, s + col, sn);

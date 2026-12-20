@@ -17,28 +17,12 @@ Unclosed block\0Expected ')'\0Too many funcs\0Max nesting\0\
 Stack overflow\0Divide by zero\0Perm denied\0Call depth max\0Unclosed str\0";
 
 #[inline(never)]
-fn push_dec(api: &KrxApiTable, dst: &mut [u8], pos: usize, mut u: u32) -> usize {
-    let mut tmp = [0u8; 8];
-    let mut p = 8usize;
-    loop {
-        p -= 1;
-        let q = api.call_op(Op::SysDiv, u as usize, 10, 0) as u32;
-        let r = u.wrapping_sub(q.wrapping_mul(10));
-        set_byte(&mut tmp, p, b'0' + (r as u8));
-        u = q;
-        if u == 0 || p == 0 {
-            break;
-        }
-    }
-    copy_bytes(dst, pos, subslice(&tmp, p, 8))
-}
-
-#[inline(never)]
 fn render_err_dialog(api: &KrxApiTable, st: &mut ScriptState) {
-    if st.cmp_err != 0 && (st.cmp_err <= 8 || st.cmp_err == ERR_UNCLOSED_STR) {
+    let is_cmp = st.cmp_err != 0 && (st.cmp_err <= 8 || st.cmp_err == ERR_UNCLOSED_STR);
+    if is_cmp {
         st.err_line = line_at_pos(st, st.cmp_pos);
-    } else {
-        st.err_line = 0;
+    } else if st.err_line == 0 {
+        st.err_line = line_for_pc(st, st.pc.saturating_sub(1));
     }
 
     // Rounded error dialog frame (x=4..124, y=11..51) with inverted title bar
@@ -47,16 +31,16 @@ fn render_err_dialog(api: &KrxApiTable, st: &mut ScriptState) {
     api.clear_corners(4, 11, 120, 40);
 
     let mut hdr = [0u8; 20];
-    let is_cmp = st.err_line > 0;
-    let p = copy_bytes(&mut hdr, 0, if is_cmp { b"ERR  Ln " } else { b"ERR  PC:" });
-    let p = push_dec(api, &mut hdr, p, if is_cmp { st.err_line as u32 } else { st.pc as u32 });
+    let has_ln = st.err_line > 0;
+    let p = copy_bytes(&mut hdr, 0, if has_ln { b"ERR  Ln " } else { b"ERR  PC:" });
+    let p = push_u16_dec(&mut hdr, p, if has_ln { st.err_line as u16 } else { st.pc }, 1);
     api.draw_text(8, 18, subslice(&hdr, 0, p), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
 
     let msg = nth_packed_slice(ERR_MSGS, st.cmp_err.min(13));
     api.draw_text(8, 29, msg, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
 
-    // Show offending source line snippet (compile error) or VM stack/var state (runtime error)
-    if is_cmp {
+    // Show offending source line snippet (both compile and mapped runtime errors) or VM state
+    if has_ln {
         let target = st.err_line - 1;
         let mut cur = 0u8;
         let mut s = 0usize;
@@ -82,9 +66,9 @@ fn render_err_dialog(api: &KrxApiTable, st: &mut ScriptState) {
     } else {
         let mut dbg = [0u8; 20];
         let dp = copy_bytes(&mut dbg, 0, b"SP:");
-        let dp = push_dec(api, &mut dbg, dp, st.sp as u32);
+        let dp = push_u16_dec(&mut dbg, dp, st.sp as u16, 1);
         let dp = copy_bytes(&mut dbg, dp, b"  VARS:");
-        let dp = push_dec(api, &mut dbg, dp, st.var_count as u32);
+        let dp = push_u16_dec(&mut dbg, dp, st.var_count as u16, 1);
         api.draw_text(8, 40, subslice(&dbg, 0, dp), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     }
 }

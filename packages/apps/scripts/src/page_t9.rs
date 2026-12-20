@@ -103,19 +103,56 @@ fn handle_t9_digit(st: &mut ScriptState, d: u8) {
 }
 
 #[inline(never)]
-fn open_edit_sheet(api: &KrxApiTable, st: &mut ScriptState) {
-    let n = copy_bytes(&mut st.scratch, 0, b"Insert Line\0Delete Line\0Save & Run\0Save\0");
-    api.show_sheet(MODAL_EDIT_ACT, b"Editor", subslice(&st.scratch, 0, n), 0, false);
+fn open_edit_sheet(api: &KrxApiTable) {
+    api.show_sheet(
+        MODAL_EDIT_ACT,
+        b"Editor",
+        b"Insert Line\0Delete Line\0Save & Run\0Duplicate\0Save\0",
+        0,
+        false,
+    );
 }
 
 #[inline(never)]
-fn open_snip_sheet(api: &KrxApiTable, st: &mut ScriptState) {
-    let n = copy_bytes(
-        &mut st.scratch,
+fn open_snip_sheet(api: &KrxApiTable) {
+    api.show_sheet(
+        MODAL_EDIT_SNIP,
+        b"Snippets",
+        b"local\0if then\0while do\0for i=1,10\0break\0end\0print()\0gfx.clear()\0sys.wait()\0rf.rssi()\0rf.freq()\0fs.write()\0",
         0,
-        b"local\0if then\0while do\0end\0print()\0gfx.clear()\0sys.wait()\0rf.rssi()\0",
+        false,
     );
-    api.show_sheet(MODAL_EDIT_SNIP, b"Snippets", subslice(&st.scratch, 0, n), 0, false);
+}
+
+#[inline(never)]
+fn restore_undo_line(st: &mut ScriptState) {
+    let (s, e) = line_bounds(st);
+    let len = st.src_len as usize;
+    let old_w = e - s;
+    let new_w = (st.undo_len as usize).min(MAX_UNDO).min(MAX_SRC - (len - old_w));
+    let tail = len - e;
+    if new_w > old_w {
+        let mut k = tail;
+        while k > 0 {
+            k -= 1;
+            let b = byte_at(&st.src, e + k);
+            set_byte(&mut st.src, s + new_w + k, b);
+        }
+    } else if new_w < old_w {
+        let mut k = 0usize;
+        while k < tail {
+            let b = byte_at(&st.src, e + k);
+            set_byte(&mut st.src, s + new_w + k, b);
+            k += 1;
+        }
+    }
+    let mut i = 0usize;
+    while i < new_w {
+        set_byte(&mut st.src, s + i, byte_at(&st.code, i));
+        i += 1;
+    }
+    st.src_len = (len - old_w + new_w) as u16;
+    st.src_dirty = st.undo_dirty;
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -127,11 +164,13 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         // Hold digit 0..9 in Type Mode -> insert literal digit immediately (textinput.mod parity)
         5 => {
             if st.edit_key == key::EXIT {
-                // Hold EXIT: leave line-edit mode in one go (keeps text), no per-char backspacing.
+                // Hold EXIT: cancel line edit (restore pre-edit snapshot); MENU confirms.
+                restore_undo_line(st);
                 st.edit_sub = 0;
                 st.tap_key = 0;
                 st.tap_ms = 0;
                 st.exit_eaten = 1;
+                api.show_toast(b"Canceled", 600);
                 return 1;
             }
             let d = key_to_digit(st.edit_key);
@@ -193,7 +232,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 if k == key::F {
                     st.tap_key = 0;
                     st.tap_ms = 0;
-                    open_snip_sheet(api, st);
+                    open_snip_sheet(api);
                     return 1;
                 }
                 if k == key::MENU {
@@ -221,6 +260,14 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             // Browse Mode: intuitive line selection, M = Edit line, * = Menu, F = Snippets
             if k == key::MENU || k == key::KEY5 {
                 let (s, e) = line_bounds(st);
+                let ulen = (e - s).min(MAX_UNDO);
+                let mut i = 0usize;
+                while i < ulen {
+                    set_byte(&mut st.code, i, byte_at(&st.src, s + i));
+                    i += 1;
+                }
+                st.undo_len = ulen as u8;
+                st.undo_dirty = st.src_dirty;
                 st.edit_sub = 1;
                 st.edit_col = (e - s).min(60) as u8;
                 st.tap_key = 0;
@@ -228,11 +275,11 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 return 1;
             }
             if k == key::STAR {
-                open_edit_sheet(api, st);
+                open_edit_sheet(api);
                 return 1;
             }
             if k == key::F {
-                open_snip_sheet(api, st);
+                open_snip_sheet(api);
                 return 1;
             }
             let d: i16 = match k {
