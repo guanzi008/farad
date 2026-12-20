@@ -1,6 +1,6 @@
 //! Dynamic Application Package Catalog & Discovery.
 //!
-//! Scans KernFS (`/apps/`) for installable packages (`.app` and `.pkg`),
+//! Scans KernFS (`/apps/`) for launchable packages (`.app` and `.pkg` with `exec_type == App`),
 //! extracts identity metadata, flags invalid/corrupted files at the top,
 //! and caches entries for the OS launcher and Settings manager.
 
@@ -58,7 +58,10 @@ impl PackageCatalogEntry {
     }
 }
 
-utils::static_bytes!(static PKG_EXTS = b"appsvcdmndrvmodpkg";);
+// Launchable user-facing package extensions. Services (`.svc`), daemons (`.dmn`), drivers
+// (`.drv`) and system modules (`.mod`) are never Home entries, so they are rejected by name
+// before any header I/O.
+utils::static_bytes!(static PKG_EXTS = b"apppkg";);
 
 #[cfg(feature = "filesystem")]
 fn is_package_ext(bytes: &[u8]) -> bool {
@@ -166,6 +169,20 @@ impl PackageCatalog {
         self.entries.get(rel)
     }
 
+    /// Drop the just-hydrated (`idx == hydrated_len - 1`), non-launchable entry from the window
+    /// and the global app count. Cached `actions` reference earlier entries only, so their
+    /// `pkg_idx` values stay valid; the next entry slides into `idx` and is hydrated next.
+    pub fn remove_entry(&mut self, idx: usize) {
+        // Bubble to the tail with in-place swaps and pop (no generic `Vec::remove` shifting).
+        for i in idx + 1..self.entries.len() {
+            self.entries.swap(i - 1, i);
+        }
+        if self.entries.pop().is_some() {
+            self.hydrated_len = idx as u8;
+            self.total_apps = self.total_apps.saturating_sub(1);
+        }
+    }
+
     /// Perform a cached zero-allocation discovery pass across `/apps/` in storage.
     #[cfg(feature = "filesystem")]
     #[inline(never)]
@@ -202,7 +219,6 @@ impl PackageCatalog {
                 || size == 0
                 || base.is_empty()
                 || !is_package_ext(b)
-                || b.ends_with(b".mod")
                 || utils::format::ascii_eq_ignore_case(base, "home.pkg")
             {
                 return true;
@@ -257,9 +273,13 @@ impl PackageCatalog {
             crate::runtime::read_krx_summary_in_scratch(filesystem, path.as_str())
         {
             let entry = &mut self.entries[idx];
-            if summary.preamble.execution_class().is_none()
-                || summary.exec_type != KrxExecType::App
-            {
+            if summary.preamble.execution_class().is_none() {
+                return true;
+            }
+            if summary.exec_type != KrxExecType::App {
+                // Valid non-app images (e.g. a stale `sysinfo.pkg` module sibling) are not
+                // launchable: drop them so they never appear as Home tiles.
+                self.remove_entry(idx);
                 return true;
             }
             entry.is_valid = true;
@@ -339,10 +359,11 @@ mod tests {
 
     #[test]
     fn scripts_krx_header_and_app_type_validate() {
-        const SCRIPTS_KRX: &[u8] = include_bytes!("../../../../../packages/apps/scripts/scripts.pkg");
+        const SCRIPTS_KRX: &[u8] =
+            include_bytes!("../../../../../packages/apps/scripts/scripts.pkg");
         let hdr_len = KrxPreamble::MAX_HEADER_SIZE.min(SCRIPTS_KRX.len());
-        let summary = KrxPreamble::summarize(&SCRIPTS_KRX[..hdr_len])
-            .expect("scripts.pkg header must parse");
+        let summary =
+            KrxPreamble::summarize(&SCRIPTS_KRX[..hdr_len]).expect("scripts.pkg header must parse");
         assert_eq!(summary.abi, ::abi::VERSION);
         assert_eq!(summary.title(), "Scripts");
         assert_eq!(summary.exec_type, KrxExecType::App);
@@ -350,7 +371,10 @@ mod tests {
             summary.preamble.execution_class(),
             Some(kernel::runtime::KrxClass::Paged)
         );
-        let assets = summary.aux.assets.expect("scripts.pkg must include icon assets");
+        let assets = summary
+            .aux
+            .assets
+            .expect("scripts.pkg must include icon assets");
         assert!(KrxPreamble::find_icon_in_assets(assets, kernel::runtime::ASSET_ICON_16).is_some());
     }
 

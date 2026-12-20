@@ -30,7 +30,7 @@ struct HoldSpec {
 utils::static_bytes!(
     static HOLD_STRINGS = b"\
 Deep Sleep\0Hold EXIT\0\
-Close App\0Hold EXIT\0\
+Force Quit\0Hold EXIT\0\
 Locked\0Hold to unlock\0\
 Lock\0Hold to lock\0\
 Keypad\0Unlocked\0";
@@ -183,6 +183,14 @@ impl KeypadLockManager {
         self.delay_elapsed_ms = 0;
         self.held_confirmed = false;
         self.is_long_press_triggered = false;
+    }
+
+    /// Abort any in-flight EXIT/`#` hold without firing it (a modal took focus mid-hold, so the
+    /// matching release will never reach the lock manager). Returns the key that was held.
+    pub fn abort_hold(&mut self) -> Option<KeyCode> {
+        let held = self.held_code;
+        self.reset_hold_tracking();
+        held
     }
 
     pub fn reset_hold_tracking(&mut self) {
@@ -723,6 +731,31 @@ mod tests {
         tick_n(&mut mgr, 30, false);
         assert!(mgr.force_close_requested);
         assert!(!mgr.sleep_requested);
+    }
+
+    #[test]
+    fn test_abort_hold_mid_close_never_force_quits() {
+        let mut mgr = KeypadLockManager::new();
+        let pressed = Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Pressed,
+        };
+        mgr.handle_event(&pressed, 400, 3000, 0, false);
+        let held = Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Held,
+        };
+        mgr.handle_event(&held, 400, 3000, 0, false);
+        tick_n(&mut mgr, 12, false);
+        assert!(mgr.hold_ui_open);
+
+        // A modal grabbed focus: the hold is dropped and its release is never seen.
+        assert_eq!(mgr.abort_hold(), Some(KeyCode::Exit));
+        assert_eq!(mgr.abort_hold(), None);
+        tick_n(&mut mgr, 40, false);
+        assert!(!mgr.force_close_requested);
+        assert!(!mgr.hold_ui_open);
+        assert_eq!(mgr.held_code, None);
     }
 
     #[test]

@@ -15,6 +15,11 @@ pub enum LauncherTarget {
 }
 
 const MAX_CUSTOM_ICONS_16: usize = 6;
+/// Encoder events closer than this many UI ticks (~50 ms each) count as one continuous spin.
+const ENC_BURST_TICKS: u8 = 3;
+const ENC_MAX_STREAK: u8 = 6;
+/// Upper bound of tiles moved by one encoder event (one full grid page + 2).
+const ENC_MAX_STEPS: i32 = 8;
 
 /// Dedicated `.uninit` cache for installed packages' `16x16` `SECTION_ASSETS` icons (`192 B`),
 /// isolated from `TRANSIENT_ARENA` so dialogs, locales, and `.pkg` execution never clobber Home artwork.
@@ -137,8 +142,11 @@ pub struct LauncherApp {
     show_labels: bool,
     nav_layout: u8,
     tick_counter: u8,
-    icon_cursor: u8,
     icon_mask: u8,
+    /// `tick_counter` stamp of the last encoder event (detent burst detection).
+    enc_tick: u8,
+    /// Consecutive fast encoder events; drives spin acceleration (`0..=ENC_MAX_STREAK`).
+    enc_streak: u8,
     selected_idx: u16,
     scroll_top: u16,
     icon_page: u16,
@@ -150,7 +158,6 @@ impl LauncherApp {
     pub unsafe fn init_at(ptr: *mut Self) {
         unsafe {
             (*ptr).icon_page = u16::MAX;
-            (*ptr).icon_cursor = 6;
             (*ptr).icon_mask = 0;
             (*ptr).show_numbers = true;
             (*ptr).show_labels = true;
@@ -161,9 +168,7 @@ impl LauncherApp {
 
     #[inline(always)]
     pub fn is_animating(&self) -> bool {
-        self.icon_cursor < 6
-            || catalog::get_catalog().needs_hydration()
-            || (self.is_list_mode && self.scroller.is_animating())
+        self.is_list_mode && self.scroller.is_animating()
     }
 
     #[inline(always)]
@@ -227,35 +232,34 @@ impl LauncherApp {
                 }
             }
             let page = Self::div6(self.selected_idx as usize) as u16;
-            if !self.is_list_mode && page != self.icon_page {
-                self.icon_page = page;
-                self.icon_cursor = 0;
-                self.icon_mask = 0;
-            }
-        }
-    }
-
-    #[inline(never)]
-    fn stream_one_icon(&mut self) -> bool {
-        #[cfg(feature = "filesystem")]
-        if !self.is_list_mode && self.icon_cursor < 6 && self.icon_page != u16::MAX {
-            let slot = self.icon_cursor as usize;
-            self.icon_cursor += 1;
-            let idx = (self.icon_page as usize) * 6 + slot;
-            if let Some(LauncherTarget::Package(pkg_idx)) = self.target_at(idx)
-                && let Some(app) = catalog_entry(pkg_idx)
-                && app.icon_16_off != 0
-            {
-                let dst = unsafe { &mut (*core::ptr::addr_of_mut!(LAUNCHER_ICONS_16))[slot] };
+            let page_changed = !self.is_list_mode && page != self.icon_page;
+            if page_changed || cat.needs_hydration() {
+                // Resolve the visible window (titles + 8x8 icons) and the page's 16x16 artwork
+                // before its first frame: bounded to <= 8 headers + 6 x 32 B reads, and only on a
+                // window/page change, so tiles never pop or swap in while the user is looking.
                 let fs = crate::services::storage_mut();
-                if fs.read_file_at(app.path.as_str(), app.icon_16_off as usize, dst) == Ok(32) {
-                    self.icon_mask |= 1 << slot;
-                    return true;
+                while cat.hydrate_one(fs) {}
+                if page_changed {
+                    self.icon_page = page;
+                    self.icon_mask = 0;
+                    for slot in 0..6 {
+                        if let Some(LauncherTarget::Package(pkg_idx)) =
+                            self.target_at(page as usize * 6 + slot)
+                            && let Some(app) = catalog_entry(pkg_idx)
+                            && app.icon_16_off != 0
+                        {
+                            let dst =
+                                unsafe { &mut (*core::ptr::addr_of_mut!(LAUNCHER_ICONS_16))[slot] };
+                            if fs.read_file_at(app.path.as_str(), app.icon_16_off as usize, dst)
+                                == Ok(32)
+                            {
+                                self.icon_mask |= 1 << slot;
+                            }
+                        }
+                    }
                 }
             }
-            return self.icon_cursor < 6;
         }
-        false
     }
 
     fn refresh_after_reload(&mut self) {
@@ -317,8 +321,7 @@ impl LauncherApp {
             return false;
         }
         let cur = self.selected_idx as usize;
-        let cfg = crate::services::config();
-        let mut animate = cfg.display.animations_enabled();
+        let mut animate = crate::services::config().display.animations_enabled();
         let can_wrap = !self.is_list_mode || !is_tick || len > 4;
         let next = match delta {
             -1 if cur > 0 => cur - 1,
@@ -350,17 +353,62 @@ impl LauncherApp {
         if next == cur {
             return false;
         }
-        self.selected_idx = next as u16;
-        self.is_pressed = false;
         if !animate && is_tick {
             self.repeater.pause(6);
         }
+        self.select(next as u16, animate, false);
+        Self::scroll_pip();
+        true
+    }
+
+    /// Single selection-commit path: focus `idx`, scroll it into view and resolve its
+    /// catalog window / page artwork before the next frame.
+    #[inline(never)]
+    fn select(&mut self, idx: u16, animate: bool, pressed: bool) {
+        self.selected_idx = idx;
+        self.is_pressed = pressed;
         self.adjust_scroll(animate);
         self.sync_window_and_icons();
-        if cfg.audio.key_beep != 0 {
+    }
+
+    fn scroll_pip() {
+        if crate::services::config().audio.key_beep != 0 {
             crate::services::play_beep(crate::services::melody::BeepType::Scroll);
         }
-        true
+    }
+
+    /// Accelerated rotary navigation: detent bursts within `ENC_BURST_TICKS` ticks build a streak
+    /// that multiplies the step count (1x, 2x, 3x, 4x), so fast spins sweep whole pages while
+    /// slow clicks stay precise. Only a fresh slow detent may wrap; a continuous spin stops at
+    /// the edge instead of spinning around. Window/icon sync and the pip run once per event.
+    fn on_encoder(&mut self, delta: i8) {
+        let gap = self.tick_counter.wrapping_sub(self.enc_tick);
+        self.enc_tick = self.tick_counter;
+        self.enc_streak = if gap <= ENC_BURST_TICKS {
+            (self.enc_streak + 1).min(ENC_MAX_STREAK)
+        } else {
+            0
+        };
+        let len = self.total_len() as i32;
+        let cur = self.selected_idx as i32;
+        let accel = 1 + i32::from(self.enc_streak >> 1);
+        let n = ((delta as i32).abs() * accel).min(ENC_MAX_STEPS);
+        let fwd = delta > 0;
+        // Only a fresh, deliberate detent wraps around an end; a continuous spin clamps there.
+        let wrap = self.enc_streak == 0 && if fwd { cur + 1 >= len } else { cur == 0 };
+        let next = match (wrap, fwd) {
+            (true, true) => n - 1,
+            (true, false) => len - n,
+            (false, true) => cur + n,
+            (false, false) => cur - n,
+        }
+        .clamp(0, (len - 1).max(0));
+        if len == 0 || next == cur {
+            return;
+        }
+        let animate = !wrap && crate::services::config().display.animations_enabled();
+        self.select(next as u16, animate, false);
+        Self::scroll_pip();
     }
 
     fn toggle_launcher_style(&mut self) {
@@ -437,18 +485,9 @@ impl LauncherApp {
         match *event {
             Event::Tick => {
                 self.tick_counter = self.tick_counter.wrapping_add(1);
+                // Package headers and page artwork are resolved synchronously in
+                // `sync_window_and_icons` on window/page change, so ticks never touch flash.
                 let animating = self.is_list_mode && self.scroller.tick();
-                // Decouple all SPI Flash I/O (KRX header hydration + 16x16 icon streaming) from
-                // active kinetic scroll so animations stay 100% jitter-free: at most 1 unit per idle tick.
-                if !animating {
-                    #[cfg(feature = "filesystem")]
-                    if catalog::get_catalog().hydrate_one(crate::services::storage_mut()) {
-                        return EventResult::Consumed;
-                    }
-                    if self.stream_one_icon() {
-                        return EventResult::Consumed;
-                    }
-                }
                 if let Some(code) = self.repeater.tick()
                     && let Some(delta) = self.nav_delta(code)
                     && self.step_by(delta, true)
@@ -463,13 +502,7 @@ impl LauncherApp {
                 };
             }
             Event::Encoder(delta) if delta != 0 => {
-                // Honor accumulated detents so fast spins scroll proportionally.
-                let dir: i8 = if delta > 0 { 1 } else { -1 };
-                for _ in 0..(delta as i32).unsigned_abs().min(8) {
-                    if !self.step_by(dir, false) {
-                        break;
-                    }
-                }
+                self.on_encoder(delta);
                 return EventResult::Consumed;
             }
             Event::Key { code, state } => {
@@ -502,10 +535,7 @@ impl LauncherApp {
                                 } else {
                                     0
                                 };
-                                self.selected_idx = next as u16;
-                                self.is_pressed = false;
-                                self.adjust_scroll(false);
-                                self.sync_window_and_icons();
+                                self.select(next as u16, false, false);
                             }
                             return EventResult::Consumed;
                         }
@@ -529,10 +559,7 @@ impl LauncherApp {
                                 return EventResult::Consumed;
                             }
                             if let Some(idx) = self.resolve_digit_target_idx(d) {
-                                self.selected_idx = idx;
-                                self.adjust_scroll(animated);
-                                self.sync_window_and_icons();
-                                self.is_pressed = true;
+                                self.select(idx, animated, true);
                                 return EventResult::Consumed;
                             }
                         }
@@ -997,6 +1024,99 @@ mod tests {
         assert!(crate::system::dequeue_event().is_some());
 
         let _ = crate::master_config().prop_set(::abi::prop::LAUNCHER_STYLE, 0);
+    }
+
+    #[test]
+    fn encoder_accelerates_on_fast_spins_and_stops_at_edges() {
+        let _guard = CatalogTestGuard::lock();
+        let cat = catalog::get_catalog();
+        cat.entries.clear();
+        cat.total_apps = 0;
+        cat.win_start = 0;
+        let mut slot = core::mem::MaybeUninit::<LauncherApp>::zeroed();
+        unsafe { LauncherApp::init_at(slot.as_mut_ptr()) };
+        let app = unsafe { slot.assume_init_mut() };
+        // A full in-memory window (<= MAX_CATALOG_PACKAGES) never re-lists `/apps` in tests.
+        cat.total_apps = catalog::MAX_CATALOG_PACKAGES as u16;
+        let total = app.total_len();
+
+        // Slow detents (ticks apart) move exactly one tile each.
+        app.tick_counter = 100;
+        app.enc_tick = 0;
+        assert_eq!(app.on_event(&Event::Encoder(1)), EventResult::Consumed);
+        assert_eq!(app.selected_idx, 1);
+        app.tick_counter = 120;
+        app.on_event(&Event::Encoder(1));
+        assert_eq!(app.selected_idx, 2);
+
+        // A fast burst (same tick) builds a streak and sweeps further per detent.
+        for _ in 0..3 {
+            app.on_event(&Event::Encoder(1));
+        }
+        assert!(app.selected_idx as usize > 2 + 3);
+        assert!((app.selected_idx as usize) < total);
+
+        // Spinning fast past the end stops at the last tile instead of wrapping mid-spin.
+        for _ in 0..20 {
+            app.on_event(&Event::Encoder(8));
+        }
+        assert_eq!(app.selected_idx as usize, total - 1);
+
+        // A fresh, slow detent at the edge still wraps (deliberate single click).
+        app.tick_counter = app.tick_counter.wrapping_add(40);
+        app.on_event(&Event::Encoder(1));
+        assert_eq!(app.selected_idx, 0);
+        assert!(!app.is_pressed);
+
+        // Backward spin from 0 wraps once to the end, then walks back without wrapping again.
+        app.tick_counter = app.tick_counter.wrapping_add(40);
+        app.on_event(&Event::Encoder(-3));
+        assert_eq!(app.selected_idx as usize, total - 3);
+
+        cat.total_apps = 0;
+    }
+
+    #[test]
+    fn catalog_drops_non_app_entries_without_disturbing_neighbours() {
+        let _guard = CatalogTestGuard::lock();
+        let cat = catalog::get_catalog();
+        cat.entries.clear();
+        cat.actions.clear();
+        for (title, path) in [("Clock", "/apps/clock.pkg"), ("Info", "/apps/sysinfo.pkg")] {
+            let _ = cat.entries.push(catalog::PackageCatalogEntry {
+                exec_type: kernel::runtime::KrxExecType::App,
+                is_valid: true,
+                icon_id: ::abi::icon::APPS as u16,
+                icon_16_off: 0,
+                icon_8: [0; 8],
+                title: utils::format::InlineStr::from_str(title),
+                path: utils::format::InlineStr::from_str(path),
+            });
+        }
+        cat.total_apps = 2;
+        cat.win_start = 0;
+        cat.hydrated_len = 2;
+
+        // `sysinfo` hydrates as a module -> removed from both window and global count.
+        cat.remove_entry(1);
+        assert_eq!(cat.entries.len(), 1);
+        assert_eq!(cat.total_apps, 1);
+        assert_eq!(cat.hydrated_len, 1);
+        assert!(!cat.needs_hydration());
+        assert_eq!(cat.entries[0].title.as_str(), "Clock");
+
+        let mut slot = core::mem::MaybeUninit::<LauncherApp>::zeroed();
+        unsafe { LauncherApp::init_at(slot.as_mut_ptr()) };
+        let app = unsafe { slot.assume_init_mut() };
+        app.selected_idx = 2;
+        app.refresh_after_reload();
+        assert_eq!(app.selected_idx, 2);
+        assert_eq!(app.target_at(2).unwrap().title(), "Clock");
+        assert_ne!(app.target_at(3), Some(LauncherTarget::Package(1)));
+
+        cat.entries.clear();
+        cat.total_apps = 0;
+        cat.hydrated_len = 0;
     }
 
     #[test]

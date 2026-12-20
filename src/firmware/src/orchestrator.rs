@@ -317,6 +317,9 @@ impl Orchestrator {
         }
         let closing_app = self.active_app_id;
         Self::quench_app_radio(closing_app);
+        // Any sheet/dialog belongs to the app being killed: drop it without delivering a result.
+        crate::orchestrator::compositor::active_modal_mut().dismiss();
+        self.lock_mgr.clear_f_active();
         self.lock_mgr.reset_input_tracking();
         self.nav_stack.clear();
         clear_krx_return_stack();
@@ -326,6 +329,8 @@ impl Orchestrator {
         } else if let Some(pcb) = proc_table_mut().find_mut_by_app(closing_app) {
             pcb.set_state(ProcState::Stopped);
         }
+        // `switch_app_internal` already sinks MENU/5/EXIT; the trailing EXIT release of the
+        // completed hold is therefore swallowed and can never pop Home or reach the launcher.
         crate::services::play_dialog_sound(crate::services::melody::DialogSoundType::Success);
     }
 }
@@ -571,7 +576,13 @@ impl Orchestrator {
             return false;
         }
         let mut handled = false;
-        if matches!(event, Event::Key { state: KeyState::Pressed, .. }) {
+        if matches!(
+            event,
+            Event::Key {
+                state: KeyState::Pressed,
+                ..
+            }
+        ) {
             let modal = crate::orchestrator::compositor::active_modal_mut();
             if modal.toast.is_active {
                 modal.toast.dismiss();
@@ -661,7 +672,9 @@ impl Orchestrator {
             if is_key {
                 self.lock_mgr.reset_input_tracking();
             }
-            return FilterFlow::Stop(status == EventResult::Consumed || self.active_app_id != prev_app);
+            return FilterFlow::Stop(
+                status == EventResult::Consumed || self.active_app_id != prev_app,
+            );
         }
 
         // Global navigation shortcuts & hotkeys (only if foreground app ignored the event and does not own the key)
@@ -721,6 +734,12 @@ impl Orchestrator {
         let modal_mut = crate::orchestrator::compositor::active_modal_mut();
         if !modal_mut.is_active() {
             return FilterFlow::Continue;
+        }
+        // The modal owns input now: a pending EXIT/`#` hold would otherwise resume after the
+        // modal closes (its release never reaches the lock manager) and fire a phantom
+        // force-quit / lock. Drop it and sink the stale key.
+        if self.lock_mgr.abort_hold() == Some(KeyCode::Exit) {
+            sink_exit_key();
         }
         if let Event::Key {
             code: KeyCode::Ptt,
@@ -1160,6 +1179,28 @@ mod tests {
         }
         let orch = unsafe { uninit.assume_init() };
         assert_eq!(orch.active_app_id(), crate::apps::APP_ID_SETTINGS);
+    }
+
+    #[test]
+    fn force_close_dismisses_modal_returns_home_and_sinks_trailing_exit() {
+        let mut orch = Orchestrator::new(crate::apps::APP_ID_LAUNCHER);
+        orch.set_startup_app(crate::apps::APP_ID_SETTINGS);
+        crate::orchestrator::compositor::active_modal_mut().show_popup(1, "Busy", "Working");
+        assert!(crate::orchestrator::compositor::active_modal_mut().is_active());
+
+        orch.force_close_active_app();
+
+        assert_eq!(orch.active_app_id(), crate::apps::APP_ID_LAUNCHER);
+        assert!(!crate::orchestrator::compositor::active_modal_mut().is_active());
+        let release = Event::Key {
+            code: KeyCode::Exit,
+            state: KeyState::Released,
+        };
+        assert!(
+            key_sink::filter_sunk_keys(&release),
+            "trailing EXIT release must be sunk"
+        );
+        key_sink::clear_sunk_keys();
     }
 
     #[test]
