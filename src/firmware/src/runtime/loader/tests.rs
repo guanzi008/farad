@@ -227,7 +227,7 @@ fn privileged_capabilities_require_valid_section_seal() {
 
 #[test]
 fn resident_arena_bounds_match_loader_without_false_truncation() {
-    let make_resident = |payload_len: usize, buf: &mut [u8; 6400]| -> usize {
+    let make_resident = |payload_len: usize, buf: &mut [u8; 7168]| -> usize {
         let base = build_bg_krx_package(KrxExecType::App, ::abi::CapabilitySet::NONE);
         let hlen = u16::from_le_bytes([base[8], base[9]]) as usize;
         let total = hlen + payload_len;
@@ -257,7 +257,7 @@ fn resident_arena_bounds_match_loader_without_false_truncation() {
         total
     };
 
-    let mut buf = [0u8; 6400];
+    let mut buf = [0u8; 7168];
 
     // 5792 B and 6032 B resident apps previously failed with false TruncatedPackage
     // due to the 656 B scratch tail; both must now validate and bind cleanly in 6144 B.
@@ -287,16 +287,17 @@ fn resident_arena_bounds_match_loader_without_false_truncation() {
         assert!(res.is_ok(), "resident {sz} B bind failed: {:?}", res);
     }
 
-    // >6144 B must fail with PayloadTooLarge (never TruncatedPackage).
-    let big_len = make_resident(6152, &mut buf);
+    // >TRANSIENT_ARENA_BYTES must fail with PayloadTooLarge (never TruncatedPackage).
+    let over_arena = crate::data::arena::TRANSIENT_ARENA_BYTES + 8;
+    let big_len = make_resident(over_arena, &mut buf);
     let big_sum = kernel::runtime::KrxPreamble::summarize(&buf[..big_len]).expect("valid summary");
     assert!(matches!(
         validate_krx_layout(&big_sum, 0, 0, None),
         Err(KrxLaunchError::PayloadTooLarge)
     ));
 
-    // With 512 B Zone A active (avail = 5632 B), 5792 B must fail with PayloadTooLarge.
-    let med_len = make_resident(5792, &mut buf);
+    // With 512 B Zone A active (avail = TRANSIENT_ARENA_BYTES - 512), a payload above that must fail.
+    let med_len = make_resident(crate::data::arena::TRANSIENT_ARENA_BYTES - 352, &mut buf);
     let med_sum = kernel::runtime::KrxPreamble::summarize(&buf[..med_len]).expect("valid summary");
     assert!(matches!(
         validate_krx_layout(&med_sum, 0, 512, None),

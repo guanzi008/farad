@@ -90,6 +90,9 @@ pub fn extract_filename(path: &str) -> &str {
     &path[start..]
 }
 
+#[cfg(all(feature = "krx_native", not(test)))]
+pub const MAX_CATALOG_PACKAGES: usize = 4;
+#[cfg(any(not(feature = "krx_native"), test))]
 pub const MAX_CATALOG_PACKAGES: usize = 8;
 pub const MAX_CATALOG_ACTIONS: usize = 2;
 

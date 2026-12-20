@@ -12,6 +12,7 @@ pub const CMD_RENDER: u32 = 2;
 pub struct HomeItem {
     pub title: [u8; 12],
     pub file: [u8; 16],
+    pub dir_off: u16,
     pub icon_id: u8,
     pub has_i8: u8,
     pub has_i16: u8,
@@ -26,6 +27,8 @@ pub struct State {
     pub top: u16,
     pub win_start: u16,
     pub total_apps: u16,
+    pub vfo_dir_off: u16,
+    pub settings_dir_off: u16,
     pub win_len: u8,
     pub is_list: u8,
     pub show_nums: u8,

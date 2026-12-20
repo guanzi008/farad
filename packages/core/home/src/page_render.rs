@@ -67,6 +67,7 @@ fn item_icon_16<'a>(st: &'a State, idx: u16) -> &'a [u8; 32] {
 
 fn render_grid(api: &KrxApiTable, st: &State) {
     let total = total_len(st);
+    let torch_on = api.prop_get(prop::FLASHLIGHT) != 0;
     let total_pages = div6(total + 5).max(1);
     let page = div6(st.sel);
     let start_idx = page * 6;
@@ -82,6 +83,7 @@ fn render_grid(api: &KrxApiTable, st: &State) {
         let tx = 2 + (col as i16) * 42;
         let ty = 8 + single as i16 + row * ((tile_h as i16) + 1);
         let is_sel = idx == st.sel;
+        let is_torch = idx + 1 == total;
         let fg = if is_sel {
             if st.pressed != 0 {
                 api.draw_rect(tx, ty, 40, tile_h, COLOR_FILL);
@@ -100,10 +102,17 @@ fn render_grid(api: &KrxApiTable, st: &State) {
             let d = [b'1' + rel as u8];
             api.draw_text(tx + 3, ty + 6, &d, FONT_TOMTHUMB, fg, ALIGN_LEFT);
         }
+        if is_torch && torch_on {
+            api.fill_rect(tx + 34, ty + 2, 3, 3, fg);
+        }
         let iy = ty + if st.show_labels != 0 { 2 } else { 5 } - if is_sel { hop } else { 0 };
         api.draw_bitmap_color(tx + 12, iy, 16, 16, item_icon_16(st, idx), fg);
         if st.show_labels != 0 {
-            let lbl = item_title(st, idx);
+            let lbl = if is_torch && torch_on {
+                b"Torch*"
+            } else {
+                item_title(st, idx)
+            };
             api.draw_text(
                 tx + 20,
                 ty + (tile_h as i16) - 2,
@@ -179,6 +188,24 @@ fn render_list(api: &KrxApiTable, st: &State) {
             }
         }
         i += 1;
+    }
+    if total > 4 {
+        let mut num = 52u16 * 4;
+        let mut thumb_h = 0u16;
+        while num >= total {
+            num -= total;
+            thumb_h += 1;
+        }
+        let th = thumb_h.clamp(6, 52);
+        let travel = 52 - th;
+        let max_top = total - 4;
+        let mut pos = travel * start;
+        let mut off = 0i16;
+        while pos >= max_top {
+            pos -= max_top;
+            off += 1;
+        }
+        api.fill_rect(126, 9 + off, 2, th as u8, COLOR_FILL);
     }
 }
 

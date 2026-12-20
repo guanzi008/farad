@@ -587,11 +587,12 @@ fn zone_a_priority_eviction_suspend_and_idempotency() {
     assert!(susp.contains(&106));
     assert!(!BgManager::has_suspended());
 
-    // Foreground app needing 5,632 B evicts every non-Safety slot (recording their inodes),
-    // leaving ONLY Safety (Pid 30, 512 B).
+    // Foreground app needing `TRANSIENT_ARENA_BYTES - 512` B evicts every non-Safety slot
+    // (recording their inodes), leaving ONLY Safety (Pid 30, 512 B).
     assert!(BgManager::reclaim_one_slot());
     assert_eq!(BgManager::active_count(), 5);
-    let after = BgManager::reclaim_for_foreground(5632);
+    let after =
+        BgManager::reclaim_for_foreground(crate::data::arena::TRANSIENT_ARENA_BYTES - 512);
     assert_eq!(after, 512);
     assert_eq!(BgManager::active_count(), 1);
     assert!(!BgManager::reclaim_one_slot());

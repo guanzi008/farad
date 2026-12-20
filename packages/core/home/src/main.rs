@@ -95,10 +95,45 @@ fn launch_selected(api: &KrxApiTable, st: &State, idx: u16) {
     }
 }
 
-fn update_status_bar(api: &KrxApiTable) {
+fn update_status_bar(api: &KrxApiTable, st: &State) {
     let mut sb = [0u8; 64];
     sb[0] = KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE;
-    copy_bytes(&mut sb, 12, b"Home");
+    sb[12] = b'H';
+    sb[13] = b'o';
+    sb[14] = b'm';
+    sb[15] = b'e';
+    sb[16] = b' ';
+    let total = total_len(st);
+    let (a, b) = if st.is_list != 0 {
+        (st.sel + 1, total)
+    } else {
+        (div6(st.sel) + 1, div6(total + 5).max(1))
+    };
+    let mut p = 17usize;
+    let mut v = a;
+    let mut pass = 0u8;
+    unsafe {
+        let sp = sb.as_mut_ptr();
+        while pass < 2 {
+            let mut t = 0u8;
+            while v >= 10 {
+                v -= 10;
+                t += 1;
+            }
+            if t > 0 {
+                *sp.add(p) = b'0' + t;
+                p += 1;
+            }
+            *sp.add(p) = b'0' + (v as u8);
+            p += 1;
+            if pass == 0 {
+                *sp.add(p) = b'/';
+                p += 1;
+                v = b;
+            }
+            pass += 1;
+        }
+    }
     unsafe { api.set_status_bar(&*(sb.as_ptr() as *const KrxStatusBar)) };
 }
 
@@ -114,16 +149,22 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
     if state == key::STATE_HELD && (k == key::MENU || k == key::KEY5) {
         st.pressed = 0;
         let total = total_len(st);
-        if st.sel >= 2 && st.sel + 1 < total {
+        let dir_off = if st.sel == 0 {
+            st.vfo_dir_off
+        } else if st.sel == 1 {
+            st.settings_dir_off
+        } else if st.sel + 1 < total {
             let app_i = st.sel - 2;
             if app_i >= st.win_start && ((app_i - st.win_start) as usize) < (st.win_len as usize) {
-                let fnm = cstr(&st.items[(app_i - st.win_start) as usize].file);
-                let mut pbuf = [0u8; 28];
-                let p = copy_bytes(&mut pbuf, 0, b"/apps/");
-                let end = copy_bytes(&mut pbuf, p, fnm);
-                let _ = api.ipc_handoff_put(0x50, subslice(&pbuf, 0, end));
-                api.launch_pkg(b"/apps/pkgman.mod");
+                st.items[(app_i - st.win_start) as usize].dir_off
+            } else {
+                u16::MAX
             }
+        } else {
+            u16::MAX
+        };
+        if dir_off != u16::MAX {
+            api.launch_pkg_arg(b"/apps/pkgman.mod", (dir_off as usize) | 0x8000_0000);
         } else {
             api.show_toast(b"Built-in OS App", 1200);
         }
@@ -139,6 +180,12 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
         key::KEY8 => step(api, st, if st.is_list == 0 { 3 } else { 1 }),
         key::KEY4 => step(api, st, -1),
         key::KEY6 => step(api, st, 1),
+        key::KEY7 => step(api, st, if st.is_list == 0 { -6 } else { -4 }),
+        key::KEY9 => step(api, st, if st.is_list == 0 { 6 } else { 4 }),
+        key::EXIT if st.sel != 0 => {
+            st.sel = 0;
+            sync_window(api, st);
+        }
         key::MENU | key::KEY5 => st.pressed = 1,
         key::STAR => {
             st.is_list = u8::from(st.is_list == 0);
@@ -150,6 +197,7 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
         }
         _ => return 0,
     }
+    update_status_bar(api, st);
     1
 }
 
@@ -161,7 +209,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             st.dirty_scan = 1;
             st.pressed = 0;
             sync_window(api, st);
-            update_status_bar(api);
+            update_status_bar(api, st);
             0
         }
         KRX_OP_EVENT => {
@@ -172,6 +220,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                     let d = (ev.payload as i32).clamp(-6, 6) as i16;
                     if d != 0 {
                         step(api, st, d);
+                        update_status_bar(api, st);
                         1
                     } else {
                         0

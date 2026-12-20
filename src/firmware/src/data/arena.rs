@@ -1,20 +1,21 @@
 //! Shared Transient Scratch & Application Execution Arena.
 //!
-//! Provides a zero-alloc 6.0 KiB (`6,144 B`) aligned arena in `.uninit` RAM
-//! supporting full 6 KiB N1 native images (or 5 KiB P0 root + 1 KiB leaf
-//! overlay window at `[5120..6144)`), with transient OS scratch/staging buffers
-//! placed in `[5120..6144)` and guarded against overwriting active P0 leaf code.
-//! Right-sizing from 8 KiB to 6 KiB returns 2.0 KiB of contiguous hardware call
-//! stack headroom across the microkernel, UI compositor, KRX apps, and ISRs.
+//! Provides a zero-alloc 6.5 KiB (`6,656 B`) aligned arena in `.uninit` RAM
+//! supporting full 6.5 KiB N1 native images (or 5 KiB P0 root + 1.5 KiB leaf
+//! overlay window at `[5120..6656)`), with transient OS scratch/staging buffers
+//! placed in `[5120..6656)` and guarded against overwriting active P0 leaf code.
+//! Expanded from 6.0 KiB using SRAM reclaimed from offloaded subsystems (such as
+//! `home.pkg` slimming `PACKAGE_CATALOG`), so Zone A daemons (`notifyd.dmn` +
+//! `swap.dmn`) coexist natively alongside Zone B foreground apps without thrashing.
 
-pub const TRANSIENT_ARENA_WORDS: usize = 1536; // 6.0 KiB aligned arena
+pub const TRANSIENT_ARENA_WORDS: usize = 1664; // 6.5 KiB aligned arena
 pub const TRANSIENT_ARENA_BYTES: usize = TRANSIENT_ARENA_WORDS * 4;
 pub const TRANSIENT_SCRATCH_OFFSET: usize = 5120;
 /// Elastic Zone A ceiling for concurrent resident background tasks + the `.lng` cache.
-/// Partition of the fixed 6 KiB `TRANSIENT_ARENA` (0 B extra SRAM): Zone A expands dynamically up
-/// to 4 KiB while idle/alongside compact apps, and automatically yields back to Zone B via
+/// Partition of the fixed 6.5 KiB `TRANSIENT_ARENA` (0 B extra SRAM): Zone A expands dynamically up
+/// to 4.5 KiB while idle/alongside compact apps, and automatically yields back to Zone B via
 /// `BgManager::reclaim_for_foreground()` whenever a larger foreground app launches.
-pub const ZONE_A_MAX_BYTES: usize = 4096;
+pub const ZONE_A_MAX_BYTES: usize = 4608;
 
 #[repr(align(8))]
 pub struct AlignedArena(pub [u32; TRANSIENT_ARENA_WORDS]);

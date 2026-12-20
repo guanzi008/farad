@@ -4,7 +4,7 @@ author = "FARAD-OS"
 runtime = "paged"
 page_size = 2048
 cache_blocks = 0
-root_max = 2560
+root_max = 2816
 icon = "HOME"
 caps = [
     "DISPLAY_DIRECT",
