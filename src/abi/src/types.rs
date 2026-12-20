@@ -2053,6 +2053,8 @@ pub const NOTIFY_FLAG_ACTION: u8 = 1 << 4;
 pub const NOTIFY_FLAG_STICKY: u8 = 1 << 5;
 /// Render a minimalist progress bar in `notifyd.dmn` using `action_arg[0]` (`0..=100`%).
 pub const NOTIFY_FLAG_PROGRESS: u8 = 1 << 6;
+/// Render a prominent 16×16 hero icon on the left side of the notification card (e.g. USB).
+pub const NOTIFY_FLAG_BIG_ICON: u8 = 1 << 7;
 
 /// Fixed-geometry `64 B` (`2^6`) zero-copy push notification packet sent via `Op::Ipc (SEND)`.
 #[repr(C)]

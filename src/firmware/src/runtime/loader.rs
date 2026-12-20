@@ -361,11 +361,16 @@ fn load_krx_into_slot(
         {
             // Dynamically reclaim evictable Zone A daemons/caches to satisfy foreground RAM demand.
             let needed = summary.exec().map_or(crate::data::arena::TRANSIENT_ARENA_BYTES, |e| {
-                if e.page_size > 0 {
+                let base = if e.page_size > 0 {
                     (((e.got_offset as usize) + 7) & !7).saturating_add(e.page_size as usize)
                 } else {
                     e.payload_size as usize
-                }
+                };
+                base.max(
+                    (e.min_stack_bytes as usize)
+                        .saturating_add(e.min_heap_bytes as usize)
+                        .saturating_add(64),
+                )
             });
             zone_a_off = BgManager::reclaim_for_foreground(needed);
             validate_with_seal(
