@@ -1834,6 +1834,13 @@ pub const RF_PROF_SQUELCH_OPEN: u8 = 1 << 2;
 pub const RF_PROF_ZERO_IF: u8 = 1 << 3;
 pub const RF_PROF_MONO: u8 = 1 << 4;
 pub const RF_PROF_SOFT_MUTE_LOW: u8 = 1 << 5;
+/// Route demodulator output to the capture bus while keeping the speaker PA muted.
+pub const RF_PROF_SILENT_PA: u8 = 1 << 6;
+
+pub const RF_SQL_DEFAULT: u8 = 0;
+pub const RF_SQL_FORCE_OPEN: u8 = 1;
+pub const RF_SQL_CARRIER: u8 = 2;
+pub const RF_SQL_RSSI_ONLY: u8 = 3;
 
 /// Declarative, chip-agnostic physical RF frontend profile (`16 B`, $2^4$ aligned).
 ///
@@ -1920,6 +1927,17 @@ impl KrxRfProfile {
         agc: RF_AGC_MANUAL_0 + 2,
         audio_route: RF_ROUTE_MUTED,
         flags: RF_PROF_AFC_OFF,
+        ..Self::EMPTY
+    };
+
+    /// Zero-cost preset: silent raw FM discriminator capture (12.5 kHz, no de-emphasis/HPF, AFC off, silent speaker PA).
+    pub const SILENT_CAPTURE: Self = Self {
+        mode: RF_MODE_FM,
+        bandwidth: RF_BW_NARROW_12K5,
+        agc: RF_AGC_AUTO_FM,
+        af_filter: RF_AF_FILT_BYPASS_ALL,
+        audio_route: RF_ROUTE_DISCRIMINATOR,
+        flags: RF_PROF_AFC_OFF | RF_PROF_SQUELCH_OPEN | RF_PROF_SILENT_PA,
         ..Self::EMPTY
     };
 

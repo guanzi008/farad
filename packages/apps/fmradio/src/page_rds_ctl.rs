@@ -7,11 +7,10 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
+use kern_sdk::{KrxApiTable, KrxRfProfile, Op, TUNER_OP_SET_CFG, krx_entry, prop, sub};
 use shared::*;
 
-const BW_NARROW_12K5: usize = 0; // Bandwidth::Narrow12k5 (±5.5 kHz passband fits ±2.4 kHz RDS + small deviation!)
-const AF_MODE_FM: u8 = 1; // AfType::Fm (stable BK4829 FM discriminator; mode 4 is unstable on BK4829!)
+const BW_NARROW_12K5: usize = 0; // Bandwidth::Narrow12k5 (±5.5 kHz passband fits ±2.4 kHz RDS)
 
 fn delay_us(api: &KrxApiTable, us: usize) {
     let _ = api.call_op(Op::SysCtl, sub::sys_ctl::DELAY_US as usize, us, 0);
@@ -33,8 +32,7 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, mode: u8) {
     if st.rds_on != 0 || mode >= 3 {
         if st.rds_on != 0 {
             let _ = api.call_op(Op::Aud, sub::aud::CAP_STOP as usize, 0, 0);
-            let _ = api.prop_set(prop::RF_MONITOR, 0);
-            let _ = api.prop_set(prop::RF_AF_MODE, 0);
+            let _ = api.call_op(Op::RfTune, sub::rf_tune::PROFILE as usize, 0, 0);
             if mode != 4 {
                 set_audio_iso(api, st, false);
             }
@@ -95,9 +93,15 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, mode: u8) {
         st.rds_on = 2;
     }
 
-    let _ = api.prop_set(prop::RF_MONITOR, 1);
-    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_FM);
-    let _ = api.prop_set(prop::AUD_PATH, 0);
+    // Apply orthogonal declarative RF profile: 12.5 kHz flat raw discriminator, AFC off,
+    // squelch forced open, and speaker PA kept silent for clean PA4 ADC capture.
+    let prof = KrxRfProfile::SILENT_CAPTURE;
+    let _ = api.call_op(
+        Op::RfTune,
+        sub::rf_tune::PROFILE as usize,
+        (&prof as *const KrxRfProfile) as usize,
+        0,
+    );
     let _ = api.call_op(Op::Aud, sub::aud::CAP_START as usize, 10500, 0);
 }
 

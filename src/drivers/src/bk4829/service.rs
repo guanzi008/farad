@@ -21,6 +21,10 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfChannel for Bk4829<'a, B> {
             }
             self.set_af(AfType::Mute);
         }
+        self.silent_pa = false;
+        self.write_reg(0x2B, 0x0000);
+        self.rmw_reg_bit(REG_AFC, 1 << 4, false);
+        self.write_reg(REG_IF_COEFF, 0x2AAB);
         self.set_rx_frequency(config.effective_rx_freq());
         <Self as kernel::service::radio::RfModulation>::set_bandwidth(self, config.bandwidth());
         <Self as kernel::service::radio::RfModulation>::set_modulation(
@@ -244,11 +248,31 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
         if p.deviation_hz != 0 {
             self.update_reg_bits(REG_MODULATION, 0x0FFF, p.deviation_hz / 100);
         }
-        if p.demod_tap != 0 || p.audio_route == ::abi::RF_ROUTE_MUTED {
-            <Self as kernel::service::RadioService>::set_af_mode_raw(
-                self,
-                p.demod_tap.saturating_sub(1),
-            );
+        if p.squelch_mode == ::abi::RF_SQL_RSSI_ONLY {
+            self.write_reg(REG_SQL_GLITCH_CLOSE, 0x00FF);
+            self.write_reg(REG_SQL_GLITCH_OPEN, 0x00FF);
+            self.write_reg(REG_SQL_NOISE, 0x7F7F);
+        }
+        self.silent_pa = (p.flags & ::abi::RF_PROF_SILENT_PA) != 0;
+        if self.silent_pa {
+            self.bus.disable();
+        }
+        let tap = if p.demod_tap != 0 {
+            Some(p.demod_tap - 1)
+        } else {
+            match p.audio_route {
+                ::abi::RF_ROUTE_DISCRIMINATOR => Some(AfType::Byp as u8),
+                ::abi::RF_ROUTE_BASEBAND => Some(if p.mode == ::abi::RF_MODE_AM {
+                    AfType::Am as u8
+                } else {
+                    AfType::Byp as u8
+                }),
+                ::abi::RF_ROUTE_MUTED => Some(AfType::Mute as u8),
+                _ => None,
+            }
+        };
+        if let Some(m) = tap {
+            <Self as kernel::service::RadioService>::set_af_mode_raw(self, m);
         }
     }
 
@@ -571,7 +595,7 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAudioPath for Bk4829<'a, B> {
             {
                 self.bus.disable();
             }
-        } else if self.read_reg(REG_AF_LEVEL) & 0x000F != 0 {
+        } else if !self.silent_pa && (self.read_reg(REG_AF_LEVEL) & 0x000F) != 0 {
             crate::audio::AudioAmplifier::<B>::clear_hangover();
             self.bus.enable();
         }
@@ -905,17 +929,23 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RadioService for Bk4829<'a, B> {
     }
 
     fn set_af_mode_raw(&mut self, mode: u8) {
-        const AF_LUT: [AfType; 8] = [
+        const AF_LUT: [AfType; 10] = [
             AfType::Mute,
             AfType::Fm,
-            AfType::Mute,
-            AfType::Mute,
+            AfType::Alarm,
+            AfType::Beep,
             AfType::Baseband1,
             AfType::Baseband2,
-            AfType::Mute,
+            AfType::Ctco,
             AfType::Am,
+            AfType::Fsko,
+            AfType::Byp,
         ];
-        self.set_af(AF_LUT.get(mode as usize).copied().unwrap_or(AfType::Mute));
+        let af = AF_LUT.get(mode as usize).copied().unwrap_or(AfType::Mute);
+        if af != AfType::Mute {
+            self.active_demod_af = af;
+        }
+        self.set_af(af);
     }
 
     fn set_agc_enabled(&mut self, enabled: bool) {

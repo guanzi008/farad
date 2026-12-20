@@ -104,6 +104,7 @@ pub struct Bk4829<'a, B> {
     pub(crate) tone_gain: u8,
     pub(crate) active_demod_af: AfType,
     pub(crate) rx_demod_active: bool,
+    pub(crate) silent_pa: bool,
     pub(crate) squelch_level: u8,
     pub(crate) squelch_open: bool,
     pub(crate) subaudible_matched: bool,
@@ -418,7 +419,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.restore_af_level();
         let unmuted = self.rx_demod_active && self.is_squelch_open();
         self.apply_demod_af(unmuted);
-        if unmuted {
+        if unmuted && !self.silent_pa {
             crate::audio::AudioAmplifier::<B>::clear_hangover();
             self.bus.enable();
         } else if crate::audio::AudioAmplifier::<B>::is_ext_path_held() {
@@ -895,6 +896,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
             tone_gain: 24,
             active_demod_af: AfType::Fm,
             rx_demod_active: false,
+            silent_pa: false,
             calib: None,
             current_freq_hz: 144_000_000,
             squelch_level: 4,

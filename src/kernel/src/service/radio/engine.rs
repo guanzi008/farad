@@ -369,7 +369,15 @@ impl<R> Radio<R> {
             muted && !voice_ok
         });
 
-        let audio_muted = if self.monitor {
+        let prof_force_open = self.profile_owner != 0
+            && ((self.active_profile.flags & ::abi::RF_PROF_SQUELCH_OPEN) != 0
+                || self.active_profile.squelch_mode == ::abi::RF_SQL_FORCE_OPEN);
+        let prof_muted = self.profile_owner != 0
+            && self.active_profile.audio_route == ::abi::RF_ROUTE_MUTED;
+
+        let audio_muted = if prof_muted {
+            true
+        } else if self.monitor || prof_force_open {
             false
         } else if claim_mutes || !self.carrier_open || self.ste_muted {
             true

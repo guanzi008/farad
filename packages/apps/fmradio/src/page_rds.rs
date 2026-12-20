@@ -5,10 +5,8 @@
 
 mod shared;
 
-use kern_sdk::{KrxApiTable, Op, krx_entry, prop, sub};
+use kern_sdk::{KrxApiTable, Op, krx_entry, sub};
 use shared::*;
-
-const AF_MODE_FM: u8 = 1; // AfType::Fm (stable BK4829 FM discriminator; mode 4 is unstable on BK4829!)
 
 /// Exact EN 50067 RDS CRC-10 remainder (`word26 mod g(x)`, `g(x) = 0x5B9`).
 /// Matches raw offset words directly: A=0x0FC, B=0x198, C=0x168, D=0x1B4.
@@ -173,9 +171,6 @@ fn poll_pcm_rds(api: &KrxApiTable, st: &mut FmState) {
     if st.rds_on == 0 {
         return;
     }
-
-    let _ = api.prop_set(prop::RF_AF_MODE, AF_MODE_FM);
-    let _ = api.prop_set(prop::AUD_PATH, 0);
 
     let mut buf = [0i16; 60]; // 12-sample overlap carry + 48 new samples (120 B stack)
     let mut period_q4 = (st.rds_prev_s as i32).clamp(108, 148);
