@@ -196,8 +196,6 @@ impl LauncherApp {
             {
                 cat.begin_window(crate::services::storage_mut(), app_lo);
             }
-            let fs = crate::services::storage_mut();
-            while cat.hydrate_one(fs) {}
         }
     }
 

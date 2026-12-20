@@ -5,7 +5,7 @@
 //! and caches entries for the OS launcher and Settings manager.
 
 use kernel::runtime::KrxExecType;
-#[cfg(feature = "filesystem")]
+#[cfg(all(feature = "filesystem", any(test, not(feature = "krx_native"))))]
 use kernel::runtime::KrxPreamble;
 use utils::format::InlineStr;
 
@@ -260,6 +260,7 @@ impl PackageCatalog {
     /// Lazily reads and parses the KRX header for at most ONE unhydrated entry in the window.
     /// Returns `true` if work was performed (caller should redraw / schedule next idle tick).
     #[cfg(feature = "filesystem")]
+    #[cfg(any(test, not(feature = "krx_native")))]
     #[inline(never)]
     pub fn hydrate_one<D: kernfs::BlockDevice>(
         &mut self,
@@ -340,7 +341,7 @@ impl PackageCatalog {
     ) {
     }
 
-    #[cfg(not(feature = "filesystem"))]
+    #[cfg(any(not(feature = "filesystem"), all(feature = "krx_native", not(test))))]
     pub fn hydrate_one<D: kernfs::BlockDevice>(
         &mut self,
         _filesystem: &mut kernfs::KernFS<'_, D>,
