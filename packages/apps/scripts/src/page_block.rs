@@ -42,10 +42,16 @@ fn step_block(st: &mut ScriptState) -> u32 {
                 patch_chain(st, b);
             } else if k == CF_WHILE || k == CF_FOR {
                 if k == CF_FOR {
-                    emit2(st, OP_LOAD, c);
-                    emit(st, OP_PUSH_1);
+                    let ivar = c & 0x0F;
+                    let step_v = c >> 4;
+                    emit2(st, OP_LOAD, ivar);
+                    if step_v != 0 {
+                        emit2(st, OP_LOAD, step_v);
+                    } else {
+                        emit(st, OP_PUSH_1);
+                    }
                     emit(st, OP_ADD);
-                    emit2(st, OP_STORE, c);
+                    emit2(st, OP_STORE, ivar);
                 }
                 emit_op16(st, OP_JMP, a);
                 patch_here(st, b);

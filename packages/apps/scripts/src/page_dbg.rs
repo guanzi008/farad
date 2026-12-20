@@ -1,87 +1,22 @@
-//! P1 v2 Block 9 (`PAGE_DBG`): Console Renderer & Native Lua Error/Debug Dialog (`<= 2,048 B`).
+//! P1 v2 Block 9 (`PAGE_DBG`): Script Console Renderer (`<= 2,048 B`).
 #![no_std]
 #![no_main]
 
 mod shared;
 
-use kern_sdk::util::draw_key_badge;
 use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, Op, krx_entry,
+    ALIGN_CENTER, ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry,
     nth_packed_slice,
 };
 use shared::*;
-
-const ERR_MSGS: &[u8] = b"\
-Script error\0Bytecode full\0Too many vars\0Unknown func\0Syntax error\0\
-Unclosed block\0Expected ')'\0Too many funcs\0Max nesting\0\
-Stack overflow\0Divide by zero\0Perm denied\0Call depth max\0Unclosed str\0";
-
-#[inline(never)]
-fn render_err_dialog(api: &KrxApiTable, st: &mut ScriptState) {
-    let is_cmp = st.cmp_err != 0 && (st.cmp_err <= 8 || st.cmp_err == ERR_UNCLOSED_STR);
-    if is_cmp {
-        st.err_line = line_at_pos(st, st.cmp_pos);
-    } else if st.err_line == 0 {
-        st.err_line = line_for_pc(st, st.pc.saturating_sub(1));
-    }
-
-    // Rounded error dialog frame (x=4..124, y=11..51) with inverted title bar
-    api.draw_rect(4, 11, 120, 40, COLOR_FILL);
-    api.fill_rect(4, 11, 120, 9, COLOR_FILL);
-    api.clear_corners(4, 11, 120, 40);
-
-    let mut hdr = [0u8; 20];
-    let has_ln = st.err_line > 0;
-    let p = copy_bytes(&mut hdr, 0, if has_ln { b"ERR  Ln " } else { b"ERR  PC:" });
-    let p = push_u16_dec(&mut hdr, p, if has_ln { st.err_line as u16 } else { st.pc }, 1);
-    api.draw_text(8, 18, subslice(&hdr, 0, p), FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
-
-    let msg = nth_packed_slice(ERR_MSGS, st.cmp_err.min(13));
-    api.draw_text(8, 29, msg, FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-
-    // Show offending source line snippet (both compile and mapped runtime errors) or VM state
-    if has_ln {
-        let target = st.err_line - 1;
-        let mut cur = 0u8;
-        let mut s = 0usize;
-        let slen = st.src_len as usize;
-        while s < slen && cur < target {
-            if byte_at(&st.src, s) == b'\n' {
-                cur += 1;
-            }
-            s += 1;
-        }
-        let mut e = s;
-        while e < slen && byte_at(&st.src, e) != b'\n' {
-            e += 1;
-        }
-        api.draw_text(
-            8,
-            40,
-            subslice(&st.src, s, (s + 24).min(e)),
-            FONT_TOMTHUMB,
-            COLOR_FILL,
-            ALIGN_LEFT,
-        );
-    } else {
-        let mut dbg = [0u8; 20];
-        let dp = copy_bytes(&mut dbg, 0, b"SP:");
-        let dp = push_u16_dec(&mut dbg, dp, st.sp as u16, 1);
-        let dp = copy_bytes(&mut dbg, dp, b"  VARS:");
-        let dp = push_u16_dec(&mut dbg, dp, st.var_count as u16, 1);
-        api.draw_text(8, 40, subslice(&dbg, 0, dp), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
-    }
-}
 
 fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     if arg.is_null() {
         return 0;
     }
-    let st = unsafe { &mut *(arg as *mut ScriptState) };
+    let st = unsafe { &*(arg as *const ScriptState) };
     const VM_STATES: &[u8] = b"Ready\0Running\0Done\0Error\0";
-    if st.vm_state == VM_ERR {
-        render_err_dialog(api, st);
-    } else if st.con_count == 0 {
+    if st.con_count == 0 {
         api.draw_text(
             64,
             32,
@@ -113,18 +48,14 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     api.fill_rect(0, 54, 128, 10, COLOR_CLEAR);
     api.draw_line(0, 54, 127, 54, COLOR_FILL);
-    if st.vm_state == VM_ERR && st.err_line > 0 {
-        draw_key_badge(api, 2, 56, b"M", b"Fix");
-    } else {
-        api.draw_text(
-            3,
-            61,
-            nth_packed_slice(VM_STATES, st.vm_state.min(3)),
-            FONT_TOMTHUMB,
-            COLOR_FILL,
-            ALIGN_LEFT,
-        );
-    }
+    api.draw_text(
+        3,
+        61,
+        nth_packed_slice(VM_STATES, st.vm_state.min(3)),
+        FONT_TOMTHUMB,
+        COLOR_FILL,
+        ALIGN_LEFT,
+    );
     draw_key_badge_right(
         api,
         126,

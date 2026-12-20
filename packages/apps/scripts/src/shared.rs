@@ -22,6 +22,7 @@ pub const PAGE_BLOCK: u8 = 11;
 pub const PAGE_BI2: u8 = 12;
 pub const PAGE_TOOLBOX: u8 = 13;
 pub const PAGE_BI3: u8 = 14;
+pub const PAGE_ERR: u8 = 15;
 
 pub const VIEW_LIST: u8 = 0;
 pub const VIEW_RUN: u8 = 1;
@@ -257,6 +258,7 @@ pub fn line_for_pc(st: &ScriptState, pc: u16) -> u8 {
     0
 }
 pub const RES_FOR_STEP: u8 = 9;
+pub const RES_COMPOUND: u8 = 10;
 
 pub const MAX_CF: usize = 6;
 pub const MAX_GFX_CMDS: usize = 10;

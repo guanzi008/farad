@@ -140,6 +140,10 @@ fn step_compile(st: &mut ScriptState) -> u32 {
     st.cmp_resume = RES_NONE;
     match res {
         RES_STORE => emit2(st, OP_STORE, st.cmp_slot),
+        RES_COMPOUND => {
+            emit(st, st.cmp_aux as u8);
+            emit2(st, OP_STORE, st.cmp_slot);
+        }
         RES_RET => emit(st, OP_RET),
         RES_POP => emit(st, OP_POP),
         RES_IF => {
@@ -166,13 +170,30 @@ fn step_compile(st: &mut ScriptState) -> u32 {
             let ivar = st.cmp_slot;
             let lim = lookup_var(st, 0xF000 | (ivar as u16));
             emit2(st, OP_STORE, lim);
+            if eat_ch(st, b',') {
+                st.cmp_aux = lim as u16;
+                return need_expr(st, RES_FOR_STEP);
+            }
             skip_kw(st, 0x7798); // do
             let top = st.code_len;
             emit2(st, OP_LOAD, ivar);
             emit2(st, OP_LOAD, lim);
             emit(st, OP_LE);
             let jz_at = emit_jmp0(st, OP_JZ);
-            cf_push(st, CF_FOR, top, jz_at, ivar);
+            cf_push(st, CF_FOR, top, jz_at, ivar & 0x0F);
+        }
+        RES_FOR_STEP => {
+            let ivar = st.cmp_slot;
+            let lim = st.cmp_aux as u8;
+            let step_v = lookup_var(st, 0xE000 | (ivar as u16));
+            emit2(st, OP_STORE, step_v);
+            skip_kw(st, 0x7798); // do
+            let top = st.code_len;
+            emit2(st, OP_LOAD, ivar);
+            emit2(st, OP_LOAD, lim);
+            emit(st, OP_LE);
+            let jz_at = emit_jmp0(st, OP_JZ);
+            cf_push(st, CF_FOR, top, jz_at, (ivar & 0x0F) | (step_v << 4));
         }
         _ => {}
     }
@@ -285,10 +306,26 @@ fn step_compile(st: &mut ScriptState) -> u32 {
             }
             _ => {
                 skip_ws(st, false);
-                if peek(st) == b'=' && peek2(st) != b'=' {
+                let c1 = peek(st);
+                let c2 = peek2(st);
+                if c1 == b'=' && c2 != b'=' {
                     st.cmp_slot = lookup_var(st, h);
                     let _ = eat_ch(st, b'=');
                     return need_expr(st, RES_STORE);
+                }
+                if c2 == b'=' && (c1 == b'+' || c1 == b'-' || c1 == b'*') {
+                    let slot = lookup_var(st, h);
+                    emit2(st, OP_LOAD, slot);
+                    st.cmp_pos += 2;
+                    st.cmp_slot = slot;
+                    st.cmp_aux = if c1 == b'+' {
+                        OP_ADD as u16
+                    } else if c1 == b'-' {
+                        OP_SUB as u16
+                    } else {
+                        OP_MUL as u16
+                    };
+                    return need_expr(st, RES_COMPOUND);
                 }
                 st.cmp_pos = save;
                 return need_expr(st, RES_POP);

@@ -405,14 +405,14 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 let _ = run_pg(api, st, PAGE_GFX, 0);
             } else {
                 api.clear();
-                let (pg, cmd) = if st.view == VIEW_RUN {
-                    (PAGE_DBG, 0)
+                let pg = if st.view == VIEW_RUN {
+                    if st.vm_state == VM_ERR { PAGE_ERR } else { PAGE_DBG }
                 } else if st.view == VIEW_EDIT {
-                    (PAGE_CON_UI, 0)
+                    PAGE_CON_UI
                 } else {
-                    (PAGE_UI, 0)
+                    PAGE_UI
                 };
-                let _ = run_pg(api, st, pg, cmd);
+                let _ = run_pg(api, st, pg, 0);
             }
             1
         }
