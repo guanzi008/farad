@@ -13,10 +13,12 @@ use kern_sdk::{KrxApiTable, Op, krx_entry, sub};
 use shared::*;
 
 const REG_02: usize = 0x02; // Interrupt flags (bit 13 = FSK_RX_DONE, bit 1 = FSK_RX_SYNC)
+const REG_0B: usize = 0x0B; // FSK status (bit 2 = RX_FIFO_NOT_EMPTY, bits 7:6 = sync polarity)
 const REG_0C: usize = 0x0C; // Interrupt status (bit 0 = IRQ pending)
 const REG_30: usize = 0x30; // System power / VCO calibration (0xBFF1 RX)
 const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
 const REG_39: usize = 0x39; // Freq high 16 bits
+const REG_3F: usize = 0x3F; // Interrupt enables (0x3002 = FSK RX sync/fifo/done)
 const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
 const REG_58: usize = 0x58; // FSK mode (0x00C9 = NRZ RX, 2400bps LPF, sync=11, EN=1)
 const REG_59: usize = 0x59; // FSK ctrl (0x4000=RX_FIFO_CLR, 0x1000=RX_EN, 2-byte sync)
@@ -104,6 +106,7 @@ fn feed_rds_bit(st: &mut FmState, shift: &mut u32, bit: u32) {
 fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     if st.rds_on != 0 || force_off {
         if st.rds_on != 0 {
+            rf_wr(api, REG_3F, 0x0000);
             rf_wr(api, REG_59, 0x0000);
             rf_wr(api, REG_58, 0x0000);
             rf_wr(api, REG_43, st.rds_saved_r43);
@@ -151,6 +154,7 @@ fn toggle_rds(api: &KrxApiTable, st: &mut FmState, force_off: bool) {
     }
 
     // Configure BK4829 Hardware FSK Slicer @ exact 2375 bps (2x 1187.5 bps Manchester half-bits)
+    rf_wr(api, REG_3F, 0x3002); // Enable FSK RX sync, FIFO high, and RX done IRQs!
     rf_wr(api, REG_72, 0x5FC9); // 2375.0 * 10.32444
     rf_wr(api, REG_5A, 0xAAAA); // 2-byte alternating Manchester sync trigger
     rf_wr(api, REG_5C, 0x0000); // Raw payload: no header, no CRC
@@ -172,11 +176,15 @@ fn poll_fsk_rds(api: &KrxApiTable, st: &mut FmState) {
     let fmfb_10hz = (base_10hz + (signed_d * 15).clamp(-7500, 7500)).max(6000_000) as u32;
     tune_bk4829_10hz(api, fmfb_10hz, false);
 
-    // 2. Service BK4829 Hardware FSK RX FIFO when a 16-byte raw burst completes
-    if (rf_rd(api, REG_0C) & 1) == 0 { return; }
-    rf_wr(api, REG_02, 0x0000);
-    let irq = rf_rd(api, REG_02);
-    if (irq & 0x2000) == 0 { return; }
+    // 2. Service BK4829 Hardware FSK RX FIFO (check both IRQ and REG_0B RX_FIFO_NOT_EMPTY)
+    let mut ready = (rf_rd(api, REG_0B) & 0x0004) != 0;
+    if (rf_rd(api, REG_0C) & 1) != 0 {
+        rf_wr(api, REG_02, 0x0000);
+        if (rf_rd(api, REG_02) & 0x3000) != 0 {
+            ready = true;
+        }
+    }
+    if !ready { return; }
 
     let mut words = [0u16; 8];
     let mut i = 0usize;
