@@ -16,10 +16,8 @@ const REG_30: usize = 0x30; // System power / VCO calibration (0xBFF1 RX)
 const REG_38: usize = 0x38; // Freq low 16 bits (10 Hz units)
 const REG_39: usize = 0x39; // Freq high 16 bits
 const REG_43: usize = 0x43; // RF/IF bandwidth filter (0x2058 = 6.25 kHz)
-const REG_63: usize = 0x63; // Glitch indicator
 const REG_64: usize = 0x64; // Voice amplitude out (post-demod baseband)
 const REG_65: usize = 0x65; // Ex-noise indicator
-const REG_67: usize = 0x67; // Calibrated RSSI (0.5 dB/step)
 
 #[inline(never)]
 fn rf_rd(api: &KrxApiTable, reg: usize) -> u16 {
@@ -123,23 +121,20 @@ fn sniff_burst(api: &KrxApiTable, st: &mut FmState) {
 
     let noise_lim = st.rds_noise_hi.min(st.rds_noise_lo).saturating_add(18);
     let mut shift = st.rds_shift;
-    let mut prev = st.rds_prev_s;
+    let mut avg = st.rds_prev_s;
     let mut sym = 0u8;
     while sym < 16 {
         delay_us(api, 400);
-        let v0 = rf_rd(api, REG_64);
-        let s0 = v0 ^ (rf_rd(api, REG_63) << 4);
+        let v0 = rf_rd(api, REG_64) & 0x7FFF;
         delay_us(api, 400);
-        let v1 = rf_rd(api, REG_64);
-        let s1 = v1 ^ (rf_rd(api, REG_63) << 4);
+        let v1 = rf_rd(api, REG_64) & 0x7FFF;
         let n_now = (rf_rd(api, REG_65) & 0x007F) as u8;
 
-        let d0 = s0.abs_diff(prev);
-        let d1 = s1.abs_diff(s0);
-        prev = s1;
-        // Report raw BK4829 REG_64 delta or RSSI low byte if voice amp is flat
-        let rssi_lo = (rf_rd(api, REG_67) & 0x01FF) >> 1;
-        st.rds_last_v = d0.max(d1).max(rssi_lo).min(255) as u8;
+        // Track running DC/envelope midpoint of clean REG_64 (no REG_63 XOR scrambling!)
+        let mid = (v0.wrapping_add(v1)) >> 1;
+        avg = ((avg as u32 * 7 + mid as u32) >> 3) as u16;
+        // Show raw REG_64 >> 8 so user can see live post-demod baseband level directly
+        st.rds_last_v = (v1 >> 4).min(255) as u8;
         sym += 1;
 
         // Erasure gate: skip shifting when main-carrier audio bursts spike REG_65
@@ -148,7 +143,10 @@ fn sniff_burst(api: &KrxApiTable, st: &mut FmState) {
         }
         st.rds_syms = st.rds_syms.wrapping_add(1);
 
-        let bit = u32::from(d1 > d0);
+        // Differential bi-phase slice: transition across mid-symbol vs midpoint
+        let s0 = v0 >= avg;
+        let s1 = v1 >= avg;
+        let bit = u32::from(s0 != s1);
         shift = ((shift << 1) | bit) & 0x03FF_FFFF;
 
         let syn = rds_syndrome(shift);
@@ -174,7 +172,7 @@ fn sniff_burst(api: &KrxApiTable, st: &mut FmState) {
         if st.rds_seg_age > 0 { st.rds_seg_age -= 1; }
     }
     st.rds_shift = shift;
-    st.rds_prev_s = prev;
+    st.rds_prev_s = avg;
 }
 
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
