@@ -145,14 +145,14 @@ fn run_page(api: &KrxApiTable, st: &mut FmState, page: u8, op: u8, arg: u8) {
 
 #[inline(never)]
 fn bind_driver(api: &KrxApiTable, st: &mut FmState) {
-    st.has_drv = 1;
     st.drv_wait = 0;
     push_cfg(api, st);
-    let _ = TUNER.call(api, TUNER_OP_OPEN, core::ptr::null());
-    poll_status(api, st);
-    if (6400..=10800).contains(&st.st.freq_10khz) && st.freq_10khz == 9800 {
-        st.freq_10khz = st.st.freq_10khz;
+    if TUNER.call(api, TUNER_OP_OPEN, core::ptr::null()) != Some(0) {
+        api.show_toast(b"FM Error", 1800);
+        let _ = api.launch_pkg_arg(b"", 0);
+        return;
     }
+    st.has_drv = 1;
     let f = st.freq_10khz;
     tune_to(api, st, f);
     st.disp_freq_x16 = (st.freq_10khz as i32) << 4;
@@ -184,6 +184,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         }
         KRX_OP_EXIT => {
             if st.has_drv != 0 {
+                if st.ducked != 0 { st.cfg.mute = 0; }
                 let _ = call_paged(api, PAGE_OPS, st, OPS_SAVE_PRESETS);
                 if st.bg_listen == 0 {
                     let _ = TUNER.call(api, TUNER_OP_CLOSE, core::ptr::null());
@@ -197,11 +198,10 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 let mut dirty = false;
                 if st.has_drv == 0 && st.drv_wait > 0 {
                     st.drv_wait -= 1;
-                    if TUNER.available(api) {
+                    if TUNER.available(api) || st.drv_wait == 0 {
                         bind_driver(api, st);
                         return 1;
                     }
-                    if st.drv_wait == 0 { return 1; }
                 }
                 if st.view_mode == VIEW_SETTINGS {
                     st.tick_div = st.tick_div.wrapping_add(1);

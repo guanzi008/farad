@@ -299,10 +299,10 @@ fn hw_seek(api: &KrxApiTable, st: &mut Bk1080State, packed: usize) -> u32 {
     found
 }
 
-fn hw_open(api: &KrxApiTable, st: &mut Bk1080State) {
+fn hw_open(api: &KrxApiTable, st: &mut Bk1080State) -> u32 {
     if st.open != 0 && st.initialized != 0 {
         apply_cfg_hw(api, st, false);
-        return;
+        return 0;
     }
     if st.open == 0 {
         let gpio = api.call_op(Op::IoBus, sub::io_bus::RF_RD as usize, BK4829_REG_GPIO, 0) as u16;
@@ -319,8 +319,13 @@ fn hw_open(api: &KrxApiTable, st: &mut Bk1080State) {
     }
     if st.initialized == 0 {
         hw_init(api, st);
+        if st.chip_id == 0 || st.chip_id == 0xFFFF {
+            hw_close(api, st);
+            return 1;
+        }
     }
     write_channel(api, st, st.freq_10khz, false);
+    0
 }
 
 #[inline(never)]
@@ -350,7 +355,7 @@ extern "C" fn svc_handler(op: u32, api: *const KrxApiTable, param: *const ()) ->
     let st = st_mut();
     match op {
         types::SVC_OP_PROBE => 1,
-        TUNER_OP_OPEN => { hw_open(api, st); 0 }
+        TUNER_OP_OPEN => hw_open(api, st),
         TUNER_OP_CLOSE => { hw_close(api, st); 0 }
         TUNER_OP_TUNE => {
             st.scanning = 0;
