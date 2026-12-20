@@ -14,38 +14,38 @@ const fn n(freq_hz: u16, duration_ms: u16) -> ToneNote {
 
 #[rustfmt::skip]
 static NOTE_POOL: &[ToneNote] = &[
-    // 0..1: BEEP_TONE (880 Hz, 40ms)
-    n(880, 40),
-    // 1..3: BEEP_CLICK (1200/15 -> 880/25)
-    n(1200, 15), n(880, 25),
-    // 3..6: BEEP_DOUBLE (880/25 -> 0/15 -> 1175/25)
-    n(880, 25), n(0, 15), n(1175, 25),
-    // 6..9: BEEP_WARNING / DIALOG_WARNING (650/40 -> 0/20 -> 650/40)
-    n(650, 40), n(0, 20), n(650, 40),
-    // 9..10: BEEP_SCROLL (1046/20)
-    n(1046, 20),
-    // 10..13: DIALOG_LOCK (1046/25 -> 0/15 -> 659/30)
-    n(1046, 25), n(0, 15), n(659, 30),
-    // 13..16: DIALOG_UNLOCK (659/25 -> 0/15 -> 1046/30)
-    n(659, 25), n(0, 15), n(1046, 30),
-    // 16..17: DIALOG_PROMPT (880/30)
-    n(880, 30),
-    // 17..20: DIALOG_CONFIRM (880/25 -> 0/15 -> 1175/30)
-    n(880, 25), n(0, 15), n(1175, 30),
-    // 20..23: DIALOG_SUCCESS / CHIME_CHARGING (880/25 -> 1109/25 -> 1318/35)
-    n(880, 25), n(1109, 25), n(1318, 35),
-    // 23..26: DIALOG_ERROR (440/40 -> 0/20 -> 330/50)
-    n(440, 40), n(0, 20), n(330, 50),
-    // 26..29: CHIME_USB_CONNECT (880/30 -> 0/15 -> 1318/45)
-    n(880, 30), n(0, 15), n(1318, 45),
-    // 29..32: CHIME_USB_DISCONNECT (1318/30 -> 0/15 -> 880/45)
-    n(1318, 30), n(0, 15), n(880, 45),
-    // 32..36: JINGLE_CHIME
-    n(523, 90), n(659, 90), n(784, 90), n(1046, 280),
-    // 36..38: ROGER_CLASSIC (also fallback)
-    n(500, 60), n(700, 60),
-    // 38..41: ROGER_TINY
-    n(1250, 20), n(0, 10), n(1500, 20),
+    // 0..1: BEEP_TONE (crisp E6, 28ms)
+    n(1318, 28),
+    // 1..3: BEEP_CLICK (tactile A6/10 -> E6/14)
+    n(1760, 10), n(1318, 14),
+    // 3..6: BEEP_DOUBLE (ascending C6 -> F6)
+    n(1046, 20), n(0, 12), n(1397, 24),
+    // 6..9: BEEP_WARNING / DIALOG_WARNING (clear G5 -> D5)
+    n(784, 32), n(0, 18), n(587, 42),
+    // 9..10: BEEP_SCROLL (micro-tick B6, 10ms)
+    n(1976, 10),
+    // 10..13: DIALOG_LOCK (descending fifth E6 -> A5)
+    n(1318, 22), n(0, 12), n(880, 28),
+    // 13..16: DIALOG_UNLOCK (ascending fifth A5 -> E6)
+    n(880, 22), n(0, 12), n(1318, 28),
+    // 16..17: DIALOG_PROMPT (clean D6, 24ms)
+    n(1175, 24),
+    // 17..20: DIALOG_CONFIRM (bright C6 -> G6)
+    n(1046, 20), n(0, 10), n(1568, 28),
+    // 20..23: DIALOG_SUCCESS / CHIME_CHARGING (A-major triad shimmer)
+    n(880, 22), n(1109, 22), n(1318, 40),
+    // 23..26: DIALOG_ERROR (muted descending D5 -> G#4, rattle-free)
+    n(587, 38), n(0, 18), n(415, 52),
+    // 26..29: CHIME_USB_CONNECT (crisp C6 -> G6)
+    n(1046, 22), n(0, 10), n(1568, 38),
+    // 29..32: CHIME_USB_DISCONNECT (gentle G6 -> C6)
+    n(1568, 22), n(0, 10), n(1046, 38),
+    // 32..36: JINGLE_CHIME (bright C6-E6-G6-C7 arpeggio)
+    n(1046, 75), n(1318, 75), n(1568, 75), n(2093, 220),
+    // 36..38: ROGER_CLASSIC (crisp E6 -> A6)
+    n(1318, 40), n(1760, 50),
+    // 38..41: ROGER_TINY (tight G6 -> C7 pip)
+    n(1568, 16), n(0, 8), n(2093, 18),
 ];
 
 /// Return a slice from the core tone pool for a `(offset, len)` descriptor.

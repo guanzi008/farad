@@ -226,7 +226,11 @@ impl<O: BacklightOutput> BacklightController<O> {
         self.mode = mode;
         match mode {
             BacklightMode::Off => {
-                self.turn_off();
+                if self.held_dark {
+                    self.turn_off();
+                } else {
+                    self.start_fade_off();
+                }
             }
             BacklightMode::On => {
                 self.wake();
@@ -236,6 +240,18 @@ impl<O: BacklightOutput> BacklightController<O> {
                     self.elapsed_ms = 0;
                 }
             }
+        }
+    }
+
+    /// Initiate a smooth animated fade-out to level `0` (e.g. sleep or `BacklightMode::Off`).
+    pub fn start_fade_off(&mut self) {
+        self.is_active = false;
+        self.keypad_is_active = false;
+        self.target_level = 0;
+        self.fade_accumulator_ms = 0;
+        if self.held_dark {
+            self.current_level = 0;
+            self.apply_hardware();
         }
     }
 
@@ -292,6 +308,19 @@ impl<O: BacklightOutput> BacklightController<O> {
         self.is_active || self.current_level != self.target_level
     }
 
+    /// True while the PWM duty is actively easing toward `target_level`.
+    #[inline(always)]
+    pub fn is_fading(&self) -> bool {
+        !self.held_dark && self.current_level != self.target_level
+    }
+
+    /// True when Auto-mode backlight has timed out (asleep or fading down to idle).
+    /// Returns `false` in `BacklightMode::Off` so keys are never swallowed when backlight is disabled.
+    #[inline(always)]
+    pub fn is_asleep(&self) -> bool {
+        matches!(self.mode, BacklightMode::Auto(_)) && !self.is_active
+    }
+
     /// Trigger smooth backlight wake-up on key press or system event.
     /// Fades smoothly from `current_level` (0 on cold boot) with no abrupt step-jump.
     pub fn wake(&mut self) {
@@ -316,10 +345,7 @@ impl<O: BacklightOutput> BacklightController<O> {
         match self.mode {
             BacklightMode::Off => {
                 self.is_active = false;
-                self.current_level = 0;
                 self.target_level = 0;
-                self.apply_hardware();
-                return false;
             }
             BacklightMode::On => {
                 self.is_active = true;
@@ -343,11 +369,11 @@ impl<O: BacklightOutput> BacklightController<O> {
                 self.fade_accumulator_ms -= 16;
                 if self.current_level < self.target_level {
                     let diff = self.target_level - self.current_level;
-                    let step = ((diff + 2) >> 2).max(1); // snappy ~150 ms ease-out wake
+                    let step = ((diff + 2) >> 2).max(1); // snappy ~140 ms ease-out wake
                     self.current_level = (self.current_level + step).min(self.target_level);
                 } else {
                     let diff = self.current_level - self.target_level;
-                    let step = ((diff + 7) >> 3).max(1); // silky ~450 ms ease-out dim
+                    let step = ((diff + 5) >> 3).max(1); // silky ~380 ms ease-out dim/off
                     self.current_level = self.current_level.saturating_sub(step).max(self.target_level);
                 }
                 self.apply_hardware();
@@ -360,7 +386,7 @@ impl<O: BacklightOutput> BacklightController<O> {
     }
 
     fn apply_hardware(&mut self) {
-        let level = if self.held_dark || self.mode == BacklightMode::Off {
+        let level = if self.held_dark {
             0
         } else {
             self.current_level.min(DUTY_MAX)
@@ -445,6 +471,22 @@ mod tests {
         bl.set_levels(4, 9);
         assert_eq!(bl.backlight_max, 4);
         assert_eq!(bl.backlight_min, 4);
+
+        // Smooth animated fade-off on BacklightMode::Off (no abrupt snap)
+        bl.set_mode(BacklightMode::On);
+        for _ in 0..20 {
+            bl.tick(16);
+        }
+        assert!(bl.current_level > 0);
+        bl.set_mode(BacklightMode::Off);
+        assert!(bl.is_fading());
+        assert!(bl.current_level > 0, "Off transition should ease down smoothly");
+        for _ in 0..45 {
+            bl.tick(16);
+        }
+        assert!(!bl.is_fading());
+        assert_eq!(bl.current_level, 0);
+        assert_eq!(bl.output.level, 0);
 
         // 3. Perceptual RGB preset distinctness and constant-luminance custom normalization
         #[cfg(feature = "rgb_backlight")]

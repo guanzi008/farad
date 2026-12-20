@@ -189,6 +189,28 @@ fn finish_wake_radio(hw: &mut SystemHardware) {
     hw.radio.wake();
 }
 
+fn fade_out_backlight(hw: &mut SystemHardware) {
+    if is_headless() || !hw.backlight.is_active() {
+        hw.backlight.turn_off();
+        return;
+    }
+    hw.backlight.start_fade_off();
+    let start = py32_hal::delay::millis();
+    let mut last = start;
+    while hw.backlight.is_fading() && py32_hal::delay::millis().wrapping_sub(start) < 220 {
+        py32_hal::wdt::Watchdog::feed();
+        let now = py32_hal::delay::millis();
+        crate::services::tick_tones_on(&mut hw.radio, now);
+        let dt = now.wrapping_sub(last);
+        if dt >= 16 {
+            last = now;
+            hw.backlight.tick(dt.min(50) as u16);
+        }
+        cortex_m::asm::wfi();
+    }
+    hw.backlight.turn_off();
+}
+
 #[inline(never)]
 pub(super) fn handle_deep_sleep_mode(hw: &mut SystemHardware) {
     // Hardened remote-control guard: never sever an active USB-C or RigWire remote link
@@ -197,11 +219,13 @@ pub(super) fn handle_deep_sleep_mode(hw: &mut SystemHardware) {
         return;
     }
 
-    // 1. Play gentle descending power-down cue and drain before clock shutdown
-    crate::services::play_tones_blocking(
+    // 1. Play gentle descending power-down cue while smoothly fading backlight down
+    crate::services::enqueue_tones_on(
         &mut hw.radio,
         MelodyEngine::dialog_notes(DialogSoundType::Lock),
     );
+    fade_out_backlight(hw);
+    crate::radio_state().tone_seq.drain_blocking(&mut hw.radio);
 
     // 2. Shut down power-hungry subsystems and enter chip standby states
     suspend_peripherals(hw, false);
@@ -518,5 +542,47 @@ mod tests {
             );
         }
         assert_eq!(next_stop_sleep_ticks(true, &mut steps), None);
+    }
+
+    #[test]
+    fn monkey_test_stop_hold_to_wake_invariants() {
+        let mut steps = 0u8;
+        let mut streak = 0u8;
+        let mut rng: u32 = 0x570B_BA77;
+        let mut next_u32 = || -> u32 {
+            rng ^= rng << 13;
+            rng ^= rng >> 17;
+            rng ^= rng << 5;
+            rng
+        };
+
+        for step in 0..3000usize {
+            let exit_held = (next_u32() & 3) != 0;
+            if exit_held {
+                streak = streak.saturating_add(1);
+            } else {
+                streak = 0;
+            }
+            match next_stop_sleep_ticks(exit_held, &mut steps) {
+                None => {
+                    assert!(
+                        exit_held && streak >= WAKE_HOLD_STEPS,
+                        "STOP wake fired early at step {step} (streak={streak})"
+                    );
+                    steps = 0;
+                    streak = 0;
+                }
+                Some(ticks) => {
+                    assert!(ticks <= 3500, "STOP ticks must stay safely below IWDG");
+                    if !exit_held {
+                        assert_eq!(steps, 0);
+                        assert_eq!(ticks, LPTIM_IDLE_TICKS);
+                    } else {
+                        assert!(steps < WAKE_HOLD_STEPS);
+                        assert_eq!(ticks, LPTIM_HOLD_TICKS);
+                    }
+                }
+            }
+        }
     }
 }

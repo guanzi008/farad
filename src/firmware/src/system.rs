@@ -308,7 +308,7 @@ fn poll_keypad_tick(hw: &mut SystemHardware, dt: u16) {
         && headless::waiting_escape_release(raw_mask != 0 || hw.key_scanner.is_any_key_down());
     let mut had_event = false;
     let mut woke_from_sleep = false;
-    let display_asleep = !hw.backlight.is_active() && !hw.orchestrator.is_keypad_locked();
+    let display_asleep = hw.backlight.is_asleep() && !hw.orchestrator.is_keypad_locked();
     while let Some((code, state)) = hw.key_scanner.pop_event() {
         // Headless: the matrix keeps being scanned (debounce state stays coherent) but no
         // physical key ever reaches the system; RigWire is the sole source of input.
@@ -447,6 +447,7 @@ struct LoopState {
     last_battery_tick: u32,
     last_key_tick: u32,
     last_ui_tick: u32,
+    last_bl_tick: u32,
     #[cfg(feature = "radio")]
     last_radio_tick: u32,
     #[cfg(feature = "radio")]
@@ -536,8 +537,16 @@ fn poll_periodic_services(
     #[cfg(not(feature = "animations"))]
     let ui_tick_interval = if is_ui_live { 50u32 } else { 100u32 };
 
-    if let Some(delta) = timer_due(&mut ls.last_ui_tick, now, ui_tick_interval) {
+    let bl_period = if hw.backlight.is_fading() {
+        16u32
+    } else {
+        ui_tick_interval
+    };
+    if let Some(delta) = timer_due(&mut ls.last_bl_tick, now, bl_period) {
         hw.backlight.tick(delta as u16);
+    }
+
+    if let Some(delta) = timer_due(&mut ls.last_ui_tick, now, ui_tick_interval) {
         hw.audio.tick(delta as u16);
         gfx::views::repeater::set_tick_dt_ms(delta as u16);
         enqueue_event(Event::Tick);
@@ -582,6 +591,7 @@ pub fn run_system_loop(hw: &mut SystemHardware, adc: Adc, boot_start_ms: u32) ->
             last_battery_tick: t0,
             last_key_tick: t0,
             last_ui_tick: t0,
+            last_bl_tick: t0,
             #[cfg(feature = "radio")]
             last_radio_tick: t0,
             #[cfg(feature = "radio")]
