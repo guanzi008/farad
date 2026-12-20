@@ -358,14 +358,39 @@ impl AppSwapManager {
         }
     }
 
+    /// Explicitly purge both Tier-1 RAM and Tier-2 `/sys/swap/aXX.swp` state (and dedup entry)
+    /// when an application/daemon is permanently killed or uninstalled.
+    pub fn purge_swap(
+        app_id: usize,
+        storage: Option<
+            &mut kernfs::KernFS<'_, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+        >,
+    ) {
+        Self::clear_swap(app_id);
+        unsafe { (*core::ptr::addr_of_mut!(TIER2_DEDUP)).invalidate(app_id & 15) };
+        if let Some(vfs) = storage {
+            let mut pbuf = [0u8; 17];
+            let _ = vfs.remove(format_swap_path(app_id, &mut pbuf));
+        }
+    }
+
+    /// Return `(active_tier1_slots, total_tier1_payload_bytes)`.
+    pub fn stats() -> (u8, u16) {
+        let slots = unsafe { &*core::ptr::addr_of!(SWAP_SLOTS) };
+        let mut cnt = 0u8;
+        let mut bytes = 0u16;
+        for s in slots {
+            if s.is_in_use() {
+                cnt += 1;
+                bytes = bytes.saturating_add(s.header.compressed_len);
+            }
+        }
+        (cnt, bytes)
+    }
+
     /// Total bytes currently occupied by Tier-1 hibernated swap payloads.
     pub fn total_swap_bytes_used() -> usize {
-        let slots = unsafe { &*core::ptr::addr_of!(SWAP_SLOTS) };
-        slots
-            .iter()
-            .filter(|s| s.is_in_use())
-            .map(|s| s.header.compressed_len as usize)
-            .sum()
+        Self::stats().1 as usize
     }
 }
 
@@ -443,5 +468,28 @@ mod tests {
             .expect("Tier-2 decompress");
         assert_eq!(n, 96);
         assert_eq!(dst, src);
+    }
+
+    #[test]
+    fn tier1_lru_capacity_stats_and_purge() {
+        clear_all_tier1();
+        for id in 10..14 {
+            let payload = [id as u8; 24];
+            assert!(AppSwapManager::swap_out(id, &payload).is_ok());
+        }
+        let (cnt, bytes) = AppSwapManager::stats();
+        assert_eq!(cnt as usize, MAX_SWAP_SLOTS);
+        assert!(bytes > 0);
+
+        // RamOnly refuses a 5th distinct app when all 4 Tier-1 slots are occupied.
+        assert!(AppSwapManager::swap_out(14, &[0x55u8; 24]).is_err());
+
+        // Purging app 10 frees a Tier-1 slot cleanly.
+        AppSwapManager::purge_swap(10, None);
+        assert!(!AppSwapManager::has_swap(10));
+        assert_eq!(AppSwapManager::stats().0 as usize, MAX_SWAP_SLOTS - 1);
+        assert!(AppSwapManager::swap_out(14, &[0x55u8; 24]).is_ok());
+        assert!(AppSwapManager::has_swap(14));
+        clear_all_tier1();
     }
 }

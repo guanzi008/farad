@@ -239,6 +239,13 @@ impl<const N: usize> SwapDedupTracker<N> {
             self.valid_mask |= 1u32 << idx;
         }
     }
+
+    #[inline(always)]
+    pub fn invalidate(&mut self, idx: usize) {
+        if idx < N && idx < 32 {
+            self.valid_mask &= !(1u32 << idx);
+        }
+    }
 }
 
 #[cfg(test)]

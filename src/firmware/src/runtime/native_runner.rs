@@ -32,7 +32,7 @@ pub const NATIVE_EXEC_BUFFER_WORDS: usize = crate::data::arena::TRANSIENT_ARENA_
 pub const PAGED_CACHE_MAX_BYTES: usize = 4096; // Up to 8 x 512B or 4 x 1024B streamed cache slots
 pub const MICRO_DAEMON_ARENA_BYTES: usize = crate::data::arena::ZONE_A_MAX_BYTES;
 pub const TRANSIENT_SCRATCH_OFFSET: usize = crate::data::arena::TRANSIENT_SCRATCH_OFFSET;
-pub const INLINE_BMAP_CAP: usize = 12;
+pub const INLINE_BMAP_CAP: usize = 8;
 
 #[cfg(feature = "krx_paged")]
 #[repr(C)]

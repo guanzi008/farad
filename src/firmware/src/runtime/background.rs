@@ -832,6 +832,7 @@ pub(crate) mod tests {
     #[test]
     fn zone_a_coexists_with_zone_b_and_reclaims_on_stop() {
         let _guard = BgTestGuard::lock();
+        super::super::native_runner::init_native_slot();
         BgManager::reset();
         assert_eq!(BgManager::active_count(), 0);
         assert_eq!(BgManager::zone_a_used_bytes(), 0);
