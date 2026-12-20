@@ -49,6 +49,7 @@ RELEASE_MODULES: list[tuple[str, str, str]] = [
     ("packages/sys/storage/storage.mod", "/apps/storage.mod", "always"),
     ("packages/sys/sysinfo/sysinfo.mod", "/apps/sysinfo.mod", "always"),
     ("packages/sys/rtc/rtc.mod", "/apps/rtc.mod", "always"),
+    ("packages/sys/dock/dock.mod", "/apps/dock.mod", "always"),
 ]
 
 
