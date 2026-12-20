@@ -15,7 +15,6 @@ fn zero_slice(b: &mut [u8]) {
     while i < b.len() { b[i] = 0; i += 1; }
 }
 
-#[inline(never)]
 fn tune_step(st: &mut FmState, up: bool) {
     if (st.mr_mode != 0 || st.view_mode == VIEW_LIST) && st.preset_count > 0 {
         let n = st.preset_count;
@@ -23,7 +22,7 @@ fn tune_step(st: &mut FmState, up: bool) {
             if st.mr_idx + 1 >= n { 0 } else { st.mr_idx + 1 }
         } else if st.mr_idx == 0 { n - 1 } else { st.mr_idx - 1 };
         if st.mr_idx < st.list_scroll { st.list_scroll = st.mr_idx; }
-        else if st.mr_idx >= st.list_scroll + 5 { st.list_scroll = st.mr_idx - 4; }
+        else if st.mr_idx >= st.list_scroll + 4 { st.list_scroll = st.mr_idx - 3; }
         st.freq_10khz = st.presets[st.mr_idx as usize];
     } else {
         let (bmin, bmax) = band_lim(st.cfg.band);
@@ -43,12 +42,29 @@ fn load_presets(api: &KrxApiTable, st: &mut FmState) {
     {
         return;
     }
+    // Restore persisted last frequency, volume, band, step, audio & standby from FMBC header[10..16].
+    let saved_f = u16::from_le_bytes([rec[10], rec[11]]);
+    if (6400..=10800).contains(&saved_f) {
+        st.freq_10khz = saved_f;
+        st.cfg.volume = rec[12] & 0x0F;
+        st.cfg.band = ((rec[12] >> 4) & 0x07).min(4);
+        st.bg_listen = (rec[12] >> 7) & 1;
+        st.audio_prof = rec[13] & 3;
+        st.cfg.step_10khz = match (rec[13] >> 2) & 3 { 0 => 5, 2 => 20, _ => 10 };
+        st.seek_sens = ((rec[13] >> 4) & 3).min(2);
+        st.standby_en = (rec[13] >> 6) & 1;
+        st.mr_mode = (rec[13] >> 7) & 1;
+        st.cfg.flags = rec[14] & 0x0F;
+        st.cfg.soft_mute_atten = (rec[14] >> 4) & 3;
+        st.poll_mode = ((rec[14] >> 6) & 3).min(2);
+        st.mr_idx = rec[15];
+    }
     let mut idx = 0usize;
     while idx < MAX_PRESETS {
         if api.read_file_at(FM_PATH, (16 + (idx << 4)) as u32, &mut rec) < 16 { break; }
         let f_khz = u32::from_le_bytes([rec[0], rec[1], rec[2], rec[3]]);
         let f_10k = udiv32(api, f_khz, 10) as u16;
-        if (rec[6] & PF_OCCUPIED) != 0 && (6400..=10800).contains(&f_10k) {
+        if (rec[6] & PF_OCCUPIED) != 0 && f_10k >= 6400 && f_10k <= 10800 {
             let n = st.preset_count as usize;
             st.presets[n] = f_10k;
             st.preset_flags[n] = rec[6];
@@ -66,6 +82,14 @@ fn save_presets(api: &KrxApiTable, st: &FmState) {
     let mut rec = [0u8; 16];
     rec[0] = b'F'; rec[1] = b'M'; rec[2] = b'B'; rec[3] = b'C';
     rec[4] = 1; rec[6] = n as u8; rec[8] = 16;
+    let fb = st.freq_10khz.to_le_bytes();
+    rec[10] = fb[0]; rec[11] = fb[1];
+    rec[12] = (st.cfg.volume & 0x0F) | ((st.cfg.band & 7) << 4) | ((st.bg_listen & 1) << 7);
+    let sp = if st.cfg.step_10khz <= 5 { 0 } else if st.cfg.step_10khz >= 20 { 2 } else { 1 };
+    rec[13] = (st.audio_prof & 3) | (sp << 2) | ((st.seek_sens & 3) << 4)
+        | ((st.standby_en & 1) << 6) | ((st.mr_mode & 1) << 7);
+    rec[14] = (st.cfg.flags & 0x0F) | ((st.cfg.soft_mute_atten & 3) << 4) | ((st.poll_mode & 3) << 6);
+    rec[15] = st.mr_idx;
     if !api.write_file(FM_PATH, &rec) { return; }
     let mut i = 0usize;
     while i < n {
@@ -188,7 +212,7 @@ fn handle_digit(st: &mut FmState, d: u8) {
             + (st.input_digits[2] as u16) * 100
             + (st.input_digits[3] as u16) * 10;
         st.input_len = 0;
-        if (6400..=10800).contains(&f) {
+        if f >= 6400 && f <= 10800 {
             st.freq_10khz = f;
             st.need_tune = 1;
         }
@@ -196,7 +220,6 @@ fn handle_digit(st: &mut FmState, d: u8) {
 }
 
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
-    if param.is_null() { return 0; }
     let st = unsafe { &mut *(param as *mut FmState) };
     match op as u8 {
         OPS_LOAD_PRESETS => load_presets(api, st),

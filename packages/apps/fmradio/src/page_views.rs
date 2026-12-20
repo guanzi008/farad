@@ -6,48 +6,27 @@ mod shared;
 
 use kern_sdk::{
     ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB,
-    KRX_CUSTOM_TRAY_ACTIVE, KRX_CUSTOM_TRAY_PERSIST, KRX_ICON_CUSTOM_0, KRX_STATUS_CUSTOM_TITLE,
-    KRX_STATUS_DIVIDER, KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KrxApiTable, TUNER_CFG_MONO,
-    TUNER_ST_STEREO, div_rem_10_u16, krx_entry, nth_packed_slice,
+    KRX_CUSTOM_TRAY_ACTIVE, KRX_CUSTOM_TRAY_PERSIST, KRX_ICON_CUSTOM_0, KRX_STATUS_DIVIDER,
+    KRX_STATUS_HAS_SIGNAL, KRX_STATUS_VISIBLE, KrxApiTable, div_rem_10_u16, krx_entry,
     util::{copy_bytes, push_u16_dec, subslice, udiv32},
 };
 use shared::*;
 
+/// 5x5 iconic broadcast FM wave glyph (fagci-style clean status bar, zero text clutter).
 static FM_ICON_5X5: [u8; 5] = [0b10101, 0b01110, 0b00100, 0b00100, 0b01110];
-
-fn zero_slice(b: &mut [u8]) {
-    let mut i = 0usize;
-    while i < b.len() { b[i] = 0; i += 1; }
-}
 
 fn update_status_bar(api: &KrxApiTable, st: &mut FmState) {
     let sb = &mut st.sb;
-    sb.flags = KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE | KRX_STATUS_HAS_SIGNAL;
+    sb.flags = KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_HAS_SIGNAL;
     let r = st.st.rssi;
     sb.signal_level = u8::from(r >= 12) + u8::from(r >= 24) + u8::from(r >= 38) + u8::from(r >= 54);
     let mut i = 0usize;
     while i < 5 { sb.custom_icon_0[i] = FM_ICON_5X5[i]; i += 1; }
     sb.left_icons[0] = KRX_ICON_CUSTOM_0;
     sb.left_icon_count = 1;
-    sb.title[0] = b'F'; sb.title[1] = b'M'; sb.title[2] = 0;
-
-    zero_slice(&mut sb.center);
-    if st.scanning != 0 || st.spec_scanning != 0 {
-        let _ = copy_bytes(&mut sb.center, 0, b"SCAN");
-    } else if st.mr_mode != 0 && st.preset_count > 0 {
-        let p = copy_bytes(&mut sb.center, 0, b"CH");
-        let _ = push_u16_dec(&mut sb.center, p, st.mr_idx as u16 + 1, 2);
-    } else {
-        let _ = copy_bytes(&mut sb.center, 0, b"VFO");
-    }
-
-    zero_slice(&mut sb.badge);
-    let b_idx = if st.cfg.mute != 0 { 0 }
-        else if (st.cfg.flags & TUNER_CFG_MONO) != 0 { 1 }
-        else if (st.st.flags & TUNER_ST_STEREO) != 0 { 2 }
-        else if st.pilot_latched != 0 { 3 }
-        else { 4 };
-    let _ = copy_bytes(&mut sb.badge, 0, nth_packed_slice(b"MUTE\0MONO\0ST\0st\0--\0", b_idx));
+    sb.title[0] = 0;
+    sb.center[0] = 0;
+    sb.badge[0] = 0;
     sb.tray_icon_id = if st.bg_listen != 0 { KRX_ICON_CUSTOM_0 } else { 0 };
     sb.custom_flags = if st.bg_listen != 0 { KRX_CUSTOM_TRAY_PERSIST | KRX_CUSTOM_TRAY_ACTIVE } else { 0 };
     api.set_status_bar(sb);
@@ -106,6 +85,7 @@ fn draw_spectrum_view(api: &KrxApiTable, st: &FmState) {
     txt(api, 2, 62, subslice(&b, 0, l1), COLOR_FILL, ALIGN_LEFT);
     let l2 = push_u16_dec(&mut b, 0, mx_m, 1);
     txt(api, 126, 62, subslice(&b, 0, l2), COLOR_FILL, ALIGN_RIGHT);
+    txt(api, 64, 62, b"MENU:Scan */#:Pk", COLOR_FILL, ALIGN_CENTER);
 }
 
 #[inline(never)]
@@ -117,12 +97,12 @@ fn draw_list_view(api: &KrxApiTable, st: &FmState) {
     }
     let mut b = [0u8; 22];
     let mut row = 0u8;
-    while row < 5 {
+    while row < 4 {
         let idx = (st.list_scroll + row) as usize;
         if idx >= st.preset_count as usize { break; }
-        let y = 11 + (row as i16) * 10;
+        let y = 11 + (row as i16) * 11;
         let sel = idx == st.mr_idx as usize;
-        if sel { rect(api, 0, y, 128, 9, COLOR_FILL); }
+        if sel { rect(api, 0, y, 128, 10, COLOR_FILL); }
         let fg = if sel { COLOR_CLEAR } else { COLOR_FILL };
 
         let p = push_u16_dec(&mut b, 0, idx as u16 + 1, 2);
@@ -144,13 +124,35 @@ fn draw_list_view(api: &KrxApiTable, st: &FmState) {
         txt(api, 2, y + 7, subslice(&b, 0, p), fg, ALIGN_LEFT);
         row += 1;
     }
+    rect(api, 0, 55, 128, 1, COLOR_FILL);
+    txt(api, 64, 62, b"MENU:Go *:Fav #:Del F:View", COLOR_FILL, ALIGN_CENTER);
+}
+
+fn spec_peak_jump(api: &KrxApiTable, st: &mut FmState, up: bool) {
+    let (bmin, bmax) = band_lim(st.cfg.band);
+    let span = bmax.saturating_sub(bmin).max(1) as u32;
+    let cur_bin = udiv32(api, (st.freq_10khz.saturating_sub(bmin) as u32) << 6, span).min(63) as usize;
+    let mut step = 1usize;
+    while step < SPEC_BINS {
+        let idx = if up { (cur_bin + step) & 63 } else { (cur_bin + 64 - step) & 63 };
+        let v = st.spec[idx];
+        if v >= 16 && v >= st.spec[idx.saturating_sub(1)] && v >= st.spec[(idx + 1).min(63)] {
+            st.freq_10khz = bmin + ((span * (idx as u32)) >> 6) as u16;
+            st.need_tune = 1;
+            return;
+        }
+        step += 1;
+    }
 }
 
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
-    if param.is_null() { return 0; }
     let st = unsafe { &mut *(param as *mut FmState) };
     if op as u8 == VIEWS_UPDATE_SB {
         update_status_bar(api, st);
+        return 1;
+    }
+    if op as u8 == VIEWS_SPEC_PEAK {
+        spec_peak_jump(api, st, st.op_arg != 0);
         return 1;
     }
     api.clear();

@@ -18,13 +18,9 @@ pub const VIEW_VERNIER: u8 = 0;
 pub const VIEW_SPECTRUM: u8 = 1;
 pub const VIEW_LIST: u8 = 2;
 
-// Modal tags
+// Modal tags (flat, zero-nesting flow!)
 pub const MODAL_MAIN: u8 = 1;
-pub const MODAL_STATIONS: u8 = 2;
-pub const MODAL_TUNING: u8 = 3;
-pub const MODAL_AUDIO: u8 = 4;
-pub const MODAL_SYS: u8 = 5;
-pub const MODAL_RENAME: u8 = 6;
+pub const MODAL_RENAME: u8 = 2;
 
 // `page_ops` opcodes
 pub const OPS_LOAD_PRESETS: u8 = 0;
@@ -35,14 +31,16 @@ pub const OPS_DIGIT: u8 = 4;
 pub const OPS_SORT_PRESETS: u8 = 5;
 pub const OPS_TUNE_STEP: u8 = 6; // dir in st.op_arg (1=up, 0=down)
 
-// `page_views` opcodes: 0 = render spectrum/list, 1 = update_status_bar
+// `page_views` opcodes: 0 = render spectrum/list, 1 = update_status_bar, 2 = spec_peak_jump
 pub const VIEWS_RENDER: u8 = 0;
 pub const VIEWS_UPDATE_SB: u8 = 1;
+pub const VIEWS_SPEC_PEAK: u8 = 2;
 
 // `page_menu` opcodes
 pub const MENU_OPEN_MAIN: u8 = 0;
-pub const MENU_HANDLE_MODAL: u8 = 1; // modal tag in st.op_arg, payload in st.op_arg2
+pub const MENU_HANDLE_SEL: u8 = 1; // item index in st.op_arg
 pub const MENU_RENAME_DONE: u8 = 2;
+pub const MENU_LIST_ACTION: u8 = 3; // 0=fav, 1=del, 2=save_cur, 3=start_scan, 4=toggle_mr, 5=cycle_view
 
 // Preset flags (matches `abi::FmStationRecord`)
 pub const PF_OCCUPIED: u8 = 1 << 0;
@@ -84,6 +82,9 @@ pub struct FmState {
     pub need_cfg: u8,
     pub need_save: u8,
     pub need_sort: u8,
+    pub standby_en: u8,    // 1=auto-duck FM when VFO squelch opens!
+    pub ducked: u8,        // 1=currently ducked for incoming VFO RX
+    pub duck_hold: u8,     // hangover ticks before resuming FM
     pub input_digits: [u8; 5],
     pub sleep_sub: u16,    // tick counter within current minute
     pub freq_10khz: u16,

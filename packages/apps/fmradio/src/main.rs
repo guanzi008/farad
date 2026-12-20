@@ -13,10 +13,10 @@ mod shared;
 
 use kern_sdk::{
     KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
-    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, KrxStatusBar, KrxTunerCfg, KrxTunerStatus,
-    MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE, TUNER_BAND_US_EU, TUNER_CFG_SOFT_MUTE_LOW,
-    TUNER_OP_CLOSE, TUNER_OP_GET_STATUS, TUNER_OP_OPEN, TUNER_OP_SEEK, TUNER_OP_SET_CFG,
-    TUNER_OP_TUNE, TUNER_ST_PILOT, key, krx_entry, util::call_paged,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, KrxRadioState, KrxStatusBar, KrxTunerCfg,
+    KrxTunerStatus, MODAL_RESULT_SHEET_SELECTED, MODAL_RESULT_TEXT_DONE, Op, TUNER_BAND_US_EU,
+    TUNER_CFG_SOFT_MUTE_LOW, TUNER_OP_CLOSE, TUNER_OP_GET_STATUS, TUNER_OP_OPEN, TUNER_OP_SEEK,
+    TUNER_OP_SET_CFG, TUNER_OP_TUNE, TUNER_ST_PILOT, key, krx_entry, prop, sub, util::call_paged,
 };
 use shared::*;
 
@@ -46,6 +46,9 @@ static mut STATE: FmState = FmState {
     need_cfg: 0,
     need_save: 0,
     need_sort: 0,
+    standby_en: 1,
+    ducked: 0,
+    duck_hold: 0,
     input_digits: [0; 5],
     sleep_sub: 0,
     freq_10khz: 9800,
@@ -97,9 +100,6 @@ fn push_cfg(api: &KrxApiTable, st: &FmState) {
 fn poll_status(api: &KrxApiTable, st: &mut FmState) {
     if st.has_drv == 0 { return; }
     let _ = TUNER.call(api, TUNER_OP_GET_STATUS, &mut st.st as *mut KrxTunerStatus as *const ());
-    let pilot = (st.st.flags & TUNER_ST_PILOT) != 0;
-    if pilot && st.st.snr >= 4 && st.st.rssi >= 20 { st.pilot_latched = 1; }
-    else if !pilot || st.st.snr < 2 || st.st.rssi < 16 { st.pilot_latched = 0; }
     let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
 }
 
@@ -133,6 +133,13 @@ fn finish_deferred(api: &KrxApiTable, st: &mut FmState) {
     }
 }
 
+#[inline(never)]
+fn run_page(api: &KrxApiTable, st: &mut FmState, page: u8, op: u8, arg: u8) {
+    st.op_arg = arg;
+    let _ = call_paged(api, page, st, op);
+    finish_deferred(api, st);
+}
+
 fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = st_mut();
     match op {
@@ -160,8 +167,11 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             call_paged(api, p, st, 0)
         }
         KRX_OP_EXIT => {
-            if st.has_drv != 0 && st.bg_listen == 0 {
-                let _ = TUNER.call(api, TUNER_OP_CLOSE, core::ptr::null());
+            if st.has_drv != 0 {
+                let _ = call_paged(api, PAGE_OPS, st, OPS_SAVE_PRESETS);
+                if st.bg_listen == 0 {
+                    let _ = TUNER.call(api, TUNER_OP_CLOSE, core::ptr::null());
+                }
             }
             0
         }
@@ -170,9 +180,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             if ev.kind == KRX_EV_TICK {
                 let mut dirty = false;
                 if st.scanning != 0 || st.spec_scanning != 0 {
-                    let op = if st.scanning != 0 { OPS_SCAN_STEP } else { OPS_SPEC_STEP };
-                    let _ = call_paged(api, PAGE_OPS, st, op);
-                    finish_deferred(api, st);
+                    run_page(api, st, PAGE_OPS, if st.scanning != 0 { OPS_SCAN_STEP } else { OPS_SPEC_STEP }, 0);
                     dirty = true;
                 }
                 let diff = ((st.freq_10khz as i32) << 4) - st.disp_freq_x16;
@@ -188,9 +196,33 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         if st.sleep_min == 0 {
                             st.cfg.mute = 1;
                             push_cfg(api, st);
-                            let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
                         }
                         dirty = true;
+                    }
+                }
+                // RF Standby Auto-Duck: pause FM cleanly when VFO squelch opens, resume after 2s hangover
+                if st.has_drv != 0 && st.standby_en != 0 && st.scanning == 0 && st.spec_scanning == 0 {
+                    let mut rs = unsafe { core::mem::MaybeUninit::<KrxRadioState>::uninit().assume_init() };
+                    let _ = api.call_op(Op::RfVfo, sub::rf_vfo::STATE as usize, &mut rs as *mut KrxRadioState as usize, 0);
+                    if rs.squelch_open != 0 {
+                        if st.ducked == 0 {
+                            st.ducked = 1;
+                            st.cfg.mute = 1;
+                            push_cfg(api, st);
+                            let _ = api.prop_set(prop::RF_AF_MODE, 1);
+                            dirty = true;
+                        }
+                        st.duck_hold = 40;
+                    } else if st.ducked != 0 {
+                        if st.duck_hold > 0 {
+                            st.duck_hold -= 1;
+                        } else {
+                            st.ducked = 0;
+                            let _ = api.prop_set(prop::RF_AF_MODE, 0);
+                            st.cfg.mute = 0;
+                            push_cfg(api, st);
+                            dirty = true;
+                        }
                     }
                 }
                 if st.has_drv != 0 && st.scanning == 0 && st.spec_scanning == 0 && st.poll_mode != 0 {
@@ -204,15 +236,11 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             }
             if ev.kind == KRX_EV_MODAL {
                 if ev.key == MODAL_RENAME && ev.flags == MODAL_RESULT_TEXT_DONE {
-                    let _ = call_paged(api, PAGE_MENU, st, MENU_RENAME_DONE);
-                    finish_deferred(api, st);
+                    run_page(api, st, PAGE_MENU, MENU_RENAME_DONE, 0);
                     return 1;
                 }
-                if ev.flags == MODAL_RESULT_SHEET_SELECTED {
-                    st.op_arg = ev.key;
-                    st.op_arg2 = ev.payload as u8;
-                    let _ = call_paged(api, PAGE_MENU, st, MENU_HANDLE_MODAL);
-                    finish_deferred(api, st);
+                if ev.key == MODAL_MAIN && ev.flags == MODAL_RESULT_SHEET_SELECTED {
+                    run_page(api, st, PAGE_MENU, MENU_HANDLE_SEL, ev.payload as u8);
                     return 1;
                 }
                 return 0;
@@ -220,9 +248,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             if st.has_drv == 0 { return 0; }
             if ev.kind == KRX_EV_ENCODER {
                 st.scanning = 0; st.spec_scanning = 0; st.input_len = 0;
-                st.op_arg = u8::from((ev.payload as i32) >= 0);
-                let _ = call_paged(api, PAGE_OPS, st, OPS_TUNE_STEP);
-                finish_deferred(api, st);
+                run_page(api, st, PAGE_OPS, OPS_TUNE_STEP, u8::from((ev.payload as i32) >= 0));
                 return 1;
             }
             if ev.kind == KRX_EV_KEY && (ev.payload == 0 || ev.payload == 2) {
@@ -235,9 +261,7 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 match ev.key {
                     key::UP | key::DOWN => {
                         st.input_len = 0;
-                        st.op_arg = u8::from(ev.key == key::UP);
-                        let _ = call_paged(api, PAGE_OPS, st, OPS_TUNE_STEP);
-                        finish_deferred(api, st);
+                        run_page(api, st, PAGE_OPS, OPS_TUNE_STEP, u8::from(ev.key == key::UP));
                         return 1;
                     }
                     key::SIDE1 | key::SIDE2 => {
@@ -248,17 +272,16 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         return 1;
                     }
                     key::F if ev.payload == 0 => {
-                        st.op_arg = MODAL_SYS; st.op_arg2 = 0;
-                        let _ = call_paged(api, PAGE_MENU, st, MENU_HANDLE_MODAL);
-                        finish_deferred(api, st);
+                        run_page(api, st, PAGE_MENU, MENU_LIST_ACTION, 5);
                         return 1;
                     }
                     key::STAR | key::HASH => {
-                        if ev.payload == 2 {
-                            st.op_arg = if ev.key == key::STAR { MODAL_STATIONS } else { MODAL_TUNING };
-                            st.op_arg2 = if ev.key == key::STAR { 5 } else { 0 };
-                            let _ = call_paged(api, PAGE_MENU, st, MENU_HANDLE_MODAL);
-                            finish_deferred(api, st);
+                        if st.view_mode == VIEW_LIST {
+                            run_page(api, st, PAGE_MENU, MENU_LIST_ACTION, u8::from(ev.key == key::HASH));
+                        } else if st.view_mode == VIEW_SPECTRUM {
+                            run_page(api, st, PAGE_VIEWS, VIEWS_SPEC_PEAK, u8::from(ev.key == key::HASH));
+                        } else if ev.payload == 2 {
+                            run_page(api, st, PAGE_MENU, MENU_LIST_ACTION, if ev.key == key::STAR { 3 } else { 4 });
                         } else {
                             let arg = usize::from(ev.key == key::HASH) | ((st.cfg.seek_rssi_th as usize) << 8);
                             if let Some(f) = TUNER.call(api, TUNER_OP_SEEK, arg as *const ()) {
@@ -269,19 +292,24 @@ fn entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         return 1;
                     }
                     key::MENU if ev.payload == 0 => {
-                        let _ = call_paged(api, PAGE_MENU, st, MENU_OPEN_MAIN);
+                        if st.view_mode == VIEW_LIST {
+                            st.view_mode = VIEW_VERNIER;
+                            st.mr_mode = 1;
+                        } else if st.view_mode == VIEW_SPECTRUM {
+                            st.spec_idx = 0;
+                            st.spec_scanning = 1;
+                        } else {
+                            let _ = call_paged(api, PAGE_MENU, st, MENU_OPEN_MAIN);
+                        }
                         return 1;
                     }
                     key::KEY0 if ev.payload == 2 => {
                         st.cfg.mute ^= 1;
                         push_cfg(api, st);
-                        let _ = call_paged(api, PAGE_VIEWS, st, VIEWS_UPDATE_SB);
                         return 1;
                     }
                     k @ key::KEY0..=key::KEY9 if ev.payload == 0 => {
-                        st.op_arg = k - key::KEY0;
-                        let _ = call_paged(api, PAGE_OPS, st, OPS_DIGIT);
-                        finish_deferred(api, st);
+                        run_page(api, st, PAGE_OPS, OPS_DIGIT, k - key::KEY0);
                         return 1;
                     }
                     _ => {}
