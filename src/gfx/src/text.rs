@@ -46,7 +46,7 @@ pub fn has_localize_hook() -> bool {
 /// already-localized `LOC_SCRATCH` slices (100% idempotent, zero double lookups).
 pub fn localize<'a>(key: &'a str, prefer_short: bool, out: &'a mut [u8]) -> &'a str {
     let bytes = key.as_bytes();
-    if bytes.is_empty()
+    if bytes.len() <= 1
         || bytes.as_ptr() == out.as_ptr()
         || !bytes[0].is_ascii_alphabetic()
     {
