@@ -362,6 +362,24 @@ impl StatusBar {
     }
 }
 
+#[inline(never)]
+fn draw_glyph_row(
+    canvas: &mut Canvas,
+    mut x: i16,
+    min_x: i16,
+    right_limit: i16,
+    glyphs: &[crate::icons::StatusGlyph],
+) -> i16 {
+    for glyph in glyphs {
+        let w = glyph.width() as i16;
+        if x >= min_x && x + w <= right_limit {
+            crate::icons::draw_status_glyph(canvas, x, 0, glyph, Color::Fill);
+        }
+        x += w + STATUS_ITEM_SPACING;
+    }
+    x
+}
+
 pub fn draw_status_bar_layout(
     canvas: &mut Canvas,
     config: &kernel::app::StatusBarConfig<'_>,
@@ -388,13 +406,7 @@ pub fn draw_status_bar_layout(
                 text::draw_str_max_x(canvas, left_x, 4, s, &TOMTHUMB, Color::Fill, right_limit) + 2;
         }
     }
-    for glyph in config.left_icons {
-        let w = glyph.width() as i16;
-        if left_x + w < right_limit {
-            crate::icons::draw_status_glyph(canvas, left_x, 0, glyph, Color::Fill);
-            left_x += w + STATUS_ITEM_SPACING;
-        }
-    }
+    left_x = draw_glyph_row(canvas, left_x, 0, right_limit - 1, config.left_icons);
 
     let center_str = config.center_text.unwrap_or("");
     let text_w = if center_str.is_empty() {
@@ -410,18 +422,12 @@ pub fn draw_status_bar_layout(
 
     if total_w > 0 {
         let ideal_x = 64i16 - (total_w >> 1);
-        let mut cur_x = if ideal_x >= left_x && ideal_x + total_w <= right_limit {
+        let cur_x = if ideal_x >= left_x && ideal_x + total_w <= right_limit {
             ideal_x
         } else {
             left_x + ((right_limit - left_x - total_w).max(0) >> 1)
         };
-        for glyph in config.center_icons {
-            let w = glyph.width() as i16;
-            if cur_x >= left_x && cur_x + w <= right_limit {
-                crate::icons::draw_status_glyph(canvas, cur_x, 0, glyph, Color::Fill);
-            }
-            cur_x += w + STATUS_ITEM_SPACING;
-        }
+        let cur_x = draw_glyph_row(canvas, cur_x, left_x, right_limit, config.center_icons);
         if text_w > 0 && cur_x < right_limit {
             text::draw_str_max_x(
                 canvas,
