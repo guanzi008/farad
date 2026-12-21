@@ -386,9 +386,9 @@ impl BatteryDriver {
                     // pack still triggers low/critical protection instead of freezing forever.
                     let r_mohm = self.internal_res_m_ohm.max(100) as u32;
                     let sag_comp = match periph.tx_power_level {
-                        0 => r_mohm >> 1,              // 0.5 A * R
-                        1 => r_mohm,                   // 1.0 A * R
-                        _ => r_mohm + (r_mohm >> 1),   // 1.5 A * R
+                        0 => r_mohm >> 1,            // 0.5 A * R
+                        1 => r_mohm,                 // 1.0 A * R
+                        _ => r_mohm + (r_mohm >> 1), // 1.5 A * R
                     };
                     let ir_comp_mv = raw_mv.saturating_add(sag_comp as u16);
                     if ir_comp_mv < self.pre_tx_ocv {
@@ -692,7 +692,9 @@ mod tests {
         }
 
         // Release PTT: voltage rebounds from 7450 -> 7780 -> 7810 mV over recovery
-        for mv in [7550u32, 7650, 7720, 7770, 7790, 7800, 7805, 7805, 7805, 7805] {
+        for mv in [
+            7550u32, 7650, 7720, 7770, 7790, 7800, 7805, 7805, 7805, 7805,
+        ] {
             let s = bat.sample(mv_to_adc(mv), 3300, 250, &rx, PowerProfile::Balanced);
             assert!(
                 !s.is_charging,
@@ -727,6 +729,9 @@ mod tests {
                 break;
             }
         }
-        assert!(charged, "Genuine +250 mV charger voltage must detect charging");
+        assert!(
+            charged,
+            "Genuine +250 mV charger voltage must detect charging"
+        );
     }
 }

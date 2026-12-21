@@ -54,7 +54,13 @@ impl GnssFix {
         let dim = match month {
             1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
             4 | 6 | 9 | 11 => 30,
-            2 => if is_leap { 29 } else { 28 },
+            2 => {
+                if is_leap {
+                    29
+                } else {
+                    28
+                }
+            }
             _ => return None,
         };
         if day < 1 || day > dim {
@@ -433,8 +439,8 @@ mod tests {
     fn gnss_fix_to_unix_epoch_valid_and_leap_day() {
         let mut fix = GnssFix {
             valid: true,
-            date_ddmmyy: 71226,  // 07-12-2026
-            utc_hhmmss: 123519,  // 12:35:19 UTC
+            date_ddmmyy: 71226, // 07-12-2026
+            utc_hhmmss: 123519, // 12:35:19 UTC
             ..GnssFix::default()
         };
         assert_eq!(fix.to_unix_epoch(), Some(1_796_646_919));

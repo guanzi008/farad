@@ -1,7 +1,7 @@
 //! KRX Cryptographic Capability Seal, Declarative App Config, and Action Declarations.
 
-use super::sections::SectionExecution;
 use super::KrxSummary;
+use super::sections::SectionExecution;
 
 pub const KRX_SEAL_DOMAIN: &[u8] = b"KRX-SEAL-V1";
 

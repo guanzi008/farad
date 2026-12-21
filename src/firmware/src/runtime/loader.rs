@@ -273,8 +273,8 @@ fn load_krx_into_slot(
     let has_svc_exports = summary.aux.service_exports.is_some_and(|s| !s.is_empty());
     let arena_start = crate::data::arena::arena_base_ptr() as usize;
     let hdr_ptr = hdr_buf.as_ptr() as usize;
-    let hdr_in_arena = hdr_ptr >= arena_start
-        && hdr_ptr < arena_start + crate::data::arena::TRANSIENT_ARENA_BYTES;
+    let hdr_in_arena =
+        hdr_ptr >= arena_start && hdr_ptr < arena_start + crate::data::arena::TRANSIENT_ARENA_BYTES;
     (|| -> Result<LoadedSlot, KrxLaunchError> {
         let mut bg_slot_idx = 0usize;
         let (dst_off, dst_cap) = if is_bg {
@@ -314,10 +314,7 @@ fn load_krx_into_slot(
             let root_end = if is_paged {
                 ((exec_copy.got_offset as usize) + 7) & !7
             } else {
-                (pay_sz
-                    .max((exec_copy.got_offset as usize).saturating_add(16))
-                    + 7)
-                    & !7
+                (pay_sz.max((exec_copy.got_offset as usize).saturating_add(16)) + 7) & !7
             };
             let extra = if is_paged {
                 let ways = exec_copy.cache_blocks.max(1) as usize;
@@ -402,14 +399,7 @@ fn load_krx_into_slot(
         )?;
 
         if is_bg {
-            return activate_bg_slot(
-                bg_slot_idx,
-                dst_cap,
-                entry_thumb,
-                got_base,
-                pid,
-                start_arg,
-            );
+            return activate_bg_slot(bg_slot_idx, dst_cap, entry_thumb, got_base, pid, start_arg);
         }
 
         let slot = super::native_runner::slot_mut();
@@ -525,23 +515,24 @@ fn spawn_apps_matching(inos: Option<&[u16; super::background::MAX_BG_SLOTS]>) {
     // descending priority order (`Safety` at offset `0`, `Radio` next, `Idle` at top).
     let mut names = [[0u8; 16]; super::background::MAX_BG_SLOTS];
     let mut n = 0usize;
-    let _ = crate::services::storage_mut().list_dir("/apps", 0, &mut |name, size, _, is_dir, ino| {
-        let b = name.as_bytes();
-        if !is_dir && size != 0 && b.len() <= 16 {
-            if let Some(filter) = inos {
-                if ino != 0
-                    && let Some(pos) = filter.iter().position(|&v| v == ino)
-                {
-                    names[pos][..b.len()].copy_from_slice(b);
+    let _ =
+        crate::services::storage_mut().list_dir("/apps", 0, &mut |name, size, _, is_dir, ino| {
+            let b = name.as_bytes();
+            if !is_dir && size != 0 && b.len() <= 16 {
+                if let Some(filter) = inos {
+                    if ino != 0
+                        && let Some(pos) = filter.iter().position(|&v| v == ino)
+                    {
+                        names[pos][..b.len()].copy_from_slice(b);
+                        n += 1;
+                    }
+                } else if b.ends_with(b".dmn") {
+                    names[n][..b.len()].copy_from_slice(b);
                     n += 1;
                 }
-            } else if b.ends_with(b".dmn") {
-                names[n][..b.len()].copy_from_slice(b);
-                n += 1;
             }
-        }
-        n < names.len()
-    });
+            n < names.len()
+        });
     for name in &names {
         let len = name.iter().position(|&b| b == 0).unwrap_or(16);
         if len == 0 {

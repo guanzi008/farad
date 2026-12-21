@@ -208,7 +208,10 @@ pub fn enable_rtc_lse() -> bool {
         rcc::RCC_APB1ENR.write_volatile(apb1 | rcc::APB1ENR_RTCAPB);
         let bdcr = rcc::RCC_BDCR.read_volatile();
         let sel = bdcr & rcc::BDCR_RTCSEL_MASK;
-        if (bdcr & rcc::BDCR_RTCEN) != 0 && sel == rcc::BDCR_RTCSEL_LSE && (bdcr & rcc::BDCR_LSERDY) != 0 {
+        if (bdcr & rcc::BDCR_RTCEN) != 0
+            && sel == rcc::BDCR_RTCSEL_LSE
+            && (bdcr & rcc::BDCR_LSERDY) != 0
+        {
             return true;
         }
         // `RTCSEL` is write-once until backup domain reset (`BDCR_BDRST`).
@@ -373,9 +376,13 @@ pub fn probe_sysclk_hz() -> u32 {
                 let pllmul = if ((pllcfgr >> 2) & 0x03) == 1 { 3 } else { 2 };
                 let src = if pllsrc == 3 {
                     #[cfg(feature = "target_k10pro")]
-                    { 16_000_000 }
+                    {
+                        16_000_000
+                    }
                     #[cfg(not(feature = "target_k10pro"))]
-                    { 24_000_000 }
+                    {
+                        24_000_000
+                    }
                 } else if hsi_base >= 16_000_000 {
                     hsi_base
                 } else {
@@ -385,9 +392,13 @@ pub fn probe_sysclk_hz() -> u32 {
             }
             0x00000008 => {
                 #[cfg(feature = "target_k10pro")]
-                { 16_000_000 }
+                {
+                    16_000_000
+                }
                 #[cfg(not(feature = "target_k10pro"))]
-                { 24_000_000 }
+                {
+                    24_000_000
+                }
             }
             _ => {
                 // HSI direct

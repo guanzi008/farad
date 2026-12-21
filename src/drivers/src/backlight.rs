@@ -3,9 +3,9 @@
 //! Hardware-PWM-native backlight control with zero SysTick ISR modulation overhead,
 //! smooth 60 Hz fade-from-0 easing, and perceptually luminance-normalized RGB presets.
 
-use core::sync::atomic::{AtomicU8, Ordering};
 #[cfg(feature = "rgb_backlight")]
 use core::sync::atomic::AtomicU16;
+use core::sync::atomic::{AtomicU8, Ordering};
 pub use kern_platform_traits::display::BacklightOutput;
 
 /// Full-on master brightness duty (`0..=64`, power-of-two).
@@ -374,7 +374,10 @@ impl<O: BacklightOutput> BacklightController<O> {
                 } else {
                     let diff = self.current_level - self.target_level;
                     let step = ((diff + 5) >> 3).max(1); // silky ~380 ms ease-out dim/off
-                    self.current_level = self.current_level.saturating_sub(step).max(self.target_level);
+                    self.current_level = self
+                        .current_level
+                        .saturating_sub(step)
+                        .max(self.target_level);
                 }
                 self.apply_hardware();
             }
@@ -480,7 +483,10 @@ mod tests {
         assert!(bl.current_level > 0);
         bl.set_mode(BacklightMode::Off);
         assert!(bl.is_fading());
-        assert!(bl.current_level > 0, "Off transition should ease down smoothly");
+        assert!(
+            bl.current_level > 0,
+            "Off transition should ease down smoothly"
+        );
         for _ in 0..45 {
             bl.tick(16);
         }
@@ -508,7 +514,8 @@ mod tests {
             // Custom white (7,7,7) is luminance-normalized to match mixed presets (~11500)
             set_rgb_color(7, [7, 7, 7]);
             let w = current_rgb_duties();
-            let lum_w = (w[0] as u32) * LUM_W[0] + (w[1] as u32) * LUM_W[1] + (w[2] as u32) * LUM_W[2];
+            let lum_w =
+                (w[0] as u32) * LUM_W[0] + (w[1] as u32) * LUM_W[1] + (w[2] as u32) * LUM_W[2];
             assert!((11_000..=12_000).contains(&lum_w), "white lum={lum_w}");
             assert_eq!(w[0], w[1]);
             assert_eq!(w[1], w[2]);

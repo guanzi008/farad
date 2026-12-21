@@ -102,7 +102,13 @@ pub fn reset_lockout_penalty(
     max_tries: u8,
 ) {
     let mut key = PackedPasscodeKey::empty();
-    if read_passcode_key(filesystem, &mut key, core::mem::size_of::<PackedPasscodeKey>()).is_ok() {
+    if read_passcode_key(
+        filesystem,
+        &mut key,
+        core::mem::size_of::<PackedPasscodeKey>(),
+    )
+    .is_ok()
+    {
         key.failed_attempts = max_tries.saturating_sub(1);
         let uid = bsp::uid::read_mcu_uid();
         key.seal(&uid);

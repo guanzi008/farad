@@ -163,15 +163,8 @@ pub fn set_passcode(
         | (opt_flags
             & (PASSCODE_FLAG_EXPOSE_LEN | PASSCODE_FLAG_STEALTH | PASSCODE_FLAG_DIGITS_ONLY));
 
-    super::keychain::write_passcode_key(
-        filesystem,
-        &uid,
-        new_passcode,
-        flags,
-        max_tries,
-        progress,
-    )
-    .map_err(|_| PasscodeError::StorageError)?;
+    super::keychain::write_passcode_key(filesystem, &uid, new_passcode, flags, max_tries, progress)
+        .map_err(|_| PasscodeError::StorageError)?;
 
     super::keychain::write_storage_key(
         filesystem,

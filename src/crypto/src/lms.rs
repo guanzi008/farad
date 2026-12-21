@@ -373,8 +373,29 @@ mod tests {
         let key = [0x55; 16];
         let digest = AsconHash256::hash(b"kern-system-pkg");
         let seal = compute_inode_cap_seal(&uid, &key, 7, 0x0003_0001, &digest);
-        assert!(verify_inode_cap_seal(&uid, &key, 7, 0x0003_0001, &digest, &seal));
-        assert!(!verify_inode_cap_seal(&uid, &key, 8, 0x0003_0001, &digest, &seal));
-        assert!(!verify_inode_cap_seal(&uid, &key, 7, 0x0003_0003, &digest, &seal));
+        assert!(verify_inode_cap_seal(
+            &uid,
+            &key,
+            7,
+            0x0003_0001,
+            &digest,
+            &seal
+        ));
+        assert!(!verify_inode_cap_seal(
+            &uid,
+            &key,
+            8,
+            0x0003_0001,
+            &digest,
+            &seal
+        ));
+        assert!(!verify_inode_cap_seal(
+            &uid,
+            &key,
+            7,
+            0x0003_0003,
+            &digest,
+            &seal
+        ));
     }
 }

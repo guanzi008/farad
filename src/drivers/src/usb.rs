@@ -633,7 +633,9 @@ impl<B: UsbBus> UsbDriver<B> {
                     if (self.rd(0x15) & INCSR1_INPKTRDY) != 0 {
                         return 0;
                     }
-                    self.write_fifo(ep, unsafe { core::slice::from_raw_parts(a1 as *const u8, max_n) });
+                    self.write_fifo(ep, unsafe {
+                        core::slice::from_raw_parts(a1 as *const u8, max_n)
+                    });
                     self.wr(0x15, INCSR1_INPKTRDY);
                     max_n
                 } else {
@@ -641,7 +643,9 @@ impl<B: UsbBus> UsbDriver<B> {
                         return 0;
                     }
                     let cnt = (self.rd16(0x1C) as usize).min(max_n);
-                    self.read_fifo(ep, unsafe { core::slice::from_raw_parts_mut(a1 as *mut u8, cnt) });
+                    self.read_fifo(ep, unsafe {
+                        core::slice::from_raw_parts_mut(a1 as *mut u8, cnt)
+                    });
                     self.wr(0x19, 0);
                     cnt
                 }

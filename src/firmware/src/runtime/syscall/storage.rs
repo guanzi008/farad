@@ -37,24 +37,28 @@ pub fn list_krx_dir_at<D: kernfs::BlockDevice>(
     let mut total = 0usize;
     let mut written = 0usize;
     storage
-        .list_dir(dir_path, first_ino, &mut |path, size, _perm, is_dir, ino| {
-            if total >= skip
-                && let Some(dst) = out_entries.get_mut(written)
-            {
-                unsafe { core::ptr::write_bytes(dst, 0, 1) };
-                let b = path.as_bytes();
-                let n = b.len().min(24);
-                unsafe {
-                    core::ptr::copy_nonoverlapping(b.as_ptr(), dst.name.as_mut_ptr(), n);
+        .list_dir(
+            dir_path,
+            first_ino,
+            &mut |path, size, _perm, is_dir, ino| {
+                if total >= skip
+                    && let Some(dst) = out_entries.get_mut(written)
+                {
+                    unsafe { core::ptr::write_bytes(dst, 0, 1) };
+                    let b = path.as_bytes();
+                    let n = b.len().min(24);
+                    unsafe {
+                        core::ptr::copy_nonoverlapping(b.as_ptr(), dst.name.as_mut_ptr(), n);
+                    }
+                    dst.size = size as u32;
+                    dst.is_dir = u8::from(is_dir);
+                    dst.ino = ino;
+                    written += 1;
                 }
-                dst.size = size as u32;
-                dst.is_dir = u8::from(is_dir);
-                dst.ino = ino;
-                written += 1;
-            }
-            total += 1;
-            out_entries.is_empty() || written < out_entries.len()
-        })
+                total += 1;
+                out_entries.is_empty() || written < out_entries.len()
+            },
+        )
         .map_err(|_| ())?;
     Ok((total, written))
 }

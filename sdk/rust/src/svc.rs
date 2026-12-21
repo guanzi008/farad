@@ -43,6 +43,11 @@ impl Service {
 
 /// Provider-side helper: publish `handler` as service `iface` at `version`.
 #[inline(always)]
-pub fn publish(api: &KrxApiTable, iface: u16, version: u16, handler: abi::KrxNativeEntryFn) -> bool {
+pub fn publish(
+    api: &KrxApiTable,
+    iface: u16,
+    version: u16,
+    handler: abi::KrxNativeEntryFn,
+) -> bool {
     api.register_hook(iface, version, handler)
 }

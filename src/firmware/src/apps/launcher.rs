@@ -1,9 +1,9 @@
 use crate::apps::{APP_ID_SETTINGS, APP_ID_VFO, Shortcut};
-#[cfg(any(test, not(feature = "krx_native")))]
-use gfx::elements::{CAPSULE_FILL_ROUND, CAPSULE_ROUND, draw_selection_capsule};
 use gfx::Canvas;
 #[cfg(any(test, not(feature = "krx_native")))]
 use gfx::Color;
+#[cfg(any(test, not(feature = "krx_native")))]
+use gfx::elements::{CAPSULE_FILL_ROUND, CAPSULE_ROUND, draw_selection_capsule};
 use kernel::app::{EventResult, StatusBarConfig};
 use kernel::event::{Event, KeyCode, KeyState};
 
@@ -967,7 +967,8 @@ impl LauncherApp {
     }
 
     fn selected_is_user_pkg(&self) -> Option<u16> {
-        let LauncherTarget::Package(global_idx) = self.target_at(self.selected_idx as usize)? else {
+        let LauncherTarget::Package(global_idx) = self.target_at(self.selected_idx as usize)?
+        else {
             return None;
         };
         let cat = catalog::get_catalog();

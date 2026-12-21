@@ -54,7 +54,11 @@ fn hw_spi_transfer(cs_pin: u8, tx: &[u8], rx: &mut [u8]) -> Result<(), ()> {
 
 #[inline(always)]
 fn hw_gpio_pin(pin: u8) -> Option<py32_hal::gpio::Pin> {
-    let idx = if pin >= 5 { (pin - 1) as usize } else { pin as usize };
+    let idx = if pin >= 5 {
+        (pin - 1) as usize
+    } else {
+        pin as usize
+    };
     HW_GPIO_PINS.get(idx).copied()
 }
 
@@ -202,15 +206,9 @@ pub unsafe fn op_io_serial(a0: usize, a1: usize, a2: usize) -> usize {
             }
             io_serial::FLUSH => {
                 if a1 <= 1 {
-                    bsp::Board::set_bk_gpio(
-                        &mut bsp::RadioBus,
-                        bsp::pins::BK_GPIO_BT_EN,
-                        a1 != 0,
-                    );
+                    bsp::Board::set_bk_gpio(&mut bsp::RadioBus, bsp::pins::BK_GPIO_BT_EN, a1 != 0);
                 } else {
-                    unsafe {
-                        while (USART3_SR.read_volatile() & (1 << 6)) == 0 {}
-                    }
+                    unsafe { while (USART3_SR.read_volatile() & (1 << 6)) == 0 {} }
                 }
                 return 0;
             }
@@ -250,9 +248,7 @@ pub unsafe fn op_io_bus(a0: usize, a1: usize, a2: usize) -> usize {
             return crate::services::radio_mut().read_diag_reg(a1 as u8) as usize;
         }
         io_bus::RF_WR => {
-            return usize::from(
-                !crate::services::radio_mut().write_diag_reg(a1 as u8, a2 as u16),
-            );
+            return usize::from(!crate::services::radio_mut().write_diag_reg(a1 as u8, a2 as u16));
         }
         _ => {}
     }

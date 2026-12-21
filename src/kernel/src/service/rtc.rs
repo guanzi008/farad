@@ -234,14 +234,18 @@ const fn parse_2d(b: &[u8], off: usize) -> Option<u8> {
 ///
 /// Maps two-digit NMEA years `00..=99` to `2000..=2099` and returns Unix UTC seconds.
 pub const fn parse_nmea_rmc_utc(hhmmss: &[u8], ddmmyy: &[u8]) -> Option<u32> {
-    let (Some(hour), Some(min), Some(sec)) =
-        (parse_2d(hhmmss, 0), parse_2d(hhmmss, 2), parse_2d(hhmmss, 4))
-    else {
+    let (Some(hour), Some(min), Some(sec)) = (
+        parse_2d(hhmmss, 0),
+        parse_2d(hhmmss, 2),
+        parse_2d(hhmmss, 4),
+    ) else {
         return None;
     };
-    let (Some(day), Some(month), Some(yy)) =
-        (parse_2d(ddmmyy, 0), parse_2d(ddmmyy, 2), parse_2d(ddmmyy, 4))
-    else {
+    let (Some(day), Some(month), Some(yy)) = (
+        parse_2d(ddmmyy, 0),
+        parse_2d(ddmmyy, 2),
+        parse_2d(ddmmyy, 4),
+    ) else {
         return None;
     };
     let dt = CivilDateTime {
@@ -394,7 +398,10 @@ mod tests {
         let lts = civil_to_unix(&leap, 0).unwrap();
         assert_eq!(unix_to_civil(lts, 0), leap);
         let next = unix_to_civil(lts + 1, 0);
-        assert_eq!((next.year, next.month, next.day, next.weekday), (2024, 3, 1, 5));
+        assert_eq!(
+            (next.year, next.month, next.day, next.weekday),
+            (2024, 3, 1, 5)
+        );
     }
 
     #[test]
@@ -411,7 +418,10 @@ mod tests {
         };
         let ts = civil_to_unix(&utc, 0).unwrap();
         let cet = unix_to_civil(ts, 60);
-        assert_eq!((cet.year, cet.month, cet.day, cet.hour, cet.min, cet.weekday), (2026, 12, 8, 0, 30, 2));
+        assert_eq!(
+            (cet.year, cet.month, cet.day, cet.hour, cet.min, cet.weekday),
+            (2026, 12, 8, 0, 30, 2)
+        );
         // Round-trip back from CET
         assert_eq!(civil_to_unix(&cet, 60), Some(ts));
     }
@@ -420,7 +430,10 @@ mod tests {
     fn nmea_rmc_parser_decodes_gnss_utc() {
         let ts = parse_nmea_rmc_utc(b"123519.00", b"071226").unwrap();
         let dt = unix_to_civil(ts, 0);
-        assert_eq!((dt.year, dt.month, dt.day, dt.hour, dt.min, dt.sec), (2026, 12, 7, 12, 35, 19));
+        assert_eq!(
+            (dt.year, dt.month, dt.day, dt.hour, dt.min, dt.sec),
+            (2026, 12, 7, 12, 35, 19)
+        );
         assert!(parse_nmea_rmc_utc(b"999999", b"071226").is_none());
     }
 

@@ -8,12 +8,12 @@ pub struct SystemConfig {
     pub tx_lock: u8,            // 0=Unlocked, 1=Global RX-Only TX Lock
     pub lang_active: u8,        // 0=Built-in English, 1=External .lng pack at lang_path
     pub rtc_sync_flags: u8,     // bit 0 = Sync via RigWire, bit 1 = Sync via GNSS/GPS
-    pub tz_quarter: u8,         // UTC offset in 15-min steps + 48 (0=UTC-12:00, 48=UTC+00:00, 104=UTC+14:00)
-    pub radio_id: u32,          // Standard Radio ID / DMR ID / Fleet ID
-    pub owner: [u8; 12],        // Owner Call Sign / Name
-    pub tag: [u8; 8],           // Tag / Device Identifier (formerly asset_tag)
+    pub tz_quarter: u8, // UTC offset in 15-min steps + 48 (0=UTC-12:00, 48=UTC+00:00, 104=UTC+14:00)
+    pub radio_id: u32,  // Standard Radio ID / DMR ID / Fleet ID
+    pub owner: [u8; 12], // Owner Call Sign / Name
+    pub tag: [u8; 8],   // Tag / Device Identifier (formerly asset_tag)
     pub custom_model: [u8; 12], // Custom model string e.g. "UV-K1(8)", "UV-K1s"
-    pub lang_path: [u8; 32],    // e.g. "/user/lang/ja.lng"
+    pub lang_path: [u8; 32], // e.g. "/user/lang/ja.lng"
     pub crc32: u32,
 }
 
@@ -65,7 +65,11 @@ impl SystemConfig {
     /// Local UTC timezone offset in minutes (`-720..=840`, 15-minute resolution).
     #[inline(always)]
     pub const fn tz_offset_min(&self) -> i16 {
-        let q = if self.tz_quarter > 104 { 48 } else { self.tz_quarter };
+        let q = if self.tz_quarter > 104 {
+            48
+        } else {
+            self.tz_quarter
+        };
         ((q as i16) - 48) * 15
     }
 

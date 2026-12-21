@@ -158,7 +158,11 @@ pub fn radio_prop_set(id: u8, val: usize) -> usize {
             if val != 0 {
                 let (actor, env) = tx_begin();
                 let perm = r.request_tx_start(actor, tier::FG, TxPayload::Voice, &env);
-                tx_end(if perm.is_granted() { 0 } else { (perm as usize) + 1 })
+                tx_end(if perm.is_granted() {
+                    0
+                } else {
+                    (perm as usize) + 1
+                })
             } else {
                 r.request_tx_stop();
                 tx_end(0)
@@ -365,9 +369,8 @@ pub unsafe fn op_rf_bulk(a0: usize, a1: usize, a2: usize) -> usize {
             let Some(bytes) = (unsafe { ptr_slice(a1 as *const u8, count << 2) }) else {
                 return 1;
             };
-            let slice = unsafe {
-                core::slice::from_raw_parts(bytes.as_ptr() as *const KrxSymbol, count)
-            };
+            let slice =
+                unsafe { core::slice::from_raw_parts(bytes.as_ptr() as *const KrxSymbol, count) };
             let mut total_us = 0u32;
             for sym in slice {
                 if crate::PVD_TX_QUENCHED.load(core::sync::atomic::Ordering::Acquire) {

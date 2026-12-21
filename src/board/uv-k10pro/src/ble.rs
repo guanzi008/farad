@@ -42,9 +42,7 @@ pub const PHY6235SC_DESC: CoprocDescriptor = CoprocDescriptor {
         | CoprocClass::SECURITY_PAIR.0
         | CoprocClass::DFU.0
         | CoprocClass::BRIDGE_LEGACY.0,
-    stock_classes: CoprocClass::TRANSPORT.0
-        | CoprocClass::DFU.0
-        | CoprocClass::BRIDGE_LEGACY.0,
+    stock_classes: CoprocClass::TRANSPORT.0 | CoprocClass::DFU.0 | CoprocClass::BRIDGE_LEGACY.0,
     baud_boot: 115_200,
     baud_fast: 921_600,
     flash_kb: 256,
@@ -438,10 +436,16 @@ mod tests {
             let _ = link.push_byte(b);
         }
         assert_eq!(link.push_byte(0xAB), BleRxEvent::Consumed);
-        assert_eq!(link.push_byte(0x55), BleRxEvent::PassthroughPair(0xAB, 0x55));
+        assert_eq!(
+            link.push_byte(0x55),
+            BleRxEvent::PassthroughPair(0xAB, 0x55)
+        );
         assert_eq!(link.push_byte(0xAB), BleRxEvent::Consumed);
         assert_eq!(link.push_byte(0xAB), BleRxEvent::Passthrough(0xAB));
-        assert_eq!(link.push_byte(0x11), BleRxEvent::PassthroughPair(0xAB, 0x11));
+        assert_eq!(
+            link.push_byte(0x11),
+            BleRxEvent::PassthroughPair(0xAB, 0x11)
+        );
     }
 
     #[test]
@@ -455,7 +459,10 @@ mod tests {
         link.tick_ms(1);
         assert!(link.can_tx());
         link.note_tx_sent();
-        assert!(!link.can_tx(), "TX must wait 60 ms inter-frame gap on stock");
+        assert!(
+            !link.can_tx(),
+            "TX must wait 60 ms inter-frame gap on stock"
+        );
         link.tick_ms(60);
         assert!(link.can_tx());
 

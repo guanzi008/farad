@@ -66,9 +66,7 @@ impl WireSession {
     /// Mix immutable hardware UID and persistent boot counter into the device-side nonce ratchet
     /// so post-reboot challenges remain unpredictable even when the µs timer starts near zero.
     pub fn mix_hardware_entropy(&mut self, hw_uid_word: u32, boot_epoch: u32) {
-        let mixed = hw_uid_word
-            .wrapping_mul(0x9E37_79B1)
-            ^ boot_epoch.rotate_left(13);
+        let mixed = hw_uid_word.wrapping_mul(0x9E37_79B1) ^ boot_epoch.rotate_left(13);
         self.auth_nonce_seq = self.auth_nonce_seq.wrapping_add(mixed | 1);
     }
 
@@ -638,7 +636,10 @@ mod tests {
         s_reboot.mix_hardware_entropy(0x1234_5678, 2);
         s_reboot.begin_session(1, 264);
         let mut c_reboot = [0u8; 20];
-        assert_eq!(s_reboot.handle_auth_step(&peer_req, 0, &mut c_reboot), Ok(9));
+        assert_eq!(
+            s_reboot.handle_auth_step(&peer_req, 0, &mut c_reboot),
+            Ok(9)
+        );
         assert_ne!(&c1[1..9], &c_reboot[1..9]);
     }
 }

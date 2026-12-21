@@ -405,5 +405,4 @@ impl<B: UsbBus> UsbDriver<B> {
         self.ep0_need_zlp = false;
         self.ep0_write_csr(EP0_SENDSTALL | EP0_SVRXPKTRDY);
     }
-
 }

@@ -41,7 +41,11 @@ impl<SCL: OutputPin + InputPin, SDA: OutputPin + InputPin> BitbangI2c<SCL, SDA> 
 
     #[inline(never)]
     fn set_sda(&mut self, high: bool) {
-        let _ = if high { self.sda.set_high() } else { self.sda.set_low() };
+        let _ = if high {
+            self.sda.set_high()
+        } else {
+            self.sda.set_low()
+        };
         self.delay();
     }
 
@@ -97,7 +101,11 @@ impl<SCL: OutputPin + InputPin, SDA: OutputPin + InputPin> BitbangI2c<SCL, SDA> 
         let ack = self.sda.is_low().unwrap_or(false);
         self.scl_low();
 
-        if ack { Ok(()) } else { Err(BitbangI2cError::NoAcknowledge) }
+        if ack {
+            Ok(())
+        } else {
+            Err(BitbangI2cError::NoAcknowledge)
+        }
     }
 
     #[inline(never)]

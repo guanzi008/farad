@@ -265,4 +265,3 @@ impl ActiveCalib {
         CalibrationBlock::rssi_to_dbm_with_table(self.rssi_th, raw)
     }
 }
-

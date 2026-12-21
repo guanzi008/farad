@@ -7,16 +7,16 @@ pub struct DisplayConfig {
     pub backlight_min: u8,        // 0..10
     pub contrast: u8,             // 0..100%
     pub inverted: u8,             // 0=Normal, 1=Inverted
-    pub boot_splash_anim: u8,     // 0=None, 1=Dither Fill, 2=Invert Dissolve, 3=Curtain Wipe, 4=Center Reveal, 5=Slide Up
-    pub boot_splash_mode: u8,     // 0=None/Off, 1=Active
+    pub boot_splash_anim: u8, // 0=None, 1=Dither Fill, 2=Invert Dissolve, 3=Curtain Wipe, 4=Center Reveal, 5=Slide Up
+    pub boot_splash_mode: u8, // 0=None/Off, 1=Active
     pub boot_splash_duration: u8, // 0=Skip, 1=0.5s, 2=1.0s, 3=2.0s, 4=3.0s
     pub shading_mode: u8, // 0=Grayscale (2-bit FRC), 1=Dither (1-bit Bayer), 2=Monochrome (1-bit Binary)
     pub ui_animations: u8, // 0=Off, 1=Fast, 2=Normal, 3=Smooth
     pub refresh_rate: u8, // Animation tick: 0=50ms (Quiet), 1=18ms (Std), 2=15ms (Turbo), 3=12ms (Ultra)
     pub backlight_color: u8, // K10 Pro RGB theme: 0..=6 presets, 7=Custom
-    pub backlight_r: u8,     // Custom RGB Red channel (0..=7 perceptual gamma steps)
-    pub backlight_g: u8,     // Custom RGB Green channel (0..=7 perceptual gamma steps)
-    pub backlight_b: u8,     // Custom RGB Blue channel (0..=7 perceptual gamma steps)
+    pub backlight_r: u8,  // Custom RGB Red channel (0..=7 perceptual gamma steps)
+    pub backlight_g: u8,  // Custom RGB Green channel (0..=7 perceptual gamma steps)
+    pub backlight_b: u8,  // Custom RGB Blue channel (0..=7 perceptual gamma steps)
     pub splash_path: [u8; 32], // e.g. "/user/splash/01_quansheng.rle" (offset 16..48)
     pub _reserved: [u8; 12], // Pads DisplayConfig to exact 64 B (2^6)
     pub crc32: u32,

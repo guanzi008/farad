@@ -87,7 +87,10 @@ pub fn resolve_hold_gesture(
     let t = &HOLD_TIMINGS[kind as usize];
     let threshold = base_hold_delay_ms
         .saturating_add((t.delay_add_50ms as u16) * 50)
-        .clamp((t.min_start_50ms as u16) * 50, (t.max_start_50ms as u16) * 50);
+        .clamp(
+            (t.min_start_50ms as u16) * 50,
+            (t.max_start_50ms as u16) * 50,
+        );
     Some((threshold, kind))
 }
 

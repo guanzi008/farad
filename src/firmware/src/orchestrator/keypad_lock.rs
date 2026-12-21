@@ -1128,9 +1128,15 @@ mod tests {
             for _ in 0..120 {
                 mgr.handle_event(&Event::Tick, 350, 3000, 0, can_sleep);
             }
-            assert!(!mgr.hold_ui_open, "Hold UI failed to settle after quiescence");
+            assert!(
+                !mgr.hold_ui_open,
+                "Hold UI failed to settle after quiescence"
+            );
             assert_eq!(mgr.held_code, None);
-            assert!(!mgr.is_animating(), "Animations failed to settle after quiescence");
+            assert!(
+                !mgr.is_animating(),
+                "Animations failed to settle after quiescence"
+            );
         }
     }
 }

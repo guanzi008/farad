@@ -1,9 +1,9 @@
 //! Multi-Tap & Localized T9 Text Input Prompt View (`TextPromptView`, `TextPromptState`).
 
 use super::View;
-use crate::elements::{draw_key_badge, draw_key_badge_right, draw_negated_header};
 #[cfg(feature = "passcode")]
 use crate::elements::draw_rounded_box;
+use crate::elements::{draw_key_badge, draw_key_badge_right, draw_negated_header};
 use crate::fonts::mumatrix_regular::FONT as MUMATRIX;
 use crate::fonts::tomthumb::FONT as TOMTHUMB;
 use crate::text::{self, Align};
@@ -635,8 +635,7 @@ impl View<TextPromptState> for TextPromptView {
                             {
                                 Self::confirm_current_char(model);
                                 let has_loc = model.locale_keymap.active;
-                                let is_sym_cycle =
-                                    *code == KeyCode::Star || *code == KeyCode::Band;
+                                let is_sym_cycle = *code == KeyCode::Star || *code == KeyCode::Band;
                                 model.charset = match (is_sym_cycle, model.charset) {
                                     (true, Charset::Upper | Charset::Lower) if has_loc => {
                                         Charset::Locale

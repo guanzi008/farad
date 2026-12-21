@@ -124,7 +124,10 @@ mod tests {
         };
         assert!(set_civil_time(&dt, 10_000));
         let got = now_civil(15_000);
-        assert_eq!((got.year, got.month, got.day, got.hour, got.min, got.sec), (2026, 12, 7, 14, 45, 35));
+        assert_eq!(
+            (got.year, got.month, got.day, got.hour, got.min, got.sec),
+            (2026, 12, 7, 14, 45, 35)
+        );
         assert_eq!(source(), TimeSource::Manual);
 
         // Verify rtc_sync_flags gates RigWire (bit 0) and Gnss (bit 1) independently

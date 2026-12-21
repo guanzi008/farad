@@ -60,10 +60,7 @@ pub fn has_localize_hook() -> bool {
 #[cfg(any(feature = "i18n", test))]
 pub fn localize<'a>(key: &'a str, prefer_short: bool, out: &'a mut [u8]) -> &'a str {
     let bytes = key.as_bytes();
-    if bytes.len() <= 1
-        || bytes.as_ptr() == out.as_ptr()
-        || !bytes[0].is_ascii_alphabetic()
-    {
+    if bytes.len() <= 1 || bytes.as_ptr() == out.as_ptr() || !bytes[0].is_ascii_alphabetic() {
         return key;
     }
     if let Some(hook) = unsafe { LOCALIZE_HOOK }
@@ -112,7 +109,14 @@ pub fn decode_utf8_at(bytes: &[u8], i: usize) -> (u32, usize) {
         let cp = (((b0 & 0x0F) as u32) << 12) | (((b1 & 0x3F) as u32) << 6) | ((b2 & 0x3F) as u32);
         return (cp, 3);
     }
-    (0xFFFD, if (b0 & 0xF8) == 0xF0 && rem >= 4 { 4 } else { 1 })
+    (
+        0xFFFD,
+        if (b0 & 0xF8) == 0xF0 && rem >= 4 {
+            4
+        } else {
+            1
+        },
+    )
 }
 
 /// Draw a single ASCII character clipped horizontally to `[min_x, max_x)`.

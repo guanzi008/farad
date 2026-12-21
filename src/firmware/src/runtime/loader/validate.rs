@@ -156,7 +156,15 @@ pub(super) fn validate_and_reclaim<'a>(
     summary: &'a KrxSummary<'a>,
     enforce_caps: bool,
     is_bg: bool,
-) -> Result<(&'a SectionExecution, KrxProfile, usize, ::abi::CapabilitySet), KrxLaunchError> {
+) -> Result<
+    (
+        &'a SectionExecution,
+        KrxProfile,
+        usize,
+        ::abi::CapabilitySet,
+    ),
+    KrxLaunchError,
+> {
     let mut zone_a_off = crate::data::arena::zone_a_used_bytes();
     let mut user_grant = 0u32;
     let mut cap_mask = u32::MAX;
@@ -180,18 +188,20 @@ pub(super) fn validate_and_reclaim<'a>(
             if !is_bg && zone_a_off > 0 =>
         {
             // Dynamically reclaim evictable Zone A daemons/caches to satisfy foreground RAM demand.
-            let needed = summary.exec().map_or(crate::data::arena::TRANSIENT_ARENA_BYTES, |e| {
-                let base = if e.page_size > 0 {
-                    (((e.got_offset as usize) + 7) & !7).saturating_add(e.page_size as usize)
-                } else {
-                    e.payload_size as usize
-                };
-                base.max(
-                    (e.min_stack_bytes as usize)
-                        .saturating_add(e.min_heap_bytes as usize)
-                        .saturating_add(64),
-                )
-            });
+            let needed = summary
+                .exec()
+                .map_or(crate::data::arena::TRANSIENT_ARENA_BYTES, |e| {
+                    let base = if e.page_size > 0 {
+                        (((e.got_offset as usize) + 7) & !7).saturating_add(e.page_size as usize)
+                    } else {
+                        e.payload_size as usize
+                    };
+                    base.max(
+                        (e.min_stack_bytes as usize)
+                            .saturating_add(e.min_heap_bytes as usize)
+                            .saturating_add(64),
+                    )
+                });
             zone_a_off = BgManager::reclaim_for_foreground(needed);
             validate_with_seal(
                 storage,

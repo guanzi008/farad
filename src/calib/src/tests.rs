@@ -106,8 +106,7 @@ fn test_sanitize_repairs_corrupted_uhf_sql_and_erased_fields() {
     cal.squelch_vhf.close_rssi[..10]
         .copy_from_slice(&[0x28, 0x55, 0x58, 0x5B, 0x5D, 0x60, 0x62, 0x64, 0x66, 0x68]);
     cal.squelch_vhf.open_noise[..10].copy_from_slice(&[64, 58, 54, 50, 46, 42, 38, 34, 30, 26]);
-    cal.squelch_vhf.close_noise[..10]
-        .copy_from_slice(&[68, 62, 58, 54, 50, 46, 42, 38, 34, 30]);
+    cal.squelch_vhf.close_noise[..10].copy_from_slice(&[68, 62, 58, 54, 50, 46, 42, 38, 34, 30]);
     cal.battery_curve = [1438, 2037, 2124, 2210, 2298, 2600];
     cal.xtal_freq_low = -1; // erased 0xFFFF as seen on QK1026040008535.dat
     cal.volume_gain = 55;
@@ -296,8 +295,7 @@ fn fuzz_calib_sanitizer_autosql_and_vrefint() {
             s.noise = (next_u64() & 0x7F) as u8;
             s.glitch = (next_u64() & 0xFF) as u8;
         }
-        if let Ok(res) = calibrate_squelch_from_noise_floor(&samples, (next_u64() & 0x1F) as u8)
-        {
+        if let Ok(res) = calibrate_squelch_from_noise_floor(&samples, (next_u64() & 0x1F) as u8) {
             for l in 1..=9 {
                 assert!(res.squelch.open_rssi[l] >= res.squelch.close_rssi[l]);
                 assert!(res.squelch.open_noise[l] <= res.squelch.close_noise[l]);

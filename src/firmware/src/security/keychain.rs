@@ -277,13 +277,7 @@ pub fn ensure_keychain(
         core::mem::size_of::<PackedStorageKey>(),
     ) {
         let mut mk = [0u8; 32];
-        let _ = write_storage_key(
-            filesystem,
-            &uid,
-            DEFAULT_PASSCODE_SEED,
-            &mut mk,
-            None,
-        );
+        let _ = write_storage_key(filesystem, &uid, DEFAULT_PASSCODE_SEED, &mut mk, None);
         mk.fill(0);
         created = true;
     }

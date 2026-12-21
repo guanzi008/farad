@@ -186,4 +186,3 @@ pub(crate) fn sanitize_squelch_bank(bank: &mut SquelchBandTable, default_open0: 
     }
     true
 }
-

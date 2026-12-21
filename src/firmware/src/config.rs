@@ -987,7 +987,10 @@ mod tests {
         // After sanitize, hold_delay must always be within 0..=3.
         assert!(cfg.keys.hold_delay <= 3);
         for idx in 0..CONFIG_METAS.len() {
-            assert!(is_raw_valid(cfg.config_bytes(idx), CONFIG_METAS[idx].version));
+            assert!(is_raw_valid(
+                cfg.config_bytes(idx),
+                CONFIG_METAS[idx].version
+            ));
         }
     }
 }

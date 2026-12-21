@@ -586,10 +586,7 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                 Err(e) => return Err(e),
             }
         };
-        let count = self.scan_meta(
-            crate::fs::MetaQuery::ListDir(dir_ino, first_ino),
-            Some(cb),
-        )?;
+        let count = self.scan_meta(crate::fs::MetaQuery::ListDir(dir_ino, first_ino), Some(cb))?;
         Ok(count as usize)
     }
 

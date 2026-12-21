@@ -372,8 +372,8 @@ impl<R> Radio<R> {
         let prof_force_open = self.profile_owner != 0
             && ((self.active_profile.flags & ::abi::RF_PROF_SQUELCH_OPEN) != 0
                 || self.active_profile.squelch_mode == ::abi::RF_SQL_FORCE_OPEN);
-        let prof_muted = self.profile_owner != 0
-            && self.active_profile.audio_route == ::abi::RF_ROUTE_MUTED;
+        let prof_muted =
+            self.profile_owner != 0 && self.active_profile.audio_route == ::abi::RF_ROUTE_MUTED;
 
         let audio_muted = if prof_muted {
             true

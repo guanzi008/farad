@@ -316,7 +316,8 @@ fn fuzz_zone_a_first_fit_fragmentation_and_lifecycle() {
                 let idx = (next_u32() as usize) % MAX_BG_SLOTS;
                 if live[idx].0 {
                     let mask = ((next_u32() & 0x1F) as u8) | wake::IPC;
-                    let _ = BgManager::set_wait_mask(Pid(live[idx].1), mask, (next_u32() % 30) as u16);
+                    let _ =
+                        BgManager::set_wait_mask(Pid(live[idx].1), mask, (next_u32() % 30) as u16);
                     let _ = BgManager::notify_pid(live[idx].1, (next_u32() & 0x1F) as u8);
                 }
             }
@@ -324,7 +325,10 @@ fn fuzz_zone_a_first_fit_fragmentation_and_lifecycle() {
                 let mut last_prio = u8::MAX;
                 BgManager::tick_due(now_ms, |slot| {
                     let p = slot.priority as u8;
-                    assert!(p <= last_prio, "tick_due violated descending priority order");
+                    assert!(
+                        p <= last_prio,
+                        "tick_due violated descending priority order"
+                    );
                     last_prio = p;
                 });
             }
@@ -364,7 +368,10 @@ fn fuzz_zone_a_first_fit_fragmentation_and_lifecycle() {
         );
     }
 
-    assert!(alloc_ok > 500, "fuzz loop must exercise substantial allocations");
+    assert!(
+        alloc_ok > 500,
+        "fuzz loop must exercise substantial allocations"
+    );
     for entry in live.iter() {
         if entry.0 {
             assert!(BgManager::stop_pid(Pid(entry.1)));
@@ -386,15 +393,17 @@ fn zone_a_alloc_never_overwrites_loaded_foreground_zone_b() {
     // host tests touching global `NATIVE_SLOT` by using `find_zone_a_gap_within` directly).
     let fg_limit = 256usize;
     assert_eq!(BgManager::find_zone_a_gap_within(256, fg_limit, 0), Some(0));
-    assert!(BgManager::alloc_slot(
-        Pid(10),
-        KrxExecType::Daemon,
-        Priority::Ui,
-        CapabilitySet::NONE,
-        256,
-        100,
-    )
-    .is_ok());
+    assert!(
+        BgManager::alloc_slot(
+            Pid(10),
+            KrxExecType::Daemon,
+            Priority::Ui,
+            CapabilitySet::NONE,
+            256,
+            100,
+        )
+        .is_ok()
+    );
     // Any further Zone A allocation would overlap Zone B [256..) and must be refused.
     assert_eq!(BgManager::find_zone_a_gap_within(64, fg_limit, 0), None);
     // Stopping the daemon frees [0..256) so Zone A can allocate below `fg_limit` again,
@@ -417,33 +426,39 @@ fn elastic_zone_a_hosts_multiple_services_and_reclaims_for_foreground() {
     BgManager::reset();
 
     // 1. Elastic Zone A hosts 3 concurrent 1 KiB services (3,072 B > old 2 KiB wall)
-    assert!(BgManager::alloc_slot(
-        Pid(20),
-        KrxExecType::Daemon,
-        Priority::Safety,
-        CapabilitySet::NONE,
-        1024,
-        100,
-    )
-    .is_ok());
-    assert!(BgManager::alloc_slot(
-        Pid(21),
-        KrxExecType::Service,
-        Priority::Radio,
-        CapabilitySet::NONE,
-        1024,
-        100,
-    )
-    .is_ok());
-    assert!(BgManager::alloc_slot(
-        Pid(22),
-        KrxExecType::Daemon,
-        Priority::Idle,
-        CapabilitySet::NONE,
-        1024,
-        100,
-    )
-    .is_ok());
+    assert!(
+        BgManager::alloc_slot(
+            Pid(20),
+            KrxExecType::Daemon,
+            Priority::Safety,
+            CapabilitySet::NONE,
+            1024,
+            100,
+        )
+        .is_ok()
+    );
+    assert!(
+        BgManager::alloc_slot(
+            Pid(21),
+            KrxExecType::Service,
+            Priority::Radio,
+            CapabilitySet::NONE,
+            1024,
+            100,
+        )
+        .is_ok()
+    );
+    assert!(
+        BgManager::alloc_slot(
+            Pid(22),
+            KrxExecType::Daemon,
+            Priority::Idle,
+            CapabilitySet::NONE,
+            1024,
+            100,
+        )
+        .is_ok()
+    );
     assert_eq!(BgManager::zone_a_used_bytes(), 3072);
 
     // 2. Foreground app needing 4,096 B reclaims top Idle (Pid 22), leaving Safety + Radio (2,048 B)
@@ -492,7 +507,10 @@ fn fuzz_zone_a_zone_b_fg_lifecycle_interleaving() {
             let aligned = (sz + 7) & !7;
             let limit = fg_arena_off.map_or(ZONE_A_MAX_BYTES, |o| o.min(ZONE_A_MAX_BYTES));
             let free_idx = slots_ref().iter().position(|s| !s.active);
-            if let (Some(idx), Some(off)) = (free_idx, BgManager::find_zone_a_gap_within(aligned, limit, 0)) {
+            if let (Some(idx), Some(off)) = (
+                free_idx,
+                BgManager::find_zone_a_gap_within(aligned, limit, 0),
+            ) {
                 let pid = next_pid;
                 next_pid = if next_pid >= 240 { 2 } else { next_pid + 1 };
                 let s = &mut slots_mut()[idx];
@@ -555,15 +573,9 @@ fn zone_a_priority_eviction_suspend_and_idempotency() {
         (Pid(35), Priority::Idle, 106u16, 512usize),
     ];
     for (pid, prio, ino, sz) in specs {
-        let (idx, off) = BgManager::alloc_slot(
-            pid,
-            KrxExecType::Daemon,
-            prio,
-            CapabilitySet::NONE,
-            sz,
-            100,
-        )
-        .unwrap();
+        let (idx, off) =
+            BgManager::alloc_slot(pid, KrxExecType::Daemon, prio, CapabilitySet::NONE, sz, 100)
+                .unwrap();
         BgManager::set_slot_ino(idx, ino);
         assert!(BgManager::activate(idx, 0x2000_0001 + off, 0x2000_0100));
     }
@@ -591,8 +603,7 @@ fn zone_a_priority_eviction_suspend_and_idempotency() {
     // (recording their inodes), leaving ONLY Safety (Pid 30, 512 B).
     assert!(BgManager::reclaim_one_slot());
     assert_eq!(BgManager::active_count(), 5);
-    let after =
-        BgManager::reclaim_for_foreground(crate::data::arena::TRANSIENT_ARENA_BYTES - 512);
+    let after = BgManager::reclaim_for_foreground(crate::data::arena::TRANSIENT_ARENA_BYTES - 512);
     assert_eq!(after, 512);
     assert_eq!(BgManager::active_count(), 1);
     assert!(!BgManager::reclaim_one_slot());
@@ -710,8 +721,14 @@ fn zone_a_priority_eviction_and_compaction_preserves_radio_driver_above_idle_dae
     assert_eq!(after, 1920);
     assert!(BgManager::has_suspended());
     let susp = BgManager::take_suspended_inos();
-    assert!(susp.contains(&201), "Idle notifyd.dmn must be suspended first");
-    assert!(!susp.contains(&202), "Radio bk1080.drv must survive when live bytes fit");
+    assert!(
+        susp.contains(&201),
+        "Idle notifyd.dmn must be suspended first"
+    );
+    assert!(
+        !susp.contains(&202),
+        "Radio bk1080.drv must survive when live bytes fit"
+    );
     assert_eq!(BgManager::active_count(), 1);
     assert_eq!(BgManager::live_bytes(), 1920);
     assert!(!BgManager::is_fragmented());

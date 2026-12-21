@@ -42,11 +42,7 @@ impl ProtectedRegion {
 
 /// Zero-cost write-fence guard: constant-folds to `Ok(())` (0 B Flash) when `regions` is empty.
 #[inline(always)]
-pub const fn guard_write(
-    regions: &[ProtectedRegion],
-    off: u32,
-    len: u32,
-) -> Result<(), FsError> {
+pub const fn guard_write(regions: &[ProtectedRegion], off: u32, len: u32) -> Result<(), FsError> {
     let mut i = 0;
     while i < regions.len() {
         if regions[i].hits(off, len) {
@@ -105,11 +101,23 @@ mod tests {
             flags: 1,
         }];
         assert_eq!(guard_write(TK11_CAL, 0x08FF00, 256), Ok(()));
-        assert_eq!(guard_write(TK11_CAL, 0x090000, 1), Err(FsError::AccessDenied));
-        assert_eq!(guard_write(TK11_CAL, 0x0A0FFF, 1), Err(FsError::AccessDenied));
+        assert_eq!(
+            guard_write(TK11_CAL, 0x090000, 1),
+            Err(FsError::AccessDenied)
+        );
+        assert_eq!(
+            guard_write(TK11_CAL, 0x0A0FFF, 1),
+            Err(FsError::AccessDenied)
+        );
         assert_eq!(guard_write(TK11_CAL, 0x0A1000, 1), Ok(()));
-        assert_eq!(guard_write(TK11_CAL, 0x08F000, 0x2000), Err(FsError::AccessDenied));
-        assert_eq!(guard_write(TK11_CAL, 0x0A0000, 0x2000), Err(FsError::AccessDenied));
+        assert_eq!(
+            guard_write(TK11_CAL, 0x08F000, 0x2000),
+            Err(FsError::AccessDenied)
+        );
+        assert_eq!(
+            guard_write(TK11_CAL, 0x0A0000, 0x2000),
+            Err(FsError::AccessDenied)
+        );
         assert_eq!(guard_write(&[], 0, u32::MAX), Ok(()));
     }
 }

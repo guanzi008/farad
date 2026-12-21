@@ -494,15 +494,30 @@ impl KrxPreamble {
         out.exec_type = KrxExecType::App;
 
         const AUX_SLOTS: [(u16, u8); 6] = [
-            (SECTION_ASSETS, core::mem::offset_of!(KrxAuxSections<'static>, assets) as u8),
-            (SECTION_BLOCK_MAP, core::mem::offset_of!(KrxAuxSections<'static>, block_map) as u8),
+            (
+                SECTION_ASSETS,
+                core::mem::offset_of!(KrxAuxSections<'static>, assets) as u8,
+            ),
+            (
+                SECTION_BLOCK_MAP,
+                core::mem::offset_of!(KrxAuxSections<'static>, block_map) as u8,
+            ),
             (
                 SECTION_SERVICE_EXPORTS,
                 core::mem::offset_of!(KrxAuxSections<'static>, service_exports) as u8,
             ),
-            (SECTION_CONFIG, core::mem::offset_of!(KrxAuxSections<'static>, config) as u8),
-            (SECTION_SEAL, core::mem::offset_of!(KrxAuxSections<'static>, seal) as u8),
-            (SECTION_ACTIONS, core::mem::offset_of!(KrxAuxSections<'static>, actions) as u8),
+            (
+                SECTION_CONFIG,
+                core::mem::offset_of!(KrxAuxSections<'static>, config) as u8,
+            ),
+            (
+                SECTION_SEAL,
+                core::mem::offset_of!(KrxAuxSections<'static>, seal) as u8,
+            ),
+            (
+                SECTION_ACTIONS,
+                core::mem::offset_of!(KrxAuxSections<'static>, actions) as u8,
+            ),
         ];
 
         let mut rest = unsafe { hdr.get_unchecked(Self::SIZE..) };

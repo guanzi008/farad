@@ -1,8 +1,8 @@
 //! Cooperative Zone A Priority Scheduler, Fault Containment, and Hook/Overlay Dispatch.
 
-use super::{ACTIVE_BG_IDX, BgManager, MAX_BG_SLOTS, slots_mut, slots_ref};
 #[cfg(test)]
 use super::BgSlot;
+use super::{ACTIVE_BG_IDX, BgManager, MAX_BG_SLOTS, slots_mut, slots_ref};
 use kernel::proc::Pid;
 use kernel::sched::Priority;
 

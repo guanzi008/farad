@@ -1058,6 +1058,10 @@ fn fuzz_p1_window_cache_and_shadow_stack_resilience() {
         }
         // Out-of-bounds page_id must be rejected cleanly.
         assert!(cache.alloc_way_for_miss(16, true, |_| None).is_err());
-        assert!(cache.alloc_way_for_miss(EMPTY_PAGE_ID, true, |_| None).is_err());
+        assert!(
+            cache
+                .alloc_way_for_miss(EMPTY_PAGE_ID, true, |_| None)
+                .is_err()
+        );
     }
 }

@@ -362,17 +362,26 @@ mod tests {
     fn cprc_reuses_rigwire_ch_coproc_header_cleanly() {
         let hdr = CprcClass::SecurityAuth.wire_header(auth_op::PROMPT_IND, 42, 0, 16);
         assert_eq!(hdr.channel, CH_COPROC);
-        assert_eq!(CprcClass::unpack_op(hdr.op), (CprcClass::SecurityAuth, auth_op::PROMPT_IND));
+        assert_eq!(
+            CprcClass::unpack_op(hdr.op),
+            (CprcClass::SecurityAuth, auth_op::PROMPT_IND)
+        );
         assert_eq!(hdr.seq, 42);
         assert_eq!(hdr.len, 16);
     }
 
     #[test]
     fn banner_classification_handles_generic_bt_and_homebrew() {
-        assert_eq!(classify_banner(b"UVK-BT.1.2.3\0\0\0\0"), CoprocMode::StockCompat);
+        assert_eq!(
+            classify_banner(b"UVK-BT.1.2.3\0\0\0\0"),
+            CoprocMode::StockCompat
+        );
         assert_eq!(classify_banner(b"FARAD-CP-LORA\0\0\0"), CoprocMode::Native);
         assert_eq!(classify_banner(b"FARAD-BT-0.1.0\0\0"), CoprocMode::Native);
-        assert_eq!(classify_banner(b"HBRW-MESH-1.0\0\0\0"), CoprocMode::Homebrew);
+        assert_eq!(
+            classify_banner(b"HBRW-MESH-1.0\0\0\0"),
+            CoprocMode::Homebrew
+        );
     }
 
     #[test]
@@ -395,7 +404,10 @@ mod tests {
 
     #[test]
     fn ota_preflight_requires_all_seven_gates() {
-        assert!(!OtaPreflightGates(OtaPreflightGates::ALL_REQUIRED & !OtaPreflightGates::POWER_OK).is_safe_to_commit());
+        assert!(
+            !OtaPreflightGates(OtaPreflightGates::ALL_REQUIRED & !OtaPreflightGates::POWER_OK)
+                .is_safe_to_commit()
+        );
         assert!(OtaPreflightGates(OtaPreflightGates::ALL_REQUIRED).is_safe_to_commit());
     }
 }

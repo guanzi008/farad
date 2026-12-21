@@ -17,11 +17,11 @@ pub use fault::{AppFault, Exception, KRX_FAULT_SENTINEL};
 pub use image::{
     ASSET_ICON_8, ASSET_ICON_16, ASSET_ICON_TRAY, AssetDescriptor, BOOT_IDENT, BlockEntry,
     CALIB_IDENT, CFG_KIND_CHOICE, CFG_KIND_RANGE, CFG_KIND_TOGGLE, CapBinding, HwClaim,
-    KERNFS_IDENT, KRX_IDENT, KRX_PCB_IDENT, KRX_SEAL_DOMAIN, KrxActionDecl,
-    KrxAuxSections, KrxClass, KrxConfigHeader, KrxConfigItem, KrxExecType, KrxIndexEntry,
-    KrxLaunchError, KrxPreamble, KrxProfile, KrxSeal, KrxSectionIterator, KrxSummary,
-    PRIVILEGED_CAP_MASK, SECTION_ACTIONS, SECTION_ASSETS, SECTION_BLOCK_MAP, SECTION_CAP_IMPORTS,
-    SECTION_CONFIG, SECTION_EXECUTION, SECTION_IDENTITY, SECTION_SEAL, SECTION_SERVICE_EXPORTS,
+    KERNFS_IDENT, KRX_IDENT, KRX_PCB_IDENT, KRX_SEAL_DOMAIN, KrxActionDecl, KrxAuxSections,
+    KrxClass, KrxConfigHeader, KrxConfigItem, KrxExecType, KrxIndexEntry, KrxLaunchError,
+    KrxPreamble, KrxProfile, KrxSeal, KrxSectionIterator, KrxSummary, PRIVILEGED_CAP_MASK,
+    SECTION_ACTIONS, SECTION_ASSETS, SECTION_BLOCK_MAP, SECTION_CAP_IMPORTS, SECTION_CONFIG,
+    SECTION_EXECUTION, SECTION_IDENTITY, SECTION_SEAL, SECTION_SERVICE_EXPORTS,
     SECTION_TYPE_LIFECYCLE, SIG_IDENT, SLAB_IDENT, SWAP_IDENT, SectionExecution, SectionHeader,
     SectionIdentity, SectionType, ServiceExport, find_section,
 };

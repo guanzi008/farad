@@ -540,14 +540,29 @@ pub(crate) fn render_list_item_row(
             Color::Fill
         };
         let mut tx = 3i16;
-        tx += crate::elements::draw_key_badge_box(canvas, tx, row_y + 3, item.title, tc == Color::Clear) as i16 + 3;
+        tx += crate::elements::draw_key_badge_box(
+            canvas,
+            tx,
+            row_y + 3,
+            item.title,
+            tc == Color::Clear,
+        ) as i16
+            + 3;
         if let Some(bmp) = icon
             && !core::ptr::eq(bmp, &crate::icons::ICON_NONE)
         {
             crate::icons::draw_icon_8(canvas, tx, row_y + 2, bmp, tc);
             tx += 11;
         }
-        text::draw_str_ellipsis(canvas, tx, row_y + 9, value, &crate::fonts::mumatrix_regular::FONT, tc, 114);
+        text::draw_str_ellipsis(
+            canvas,
+            tx,
+            row_y + 9,
+            value,
+            &crate::fonts::mumatrix_regular::FONT,
+            tc,
+            114,
+        );
         crate::icons::draw_icon_8(canvas, 116, row_y + 3, crate::icons::ARROW_RIGHT, tc);
         return 0;
     }
@@ -837,7 +852,10 @@ mod tests {
                 "selected_idx out of bounds at step {step}"
             );
             if let ListItemKind::Range { val, min, max, .. } = items[2].kind {
-                assert!(val >= min && val <= max, "range value out of bounds at step {step}");
+                assert!(
+                    val >= min && val <= max,
+                    "range value out of bounds at step {step}"
+                );
             }
             if (step & 31) == 0 {
                 canvas.clear();

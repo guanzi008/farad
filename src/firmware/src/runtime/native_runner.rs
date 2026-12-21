@@ -11,7 +11,9 @@ mod status_bar;
 #[cfg(feature = "krx_paged")]
 pub(crate) use pager::{invalidate_paged_cache, reset_way_tags};
 #[cfg(feature = "krx_paged")]
-pub use pager::{krx_call_paged, krx_call_vfp, krx_page_fault, krx_paged_hit_fast, krx_return_thunk};
+pub use pager::{
+    krx_call_paged, krx_call_vfp, krx_page_fault, krx_paged_hit_fast, krx_return_thunk,
+};
 pub(crate) use status_bar::{apply_slot_status_icons, decode_status_glyph};
 pub use status_bar::{get_slot_status_bar, set_slot_status_bar};
 

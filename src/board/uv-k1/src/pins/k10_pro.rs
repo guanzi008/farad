@@ -364,8 +364,7 @@ pub fn enter_k10pro_soft_off_stop() -> ! {
         // Drive PA6 (audio PA), PA13 (key LED), PA15/PB5/PB6 (RGB backlight) LOW before parking.
         ((g::GPIOA_BASE + g::BSRR_OFFSET) as *mut u32)
             .write_volatile((g::PIN_6 | g::PIN_13 | g::PIN_15) << 16);
-        ((g::GPIOB_BASE + g::BSRR_OFFSET) as *mut u32)
-            .write_volatile((g::PIN_5 | g::PIN_6) << 16);
+        ((g::GPIOB_BASE + g::BSRR_OFFSET) as *mut u32).write_volatile((g::PIN_5 | g::PIN_6) << 16);
 
         // Hold non-essential peripherals in reset while keeping RTC, PWR, SYSCFG, and DBG alive.
         let keep_apb1 = rcc::APB1ENR_RTCAPB | rcc::APB1ENR_PWR;

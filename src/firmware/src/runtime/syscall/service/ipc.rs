@@ -92,7 +92,11 @@ pub unsafe fn op_ipc(a0: usize, a1: usize, a2: usize) -> usize {
             };
             let caller = active_caller_pid();
             if sub == ipc::SEND {
-                let sender = if m.sender_pid == 0 { caller } else { m.sender_pid };
+                let sender = if m.sender_pid == 0 {
+                    caller
+                } else {
+                    m.sender_pid
+                };
                 if ipc_channel_mut().send_from(m, sender) {
                     super::super::super::background::BgManager::notify_pid(
                         m.target_pid,

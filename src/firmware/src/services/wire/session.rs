@@ -114,7 +114,11 @@ pub(super) fn handle_core_service(
             let tp = hw.wire.transport_profile.to_le_bytes();
             let mb = mtu.to_le_bytes();
             hw.wire.session.begin_session(epoch, mtu);
-            let hw_prof: u8 = if cfg!(feature = "target_k10pro") { 0x10 } else { 0x01 };
+            let hw_prof: u8 = if cfg!(feature = "target_k10pro") {
+                0x10
+            } else {
+                0x01
+            };
             c.put(&[
                 0, mb[0], mb[1], 1, 0, 0, 0, tp[0], tp[1], hw_prof, 0, 0, 0, 2, 0, 0, 0,
             ]);
@@ -122,10 +126,11 @@ pub(super) fn handle_core_service(
         OP_CORE_AUTH => {
             let inp = c.inp;
             let auth_out = unsafe { &mut *(c.out.as_mut_ptr() as *mut [u8; 20]) };
-            c.pos = hw
-                .wire
-                .session
-                .handle_auth_step(inp, crate::services::trng::next_u32(), auth_out)?;
+            c.pos = hw.wire.session.handle_auth_step(
+                inp,
+                crate::services::trng::next_u32(),
+                auth_out,
+            )?;
         }
         OP_CORE_PING | OP_CORE_TIME_SYNC | OP_CORE_GET_TIME => {
             if op != OP_CORE_GET_TIME {

@@ -33,7 +33,11 @@ pub fn init_cold_boot() {
 /// Mix a live physical noise word (`extra ^ sample_hardware_noise()`) into the persistent TRNG pool.
 #[inline(never)]
 pub fn feed(source: EntropySource, extra: u32, est_bits: u8) {
-    trng_mut().absorb_entropy(source, extra ^ bsp::entropy::sample_hardware_noise(), est_bits);
+    trng_mut().absorb_entropy(
+        source,
+        extra ^ bsp::entropy::sample_hardware_noise(),
+        est_bits,
+    );
 }
 
 /// Fill `out` with forward-secure random bytes mixed with fresh hardware jitter.

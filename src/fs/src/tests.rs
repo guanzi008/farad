@@ -191,7 +191,7 @@ fn test_directories_metadata_rename_and_remove() {
         items += 1;
         true
     })
-        .unwrap();
+    .unwrap();
     assert_eq!(items, 2); // vault dir + renamed.txt
 
     // Non-empty dir delete denied; empty dir delete succeeds
@@ -403,10 +403,12 @@ fn test_large_volume_1000_files_and_double_indirect_file() {
     }
 
     let mut listed = 0usize;
-    let returned = fs.list_dir("/dir", 0, &mut |_, _, _, _, _| {
-        listed += 1;
-        true
-    }).unwrap();
+    let returned = fs
+        .list_dir("/dir", 0, &mut |_, _, _, _, _| {
+            listed += 1;
+            true
+        })
+        .unwrap();
     assert_eq!(listed, 1000);
     assert_eq!(returned, 1000);
 
@@ -589,7 +591,8 @@ fn test_list_dir_ino_reads_match_path_reads() {
     fs.write_file("/apps/alpha.pkg", b"ALPHA_PAYLOAD").unwrap();
     fs.write_file("/apps/beta.mod", b"BETA").unwrap();
     fs.write_file("/apps/gamma.pkg", b"GAMMA_SECRET").unwrap();
-    fs.set_permission("/apps/gamma.pkg", crate::format::ATTR_ENCRYPTED).unwrap();
+    fs.set_permission("/apps/gamma.pkg", crate::format::ATTR_ENCRYPTED)
+        .unwrap();
 
     let mut inos = [(0u16, [0u8; 20], 0usize); 3];
     let mut n = 0usize;
@@ -614,7 +617,11 @@ fn test_list_dir_ino_reads_match_path_reads() {
         assert_eq!(got, ino);
         cursor = got + 1;
     }
-    assert_eq!(fs.list_dir("/apps", cursor, &mut |_, _, _, _, _| true).unwrap(), 0);
+    assert_eq!(
+        fs.list_dir("/apps", cursor, &mut |_, _, _, _, _| true)
+            .unwrap(),
+        0
+    );
     for &(ino, name, len) in &inos[..n] {
         let mut path = [0u8; 32];
         path[..6].copy_from_slice(b"/apps/");
@@ -623,7 +630,10 @@ fn test_list_dir_ino_reads_match_path_reads() {
         let mut by_ino = [0u8; 16];
         if p == "/apps/gamma.pkg" {
             // Encrypted payloads stay sealed through the inode fast path too.
-            assert_eq!(fs.read_ino_at(ino, 0, &mut by_ino), Err(FsError::EncryptedNoKey));
+            assert_eq!(
+                fs.read_ino_at(ino, 0, &mut by_ino),
+                Err(FsError::EncryptedNoKey)
+            );
             continue;
         }
         let mut by_path = [0u8; 16];

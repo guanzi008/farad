@@ -113,7 +113,15 @@ pub fn scan_hooks(api: &KrxApiTable, target_hook_id: u16, out: &mut [KrxHookEntr
 pub fn scan_hook_first(api: &KrxApiTable, target_hook_id: u16, out: &mut KrxHookEntry) -> bool {
     let mut hbuf = core::mem::MaybeUninit::<[u8; 48]>::uninit();
     let hbuf = unsafe { hbuf.assume_init_mut() };
-    scan_hooks_buf(api, target_hook_id, 0, core::slice::from_mut(out), hbuf, true).0 > 0
+    scan_hooks_buf(
+        api,
+        target_hook_id,
+        0,
+        core::slice::from_mut(out),
+        hbuf,
+        true,
+    )
+    .0 > 0
 }
 
 /// Unbounded streaming hook scanner with sliding viewport window.

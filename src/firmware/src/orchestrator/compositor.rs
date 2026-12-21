@@ -2,12 +2,12 @@
 //! Automatically composites application graphics workspace, status bar overlays, and system modal dialogs.
 
 use gfx::Canvas;
+use gfx::views::{
+    DialogState, DialogView, KeyRepeater, OptionSheet, SheetResult, SheetView, TransitionProgress,
+    View,
+};
 #[cfg(any(test, not(feature = "krx_native")))]
 use gfx::views::{ToastBanner, ToastState};
-use gfx::views::{
-    DialogState, DialogView, KeyRepeater, OptionSheet, SheetResult, SheetView,
-    TransitionProgress, View,
-};
 use kernel::app::ModalResult;
 use kernel::event::{Event, KeyCode, KeyState};
 
@@ -484,7 +484,8 @@ impl OsCompositor {
             }
         }
         sb_cfg.left_icons = unsafe { core::slice::from_raw_parts(merged.as_ptr(), n) };
-        let right_limit = crate::services::draw_status_bar_right_mode(canvas, false, sb_cfg.partial);
+        let right_limit =
+            crate::services::draw_status_bar_right_mode(canvas, false, sb_cfg.partial);
         if !sb_cfg.partial {
             gfx::views::chrome::draw_status_bar_layout(canvas, sb_cfg, right_limit);
         }
@@ -801,7 +802,13 @@ mod tests {
                     _ => comp.show_hold_confirm(3, "Danger", "Hold to apply", "Hold", "Back", 600),
                 },
                 12 => {
-                    comp.show_sheet(5, "Actions", "One\0Two\0Three\0", ((r >> 8) % 3) as usize, (r & 0x100) != 0);
+                    comp.show_sheet(
+                        5,
+                        "Actions",
+                        "One\0Two\0Three\0",
+                        ((r >> 8) % 3) as usize,
+                        (r & 0x100) != 0,
+                    );
                 }
                 13 => {
                     comp.dismiss();
@@ -809,8 +816,15 @@ mod tests {
                     assert!(!comp.is_active());
                 }
                 14 => {
-                    let title = if (r & 0x100) == 0 { "Alert A" } else { "Alert B" };
-                    queue_system_alert(title, "Long alert message that wraps across multiple lines safely.");
+                    let title = if (r & 0x100) == 0 {
+                        "Alert A"
+                    } else {
+                        "Alert B"
+                    };
+                    queue_system_alert(
+                        title,
+                        "Long alert message that wraps across multiple lines safely.",
+                    );
                 }
                 _ => {
                     let _ = pop_system_alert();

@@ -26,12 +26,12 @@ mod autosql;
 mod tests;
 
 pub use active::{ActiveCalib, CalibState};
+pub(crate) use autosql::sanitize_squelch_bank;
 pub use autosql::{
     AutoSqlError, AutoSqlResult, CALIB_REPAIR_AUDIO, CALIB_REPAIR_BATTERY, CALIB_REPAIR_TX_POWER,
     CALIB_REPAIR_UHF_SQL, CALIB_REPAIR_VHF_SQL, CALIB_REPAIR_XTAL, NoiseFloorSample,
     SAFE_TX_PA_BIAS_MAX, calibrate_squelch_from_noise_floor,
 };
-pub(crate) use autosql::sanitize_squelch_bank;
 
 /// Factory calibration binary layout used by OEM stock firmware in external NOR/EEPROM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -531,9 +531,8 @@ impl CalibrationBlock {
         for i in 0..6 {
             batt[i] = u16::from_le_bytes([raw[0x118 + i * 2], raw[0x119 + i * 2]]);
         }
-        let k10_batt_ok = batt[0] >= 400
-            && batt[5] <= 4095
-            && (0..5).all(|i| batt[i] < batt[i + 1]);
+        let k10_batt_ok =
+            batt[0] >= 400 && batt[5] <= 4095 && (0..5).all(|i| batt[i] < batt[i + 1]);
         if !k10_batt_ok {
             return false;
         }
@@ -541,9 +540,7 @@ impl CalibrationBlock {
         // with PA gain nibble bank[9] <= 63 and non-erased bias bytes.
         let vhf = &raw[0x0A8 + 2 * 16..0x0A8 + 3 * 16];
         let uhf = &raw[0x0A8 + 5 * 16..0x0A8 + 6 * 16];
-        let pa_ok = |b: &[u8]| {
-            b[9] <= 63 && b[..9].iter().all(|&v| v > 0 && v < 0xFF)
-        };
+        let pa_ok = |b: &[u8]| b[9] <= 63 && b[..9].iter().all(|&v| v > 0 && v < 0xFF);
         pa_ok(vhf) && pa_ok(uhf)
     }
 

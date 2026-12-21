@@ -236,8 +236,14 @@ mod tests {
                 4..=5 => {
                     let before = reg.entries;
                     let peeked = reg.peek_entry(iface);
-                    assert_eq!(before, reg.entries, "peek_entry must not mutate the registry");
-                    let active = reg.entries.iter().any(|e| e.is_active() && e.interface_id == iface);
+                    assert_eq!(
+                        before, reg.entries,
+                        "peek_entry must not mutate the registry"
+                    );
+                    let active = reg
+                        .entries
+                        .iter()
+                        .any(|e| e.is_active() && e.interface_id == iface);
                     assert_eq!(peeked.is_some(), active);
                 }
                 6..=7 => {

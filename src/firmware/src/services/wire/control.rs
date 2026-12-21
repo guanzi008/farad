@@ -179,7 +179,11 @@ fn on_handle_get(
                     fields: [u8; 14],
                 }
                 let bk_gpio = hw.radio.read_gpio_state();
-                let status_led = if bk_gpio == 0xFFFF { 0 } else { (bk_gpio & 3) as u8 };
+                let status_led = if bk_gpio == 0xFFFF {
+                    0
+                } else {
+                    (bk_gpio & 3) as u8
+                };
                 let disp = &crate::master_config_ref().display;
                 let pwr = crate::services::power();
                 let rgb = drivers::backlight::current_rgb_bytes();
@@ -375,8 +379,10 @@ fn handle_resource_set(
                 FACET_RADIO_MODULATION | FACET_RADIO_SQUELCH => {
                     let v = c.rd_u8()?;
                     if handle.facet == FACET_RADIO_MODULATION {
-                        hw.radio
-                            .set_modulation(slot, kernel::service::radio::ModulationMode::from_u8(v));
+                        hw.radio.set_modulation(
+                            slot,
+                            kernel::service::radio::ModulationMode::from_u8(v),
+                        );
                     } else {
                         hw.radio.set_squelch(slot, v);
                     }

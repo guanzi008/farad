@@ -343,7 +343,12 @@ fn tx_lock_blocks_every_emission_path_and_quenches_active_tx() {
 
     // 2. Enabling TX Lock mid-transmission immediately quenches active TX on next tick.
     assert_eq!(
-        r.request_tx_start(Actor::INPUT, tier::EXCL, TxPayload::Voice, &RadioEnv::NOMINAL),
+        r.request_tx_start(
+            Actor::INPUT,
+            tier::EXCL,
+            TxPayload::Voice,
+            &RadioEnv::NOMINAL
+        ),
         TxRefusal::Granted
     );
     assert!(r.is_tx());
