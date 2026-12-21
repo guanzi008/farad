@@ -1,18 +1,61 @@
-//! Theoretical-Limit Always-On `LNG1` + `FNT1` (`tiny5.fnt`) Streamer (`40 B` `.bss`, `0 B` Zone A SRAM).
+//! Theoretical-Limit Always-On `LNG1` + `FNT1` (`tiny5.fnt`) Streamer (`16 B` `.bss`, `0 B` Zone A).
 //!
 //! Shares one $O(\log N)$ 8-byte binary-search engine across both:
 //! - `/pref/lang.active` flat `LNG1` string tables (materialized by `lang.mod`)
 //! - `/user/fonts/tiny5.fnt` external Unicode BMP glyph packs (Cyrillic, Greek, Latin-Ext)
 //!
-//! Keeps `.bss` strictly at `40 B` (never pushes `_stack_end` up or starves Cortex-M0+ apps).
-//! `lang.mod` owns scanning `/user/lang/*.lng` and materializing flat `/pref/lang.active`.
-//! For multi-slot RAM glyph/string caching in elastic Zone A (`TRANSIENT_ARENA`, `0 B` stack
-//! regression), enable `feature = "i18n"` (`services/lang.rs`) once Phase 1A/1C unlock Flash headroom.
+//! Caches up to `15` decoded glyphs (`256 B` with `FNTC` + `font_ino` header guard) inside
+//! idle `KERNEL_IO_SCRATCH` (`try_staging_buf()`), keeping `.bss` at `16 B` (`+24 B` stack),
+//! `0 B` `.data`, and `0 B` `BgManager` overhead. Any transient write to `KERNEL_IO_SCRATCH`
+//! (RigWire, loader, calibration) invalidates the header cleanly and falls back to Flash.
 
 use gfx::media::{FILE_ID_FONT_PACK, FILE_ID_LANG_PACK, fnv1a_32};
 
 pub const ACTIVE_LANG_PATH: &str = "/pref/lang.active";
 pub const TINY5_FONT_PATH: &str = "/user/fonts/tiny5.fnt";
+
+#[cfg(not(test))]
+const GLYPH_CACHE_MAGIC: u32 = 0x464E_5443; // "FNTC"
+#[cfg(not(test))]
+const GLYPH_SLOTS: usize = 15; // 16 B header + 15 * 16 B slots = 256 B in KERNEL_IO_SCRATCH
+
+#[cfg(not(test))]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct GlyphSlot {
+    cp: u16,
+    adv: u8,
+    wh: u8,
+    xy: u8,
+    flags: u8, // bit 7 = blank glyph (no bitmap bytes)
+    bmp: [u8; 10],
+}
+
+#[cfg(not(test))]
+#[repr(C)]
+struct ScratchGlyphCache {
+    magic: u32,
+    font_ino: u16,
+    next: u8,
+    _pad: u8,
+    _rsv: [u8; 8],
+    slots: [GlyphSlot; GLYPH_SLOTS],
+}
+
+#[cfg(not(test))]
+const _: () = assert!(core::mem::size_of::<GlyphSlot>() == 16);
+#[cfg(not(test))]
+const _: () = assert!(core::mem::size_of::<ScratchGlyphCache>() == 256);
+
+#[cfg(not(test))]
+const EMPTY_SLOT: GlyphSlot = GlyphSlot {
+    cp: 0,
+    adv: 0,
+    wh: 0,
+    xy: 0,
+    flags: 0,
+    bmp: [0; 10],
+};
 
 #[repr(C)]
 struct LeanState {
@@ -20,11 +63,8 @@ struct LeanState {
     lang_count: u16,
     font_ino: u16,
     font_count: u16,
-    last_cp: u16,
     #[cfg(not(test))]
     last_miss_h: u32,
-    last_ent: [u8; 8],
-    last_bmp: [u8; 16],
 }
 
 static mut STATE: LeanState = LeanState {
@@ -32,11 +72,8 @@ static mut STATE: LeanState = LeanState {
     lang_count: 0,
     font_ino: 0,
     font_count: 0,
-    last_cp: 0,
     #[cfg(not(test))]
     last_miss_h: 0,
-    last_ent: [0; 8],
-    last_bmp: [0; 16],
 };
 
 #[inline(always)]
@@ -139,35 +176,65 @@ fn lean_localize_hook<'a>(key: &str, prefer_short: bool, out: &'a mut [u8]) -> O
 
 #[cfg(not(test))]
 #[inline(never)]
-fn fetch_glyph(cp: u16) -> Option<&'static LeanState> {
+fn scratch_cache_mut(font_ino: u16) -> Option<&'static mut ScratchGlyphCache> {
+    let buf = crate::data::arena::try_staging_buf()?;
+    let c = unsafe { &mut *(buf.as_mut_ptr() as *mut ScratchGlyphCache) };
+    if c.magic != GLYPH_CACHE_MAGIC || c.font_ino != font_ino {
+        unsafe { core::ptr::write_bytes(c as *mut ScratchGlyphCache, 0, 1) };
+        c.magic = GLYPH_CACHE_MAGIC;
+        c.font_ino = font_ino;
+    }
+    Some(c)
+}
+
+#[cfg(not(test))]
+#[inline(never)]
+fn fetch_glyph_into(cp: u16, out: &mut GlyphSlot) -> bool {
     let st = st_mut();
-    if st.font_ino < 2 {
-        return None;
+    if st.font_ino < 2 || cp == 0 {
+        return false;
     }
-    if st.last_cp == cp {
-        return Some(st);
+    if let Some(c) = scratch_cache_mut(st.font_ino) {
+        for s in &c.slots {
+            if s.cp == cp {
+                *out = *s;
+                return true;
+            }
+        }
     }
-    if !bsearch_8b(st.font_ino, st.font_count, cp as u32, true, &mut st.last_ent) {
-        return None;
+    let mut ent = [0u8; 8];
+    if !bsearch_8b(st.font_ino, st.font_count, cp as u32, true, &mut ent) {
+        return false;
     }
-    if (st.last_ent[4] & 0x80) == 0 {
-        let w = ((st.last_ent[5] >> 4) + 1) as usize;
-        let h = ((st.last_ent[5] & 0x0F) + 1) as usize;
+    out.cp = cp;
+    out.adv = ent[6];
+    out.wh = ent[5];
+    out.xy = ent[7];
+    out.flags = ent[4] & 0x80;
+    if out.flags == 0 {
+        let w = ((ent[5] >> 4) + 1) as usize;
+        let h = ((ent[5] & 0x0F) + 1) as usize;
         let nbytes = (w * h + 7) >> 3;
-        if nbytes > st.last_bmp.len() {
-            return None;
+        if nbytes > out.bmp.len() {
+            return false;
         }
-        let boff = (u16::from_le_bytes([st.last_ent[2], st.last_ent[3]]) as usize)
-            | (((st.last_ent[4] & 0x7F) as usize) << 16);
+        let boff = (u16::from_le_bytes([ent[2], ent[3]]) as usize)
+            | (((ent[4] & 0x7F) as usize) << 16);
         let pool_off = 16 + ((st.font_count as usize) << 3) + boff;
-        if !rd_ino(st.font_ino, pool_off, unsafe {
-            st.last_bmp.get_unchecked_mut(..nbytes)
-        }) {
-            return None;
+        if !rd_ino(st.font_ino, pool_off, &mut out.bmp[..nbytes]) {
+            return false;
         }
     }
-    st.last_cp = cp;
-    Some(st)
+    if let Some(c) = scratch_cache_mut(st.font_ino) {
+        let idx = c.next as usize;
+        c.slots[idx] = *out;
+        c.next = if idx + 1 >= GLYPH_SLOTS {
+            0
+        } else {
+            (idx + 1) as u8
+        };
+    }
+    true
 }
 
 fn lean_glyph_draw(
@@ -181,27 +248,29 @@ fn lean_glyph_draw(
 ) -> Option<i16> {
     #[cfg(not(test))]
     {
-        let st = fetch_glyph(cp)?;
-        let e = st.last_ent;
-        if (e[4] & 0x80) == 0 {
-            let w = (e[5] >> 4) + 1;
-            let h = (e[5] & 0x0F) + 1;
-            let xo = (e[7] as i8) >> 4;
-            let yo = ((e[7] << 4) as i8) >> 4;
+        let mut s = EMPTY_SLOT;
+        if !fetch_glyph_into(cp, &mut s) {
+            return None;
+        }
+        if s.flags == 0 {
+            let w = (s.wh >> 4) + 1;
+            let h = (s.wh & 0x0F) + 1;
+            let xo = (s.xy as i8) >> 4;
+            let yo = ((s.xy << 4) as i8) >> 4;
             gfx::media::draw_bitmap_clipped_mode(
                 canvas,
                 x + xo as i16,
                 ((y + 1) - (h as i16) - (yo as i16)).max(0),
                 w,
                 h,
-                &st.last_bmp,
+                &s.bmp,
                 true,
                 min_x,
                 max_x,
                 color,
             );
         }
-        Some(e[6] as i16)
+        Some(s.adv as i16)
     }
     #[cfg(test)]
     {
@@ -213,7 +282,12 @@ fn lean_glyph_draw(
 fn lean_glyph_width(cp: u16) -> Option<i16> {
     #[cfg(not(test))]
     {
-        fetch_glyph(cp).map(|st| st.last_ent[6] as i16)
+        let mut s = EMPTY_SLOT;
+        if fetch_glyph_into(cp, &mut s) {
+            Some(s.adv as i16)
+        } else {
+            None
+        }
     }
     #[cfg(test)]
     {
@@ -248,7 +322,6 @@ pub fn reload_os<D: kernfs::BlockDevice>(
     let st = st_mut();
     st.lang_ino = 0;
     st.font_ino = 0;
-    st.last_cp = 0;
     #[cfg(not(test))]
     {
         st.last_miss_h = 0;
