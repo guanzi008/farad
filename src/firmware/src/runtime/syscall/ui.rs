@@ -31,7 +31,9 @@ unsafe fn show_modal_req(req: *const KrxModalReq) {
         let opts_len = (r.m_len as usize) | ((r.o_len as usize) << 8);
         let t_str = unsafe { str_or_default(r.title, r.t_len as usize, "Select") };
         if let Some(raw) = unsafe { super::ptr_slice(r.msg, opts_len) }
-            && raw.iter().all(|&b| b == 0 || (0x20..=0x7E).contains(&b))
+            && raw
+                .iter()
+                .all(|&b| b == 0 || b.wrapping_sub(0x20) <= (0x7E - 0x20))
         {
             let opts = unsafe { core::str::from_utf8_unchecked(raw) };
             modal_mut().show_sheet(r.tag, t_str, opts, r.max_len as usize, r.c_len != 0);

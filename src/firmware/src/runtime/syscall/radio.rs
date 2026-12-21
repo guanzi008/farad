@@ -106,7 +106,7 @@ pub fn radio_prop_get(id: u8) -> usize {
             let raw = r.read_diag_reg(reg);
             if id == prop::RF_CTCSS_SCAN {
                 drivers::bk4829::subaudible::reg_to_ctcss_deci_hz(raw) as usize
-            } else if (prop::RF_GLITCH..=prop::RF_NOISE).contains(&id) {
+            } else if id.wrapping_sub(prop::RF_GLITCH) <= (prop::RF_NOISE - prop::RF_GLITCH) {
                 (raw & 0xFF) as usize
             } else {
                 raw as usize

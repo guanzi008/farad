@@ -170,7 +170,7 @@ impl BatteryDriver {
             DEFAULT_CAL_SCALE_Q16
         };
         let mut base_mv = (((raw_adc as u32 * scale_q16) + 0x8000) >> 16) as i32;
-        if vdda_mv != 3300 && (2700..=3600).contains(&vdda_mv) {
+        if vdda_mv != 3300 && vdda_mv.wrapping_sub(2700) <= (3600 - 2700) {
             base_mv = ((base_mv as u32 * ((vdda_mv as u32 * 0x4F70) >> 12) + 0x2000) >> 14) as i32;
         }
         (base_mv + self.calib_tweak_mv as i32).clamp(0, 15000) as u16
@@ -319,7 +319,7 @@ impl BatteryDriver {
     ) -> BatteryState {
         let first_sample = self.last_raw_adc == 0;
         self.last_raw_adc = raw_adc;
-        if (1800..=3600).contains(&vdda_mv) {
+        if vdda_mv.wrapping_sub(1800) <= (3600 - 1800) {
             if first_sample || self.last_vdda == 0 {
                 self.last_vdda = vdda_mv;
             } else {
