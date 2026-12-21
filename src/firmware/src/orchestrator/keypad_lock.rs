@@ -12,20 +12,9 @@ const TOAST_DURATION_MS: u16 = 1800;
 const SHEET_H: u8 = 36;
 
 pub use kernel::shell::LockToast;
+use kernel::shell::lock::{HOLD_TIMINGS, HoldKind, resolve_hold_gesture};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-enum HoldKind {
-    Sleep = 0,
-    CloseApp = 1,
-    Unlock = 2,
-    Lock = 3,
-}
-
-struct HoldSpec {
-    icon: Icon,
-    required_ms: u16,
-}
+static HOLD_ICONS: [Icon; 4] = [Icon::Moon, Icon::Keypad, Icon::Lock, Icon::Unlock];
 
 utils::static_bytes!(
     static HOLD_STRINGS = b"\
@@ -35,25 +24,6 @@ Locked\0Hold to unlock\0\
 Lock\0Hold to lock\0\
 Keypad\0Unlocked\0";
 );
-
-static HOLD_SPECS: [HoldSpec; 4] = [
-    HoldSpec {
-        icon: Icon::Moon,
-        required_ms: 1000,
-    },
-    HoldSpec {
-        icon: Icon::Keypad,
-        required_ms: 1000,
-    },
-    HoldSpec {
-        icon: Icon::Lock,
-        required_ms: 850,
-    },
-    HoldSpec {
-        icon: Icon::Unlock,
-        required_ms: 650,
-    },
-];
 
 #[repr(C)]
 pub struct KeypadLockManager {
@@ -236,7 +206,7 @@ impl KeypadLockManager {
         self.hold_ui_open = false;
         self.hold_kind = kind;
         self.hold.reset();
-        self.hold.required_ms = HOLD_SPECS[kind as usize].required_ms;
+        self.hold.required_ms = HOLD_TIMINGS[kind as usize].required_ms;
         self.hold_start_threshold_ms = start_ms;
         if self.toast == LockToast::None {
             self.sheet_anim.close();
@@ -385,33 +355,14 @@ impl KeypadLockManager {
             if is_hash_f || (!self.is_locked && *code == KeyCode::Exit) {
                 match state {
                     KeyState::Pressed => {
-                        let (threshold, kind) = if is_hash_f {
-                            (
-                                base_hold_delay_ms.saturating_add(150).clamp(550, 750),
-                                if self.is_locked {
-                                    HoldKind::Unlock
-                                } else {
-                                    HoldKind::Lock
-                                },
-                            )
-                        } else {
-                            if can_sleep && crate::system::is_headless() {
-                                return false;
-                            }
-                            if can_sleep {
-                                (
-                                    base_hold_delay_ms.saturating_add(200).clamp(550, 950),
-                                    HoldKind::Sleep,
-                                )
-                            } else {
-                                // Leave wide headroom above app-level hold-EXIT actions (editors,
-                                // text input, dialogs) so Force Quit only appears on a deliberate,
-                                // sustained hold.
-                                (
-                                    base_hold_delay_ms.saturating_add(650).clamp(1000, 1400),
-                                    HoldKind::CloseApp,
-                                )
-                            }
+                        let Some((threshold, kind)) = resolve_hold_gesture(
+                            is_hash_f,
+                            self.is_locked,
+                            can_sleep,
+                            crate::system::is_headless(),
+                            base_hold_delay_ms,
+                        ) else {
+                            return false;
                         };
                         self.begin_hold(*code, threshold, kind);
                         if is_hash_f && !self.is_locked {
@@ -491,7 +442,7 @@ impl KeypadLockManager {
 
         let (t_idx, m_idx, icon, show_bar, show_hint) = if self.hold_ui_open {
             let k = self.hold_kind as u8;
-            (k * 2, k * 2 + 1, HOLD_SPECS[k as usize].icon, true, false)
+            (k * 2, k * 2 + 1, HOLD_ICONS[k as usize], true, false)
         } else {
             match self.toast {
                 LockToast::Unlocked => (8u8, 9u8, Icon::Unlock, false, false),

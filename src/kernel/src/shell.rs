@@ -3,6 +3,7 @@
 //! Houses portable shell state machines (`ShellPlatform`, `FilterFlow`, `LockToast`,
 //! `SystemAlert`, `AlertQueue`, `status_bar`) decoupled from concrete MCU/HAL/BSP crates (`R-NO-CHIP-IN-KERNEL`).
 
+pub mod lock;
 pub mod status_bar;
 
 use crate::event::Event;
