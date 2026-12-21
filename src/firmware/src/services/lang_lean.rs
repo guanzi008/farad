@@ -17,7 +17,7 @@ pub const TINY5_FONT_PATH: &str = "/user/fonts/tiny5.fnt";
 #[cfg(not(test))]
 const GLYPH_CACHE_MAGIC: u32 = 0x464E_5443; // "FNTC"
 #[cfg(not(test))]
-const GLYPH_SLOTS: usize = 15; // 16 B header + 15 * 16 B slots = 256 B in KERNEL_IO_SCRATCH
+const GLYPH_SLOTS: usize = 16; // 16 B header + 16 * 16 B direct-mapped O(1) slots = 272 B in KERNEL_IO_SCRATCH
 
 #[cfg(not(test))]
 #[repr(C)]
@@ -36,16 +36,14 @@ struct GlyphSlot {
 struct ScratchGlyphCache {
     magic: u32,
     font_ino: u16,
-    next: u8,
-    _pad: u8,
-    _rsv: [u8; 8],
+    _rsv: [u8; 10],
     slots: [GlyphSlot; GLYPH_SLOTS],
 }
 
 #[cfg(not(test))]
 const _: () = assert!(core::mem::size_of::<GlyphSlot>() == 16);
 #[cfg(not(test))]
-const _: () = assert!(core::mem::size_of::<ScratchGlyphCache>() == 256);
+const _: () = assert!(core::mem::size_of::<ScratchGlyphCache>() == 272);
 
 #[cfg(not(test))]
 const EMPTY_SLOT: GlyphSlot = GlyphSlot {
@@ -194,12 +192,12 @@ fn fetch_glyph_into(cp: u16, out: &mut GlyphSlot) -> bool {
     if st.font_ino < 2 || cp == 0 {
         return false;
     }
+    let idx = (cp as usize) & (GLYPH_SLOTS - 1);
     if let Some(c) = scratch_cache_mut(st.font_ino) {
-        for s in &c.slots {
-            if s.cp == cp {
-                *out = *s;
-                return true;
-            }
+        let s = &c.slots[idx];
+        if s.cp == cp {
+            *out = *s;
+            return true;
         }
     }
     let mut ent = [0u8; 8];
@@ -226,13 +224,7 @@ fn fetch_glyph_into(cp: u16, out: &mut GlyphSlot) -> bool {
         }
     }
     if let Some(c) = scratch_cache_mut(st.font_ino) {
-        let idx = c.next as usize;
         c.slots[idx] = *out;
-        c.next = if idx + 1 >= GLYPH_SLOTS {
-            0
-        } else {
-            (idx + 1) as u8
-        };
     }
     true
 }
