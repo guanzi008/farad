@@ -61,7 +61,7 @@ usb_msc_fat = ["usb_msc", "drivers/usb_msc_fat"]
 filesystem = ["drivers/filesystem"]
 secure_fs = ["kernfs/secure_fs", "kernel/secure_fs"]
 passcode = ["secure_fs", "gfx/passcode"]
-i18n = ["filesystem"]
+i18n = ["filesystem", "gfx/i18n"]
 
 # 🎨 Display, Sound & Asset Bundles
 boot_assets = []

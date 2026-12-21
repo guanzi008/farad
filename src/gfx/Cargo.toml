@@ -17,4 +17,5 @@ default = []
 grayscale = []
 inverted_status = []
 passcode = []
+i18n = []
 

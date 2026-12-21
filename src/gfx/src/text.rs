@@ -9,41 +9,55 @@ pub type ExtGlyphWidthFn = fn(u16) -> Option<i16>;
 /// Optional runtime localization callback `(english_key, prefer_short, out_buf) -> Option<&str>`.
 pub type LocalizeHookFn = for<'a> fn(&str, bool, &'a mut [u8]) -> Option<&'a str>;
 
+#[cfg(any(feature = "i18n", test))]
 static mut EXT_GLYPH_DRAW: Option<ExtGlyphDrawFn> = None;
+#[cfg(any(feature = "i18n", test))]
 static mut EXT_GLYPH_WIDTH: Option<ExtGlyphWidthFn> = None;
+#[cfg(any(feature = "i18n", test))]
 static mut LOCALIZE_HOOK: Option<LocalizeHookFn> = None;
 /// Single shared Thread-mode scratch buffer for localized UI labels, eliminating
 /// 32-64 B stack buffers across every widget, menu row, dialog, and GfxText syscall.
+#[cfg(any(feature = "i18n", test))]
 static mut LOC_SCRATCH: [u8; 64] = [0u8; 64];
 
 /// Register optional external `.fnt` hooks for non-ASCII UTF-8 codepoints (Polish, Portuguese,
 /// Italian, Cyrillic, Japanese, Chinese, etc.). ASCII characters always stay zero-cost in ROM.
 #[inline(always)]
-pub fn set_ext_font_hooks(draw: Option<ExtGlyphDrawFn>, width: Option<ExtGlyphWidthFn>) {
+pub fn set_ext_font_hooks(_draw: Option<ExtGlyphDrawFn>, _width: Option<ExtGlyphWidthFn>) {
+    #[cfg(any(feature = "i18n", test))]
     unsafe {
-        EXT_GLYPH_DRAW = draw;
-        EXT_GLYPH_WIDTH = width;
+        EXT_GLYPH_DRAW = _draw;
+        EXT_GLYPH_WIDTH = _width;
     }
 }
 
 /// Register or clear the OS runtime localization hook. When `None` (English default),
 /// [`localize`] returns the English literal immediately with zero I/O or copying.
 #[inline(always)]
-pub fn set_localize_hook(hook: Option<LocalizeHookFn>) {
+pub fn set_localize_hook(_hook: Option<LocalizeHookFn>) {
+    #[cfg(any(feature = "i18n", test))]
     unsafe {
-        LOCALIZE_HOOK = hook;
+        LOCALIZE_HOOK = _hook;
     }
 }
 
 /// Returns `true` when an external language pack localization hook is active.
 #[inline(always)]
 pub fn has_localize_hook() -> bool {
-    unsafe { (*core::ptr::addr_of!(LOCALIZE_HOOK)).is_some() }
+    #[cfg(any(feature = "i18n", test))]
+    {
+        unsafe { (*core::ptr::addr_of!(LOCALIZE_HOOK)).is_some() }
+    }
+    #[cfg(not(any(feature = "i18n", test)))]
+    {
+        false
+    }
 }
 
 /// Translate an English UI key via the active language pack hook (if registered),
 /// falling back to `key` untouched on miss, empty input, non-alphabetic strings, or
 /// already-localized `LOC_SCRATCH` slices (100% idempotent, zero double lookups).
+#[cfg(any(feature = "i18n", test))]
 pub fn localize<'a>(key: &'a str, prefer_short: bool, out: &'a mut [u8]) -> &'a str {
     let bytes = key.as_bytes();
     if bytes.len() <= 1
@@ -60,12 +74,25 @@ pub fn localize<'a>(key: &'a str, prefer_short: bool, out: &'a mut [u8]) -> &'a 
     key
 }
 
+#[cfg(not(any(feature = "i18n", test)))]
+#[inline(always)]
+pub fn localize<'a>(key: &'a str, _prefer_short: bool, _out: &'a mut [u8]) -> &'a str {
+    key
+}
+
 /// Zero-stack-buffer localization into the shared Thread-mode `LOC_SCRATCH` buffer.
 /// Callers must finish using the returned `&str` before invoking `localize_scratch` again.
+#[cfg(any(feature = "i18n", test))]
 #[inline(never)]
 pub fn localize_scratch<'a>(key: &'a str, prefer_short: bool) -> &'a str {
     let out = unsafe { &mut *core::ptr::addr_of_mut!(LOC_SCRATCH) };
     localize(key, prefer_short, out)
+}
+
+#[cfg(not(any(feature = "i18n", test)))]
+#[inline(always)]
+pub fn localize_scratch<'a>(key: &'a str, _prefer_short: bool) -> &'a str {
+    key
 }
 
 /// Decode one UTF-8 character starting at `bytes[i]`, returning `(codepoint_u32, byte_len)`.
@@ -179,10 +206,22 @@ pub fn draw_str_clipped(
         };
         let adv = if cp < 0x80 || cp == 0xB0 {
             draw_char_clipped(canvas, x, y, cp as u8 as char, font, color, min_x, max_x)
-        } else if cp <= u16::MAX as u32
-            && let Some(hook) = unsafe { EXT_GLYPH_DRAW }
-            && let Some(ext_adv) = hook(canvas, x, y, cp as u16, min_x, max_x, color)
-        {
+        } else if let Some(ext_adv) = {
+            #[cfg(any(feature = "i18n", test))]
+            {
+                if cp <= u16::MAX as u32
+                    && let Some(hook) = unsafe { EXT_GLYPH_DRAW }
+                {
+                    hook(canvas, x, y, cp as u16, min_x, max_x, color)
+                } else {
+                    None
+                }
+            }
+            #[cfg(not(any(feature = "i18n", test)))]
+            {
+                None::<i16>
+            }
+        } {
             ext_adv
         } else {
             crate::media::draw_bitmap_clipped(
@@ -275,13 +314,18 @@ pub fn str_width(text: &str, font: &GfxFont) -> i16 {
             let (cp, step) = decode_utf8_at(bytes, i);
             width += if cp == 0xB0 {
                 3
-            } else if cp <= u16::MAX as u32
-                && let Some(hook) = unsafe { EXT_GLYPH_WIDTH }
-                && let Some(ext_w) = hook(cp as u16)
-            {
-                ext_w
             } else {
-                6
+                #[cfg(any(feature = "i18n", test))]
+                let ext_w = if cp <= u16::MAX as u32
+                    && let Some(hook) = unsafe { EXT_GLYPH_WIDTH }
+                {
+                    hook(cp as u16)
+                } else {
+                    None
+                };
+                #[cfg(not(any(feature = "i18n", test)))]
+                let ext_w: Option<i16> = None;
+                ext_w.unwrap_or(6)
             };
             i += step;
         }
