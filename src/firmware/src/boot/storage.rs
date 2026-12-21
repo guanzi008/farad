@@ -40,15 +40,13 @@ pub fn flush_crash_log_if_pending(fs: &mut KernFS<'_, Py25q16FlashDriver<bsp::Fl
             core::mem::size_of::<kernel::boot::BootSlot>(),
         )
     };
-    let write_len = if existing_len + 128 <= ring.len() {
+    if existing_len + 128 <= ring.len() {
         ring[existing_len..existing_len + 128].copy_from_slice(slot_bytes);
-        existing_len + 128
+        let _ = fs.write_file("/log/crash.bin", &ring[..existing_len + 128]);
     } else {
-        ring.copy_within(128..1024, 0);
-        ring[1024 - 128..1024].copy_from_slice(slot_bytes);
-        1024
-    };
-    let _ = fs.write_file("/log/crash.bin", &ring[..write_len]);
+        let _ = fs.write_file("/log/crash.bin", &ring[128..1024]);
+        let _ = fs.append_file("/log/crash.bin", slot_bytes);
+    }
 
     tag.flags &= !kernel::boot::BackupCrashTag::FLAG_DIRTY_CRASH;
     backup::write(tag);
