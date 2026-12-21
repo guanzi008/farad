@@ -137,12 +137,11 @@ fn on_handle_get(
 ) -> Result<(), Status> {
     match (handle.domain, handle.facet) {
         (DOMAIN_SYSTEM, FACET_SYS_IDENTITY) => {
-            let mut mac = core::mem::MaybeUninit::<[u8; 6]>::uninit();
-            let mut cf = core::mem::MaybeUninit::<[u8; 15]>::uninit();
-            let (mac, cf) = unsafe { (&mut *mac.as_mut_ptr(), &mut *cf.as_mut_ptr()) };
-            let serial = bsp::uid::fill_device_identity(mac, cf);
+            let mut mac = [0u8; 6];
+            let mut cf = [0u8; 15];
+            let serial = bsp::uid::fill_device_identity(&mut mac, &mut cf);
             c.put(&serial.to_le_bytes());
-            c.put(mac);
+            c.put(&mac);
             c.put(&cf[..14]);
             let is_auth = hw.wire.session.is_authenticated;
             c.wr_u8(is_auth as u8);
@@ -340,25 +339,11 @@ fn handle_resource_set(
                 Ok(())
             }
             FACET_INPUT_TEXT => {
-                let inp = c.inp;
+                let lim = c.inp.len().min(32);
+                let bytes = &c.inp[..lim];
                 let mut i = 0usize;
-                let lim = inp.len().min(32);
                 while i < lim {
-                    let b0 = inp[i];
-                    let (cp, step) = if b0 < 0x80 {
-                        (b0 as u32, 1)
-                    } else if (b0 & 0xE0) == 0xC0 && i + 1 < lim {
-                        ((((b0 & 0x1F) as u32) << 6) | ((inp[i + 1] & 0x3F) as u32), 2)
-                    } else if (b0 & 0xF0) == 0xE0 && i + 2 < lim {
-                        (
-                            (((b0 & 0x0F) as u32) << 12)
-                                | (((inp[i + 1] & 0x3F) as u32) << 6)
-                                | ((inp[i + 2] & 0x3F) as u32),
-                            3,
-                        )
-                    } else {
-                        (0, 1)
-                    };
+                    let (cp, step) = gfx::text::decode_utf8_at(bytes, i);
                     i += step;
                     if (cp >= 0x20 || matches!(cp, 0x08 | 0x09 | 0x0A | 0x0D | 0x1B | 0x7F))
                         && let Some(ch) = char::from_u32(cp)

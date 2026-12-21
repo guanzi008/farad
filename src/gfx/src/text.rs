@@ -69,7 +69,7 @@ pub fn localize_scratch<'a>(key: &'a str, prefer_short: bool) -> &'a str {
 }
 
 /// Decode one UTF-8 character starting at `bytes[i]`, returning `(codepoint_u32, byte_len)`.
-fn decode_utf8_at(bytes: &[u8], i: usize) -> (u32, usize) {
+pub fn decode_utf8_at(bytes: &[u8], i: usize) -> (u32, usize) {
     let b0 = unsafe { *bytes.get_unchecked(i) };
     if b0 < 0x80 {
         return (b0 as u32, 1);
