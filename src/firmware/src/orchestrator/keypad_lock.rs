@@ -206,7 +206,7 @@ impl KeypadLockManager {
         self.hold_ui_open = false;
         self.hold_kind = kind;
         self.hold.reset();
-        self.hold.required_ms = HOLD_TIMINGS[kind as usize].required_ms;
+        self.hold.required_ms = HOLD_TIMINGS[kind as usize].required_ms();
         self.hold_start_threshold_ms = start_ms;
         if self.toast == LockToast::None {
             self.sheet_anim.close();

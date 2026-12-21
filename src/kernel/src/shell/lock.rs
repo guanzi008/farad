@@ -10,47 +10,54 @@ pub enum HoldKind {
     Lock = 3,
 }
 
-/// Timing descriptor for a `HoldKind` gesture (8 bytes, power-of-two).
+/// Compact timing descriptor for a `HoldKind` gesture (4 bytes, 50 ms units).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(C)]
 pub struct HoldTiming {
-    pub required_ms: u16,
-    pub delay_add_ms: u16,
-    pub min_start_ms: u16,
-    pub max_start_ms: u16,
+    required_50ms: u8,
+    delay_add_50ms: u8,
+    min_start_50ms: u8,
+    max_start_50ms: u8,
 }
 
-const _: () = assert!(core::mem::size_of::<HoldTiming>() == 8);
+impl HoldTiming {
+    #[inline(always)]
+    pub const fn required_ms(&self) -> u16 {
+        (self.required_50ms as u16) * 50
+    }
+}
+
+const _: () = assert!(core::mem::size_of::<HoldTiming>() == 4);
 
 /// Canonical timing table indexed by `HoldKind as usize`.
 pub const HOLD_TIMINGS: [HoldTiming; 4] = [
-    // Sleep
+    // Sleep: req 1000, add 200, min 550, max 950
     HoldTiming {
-        required_ms: 1000,
-        delay_add_ms: 200,
-        min_start_ms: 550,
-        max_start_ms: 950,
+        required_50ms: 20,
+        delay_add_50ms: 4,
+        min_start_50ms: 11,
+        max_start_50ms: 19,
     },
-    // CloseApp
+    // CloseApp: req 1000, add 650, min 1000, max 1400
     HoldTiming {
-        required_ms: 1000,
-        delay_add_ms: 650,
-        min_start_ms: 1000,
-        max_start_ms: 1400,
+        required_50ms: 20,
+        delay_add_50ms: 13,
+        min_start_50ms: 20,
+        max_start_50ms: 28,
     },
-    // Unlock
+    // Unlock: req 850, add 150, min 550, max 750
     HoldTiming {
-        required_ms: 850,
-        delay_add_ms: 150,
-        min_start_ms: 550,
-        max_start_ms: 750,
+        required_50ms: 17,
+        delay_add_50ms: 3,
+        min_start_50ms: 11,
+        max_start_50ms: 15,
     },
-    // Lock
+    // Lock: req 650, add 150, min 550, max 750
     HoldTiming {
-        required_ms: 650,
-        delay_add_ms: 150,
-        min_start_ms: 550,
-        max_start_ms: 750,
+        required_50ms: 13,
+        delay_add_50ms: 3,
+        min_start_50ms: 11,
+        max_start_50ms: 15,
     },
 ];
 
@@ -79,8 +86,8 @@ pub fn resolve_hold_gesture(
     };
     let t = &HOLD_TIMINGS[kind as usize];
     let threshold = base_hold_delay_ms
-        .saturating_add(t.delay_add_ms)
-        .clamp(t.min_start_ms, t.max_start_ms);
+        .saturating_add((t.delay_add_50ms as u16) * 50)
+        .clamp((t.min_start_50ms as u16) * 50, (t.max_start_50ms as u16) * 50);
     Some((threshold, kind))
 }
 
