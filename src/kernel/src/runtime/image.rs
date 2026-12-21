@@ -468,6 +468,7 @@ impl KrxPreamble {
     }
 
     /// Zero-allocation, single-pass inspection of a KRX package header buffer into uninitialized `out`.
+    #[inline(never)]
     pub fn summarize_into<'a, 'b>(
         buf: &'a [u8],
         out: &'b mut core::mem::MaybeUninit<KrxSummary<'a>>,
@@ -491,6 +492,18 @@ impl KrxPreamble {
 
         let out = unsafe { &mut *ptr };
         out.exec_type = KrxExecType::App;
+
+        const AUX_SLOTS: [(u16, u8); 6] = [
+            (SECTION_ASSETS, core::mem::offset_of!(KrxAuxSections<'static>, assets) as u8),
+            (SECTION_BLOCK_MAP, core::mem::offset_of!(KrxAuxSections<'static>, block_map) as u8),
+            (
+                SECTION_SERVICE_EXPORTS,
+                core::mem::offset_of!(KrxAuxSections<'static>, service_exports) as u8,
+            ),
+            (SECTION_CONFIG, core::mem::offset_of!(KrxAuxSections<'static>, config) as u8),
+            (SECTION_SEAL, core::mem::offset_of!(KrxAuxSections<'static>, seal) as u8),
+            (SECTION_ACTIONS, core::mem::offset_of!(KrxAuxSections<'static>, actions) as u8),
+        ];
 
         let mut rest = unsafe { hdr.get_unchecked(Self::SIZE..) };
         while rest.len() >= SectionHeader::SIZE {
@@ -531,13 +544,20 @@ impl KrxPreamble {
                     }
                     out.has_exec = true;
                 }
-                SECTION_ASSETS => out.aux.assets = Some(body),
-                SECTION_BLOCK_MAP => out.aux.block_map = Some(body),
-                SECTION_SERVICE_EXPORTS => out.aux.service_exports = Some(body),
-                SECTION_CONFIG => out.aux.config = Some(body),
-                SECTION_SEAL => out.aux.seal = Some(body),
-                SECTION_ACTIONS => out.aux.actions = Some(body),
-                _ => {}
+                _ => {
+                    for &(id, off) in &AUX_SLOTS {
+                        if id == sec_id {
+                            unsafe {
+                                let slot_ptr = (&raw mut out.aux)
+                                    .cast::<u8>()
+                                    .add(off as usize)
+                                    .cast::<Option<&'a [u8]>>();
+                                slot_ptr.write(Some(body));
+                            }
+                            break;
+                        }
+                    }
+                }
             }
             let step = (sec_len + 3) & !3;
             if step >= rest.len() {

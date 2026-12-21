@@ -128,6 +128,13 @@ fn handle_sys_debug(
     Ok(())
 }
 
+#[inline(always)]
+fn put_packed<T>(c: &mut WireCursor<'_>, v: &T) {
+    c.put(unsafe {
+        core::slice::from_raw_parts((v as *const T).cast::<u8>(), core::mem::size_of::<T>())
+    });
+}
+
 #[inline(never)]
 fn on_handle_get(
     handle: ResourceHandle,
@@ -135,69 +142,122 @@ fn on_handle_get(
     hw: &mut SystemHardware<'_>,
     now: u32,
 ) -> Result<(), Status> {
-    match (handle.domain, handle.facet) {
-        (DOMAIN_SYSTEM, FACET_SYS_IDENTITY) => {
-            let mut mac = [0u8; 6];
-            let mut cf = [0u8; 15];
-            let serial = bsp::uid::fill_device_identity(&mut mac, &mut cf);
-            c.put(&serial.to_le_bytes());
-            c.put(&mac);
-            c.put(&cf[..14]);
-            let is_auth = hw.wire.session.is_authenticated;
-            c.wr_u8(is_auth as u8);
-            if is_auth {
-                c.put(&bsp::uid::read_mcu_uid());
-            } else {
-                c.zeroes(12);
+    match handle.domain {
+        DOMAIN_SYSTEM => match handle.facet {
+            FACET_SYS_IDENTITY => {
+                #[repr(C, packed)]
+                struct SysIdentityWire {
+                    serial: u64,
+                    mac: [u8; 6],
+                    cf: [u8; 14],
+                    is_auth: u8,
+                    uid: [u8; 12],
+                }
+                let mut cf = [0u8; 15];
+                let mut mac = [0u8; 6];
+                let serial = bsp::uid::fill_device_identity(&mut mac, &mut cf);
+                let is_auth = hw.wire.session.is_authenticated;
+                let mut out = SysIdentityWire {
+                    serial,
+                    mac,
+                    cf: [0u8; 14],
+                    is_auth: is_auth as u8,
+                    uid: [0u8; 12],
+                };
+                out.cf.copy_from_slice(&cf[..14]);
+                if is_auth {
+                    out.uid = bsp::uid::read_mcu_uid();
+                }
+                put_packed(c, &out);
             }
-        }
-        (DOMAIN_SYSTEM, FACET_SYS_METRICS) => {
-            let bk_gpio = hw.radio.read_gpio_state();
-            let status_led = if bk_gpio == 0xFFFF { 0 } else { (bk_gpio & 3) as u8 };
-            let disp = &crate::master_config_ref().display;
-            let pwr = crate::services::power();
-            let rgb = drivers::backlight::current_rgb_bytes();
-            let bk = bk_gpio.to_le_bytes();
-            c.put_u32s(&[now, py32_hal::rcc::sysclk_hz()]);
-            c.wr_u16(pwr.battery_voltage_mv());
-            c.put(&[
-                pwr.battery_percentage(),
-                hw.orchestrator.active_app_id() as u8,
-                hw.orchestrator.is_keypad_locked() as u8,
-                bsp::pins::FLASHLIGHT.is_high() as u8,
-                status_led,
-                bk[0],
-                bk[1],
-                crate::system::is_headless() as u8,
-                drivers::backlight::current_level_10(),
-                disp.contrast,
-                disp.inverted,
-                rgb[0],
-                rgb[1],
-                rgb[2],
-            ]);
-        }
-        (DOMAIN_SYSTEM, FACET_SYS_CALIBRATION) => {
-            let calib = crate::calibration_mut();
-            c.wr_u8((calib.is_valid() && calib.is_device_bound()) as u8);
-            c.put_u16s(&[calib.xtal_freq_low() as u16, calib.battery_calib_const()]);
-        }
-        (DOMAIN_SYSTEM, FACET_SYS_AUDIO) => {
-            let dst = c.out_slice_mut(64);
-            c.pos += crate::system::drain_headless_notes(dst);
-        }
-        #[cfg(feature = "debug_wire")]
-        (DOMAIN_SYSTEM, FACET_SYS_DEBUG) => handle_sys_debug(handle.instance, false, c, hw)?,
-        (DOMAIN_RADIO, facet) => {
+            FACET_SYS_METRICS => {
+                #[repr(C, packed)]
+                struct SysMetricsWire {
+                    uptime_ms: u32,
+                    sysclk_hz: u32,
+                    batt_mv: u16,
+                    fields: [u8; 14],
+                }
+                let bk_gpio = hw.radio.read_gpio_state();
+                let status_led = if bk_gpio == 0xFFFF { 0 } else { (bk_gpio & 3) as u8 };
+                let disp = &crate::master_config_ref().display;
+                let pwr = crate::services::power();
+                let rgb = drivers::backlight::current_rgb_bytes();
+                let bk = bk_gpio.to_le_bytes();
+                let m = SysMetricsWire {
+                    uptime_ms: now,
+                    sysclk_hz: py32_hal::rcc::sysclk_hz(),
+                    batt_mv: pwr.battery_voltage_mv(),
+                    fields: [
+                        pwr.battery_percentage(),
+                        hw.orchestrator.active_app_id() as u8,
+                        hw.orchestrator.is_keypad_locked() as u8,
+                        bsp::pins::FLASHLIGHT.is_high() as u8,
+                        status_led,
+                        bk[0],
+                        bk[1],
+                        crate::system::is_headless() as u8,
+                        drivers::backlight::current_level_10(),
+                        disp.contrast,
+                        disp.inverted,
+                        rgb[0],
+                        rgb[1],
+                        rgb[2],
+                    ],
+                };
+                put_packed(c, &m);
+            }
+            FACET_SYS_CALIBRATION => {
+                #[repr(C, packed)]
+                struct SysCalibWire {
+                    valid: u8,
+                    xtal_low: u16,
+                    batt_calib: u16,
+                }
+                let calib = crate::calibration_mut();
+                let out = SysCalibWire {
+                    valid: (calib.is_valid() && calib.is_device_bound()) as u8,
+                    xtal_low: calib.xtal_freq_low() as u16,
+                    batt_calib: calib.battery_calib_const(),
+                };
+                put_packed(c, &out);
+            }
+            FACET_SYS_AUDIO => {
+                let dst = c.out_slice_mut(64);
+                c.pos += crate::system::drain_headless_notes(dst);
+            }
+            #[cfg(feature = "debug_wire")]
+            FACET_SYS_DEBUG => handle_sys_debug(handle.instance, false, c, hw)?,
+            _ => return Err(Status::Unsupported),
+        },
+        DOMAIN_RADIO => {
             let (slot, ch) = active_radio_slot(hw, handle.instance);
-            match facet {
+            match handle.facet {
                 FACET_RADIO_TUNING => {
-                    c.put_u32s(&[ch.effective_rx_freq().raw(), ch.step_setting().in_hz()]);
-                    c.wr_u8(hw.radio.active_vfo as u8);
+                    #[repr(C, packed)]
+                    struct RadioTuningWire {
+                        freq_hz: u32,
+                        step_hz: u32,
+                        active_vfo: u8,
+                    }
+                    let out = RadioTuningWire {
+                        freq_hz: ch.effective_rx_freq().raw(),
+                        step_hz: ch.step_setting().in_hz(),
+                        active_vfo: hw.radio.active_vfo as u8,
+                    };
+                    put_packed(c, &out);
                 }
                 FACET_RADIO_MODULATION => {
-                    c.wr_u8(ch.modulation);
-                    c.wr_u32(ch.bandwidth().in_hz());
+                    #[repr(C, packed)]
+                    struct RadioModWire {
+                        modulation: u8,
+                        bw_hz: u32,
+                    }
+                    let out = RadioModWire {
+                        modulation: ch.modulation,
+                        bw_hz: ch.bandwidth().in_hz(),
+                    };
+                    put_packed(c, &out);
                 }
                 FACET_RADIO_SQUELCH => {
                     let rv = crate::services::radio::radio_view();
@@ -211,33 +271,49 @@ fn on_handle_get(
                 _ => return Err(Status::Unsupported),
             }
         }
-        (DOMAIN_UI, FACET_UI_SURFACE) => c.put(&[128, 0, 64, 0, 1, 0, 4]),
-        (DOMAIN_UI, FACET_UI_MODAL) => {
-            let modal = crate::orchestrator::compositor::active_modal_mut();
-            c.put(&[modal.is_active() as u8, modal.tag]);
+        DOMAIN_UI => match handle.facet {
+            FACET_UI_SURFACE => c.put(&[128, 0, 64, 0, 1, 0, 4]),
+            FACET_UI_MODAL => {
+                let modal = crate::orchestrator::compositor::active_modal_mut();
+                c.put(&[modal.is_active() as u8, modal.tag]);
+            }
+            FACET_UI_VIEW => c.wr_u8(hw.orchestrator.active_app_id() as u8),
+            _ => return Err(Status::Unsupported),
+        },
+        DOMAIN_APP => match handle.facet {
+            FACET_APP_LIFECYCLE => c.wr_u8(hw.orchestrator.active_app_id() as u8),
+            FACET_APP_REGISTRY => c.wr_u8(crate::AppRegistry::app_count() as u8),
+            _ => return Err(Status::Unsupported),
+        },
+        DOMAIN_INPUT if handle.facet == FACET_INPUT_LOCK => {
+            c.wr_u8(hw.orchestrator.is_keypad_locked() as u8);
         }
-        (DOMAIN_UI, FACET_UI_VIEW)
-        | (DOMAIN_APP, FACET_APP_LIFECYCLE)
-        | (DOMAIN_INPUT, FACET_INPUT_LOCK)
-        | (DOMAIN_APP, FACET_APP_REGISTRY) => {
-            let v = match (handle.domain, handle.facet) {
-                (DOMAIN_INPUT, _) => hw.orchestrator.is_keypad_locked() as u8,
-                (DOMAIN_APP, FACET_APP_REGISTRY) => crate::AppRegistry::app_count() as u8,
-                _ => hw.orchestrator.active_app_id() as u8,
-            };
-            c.wr_u8(v);
-        }
-        (DOMAIN_CONFIG, _) => {
+        DOMAIN_CONFIG => {
             if handle.instance > 5 {
                 return Err(Status::InvalidArg);
             }
             c.put(crate::master_config_ref().config_bytes(handle.instance as usize));
         }
-        (DOMAIN_STORAGE, _) => {
+        DOMAIN_STORAGE => {
+            #[repr(C, packed)]
+            struct StorageStatsWire {
+                active_files: u16,
+                used_sectors: u16,
+                free_sectors: u16,
+                deleted_sectors: u16,
+                wear_cycles: u32,
+                total_sectors: u16,
+            }
             let s = hw.filesystem.stats();
-            c.put_u16s(&[s.active_files, s.used_sectors, s.free_sectors, s.deleted_sectors]);
-            c.wr_u32(s.wear_cycles);
-            c.wr_u16(s.total_sectors);
+            let out = StorageStatsWire {
+                active_files: s.active_files,
+                used_sectors: s.used_sectors,
+                free_sectors: s.free_sectors,
+                deleted_sectors: s.deleted_sectors,
+                wear_cycles: s.wear_cycles,
+                total_sectors: s.total_sectors,
+            };
+            put_packed(c, &out);
         }
         _ => return Err(Status::Unsupported),
     }
@@ -256,24 +332,18 @@ fn handle_resource_set(
     }
     #[cfg(feature = "krx_native")]
     if handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_NOTIFY {
-        if c.inp.len() == core::mem::size_of::<::abi::KrxNotify>() {
-            let _ = crate::runtime::syscall::service::dispatch_kernel_hook(
-                ::abi::SVC_NOTIFY,
-                ::abi::NOTIFY_OP_POST,
-                c.inp.as_ptr() as *const (),
-            );
-            return Ok(());
-        }
-        if c.inp.len() == 2 {
-            let tag = u16::from_le_bytes([c.inp[0], c.inp[1]]) as usize;
-            let _ = crate::runtime::syscall::service::dispatch_kernel_hook(
-                ::abi::SVC_NOTIFY,
+        let (op, arg) = if c.inp.len() == core::mem::size_of::<::abi::KrxNotify>() {
+            (::abi::NOTIFY_OP_POST, c.inp.as_ptr() as *const ())
+        } else if c.inp.len() == 2 {
+            (
                 ::abi::NOTIFY_OP_DISMISS,
-                tag as *const (),
-            );
-            return Ok(());
-        }
-        return Err(Status::BadLength);
+                u16::from_le_bytes([c.inp[0], c.inp[1]]) as usize as *const (),
+            )
+        } else {
+            return Err(Status::BadLength);
+        };
+        let _ = crate::runtime::syscall::service::dispatch_kernel_hook(::abi::SVC_NOTIFY, op, arg);
+        return Ok(());
     }
     if (handle.domain == DOMAIN_SYSTEM && handle.facet == FACET_SYS_METRICS)
         || (handle.domain == DOMAIN_INPUT && handle.facet == FACET_INPUT_LOCK)
@@ -450,7 +520,7 @@ pub(super) fn handle_control_service(
     hw: &mut SystemHardware<'_>,
     now: u32,
 ) -> Option<Status> {
-    if !(OP_HANDLE_GET..=OP_HANDLE_STREAM).contains(&opcode) {
+    if opcode.wrapping_sub(OP_HANDLE_GET) > (OP_HANDLE_STREAM - OP_HANDLE_GET) {
         return None;
     }
     let Ok(hdr) = c.take(4) else {
@@ -463,24 +533,20 @@ pub(super) fn handle_control_service(
     };
     c.put(hdr);
 
-    let res = if opcode == OP_HANDLE_SET || opcode == OP_HANDLE_INVOKE {
-        require_write_auth(hw).and_then(|()| {
+    let res = match opcode {
+        OP_HANDLE_SET | OP_HANDLE_INVOKE => require_write_auth(hw).and_then(|()| {
             if opcode == OP_HANDLE_SET {
                 handle_resource_set(handle, c, hw)
             } else {
                 handle_resource_invoke(handle, c, hw)
             }
-        })
-    } else if opcode == OP_HANDLE_GET {
-        on_handle_get(handle, c, hw, now)
-    } else if opcode == OP_HANDLE_STREAM {
-        if handle.domain == DOMAIN_UI && handle.facet == FACET_UI_SURFACE {
+        }),
+        OP_HANDLE_GET => on_handle_get(handle, c, hw, now),
+        OP_HANDLE_STREAM if handle.domain == DOMAIN_UI && handle.facet == FACET_UI_SURFACE => {
             stream_framebuffer(crate::system_canvas().buffer_flat(), c)
-        } else {
-            Err(Status::Unsupported)
         }
-    } else {
-        return None;
+        OP_HANDLE_STREAM => Err(Status::Unsupported),
+        _ => return None,
     };
     let final_st = match res {
         Ok(()) => Status::Ok,

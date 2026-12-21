@@ -17,6 +17,10 @@ pub trait WireDataHost {
         &mut self,
         fs: &mut kernfs::KernFS<'_, D>,
     ) -> Result<u32, Status>;
+    /// Called right before a write transfer truncates/creates `path` on flash.
+    fn on_write_open(&mut self, _path: &str, _total_size: u32, _existed: bool) {}
+    /// Called as write transfer chunks arrive (`done` bytes of `total` written).
+    fn on_write_progress(&mut self, _path: &str, _done: u32, _total: u32) {}
     fn on_path_mutated(&mut self, path: &str);
 }
 
@@ -144,6 +148,13 @@ fn require_no_write_transfer(t: &mut ActiveTransfer, now: u32) -> Result<(), Sta
     Ok(())
 }
 
+#[inline(always)]
+fn put_packed<T>(c: &mut WireCursor<'_>, v: &T) {
+    c.put(unsafe {
+        core::slice::from_raw_parts((v as *const T).cast::<u8>(), core::mem::size_of::<T>())
+    });
+}
+
 #[inline(never)]
 fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
     c: &mut WireCursor<'_>,
@@ -183,6 +194,7 @@ fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
             return Err(Status::NoSpace);
         }
         if !is_calib {
+            host.on_write_open(path, total_size, existing > 0);
             fs.write_file(path, &[]).map_err(map_fs_err)?;
         }
         0
@@ -205,9 +217,20 @@ fn op_transfer_open<D: kernfs::BlockDevice, H: WireDataHost>(
     t.is_calib = is_calib;
     t.path.set(path);
 
-    c.wr_u16(tid);
-    c.wr_u16(chunk_size);
-    c.wr_u32(existing);
+    #[repr(C, packed)]
+    struct OpenReply {
+        tid: u16,
+        chunk_size: u16,
+        existing: u32,
+    }
+    put_packed(
+        c,
+        &OpenReply {
+            tid,
+            chunk_size,
+            existing,
+        },
+    );
     Ok(())
 }
 
@@ -265,16 +288,41 @@ fn op_transfer_chunk<D: kernfs::BlockDevice, H: WireDataHost>(
             cur_off += take;
         }
         t.current_len = t.current_len.max(end as u32);
-        c.wr_u16(tid);
-        c.wr_u16(data.len() as u16);
-        c.wr_u32(end as u32);
+        if !t.is_calib && t.total_size > 0 {
+            host.on_write_progress(t.path_str(), t.current_len, t.total_size);
+        }
+        #[repr(C, packed)]
+        struct WriteChunkReply {
+            tid: u16,
+            len: u16,
+            end: u32,
+        }
+        put_packed(
+            c,
+            &WriteChunkReply {
+                tid,
+                len: data.len() as u16,
+                end: end as u32,
+            },
+        );
     } else {
         let len = (length as usize).min(c.max_out.saturating_sub(8).min(256));
         let dst = unsafe { core::slice::from_raw_parts_mut(c.out.as_mut_ptr().add(8), len) };
         let n = fs.read_ino_at(t.ino, off, dst).unwrap_or(0);
-        c.wr_u16(tid);
-        c.wr_u32(off as u32);
-        c.wr_u16(n as u16);
+        #[repr(C, packed)]
+        struct ReadChunkReply {
+            tid: u16,
+            off: u32,
+            len: u16,
+        }
+        put_packed(
+            c,
+            &ReadChunkReply {
+                tid,
+                off: off as u32,
+                len: n as u16,
+            },
+        );
         c.pos = 8 + n;
     }
     Ok(())
@@ -314,8 +362,18 @@ fn op_transfer_close<D: kernfs::BlockDevice, H: WireDataHost>(
         }
         host.on_path_mutated(t.path_str());
     }
-    c.wr_u16(tid);
-    c.wr_u32(actual_crc);
+    #[repr(C, packed)]
+    struct CloseReply {
+        tid: u16,
+        crc: u32,
+    }
+    put_packed(
+        c,
+        &CloseReply {
+            tid,
+            crc: actual_crc,
+        },
+    );
     Ok(())
 }
 
@@ -415,9 +473,20 @@ pub fn dispatch_data_op<D: kernfs::BlockDevice, H: WireDataHost>(
             } else {
                 0
             };
-            c.wr_u16(1 | (u16::from(is_dir) << 8));
-            c.wr_u32(sz as u32);
-            c.wr_u32(crc);
+            #[repr(C, packed)]
+            struct StatReply {
+                flags: u16,
+                size: u32,
+                crc: u32,
+            }
+            put_packed(
+                c,
+                &StatReply {
+                    flags: 1 | (u16::from(is_dir) << 8),
+                    size: sz as u32,
+                    crc,
+                },
+            );
             Ok(())
         }
         OP_TRANSFER_LIST => op_transfer_list(c, fs, t, now),
