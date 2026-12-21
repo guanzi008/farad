@@ -142,15 +142,13 @@ unsafe fn fs_read_extents(
         if let Some(path_str) = unsafe { parse_str(path, path_len as usize) } {
             let mut l1 = [0u16; 12];
             if let Ok((depth, sz)) = st.file_extents(path_str, &mut l1) {
-                let roots_bytes = if dst.len() >= 32 { 24 } else { 16 };
-                let p = dst.as_mut_ptr();
-                unsafe {
-                    core::ptr::write_bytes(p, 0, 4);
-                    *p = depth;
-                    core::ptr::copy_nonoverlapping(sz.to_le_bytes().as_ptr(), p.add(4), 4);
-                    core::ptr::copy_nonoverlapping(l1.as_ptr() as *const u8, p.add(8), roots_bytes);
+                let roots = if dst.len() >= 32 { 12 } else { 8 };
+                dst[..4].copy_from_slice(&[depth, 0, 0, 0]);
+                dst[4..8].copy_from_slice(&sz.to_le_bytes());
+                for (out, root) in dst[8..8 + roots * 2].chunks_exact_mut(2).zip(l1) {
+                    out.copy_from_slice(&root.to_le_bytes());
                 }
-                return 8 + roots_bytes;
+                return 8 + roots * 2;
             }
         }
     }
@@ -166,7 +164,7 @@ fn fs_read_stats(
         return 0;
     }
     let s = st.stats();
-    let raw: [u16; 6] = [
+    let words = [
         s.total_sectors,
         s.used_sectors,
         s.free_sectors,
@@ -174,11 +172,10 @@ fn fs_read_stats(
         s.active_files,
         0,
     ];
-    unsafe {
-        let p = dst.as_mut_ptr();
-        core::ptr::copy_nonoverlapping(raw.as_ptr() as *const u8, p, 12);
-        core::ptr::copy_nonoverlapping(s.wear_cycles.to_le_bytes().as_ptr(), p.add(12), 4);
+    for (out, w) in dst[..12].chunks_exact_mut(2).zip(words) {
+        out.copy_from_slice(&w.to_le_bytes());
     }
+    dst[12..16].copy_from_slice(&s.wear_cycles.to_le_bytes());
     16
 }
 

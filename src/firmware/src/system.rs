@@ -255,11 +255,6 @@ pub(crate) fn poll_usb_and_wire(hw: &mut SystemHardware, now: u32, dirty_render:
                 arg: header.seq,
             }));
         }
-        // Yield back to the render loop after a data transfer chunk or notify post so
-        // `notifyd`'s live progress bar actually repaints on the LCD during fast USB transfers.
-        if header.channel == kernel::wire::CH_DATA {
-            break;
-        }
     }
 }
 
