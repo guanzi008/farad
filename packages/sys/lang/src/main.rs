@@ -4,7 +4,7 @@
 //! - Zero resident MCU Flash and zero SRAM overhead when closed.
 //! - Non-blocking incremental scan of `/user/lang/*.lng` on `KRX_EV_TICK` with progress bar.
 //! - Resolves `__LANG_ASCII__` display names from both raw and `FLAG_BPE` compressed `LNG1` packs.
-//! - Materializes `/sys/lang.active` as flat `LNG1` so lean firmware needs 0 BPE code.
+//! - Materializes `/pref/lang.active` as flat `LNG1` so lean firmware needs 0 BPE code.
 //! - Writes `/pref/system.cfg` at canonical `SystemConfig` offsets (`lang_active @ 5`,
 //!   `lang_path @ 44`, `crc32 @ 76`) with hardware CRC-32 and reloads live (zero reboot).
 #![no_std]
@@ -64,6 +64,7 @@ struct State {
     scan_off: u16,
     cur_path: [u8; 32],
     scratch: [u8; 128],
+    out_buf: [u8; 128],
     items: [LangEntry; MAX_LANGS],
 }
 
@@ -79,6 +80,7 @@ static mut STATE: State = State {
     scan_off: 0,
     cur_path: [0; 32],
     scratch: [0; 128],
+    out_buf: [0; 128],
     items: [LangEntry::EMPTY; MAX_LANGS],
 };
 
@@ -385,17 +387,46 @@ fn step_sel(st: &mut State, dir: i8) {
     }
 }
 
-/// Materialize selected `.lng` pack as an uncompressed flat `LNG1` table at `/sys/lang.active`
-/// so lean firmware needs 0 BPE code.
+const ACTIVE_LANG_PATH: &[u8] = b"/pref/lang.active";
+
+/// Flush buffered bytes to `/pref/lang.active` when full or finishing a pass.
 #[inline(never)]
-fn materialize_active_pack(api: &KrxApiTable, st: &mut State, src_path: &[u8]) {
+fn flush_active_buf(api: &KrxApiTable, buf: &[u8; 128], len: &mut usize) -> bool {
+    if *len == 0 {
+        return true;
+    }
+    let ok = api.append_file(ACTIVE_LANG_PATH, subslice(buf, 0, *len));
+    *len = 0;
+    ok
+}
+
+#[inline(never)]
+fn push_active_bytes(api: &KrxApiTable, buf: &mut [u8; 128], len: &mut usize, data: &[u8]) -> bool {
+    let mut off = 0usize;
+    while off < data.len() {
+        let room = buf.len() - *len;
+        let take = (data.len() - off).min(room);
+        let _ = copy_bytes(buf, *len, subslice(data, off, off + take));
+        *len += take;
+        off += take;
+        if *len == buf.len() && !flush_active_buf(api, buf, len) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Materialize selected `.lng` pack as an uncompressed flat `LNG1` table at `/pref/lang.active`
+/// so lean firmware needs 0 BPE code. Uses 128 B batched writes to avoid per-entry Flash wear/lag.
+#[inline(never)]
+fn materialize_active_pack(api: &KrxApiTable, st: &mut State, src_path: &[u8]) -> bool {
     let mut hdr = [0u8; 16];
     if api.read_file_at(src_path, 0, &mut hdr) != 16 {
-        return;
+        return false;
     }
     let cnt = r16(&hdr, 6) as u32;
     if cnt == 0 {
-        return;
+        return false;
     }
     let is_bpe = (byte_at(&hdr, 13) & LANG_FLAG_BPE) != 0;
     if !is_bpe {
@@ -405,43 +436,46 @@ fn materialize_active_pack(api: &KrxApiTable, st: &mut State, src_path: &[u8]) {
             src_path.as_ptr() as usize,
             src_path.len(),
         ) as u32;
-        if !api.write_file(b"/sys/lang.active", &hdr) {
-            return;
+        if !api.write_file(ACTIVE_LANG_PATH, &hdr) {
+            return false;
         }
         let mut off = 16u32;
         while off < total {
-            let n = (total - off).min(64) as usize;
+            let n = (total - off).min(128) as usize;
             if api.read_file_at(src_path, off, subslice_mut(&mut st.scratch, 0, n)) != n {
-                return;
+                return false;
             }
-            let _ = api.append_file(b"/sys/lang.active", subslice(&st.scratch, 0, n));
+            if !api.append_file(ACTIVE_LANG_PATH, subslice(&st.scratch, 0, n)) {
+                return false;
+            }
             off += n as u32;
         }
-        return;
+        return true;
     }
 
     if api.read_file_at(src_path, 16, subslice_mut(&mut st.scratch, 0, BPE_DICT_BYTES))
         != BPE_DICT_BYTES
     {
-        return;
+        return false;
     }
     let src_idx_base: u32 = 16 + BPE_DICT_BYTES as u32;
     let src_pool_base: u32 = src_idx_base + (cnt << 3);
 
     let f13 = byte_at(&hdr, 13) & !LANG_FLAG_BPE;
     set_byte(&mut hdr, 13, f13);
-    if !api.write_file(b"/sys/lang.active", &hdr) {
-        return;
+    if !api.write_file(ACTIVE_LANG_PATH, &hdr) {
+        return false;
     }
 
     let mut ent = [0u8; 8];
     let mut raw = [0u8; 64];
     let mut out_pool = [0u8; 64];
+    let mut out_len = 0usize;
     let mut dst_soff = 0u32;
     let mut i = 0u32;
     while i < cnt {
         if api.read_file_at(src_path, src_idx_base + (i << 3), &mut ent) != 8 {
-            return;
+            return false;
         }
         let n = byte_at(&ent, 7) as usize;
         let soff = (r16(&ent, 4) as u32) | ((byte_at(&ent, 6) as u32) << 16);
@@ -457,15 +491,20 @@ fn materialize_active_pack(api: &KrxApiTable, st: &mut State, src_path: &[u8]) {
         set_byte(&mut ent, 5, (dst_soff >> 8) as u8);
         set_byte(&mut ent, 6, (dst_soff >> 16) as u8);
         set_byte(&mut ent, 7, dec_len as u8);
-        let _ = api.append_file(b"/sys/lang.active", &ent);
+        if !push_active_bytes(api, &mut st.out_buf, &mut out_len, &ent) {
+            return false;
+        }
         dst_soff += dec_len as u32;
         i += 1;
+    }
+    if !flush_active_buf(api, &st.out_buf, &mut out_len) {
+        return false;
     }
 
     i = 0;
     while i < cnt {
         if api.read_file_at(src_path, src_idx_base + (i << 3), &mut ent) != 8 {
-            return;
+            return false;
         }
         let n = byte_at(&ent, 7) as usize;
         let soff = (r16(&ent, 4) as u32) | ((byte_at(&ent, 6) as u32) << 16);
@@ -475,12 +514,20 @@ fn materialize_active_pack(api: &KrxApiTable, st: &mut State, src_path: &[u8]) {
         {
             let dict = subslice(&st.scratch, 0, BPE_DICT_BYTES);
             let dec_len = bpe_expand(dict, subslice(&raw, 0, n), &mut out_pool);
-            if dec_len > 0 {
-                let _ = api.append_file(b"/sys/lang.active", subslice(&out_pool, 0, dec_len));
+            if dec_len > 0
+                && !push_active_bytes(
+                    api,
+                    &mut st.out_buf,
+                    &mut out_len,
+                    subslice(&out_pool, 0, dec_len),
+                )
+            {
+                return false;
             }
         }
         i += 1;
     }
+    flush_active_buf(api, &st.out_buf, &mut out_len)
 }
 
 #[inline(never)]
@@ -490,12 +537,15 @@ fn apply_selection(api: &KrxApiTable, st: &mut State) {
     }
     let mut full = [0u8; 32];
     let flen = if st.sel == 0 {
-        let _ = api.remove_file(b"/sys/lang.active");
+        let _ = api.remove_file(ACTIVE_LANG_PATH);
         0
     } else {
         let e = st.items[st.sel as usize];
         let flen = build_lang_path(&mut full, subslice(&e.file, 0, e.file_len as usize));
-        materialize_active_pack(api, st, subslice(&full, 0, flen));
+        if !materialize_active_pack(api, st, subslice(&full, 0, flen)) {
+            api.show_toast(b"Save failed", 1000);
+            return;
+        }
         flen
     };
 

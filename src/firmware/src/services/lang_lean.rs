@@ -1,17 +1,17 @@
 //! Theoretical-Limit Always-On `LNG1` + `FNT1` (`tiny5.fnt`) Streamer (`40 B` `.bss`, `0 B` Zone A SRAM).
 //!
 //! Shares one $O(\log N)$ 8-byte binary-search engine across both:
-//! - `/sys/lang.active` flat `LNG1` string tables (materialized by `lang.mod`)
+//! - `/pref/lang.active` flat `LNG1` string tables (materialized by `lang.mod`)
 //! - `/user/fonts/tiny5.fnt` external Unicode BMP glyph packs (Cyrillic, Greek, Latin-Ext)
 //!
 //! Keeps `.bss` strictly at `40 B` (never pushes `_stack_end` up or starves Cortex-M0+ apps).
-//! `lang.mod` owns scanning `/user/lang/*.lng` and materializing flat `/sys/lang.active`.
+//! `lang.mod` owns scanning `/user/lang/*.lng` and materializing flat `/pref/lang.active`.
 //! For multi-slot RAM glyph/string caching in elastic Zone A (`TRANSIENT_ARENA`, `0 B` stack
 //! regression), enable `feature = "i18n"` (`services/lang.rs`) once Phase 1A/1C unlock Flash headroom.
 
 use gfx::media::{FILE_ID_FONT_PACK, FILE_ID_LANG_PACK, fnv1a_32};
 
-pub const ACTIVE_LANG_PATH: &str = "/sys/lang.active";
+pub const ACTIVE_LANG_PATH: &str = "/pref/lang.active";
 pub const TINY5_FONT_PATH: &str = "/user/fonts/tiny5.fnt";
 
 #[repr(C)]
@@ -238,7 +238,7 @@ fn open_hdr<D: kernfs::BlockDevice>(
     0
 }
 
-/// Bind the active flat `LNG1` language pack (`/sys/lang.active`, materialized by `lang.mod`)
+/// Bind the active flat `LNG1` language pack (`/pref/lang.active`, materialized by `lang.mod`)
 /// and `/user/fonts/tiny5.fnt` external glyph pack.
 #[inline(never)]
 pub fn reload_os<D: kernfs::BlockDevice>(
