@@ -5,8 +5,9 @@
 mod shared;
 
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KrxApiTable, KrxEvent, Op, key, krx_entry, nth_packed_slice, prop, sub,
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_OP_RENDER, KRX_OP_START, KrxApiTable, KrxEvent, MODAL_RESULT_SHEET_SELECTED, Op, key,
+    krx_entry, nth_packed_slice, prop, sub,
 };
 use shared::*;
 
@@ -49,12 +50,12 @@ fn adjust_scroll(st: &mut State, animate: bool) {
     }
 }
 
-fn ease_i16(cur: &mut i16, target: i16) -> bool {
+fn ease_fast(cur: &mut i16, target: i16) -> bool {
     let d = target - *cur;
     if d == 0 {
         return false;
     }
-    *cur += if d > 0 { (d + 3) >> 2 } else { (d - 3) >> 2 };
+    *cur += if d > 0 { (d + 1) >> 1 } else { (d - 1) >> 1 };
     true
 }
 
@@ -110,7 +111,12 @@ fn step_nav(api: &KrxApiTable, st: &mut State, d: i32) {
             st.log_scroll = (st.log_scroll as i32 + d).clamp(0, max_s) as u8;
         }
         VIEW_SETTINGS => {
-            if st.editing != 0 && st.set_sel == 4 {
+            if st.editing != 0 && st.set_sel == 0 {
+                // Pinpoint ±1 kHz fine-tuning step for close-in ARDF tracking
+                let next = (st.freq_hz as i32 + d * 1_000).clamp(18_000_000, 1_300_000_000) as u32;
+                let _ = api.call_op(Op::RfTune, next as usize, 0, 12_500);
+                st.freq_hz = next;
+            } else if st.editing != 0 && st.set_sel == 5 {
                 st.cfg.gate_dbm = (st.cfg.gate_dbm as i32 + d * 5).clamp(-125, -65) as i8;
                 let _ = call_block(api, BLK_STORAGE, STO_SAVE_CFG, st as *const State);
             } else {
@@ -123,15 +129,53 @@ fn step_nav(api: &KrxApiTable, st: &mut State, d: i32) {
     }
 }
 
+#[inline(never)]
+fn open_freq_picker(api: &KrxApiTable, st: &State) {
+    let _ = call_block(api, BLK_ENGINE, 6, st as *const State);
+}
+
 fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
     let now_ms = api.ticks_ms();
     match ev.kind {
+        KRX_EV_MODAL => {
+            if ev.flags != MODAL_RESULT_SHEET_SELECTED {
+                return 0;
+            }
+            let sel = (ev.payload & 0xFF) as u8;
+            match ev.key {
+                MODAL_FREQ => {
+                    let prev_sel = st.set_sel;
+                    st.set_sel = sel;
+                    let rc = call_block(api, BLK_ENGINE, 7, st as *const State);
+                    st.set_sel = prev_sel;
+                    if rc == 2 {
+                        open_view(api, st, VIEW_SETTINGS);
+                        st.set_sel = 0;
+                        st.editing = 1;
+                    }
+                    1
+                }
+                MODAL_AUDIO | MODAL_TONE | MODAL_SMOOTH => {
+                    if ev.key == MODAL_AUDIO {
+                        st.cfg.audio_mode = sel.min(2);
+                        let _ = call_block(api, BLK_ENGINE, 4, st as *const State);
+                    } else if ev.key == MODAL_TONE {
+                        st.cfg.tone_mode = sel.min(3);
+                    } else {
+                        st.cfg.smooth_mode = sel.min(2);
+                    }
+                    let _ = call_block(api, BLK_STORAGE, STO_SAVE_CFG, st as *const State);
+                    1
+                }
+                _ => 0,
+            }
+        }
         KRX_EV_TICK => {
             let mut redraw = false;
-            if ease_i16(&mut st.cur_y, st.target_y) {
+            if ease_fast(&mut st.cur_y, st.target_y) {
                 redraw = true;
             }
-            if ease_i16(&mut st.bar_cur, st.bar_tgt) {
+            if ease_fast(&mut st.bar_cur, st.bar_tgt) {
                 redraw = true;
             }
             if st.held_key != 0 {
@@ -139,7 +183,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     st.repeat_ms -= 20;
                 } else {
                     let hk = st.held_key - 1;
-                    st.repeat_ms = 75;
+                    st.repeat_ms = 60;
                     let d = nav_delta(api, hk);
                     if d != 0
                         && (st.view == VIEW_SETTINGS
@@ -151,16 +195,19 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     }
                 }
             }
-            if now_ms.wrapping_sub(st.last_50ms) >= 50 {
-                st.last_50ms = if now_ms.wrapping_sub(st.last_50ms) >= 200 {
+            // High-speed 25 ms (40 Hz) live RF polling for instant meter & Geiger response
+            if now_ms.wrapping_sub(st.last_50ms) >= 25 {
+                st.last_50ms = if now_ms.wrapping_sub(st.last_50ms) >= 100 {
                     now_ms
                 } else {
-                    st.last_50ms.wrapping_add(50)
+                    st.last_50ms.wrapping_add(25)
                 };
                 let _ = call_block(api, BLK_ENGINE, ENG_TICK_50MS, st as *const State);
+                let _ = call_block(api, BLK_ADV, ADV_TICK_DUTY, st as *const State);
                 redraw = true;
             }
-            u32::from(redraw)
+            // Keep system tick scheduler at 40 Hz even when backlight sleeps during Geiger hunt
+            u32::from(redraw || st.cfg.audio_mode == 0)
         }
         KRX_EV_ENCODER => {
             let d = if (ev.payload as i32) < 0 { -1 } else { 1 };
@@ -226,9 +273,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                         return 1;
                     }
                     if k == key::F || k == key::HASH {
-                        st.cfg.audio_mode = if st.cfg.audio_mode >= 2 { 0 } else { st.cfg.audio_mode + 1 };
-                        let _ = call_block(api, BLK_ENGINE, 4, st as *const State);
-                        let _ = call_block(api, BLK_STORAGE, STO_SAVE_CFG, st as *const State);
+                        open_freq_picker(api, st);
                         return 1;
                     }
                     if k == key::KEY0 {
@@ -237,8 +282,25 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                         return 1;
                     }
                     if k == key::KEY1 {
-                        st.cfg.unit_dbm ^= 1;
+                        st.cfg.audio_mode = if st.cfg.audio_mode >= 2 { 0 } else { st.cfg.audio_mode + 1 };
+                        let _ = call_block(api, BLK_ENGINE, 4, st as *const State);
                         let _ = call_block(api, BLK_STORAGE, STO_SAVE_CFG, st as *const State);
+                        api.show_toast(kern_sdk::nth_packed_slice(AUDIO_NAMES, st.cfg.audio_mode), 800);
+                        return 1;
+                    }
+                    if k == key::KEY2 {
+                        let _ = call_block(api, BLK_ADV, ADV_HOP_NEXT, st as *const State);
+                        let _ = call_block(api, BLK_ENGINE, ENG_RESET_HUNT, st as *const State);
+                        return 1;
+                    }
+                    if k == key::KEY3 {
+                        st.cfg.agc_lock = if st.cfg.agc_lock >= 5 { 0 } else { st.cfg.agc_lock + 1 };
+                        let _ = call_block(api, BLK_ENGINE, 4, st as *const State);
+                        let _ = call_block(api, BLK_STORAGE, STO_SAVE_CFG, st as *const State);
+                        api.show_toast(
+                            nth_packed_slice(b"AGC Auto\0ATT 0dB\0ATT -15dB\0ATT -27dB\0ATT -36dB\0ATT -70dB\0", st.cfg.agc_lock),
+                            800,
+                        );
                         return 1;
                     }
                 }
@@ -284,6 +346,15 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                         api.show_toast(b"Sector Saved", 900);
                         return 1;
                     }
+                    if k == key::F || k == key::HASH {
+                        st.cfg.auto_sweep ^= 1;
+                        let _ = call_block(api, BLK_STORAGE, STO_SAVE_CFG, st as *const State);
+                        api.show_toast(
+                            if st.cfg.auto_sweep != 0 { b"Auto Scan On" } else { b"Manual Heading" },
+                            800,
+                        );
+                        return 1;
+                    }
                     if k == key::KEY0 {
                         let _ = call_block(api, BLK_ENGINE, ENG_RESET_HUNT, st as *const State);
                         api.show_toast(b"Radar Reset", 900);
@@ -295,20 +366,34 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     if k == key::MENU || k == key::KEY5 {
                         match st.set_sel {
                             0 => {
-                                st.cfg.audio_mode = if st.cfg.audio_mode >= 2 { 0 } else { st.cfg.audio_mode + 1 };
-                                let _ = call_block(api, BLK_ENGINE, 4, st as *const State);
+                                open_freq_picker(api, st);
+                                return 1;
                             }
-                            1 => st.cfg.tone_mode = if st.cfg.tone_mode >= 2 { 0 } else { st.cfg.tone_mode + 1 },
-                            2 => st.cfg.smooth_mode = if st.cfg.smooth_mode >= 2 { 0 } else { st.cfg.smooth_mode + 1 },
-                            3 => {
-                                st.cfg.agc_lock ^= 1;
-                                let _ = call_block(api, BLK_ENGINE, 4, st as *const State);
+                            1..=3 => {
+                                let _ = call_block(api, BLK_SETTINGS, 1, st as *const State);
+                                return 1;
                             }
                             4 => {
+                                st.cfg.agc_lock = if st.cfg.agc_lock >= 5 { 0 } else { st.cfg.agc_lock + 1 };
+                                let _ = call_block(api, BLK_ENGINE, 4, st as *const State);
+                            }
+                            5 => {
                                 st.editing ^= 1;
                                 return 1;
                             }
-                            5 => st.cfg.unit_dbm ^= 1,
+                            6 => st.cfg.unit_dbm ^= 1,
+                            7 => st.cfg.peak_decay ^= 1,
+                            8 => st.cfg.auto_sweep ^= 1,
+                            9 => st.cfg.ant_type = if st.cfg.ant_type >= 4 { 0 } else { st.cfg.ant_type + 1 },
+                            10 => st.cfg.ant_offset_idx = (st.cfg.ant_offset_idx + 1) & 3,
+                            11 => return 1,
+                            12 => {
+                                st.cfg.rgb_grad ^= 1;
+                                if st.cfg.rgb_grad == 0 {
+                                    let _ = call_block(api, BLK_ADV, ADV_RESTORE_BL, st as *const State);
+                                }
+                            }
+                            13 => st.cfg.wake_close ^= 1,
                             _ => {
                                 let _ = call_block(api, BLK_ENGINE, ENG_RESET_HUNT, st as *const State);
                                 api.show_toast(b"Hunt Reset", 900);
@@ -341,6 +426,7 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             );
             let _ = call_block(api, BLK_STORAGE, STO_LOAD, st as *const State);
             let _ = call_block(api, BLK_ENGINE, ENG_INIT, st as *const State);
+            let _ = call_block(api, BLK_ADV, ADV_INIT_BL, st as *const State);
             st.last_50ms = api.ticks_ms();
             update_title(api, VIEW_HUNT);
             1
@@ -368,7 +454,9 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             1
         }
         KRX_OP_EXIT => {
-            // Always restore normal RX AGC & turn off forced monitor on exit
+            // Restore original RGB backlight theme, clear silent RF profile, and restore RX defaults
+            let _ = call_block(api, BLK_ADV, ADV_RESTORE_BL, st as *const State);
+            let _ = api.call_op(Op::RfTune, sub::rf_tune::PROFILE as usize, 0, 0);
             let _ = api.prop_set(prop::RF_AGC, 1);
             let _ = api.prop_set(prop::RF_MONITOR, 0);
             1

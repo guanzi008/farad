@@ -20,7 +20,7 @@ fn sample_val(st: &State, i: usize) -> i32 {
     match st.sweep_src {
         1 => (unsafe { *st.hist_snr.get_unchecked(i) }) as i32,
         2 => (unsafe { *st.hist_noise.get_unchecked(i) }) as i32,
-        _ => (unsafe { *st.hist_dbm.get_unchecked(i) }) as i32,
+        _ => DBM_FLOOR + (unsafe { *st.hist_dbm.get_unchecked(i) }) as i32,
     }
 }
 
@@ -102,31 +102,83 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         let q = push_i16(&mut st.fmt_buf, 0, lo as i16);
         txt(api, 22, GRAPH_TOP + GRAPH_H, subslice(&st.fmt_buf, 0, q), ALIGN_RIGHT);
 
+        // On Signal view, draw dashed horizontal line for the live Geiger Silence Floor
+        if src == 0 {
+            let g = st.cfg.gate_dbm as i32;
+            if g >= lo && g <= hi {
+                let gy = GRAPH_TOP + GRAPH_H
+                    - udiv32(api, ((g - lo) as u32) * (GRAPH_H as u32), span as u32) as i16;
+                let mut sx = GRAPH_X + 2;
+                while sx < GRAPH_X + (HIST_MAX as i16) {
+                    api.fill_rect(sx, gy, 2, 1, COLOR_FILL);
+                    sx += 6;
+                }
+            }
+        }
+
         let mut ly = GRAPH_TOP + GRAPH_H;
+        let mut pk_x = GRAPH_X + 1;
+        let mut pk_y = GRAPH_TOP + GRAPH_H;
+        let mut pk_v = -200i32;
         let mut i = 0usize;
         while i < n {
             let v = sample_val(st, i);
             let x = GRAPH_X + 1 + i as i16;
             let y = GRAPH_TOP + GRAPH_H
                 - udiv32(api, ((v - lo).clamp(0, span) as u32) * (GRAPH_H as u32), span as u32) as i16;
+            if v > pk_v {
+                pk_v = v;
+                pk_x = x;
+                pk_y = y;
+            }
             if i == 0 {
                 api.fill_rect(x, y, 1, 1, COLOR_FILL);
             } else {
                 let y0 = ly.min(y);
                 api.fill_rect(x, y0, 1, (ly.max(y) - y0 + 1) as u8, COLOR_FILL);
             }
+            // Calm, artifact-free 50% spatial dither fill under the live curve (zero RigWire shimmer)
+            let mut fy = y + 2;
+            while fy < GRAPH_TOP + GRAPH_H {
+                if ((x + fy) & 1) == 0 {
+                    api.fill_rect(x, fy, 1, 1, COLOR_FILL);
+                }
+                fy += 2;
+            }
             ly = y;
             i += 1;
+        }
+        // Highlight strongest peak point in the visible sweep window with a crisp marker
+        if n > 2 {
+            api.fill_rect(pk_x - 1, (pk_y - 3).max(GRAPH_TOP), 3, 1, COLOR_FILL);
+            api.fill_rect(pk_x, (pk_y - 2).max(GRAPH_TOP), 1, 2, COLOR_FILL);
+        }
+        // Show visible dynamic range cleanly in top header (never overlapping the curve)
+        if st.scrub_on == 0 {
+            let q = copy_bytes(&mut st.fmt_buf, 0, b"Rng ");
+            let q = push_i16(&mut st.fmt_buf, q, (hi - lo) as i16);
+            txt(api, 108, 15, subslice(&st.fmt_buf, 0, q), ALIGN_RIGHT);
+        }
+        // Pulsing live endpoint dot
+        if st.scrub_on == 0 {
+            let ex = GRAPH_X + n as i16;
+            let r = if st.pulse_ttl > 0 { 4 } else { 3 };
+            api.fill_rect(ex - (r >> 1) as i16, ly - (r >> 1) as i16, r, r, COLOR_FILL);
         }
 
         if st.scrub_on != 0 {
             let sidx = (st.scrub_idx as usize).min(n - 1);
             let cx = GRAPH_X + 1 + sidx as i16;
+            let sv = sample_val(st, sidx);
+            let cy = GRAPH_TOP + GRAPH_H
+                - udiv32(api, ((sv - lo).clamp(0, span) as u32) * (GRAPH_H as u32), span as u32) as i16;
             let mut yy = GRAPH_TOP;
             while yy < GRAPH_TOP + GRAPH_H {
                 api.fill_rect(cx, yy, 1, 1, COLOR_FILL);
                 yy += 2;
             }
+            // Crisp 3×3 locked crosshair dot right on the inspected curve point
+            api.fill_rect(cx - 1, cy - 1, 3, 3, COLOR_FILL);
         }
     }
 

@@ -22,10 +22,10 @@ fn cfg_defaults(cfg: &mut HuntCfg) {
     cfg.audio_mode = 0;  // Geiger
     cfg.tone_mode = 0;   // Rate + Pitch
     cfg.smooth_mode = 1; // Balanced
-    cfg.agc_lock = 1;    // AGC off for monotonic RSSI
+    cfg.agc_lock = 0;    // AGC Auto so RSSI drops immediately when fox unkeys
     cfg.unit_dbm = 0;    // S-Unit
     cfg.span_idx = 1;    // 30s
-    cfg.gate_dbm = -120; // Silence floor
+    cfg.gate_dbm = -105; // Silence floor safely above BK4829 noise floor
 }
 
 #[inline(never)]
@@ -73,10 +73,16 @@ fn cfg_load(api: &KrxApiTable, st: &mut State) {
         && st.cfg.crc32 == api.crc32(subslice(cfg_bytes(&st.cfg), 0, 28));
     if ok {
         if st.cfg.audio_mode > 2 { st.cfg.audio_mode = 0; }
-        if st.cfg.tone_mode > 2 { st.cfg.tone_mode = 0; }
+        if st.cfg.tone_mode > 3 { st.cfg.tone_mode = 0; }
         if st.cfg.smooth_mode > 2 { st.cfg.smooth_mode = 1; }
-        st.cfg.agc_lock &= 1;
+        if st.cfg.agc_lock > 5 { st.cfg.agc_lock = 0; }
+        if st.cfg.ant_type > 4 { st.cfg.ant_type = 0; }
+        st.cfg.ant_offset_idx &= 3;
+        st.cfg.rgb_grad &= 1;
+        st.cfg.wake_close &= 1;
         st.cfg.unit_dbm &= 1;
+        st.cfg.peak_decay &= 1;
+        st.cfg.auto_sweep &= 1;
         if st.cfg.span_idx > 3 { st.cfg.span_idx = 1; }
         st.cfg.gate_dbm = st.cfg.gate_dbm.clamp(-125, -65);
     } else {
@@ -98,25 +104,55 @@ fn log_bearing(api: &KrxApiTable, st: &mut State) {
         st.log_cnt += 1;
     }
 
-    // Format compact CSV row: "seq,deg,dbm,snr,freq_hz\n"
-    let mut raw = core::mem::MaybeUninit::<[u8; 48]>::uninit();
-    let line = unsafe { raw.assume_init_mut() };
-    let mut p = push_u16_dec(line, 0, st.log_seq, 1);
-    set_byte(line, p, b',');
-    p = push_u16_dec(line, p + 1, st.heading_deg, 1);
-    set_byte(line, p, b',');
-    p = push_i16(line, p + 1, st.cur_dbm);
-    set_byte(line, p, b',');
-    p = push_u16_dec(line, p + 1, st.snr as u16, 1);
-    set_byte(line, p, b',');
-    p = push_u16_dec(line, p + 1, udiv32(api, st.freq_hz, 1000) as u16, 1);
-    set_byte(line, p, b'\n');
-    p += 1;
+    // Compact 16 B header + 32 B power-of-two binary record (/user/foxhunt.fhl)
+    // Fits 127 records per 4 KB KernFS sector with zero sector straddling.
+    let mut info_raw = core::mem::MaybeUninit::<kern_sdk::KrxSysInfo>::uninit();
+    let has_gnss = u8::from(
+        api.sys_info(unsafe { info_raw.assume_init_mut() })
+            && (unsafe { info_raw.assume_init_ref().flags } & kern_sdk::KRX_SYS_INFO_FLAG_HAS_GNSS) != 0,
+    );
 
     if st.log_seq == 1 {
-        let _ = api.append_file(LOG_CSV_PATH, b"seq,deg,dbm,snr,freq_khz\n");
+        let mut hdr = HuntLogHeader {
+            fourcc: LOG_FOURCC,
+            ver: LOG_VER,
+            flags: has_gnss,
+            count: 0,
+            freq_hz: st.freq_hz,
+            crc32: 0,
+        };
+        let hb = unsafe {
+            core::slice::from_raw_parts_mut(&mut hdr as *mut HuntLogHeader as *mut u8, 16)
+        };
+        hdr.crc32 = api.crc32(subslice(hb, 0, 12));
+        let _ = api.write_file(LOG_PATH, unsafe {
+            core::slice::from_raw_parts(&hdr as *const HuntLogHeader as *const u8, 16)
+        });
     }
-    let _ = api.append_file(LOG_CSV_PATH, subslice(line, 0, p));
+
+    let mut rec = HuntLogRecord {
+        seq: st.log_seq,
+        deg: st.heading_deg,
+        freq_hz: st.freq_hz,
+        dbm_x2: st.cur_dbm << 1,
+        snr: st.snr,
+        noise: st.noise,
+        ant_cfg: (st.cfg.ant_type & 0x0F) | ((st.cfg.ant_offset_idx & 0x03) << 4) | (has_gnss << 7),
+        agc_lock: st.cfg.agc_lock.min(5),
+        flags: (st.carrier & 1) | (u8::from(st.cur_dbm >= -62) << 1),
+        _res: 0,
+        lat_e6: 0,
+        lon_e6: 0,
+        ts_ms: api.ticks_ms(),
+        crc32: 0,
+    };
+    let rb = unsafe {
+        core::slice::from_raw_parts(&rec as *const HuntLogRecord as *const u8, 32)
+    };
+    rec.crc32 = api.crc32(subslice(rb, 0, 28));
+    let _ = api.append_file(LOG_PATH, unsafe {
+        core::slice::from_raw_parts(&rec as *const HuntLogRecord as *const u8, 32)
+    });
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -129,11 +165,13 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         STO_SAVE_CFG => { cfg_save(api, st); 1 }
         STO_LOG_BEARING => { log_bearing(api, st); 1 }
         STO_CLEAR_LOGS => {
-            st.log_head = 0;
-            st.log_cnt = 0;
-            st.log_scroll = 0;
-            st.log_seq = 0;
-            let _ = api.remove_file(LOG_CSV_PATH);
+            unsafe {
+                core::ptr::write_volatile(&mut st.log_head, 0);
+                core::ptr::write_volatile(&mut st.log_cnt, 0);
+                core::ptr::write_volatile(&mut st.log_scroll, 0);
+                core::ptr::write_volatile(&mut st.log_seq, 0);
+            }
+            let _ = api.remove_file(LOG_PATH);
             1
         }
         _ => 0,

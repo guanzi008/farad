@@ -29,12 +29,64 @@ pub const BLK_RADAR: usize = 3;
 pub const BLK_SETTINGS: usize = 4;
 pub const BLK_ENGINE: usize = 5;
 pub const BLK_STORAGE: usize = 6;
+pub const BLK_ADV: usize = 7;
+
+// ── Standardized Ecosystem Hook IDs & RigWire App-Layer Protocol ─────────────
+
+pub const HOOK_FOXHUNT_SOURCE: u16 = kern_sdk::hook_id(b"foxhunt.source");
+pub const HOOK_FOXHUNT_BEARING: u16 = kern_sdk::hook_id(b"foxhunt.bearing");
+pub const HOOK_FOXHUNT_WIRE: u16 = kern_sdk::hook_id(b"foxhunt.wire");
+pub const HOOK_VIEW_FOXL: u16 = kern_sdk::hook_id(b"os.view.FOXL");
+
+pub const WIRE_FOURCC: u32 = u32::from_le_bytes(*b"FOXW");
+pub const WIRE_VER: u8 = 1;
+
+pub const WIRE_CMD_TELEMETRY: u8 = 0;
+pub const WIRE_CMD_SET_FREQ: u8 = 1;
+pub const WIRE_CMD_SET_GAIN: u8 = 2;
+pub const WIRE_CMD_SET_HEADING: u8 = 3;
+pub const WIRE_CMD_MARK_BEARING: u8 = 4;
+pub const WIRE_CMD_HOP_NEXT: u8 = 5;
+pub const WIRE_CMD_RESET: u8 = 6;
+
+pub const ADV_TICK_DUTY: u32 = 0;
+pub const ADV_HOP_NEXT: u32 = 1;
+pub const ADV_WIRE_FRAME: u32 = 2;
+pub const ADV_FILL_TELEMETRY: u32 = 3;
+pub const ADV_RESTORE_BL: u32 = 4;
+pub const ADV_INIT_BL: u32 = 5;
+
+/// 16-byte power-of-two RigWire custom app-layer telemetry & control frame (`FOXW`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HuntWireFrame {
+    pub fourcc: u32,      // "FOXW"
+    pub ver: u8,          // WIRE_VER
+    pub cmd: u8,          // WIRE_CMD_*
+    pub dbm_x2: i16,      // native 0.5 dB resolution
+    pub freq_hz: u32,     // exact tuned frequency in Hz
+    pub heading_deg: u16, // 0..359 compass heading
+    pub snr: u8,          // 0..255
+    pub flags: u8,        // bit0=carrier, bit1=beacon_on, bit2=sat, bit3=hop
+}
+
+const _: () = assert!(core::mem::size_of::<HuntWireFrame>() == 16);
+
+pub const FOX_PRESET_FREQS: [u32; 5] = [
+    144_800_000, // MOE
+    145_500_000, // MOI
+    145_800_000, // MOS
+    433_500_000, // MOH
+    446_006_250, // MO5
+];
 
 pub const PKG_PATH: &[u8] = b"/apps/foxhunt.pkg";
 pub const CFG_PATH: &[u8] = b"/pref/foxhunt.cfg";
-pub const LOG_CSV_PATH: &[u8] = b"/user/foxhunt.csv";
+pub const LOG_PATH: &[u8] = b"/user/foxhunt.fhl";
+pub const LOG_FOURCC: u32 = u32::from_le_bytes(*b"FOXL");
+pub const LOG_VER: u8 = 1;
 pub const CFG_FOURCC: u32 = u32::from_le_bytes(*b"FOXH");
-pub const CFG_VER: u8 = 1;
+pub const CFG_VER: u8 = 5;
 
 // ── Signal Scale (IARU VHF/UHF S0 = -141 dBm .. S9+40 = -53 dBm) ─────────────
 
@@ -51,7 +103,11 @@ pub const GRAPH_H: i16 = 31;
 pub const BEARING_MAX: usize = 12;
 pub const POLAR_SECTORS: usize = 12; // 30° per sector
 
-pub const SETTINGS_ITEMS: u8 = 7;
+pub const SETTINGS_ITEMS: u8 = 15;
+pub const MODAL_FREQ: u8 = 10;
+pub const MODAL_AUDIO: u8 = 11;
+pub const MODAL_TONE: u8 = 12;
+pub const MODAL_SMOOTH: u8 = 13;
 pub const ROW_STEP_Y: i16 = 13;
 pub const MAX_SCROLL_Y: i16 = SETTINGS_ITEMS as i16 * ROW_STEP_Y - 52;
 
@@ -66,8 +122,11 @@ pub const FLAG_ARROW_RIGHT: u8 = 1 << 6;
 // ── Option Lists (Human Language) ────────────────────────────────────────────
 
 pub const AUDIO_NAMES: &[u8] = b"Geiger\0Station\0Silent\0";
-pub const TONE_NAMES: &[u8] = b"Both\0Rate\0Pitch\0";
+pub const TONE_NAMES: &[u8] = b"Both\0Rate\0Pitch\0Click\0";
 pub const SMOOTH_NAMES: &[u8] = b"Fast\0Balanced\0Heavy\0";
+pub const ANT_NAMES: &[u8] = b"Omni\0Yagi\0Moxon\0Loop\0Body\0";
+pub const MOUNT_NAMES: &[u8] = b"0 deg\090 deg\0180 deg\0270 deg\0";
+pub const COMPASS_NAMES: &[u8] = b"N\0NE\0E\0SE\0S\0SW\0W\0NW\0";
 pub const SPAN_TICKS: [u8; 4] = [2, 6, 12, 60]; // in 50ms ticks: 100ms, 300ms, 600ms, 3s
 pub const SPAN_LABELS: &[u8] = b"10s\030s\060s\05m\0";
 
@@ -96,13 +155,55 @@ pub struct HuntCfg {
     pub unit_dbm: u8,      // 0=S-Unit, 1=dBm
     pub span_idx: u8,      // 0=10s, 1=30s, 2=60s, 3=5m
     pub gate_dbm: i8,      // Geiger silence floor (-125..-65 dBm)
-    pub _pad: [u8; 16],
+    pub peak_decay: u8,     // 0=Hold, 1=Auto-Decay
+    pub auto_sweep: u8,     // 1=auto-rotate heading every 1s on Radar
+    pub ant_type: u8,       // 0=Omni, 1=Yagi, 2=Moxon, 3=Loop, 4=Body
+    pub ant_offset_idx: u8, // 0=0°, 1=90°, 2=180°, 3=270° relative to radio
+    pub rgb_grad: u8,       // 1=K10 Pro RGB proximity color gradient backlight
+    pub wake_close: u8,     // 1=auto-wake backlight when very close (>= -74 dBm)
+    pub _pad: [u8; 10],
     pub crc32: u32,
 }
 
 const _: () = assert!(core::mem::size_of::<HuntCfg>() == 32);
 
-/// 8-byte logged field bearing checkpoint.
+/// 16-byte power-of-two header for `/user/foxhunt.fhl` binary field log.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HuntLogHeader {
+    pub fourcc: u32,  // "FOXL"
+    pub ver: u8,      // LOG_VER
+    pub flags: u8,    // bit 0 = GNSS hardware present
+    pub count: u16,   // records written
+    pub freq_hz: u32, // session base frequency
+    pub crc32: u32,   // CRC-32 of bytes 0..12
+}
+
+const _: () = assert!(core::mem::size_of::<HuntLogHeader>() == 16);
+
+/// 32-byte power-of-two binary bearing/wardrive record (127 records per 4 KB KernFS sector).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct HuntLogRecord {
+    pub seq: u16,      // monotonic checkpoint number
+    pub deg: u16,      // 0..359 compass heading
+    pub freq_hz: u32,  // exact tuned Hz
+    pub dbm_x2: i16,   // 0.5 dB native BK4829 resolution
+    pub snr: u8,       // 0..255
+    pub noise: u8,     // 0..255
+    pub ant_cfg: u8,   // [3:0] antenna, [5:4] mount_idx, [7] has_gnss
+    pub agc_lock: u8,  // 0..5 gain/attenuator step
+    pub flags: u8,     // bit 0 = carrier open, bit 1 = saturation
+    pub _res: u8,      // 0
+    pub lat_e6: i32,   // latitude * 1e6 (0 when no GNSS fix)
+    pub lon_e6: i32,   // longitude * 1e6 (0 when no GNSS fix)
+    pub ts_ms: u32,    // monotonic timestamp ms
+    pub crc32: u32,    // per-record CRC-32 of bytes 0..28
+}
+
+const _: () = assert!(core::mem::size_of::<HuntLogRecord>() == 32);
+
+/// 8-byte in-RAM bearing summary slot.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct BearingEntry {
@@ -147,9 +248,13 @@ pub struct State {
     pub noise: u8,
     pub carrier: u8,
 
-    // Geiger audio scheduler
+    // Geiger audio scheduler & visual pulse animation
     pub audio_tick: u8,
     pub audio_period: u8,
+    pub pulse_ttl: u8,      // flashes visual sonar dot on every Geiger blip
+    pub anim_phase: u8,     // 0..11 rotating radar / live heartbeat counter
+    pub tone_wait_ticks: u8,// 25ms ticks until ToneSequencer exits PaHold & RX settles
+    pub rx_fresh_cnt: u8,   // clean live RX samples collected since last tone teardown
 
     // Heading & 12-sector polar radar
     pub heading_deg: u16,       // 0..359 (steps by 30° on radar, 10° on bearing)
@@ -157,10 +262,16 @@ pub struct State {
     pub polar_peak_sec: u8,
     pub polar_null_sec: u8,
     pub polar_has_data: u8,
-    pub _pad_p: u8,
+    pub fox_idx: u8,      // 0..4 multi-fox hopping preset index (MOE..MO5)
+    pub beacon_on: u8,    // 1 when live signal > gate_dbm
+    pub _pad_b: u8,
+    pub beacon_on_s: u16, // measured last TX window duration (seconds)
+    pub beacon_off_s: u16,// measured last silent/idle gap duration (seconds)
+    pub beacon_cur_s: u16,// seconds elapsed in current ON or OFF phase
+    pub beacon_ms_acc: u16,// ms accumulator for 1 Hz duty-cycle tick
 
-    // History ring (96 samples, oldest-to-newest)
-    pub hist_dbm: [i8; HIST_MAX],
+    // History ring (96 samples, oldest-to-newest; hist_dbm stored as u8 offset from DBM_FLOOR)
+    pub hist_dbm: [u8; HIST_MAX],
     pub hist_snr: [u8; HIST_MAX],
     pub hist_noise: [u8; HIST_MAX],
     pub hist_n: u8,
@@ -174,11 +285,18 @@ pub struct State {
 
     // Timing & UI scroll
     pub last_50ms: u32,
+    pub last_geiger_ms: u32,
+    pub orig_bl_color: u8,
+    pub orig_bl_r: u8,
+    pub orig_bl_g: u8,
+    pub orig_bl_b: u8,
+    pub last_rgb_step: u8,
+    pub has_rgb_bl: u8,
     pub cur_y: i16,
     pub target_y: i16,
     pub held_key: u8,
     pub repeat_ms: u16,
-    pub _pad_end: u8,
+    pub saved_squelch: u8,
     pub fmt_buf: [u8; 28],
 }
 
@@ -262,7 +380,7 @@ pub fn draw_matoz_num(api: &KrxApiTable, font_off: u16, cx: i16, y: i16, val: i1
         }
     }
 
-    let suf_w = (suffix.len() as i16) * 4 + 2;
+    let suf_w = if suffix.is_empty() { 0 } else { (suffix.len() as i16) * 4 + 2 };
     let total_w = if prefix_s { 9 } else { 0 } + if neg { 7 } else { 0 } + (nd as i16) * 12 + suf_w;
     let mut x = cx - (total_w >> 1);
     let mut glyph_raw = core::mem::MaybeUninit::<[u8; 24]>::uninit();
@@ -289,6 +407,32 @@ pub fn draw_matoz_num(api: &KrxApiTable, font_off: u16, cx: i16, y: i16, val: i1
     if !suffix.is_empty() {
         api.draw_text(x + 2, y + 11, suffix, kern_sdk::FONT_TOMTHUMB, COLOR_FILL, kern_sdk::ALIGN_LEFT);
     }
+}
+
+/// Human-readable 8-wind compass direction (`N`, `NE`, `E`, `SE`, `S`, `SW`, `W`, `NW`).
+#[inline(never)]
+pub fn compass_dir(deg: u16) -> &'static [u8] {
+    let mut d = deg + 22;
+    if d >= 360 { d -= 360; }
+    let idx = ((d as u32 * 1457) >> 16) as u8;
+    kern_sdk::nth_packed_slice(COMPASS_NAMES, idx & 7)
+}
+
+/// Plain-English ARDF proximity zone from live dBm reading.
+#[inline(never)]
+pub fn proximity_label(dbm: i32, gate: i32) -> &'static [u8] {
+    let idx: u8 = if dbm < gate {
+        0
+    } else if dbm < -108 {
+        1
+    } else if dbm < -92 {
+        2
+    } else if dbm < -74 {
+        3
+    } else {
+        4
+    };
+    kern_sdk::nth_packed_slice(b"No Signal\0Far\0Warm\0Close!\0On Target!\0", idx)
 }
 
 /// Draws the standard 5-page dot indicator in the footer centered around `x = 64`.

@@ -13,4 +13,9 @@ pub const DAC_DOR1: *const u32 = (DAC_BASE + 0x2C) as *const u32;
 
 pub const CR_EN1: u32 = 1 << 0;
 pub const CR_BOFF1: u32 = 1 << 1;
+pub const CR_TEN1: u32 = 1 << 2;
+pub const CR_TSEL1_TIM7: u32 = 0b010 << 3;
+pub const CR_WAVE1_TRIANGLE: u32 = 0b10 << 6;
+pub const CR_MAMP1_127: u32 = 0b0110 << 8;
+pub const CR_MAMP1_511: u32 = 0b1000 << 8;
 pub const SWTRIGR_SWTRIG1: u32 = 1 << 0;

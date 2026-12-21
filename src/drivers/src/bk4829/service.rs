@@ -213,8 +213,12 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
             let m = AGC_M[(p.agc - 1).min(2) as usize];
             <Self as kernel::service::radio::RfAgc>::set_agc_mode(self, m, disable);
             if p.agc >= ::abi::RF_AGC_MANUAL_0 {
-                let idx = ((p.agc - ::abi::RF_AGC_MANUAL_0).min(7) as u16) << 12;
-                self.update_reg_bits(REG_AGC_CONFIG, 0x7000, idx);
+                // Monotonic front-end attenuation ladder (REG_13 [9:0]):
+                // 0 = -70 dB (LNA+LNAs cut), 1 = -36 dB, 2 = -27 dB, 3 = -15 dB, 4 = 0 dB default.
+                const ATT_REG13: [u16; 5] = [0x0139, 0x0379, 0x03D9, 0x03DB, 0x03DF];
+                let step = (p.agc - ::abi::RF_AGC_MANUAL_0).min(4) as usize;
+                self.update_reg_bits(REG_AGC_TABLE_3, 0x03FF, ATT_REG13[step]);
+                self.update_reg_bits(REG_AGC_CONFIG, 0x7000, (step as u16) << 12);
             }
         }
         if p.af_filter == ::abi::RF_AF_FILT_BYPASS_ALL {
@@ -272,6 +276,9 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
             }
         };
         if let Some(m) = tap {
+            if m == AfType::Mute as u8 {
+                self.active_demod_af = AfType::Mute;
+            }
             <Self as kernel::service::RadioService>::set_af_mode_raw(self, m);
         }
     }

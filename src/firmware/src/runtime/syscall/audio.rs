@@ -10,6 +10,8 @@ pub unsafe fn op_aud(a0: usize, a1: usize, a2: usize) -> usize {
                 crate::services::play_beep(crate::services::melody::BeepType::from_u8(
                     freq_or_beep as u8,
                 ));
+            } else if a2 == aud::TONE_SRC_DAC as usize {
+                crate::services::play_dac_tone(freq_or_beep, dur);
             } else {
                 crate::services::play_tone(freq_or_beep, dur);
             }

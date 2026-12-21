@@ -438,10 +438,12 @@ abi_sub! {
         FSK_RECV   = 4,
     }
     aud {
-        TONE       = 0,
-        CAP_START  = 1,
-        CAP_READ   = 2,
-        CAP_STOP   = 3,
+        TONE         = 0,
+        CAP_START    = 1,
+        CAP_READ     = 2,
+        CAP_STOP     = 3,
+        TONE_SRC_RF  = 0,
+        TONE_SRC_DAC = 1,
     }
     gfx_draw {
         RECT       = 1,

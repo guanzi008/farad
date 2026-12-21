@@ -265,8 +265,9 @@ fn second_tick(api: &KrxApiTable, st: &mut State) -> u32 {
     if next != 0 && next != prev {
         flags |= if next == 1 { 4 } else { 8 };
         if st.cfg.alarm_sound != 0 {
-            let freq = if next == 1 { 1600 } else { 880 };
-            let _ = api.call_op(Op::Aud, sub::aud::TONE as usize, freq, 140);
+            let freq = if next == 1 { 1600usize } else { 880usize };
+            let a0 = (sub::aud::TONE as usize) | (freq << 8);
+            let _ = api.call_op(Op::Aud, a0, 140, 0);
         }
     }
     flags

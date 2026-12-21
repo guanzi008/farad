@@ -21,32 +21,45 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     }
     let st = unsafe { &mut *(arg as *mut State) };
 
-    // Top bar: saved count + strongest peak
+    let cnt = (st.log_cnt as usize).min(BEARING_MAX);
+    // Find strongest bearing reading + heading across saved checkpoints
+    let mut best_dbm = -200i16;
+    let mut best_deg = 0u16;
+    let mut k = 0usize;
+    while k < cnt {
+        let e = unsafe { *st.logs.get_unchecked(k) };
+        if e.dbm > best_dbm {
+            best_dbm = e.dbm;
+            best_deg = e.deg;
+        }
+        k += 1;
+    }
+
+    // Top bar: saved count + strongest saved bearing heading & dBm
     let q = push_u16_dec(&mut st.fmt_buf, 0, st.log_seq, 1);
     let q = copy_bytes(&mut st.fmt_buf, q, b" Saved");
     txt(api, 3, 15, subslice(&st.fmt_buf, 0, q), ALIGN_LEFT);
 
-    let q = copy_bytes(&mut st.fmt_buf, 0, b"Best ");
-    let q = push_i16(&mut st.fmt_buf, q, st.peak_dbm);
-    let q = copy_bytes(&mut st.fmt_buf, q, b"dBm");
+    let q = if cnt > 0 {
+        let p = copy_bytes(&mut st.fmt_buf, 0, b"Best ");
+        let p = push_u16_dec(&mut st.fmt_buf, p, best_deg, 3);
+        let p = copy_bytes(&mut st.fmt_buf, p, b" ");
+        let p = copy_bytes(&mut st.fmt_buf, p, compass_dir(best_deg));
+        let p = copy_bytes(&mut st.fmt_buf, p, b" ");
+        push_i16(&mut st.fmt_buf, p, best_dbm)
+    } else {
+        let p = copy_bytes(&mut st.fmt_buf, 0, b"Peak ");
+        let p = push_i16(&mut st.fmt_buf, p, st.peak_dbm);
+        copy_bytes(&mut st.fmt_buf, p, b"dBm")
+    };
     txt(api, 125, 15, subslice(&st.fmt_buf, 0, q), ALIGN_RIGHT);
 
-    api.fill_rect(2, 18, 120, 1, COLOR_FILL);
+    api.fill_rect(2, 18, 124, 1, COLOR_FILL);
 
-    if st.log_cnt == 0 {
+    if cnt == 0 {
         txt(api, 64, 33, b"No bearings saved yet", ALIGN_CENTER);
         txt(api, 64, 43, b"Press Menu to mark", ALIGN_CENTER);
     } else {
-        let cnt = (st.log_cnt as usize).min(BEARING_MAX);
-        // Find strongest reading across saved entries
-        let mut best_dbm = -200i16;
-        let mut k = 0usize;
-        while k < cnt {
-            let v = unsafe { (*st.logs.get_unchecked(k)).dbm };
-            if v > best_dbm { best_dbm = v; }
-            k += 1;
-        }
-
         let scroll = (st.log_scroll as usize).min(cnt.saturating_sub(1));
         let rows = (cnt - scroll).min(4);
         let mut r = 0usize;
@@ -63,17 +76,25 @@ fn page_entry(_cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
             }
             let fg = if is_best { COLOR_CLEAR } else { COLOR_FILL };
 
-            // "#seq  deg°"
+            // "#seq  deg° NE" (human-readable compass direction)
             set_byte(&mut st.fmt_buf, 0, b'#');
             let p = push_u16_dec(&mut st.fmt_buf, 1, e.seq, 1);
-            let p = copy_bytes(&mut st.fmt_buf, p, b"  ");
+            let p = copy_bytes(&mut st.fmt_buf, p, b" ");
             let p = push_u16_dec(&mut st.fmt_buf, p, e.deg, 3);
-            let p = copy_bytes(&mut st.fmt_buf, p, b" deg");
+            let p = copy_bytes(&mut st.fmt_buf, p, b" ");
+            let p = copy_bytes(&mut st.fmt_buf, p, compass_dir(e.deg));
             api.draw_text(4, y, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, fg, ALIGN_LEFT);
 
-            // S-unit / dBm
+            // S-unit / dBm + relative delta from strongest checkpoint
+            let delta = e.dbm - best_dbm;
             let p = push_i16(&mut st.fmt_buf, 0, e.dbm);
-            let p = copy_bytes(&mut st.fmt_buf, p, b"dBm");
+            let p = if is_best {
+                copy_bytes(&mut st.fmt_buf, p, b" BEST")
+            } else {
+                let q = copy_bytes(&mut st.fmt_buf, p, b" ");
+                let q = push_i16(&mut st.fmt_buf, q, delta);
+                copy_bytes(&mut st.fmt_buf, q, b"dB")
+            };
             api.draw_text(118, y, subslice(&st.fmt_buf, 0, p), FONT_TOMTHUMB, fg, ALIGN_RIGHT);
 
             r += 1;

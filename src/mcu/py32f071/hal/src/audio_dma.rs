@@ -125,6 +125,61 @@ pub fn stop_tx_dma() {
     }
 }
 
+/// Start a hardware-synthesized `DAC1` (`PA4`) triangle-wave tone paced by `TIM7` `TRGO`.
+///
+/// Completely decoupled from `BK4829` (zero RF SPI writes, zero DMA, zero CPU overhead).
+/// Uses hardware 32÷32 divider (`py32_hal::div::udiv`) and amplitude `511` LSB (~410 mVpp
+/// centered at mid-rail `2048`) for crisp, loud speaker output (+12 dB vs `127` LSB).
+pub fn start_dac_tone_hz(freq_hz: u16, sysclk_hz: u32) {
+    use crate::pac::dac;
+    let hz = (freq_hz as u32).clamp(120, 4000);
+    // 2 * 511 = 1022 ≈ 1024 (hz << 10) TIM7 TRGO ticks per full triangle cycle (0.2% accuracy).
+    let arr = crate::div::udiv(sysclk_hz, hz << 10)
+        .saturating_sub(1)
+        .clamp(1, 0xFFFF);
+    unsafe {
+        crate::gpio::Pin::new(crate::pac::gpio::GPIOA_BASE, 4).configure_analog();
+        rcc::RCC_APB1ENR.write_volatile(rcc::RCC_APB1ENR.read_volatile() | (1 << 5) | (1 << 29));
+        dac::DAC_DHR12R1.write_volatile(1792);
+        dac::DAC_CR.write_volatile(
+            dac::CR_EN1
+                | dac::CR_TEN1
+                | dac::CR_TSEL1_TIM7
+                | dac::CR_WAVE1_TRIANGLE
+                | dac::CR_MAMP1_511,
+        );
+        let t7 = tim::TIM7_BASE;
+        (t7 as *mut u32).write_volatile(0);
+        ((t7 + 0x28) as *mut u32).write_volatile(0);
+        ((t7 + 0x2C) as *mut u32).write_volatile(arr);
+        ((t7 + 0x04) as *mut u32).write_volatile(0x0020);
+        ((t7 + 0x14) as *mut u32).write_volatile(1);
+        (t7 as *mut u32).write_volatile(1);
+    }
+}
+
+/// Silence the `DAC1` tone while parking `PA4` cleanly at mid-rail DC (`2048`) to avoid PA pops.
+pub fn mute_dac_tone() {
+    use crate::pac::dac;
+    unsafe {
+        (tim::TIM7_BASE as *mut u32).write_volatile(0);
+        dac::DAC_DHR12R1.write_volatile(2048);
+        dac::DAC_CR.write_volatile(dac::CR_EN1);
+    }
+}
+
+/// Power down `TIM7` and `DAC1`, returning `PA4` to high-Z analog with zero loading on `BK4829 AF_OUT`.
+pub fn stop_dac_tone() {
+    use crate::pac::dac;
+    unsafe {
+        (tim::TIM7_BASE as *mut u32).write_volatile(0);
+        dac::DAC_CR.write_volatile(0);
+        rcc::RCC_APB1ENR
+            .write_volatile(rcc::RCC_APB1ENR.read_volatile() & !((1 << 5) | (1 << 29)));
+        crate::gpio::Pin::new(crate::pac::gpio::GPIOA_BASE, 4).configure_analog();
+    }
+}
+
 /// Zero-heap `4-bit IMA-ADPCM` predictor state (`4 B` RAM) for `6 KB/s` voice recording & `STREAM::AUDI`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ImaAdpcmState {
