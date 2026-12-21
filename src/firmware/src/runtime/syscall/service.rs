@@ -390,6 +390,8 @@ pub unsafe fn op_sys_query(a0: usize, a1: usize, a2: usize) -> usize {
                 sys_query::FLUSH => usize::from(cfg.flush_dirty(st).is_err()),
                 sys_query::RELOAD => {
                     cfg.reload_from_storage(st);
+                    #[cfg(all(not(test), feature = "filesystem"))]
+                    crate::services::lang::reload_os(st, &cfg.system);
                     0
                 }
                 _ => usize::from(cfg.reset_all_to_defaults(st).is_err()),
