@@ -97,13 +97,14 @@ const FW_NOTIFYS: [FwNotifySpec; 4] = [
 
 #[cfg(feature = "krx_native")]
 #[inline(never)]
-fn post_krx_notify(
+pub(crate) fn post_krx_notify_ext(
     tag_id: u16,
     flags: u8,
     icon_id: u8,
     timeout_ms: u16,
     title: &[u8],
     body: &[u8],
+    arg0: u8,
 ) {
     let mut n = ::abi::KrxNotify {
         tag_id,
@@ -113,7 +114,7 @@ fn post_krx_notify(
         title: [0; 12],
         body: [0; 26],
         action_pkg: [0; 12],
-        action_arg: [0; 8],
+        action_arg: [arg0, 0, 0, 0, 0, 0, 0, 0],
     };
     let tl = title.len().min(n.title.len());
     n.title[..tl].copy_from_slice(&title[..tl]);
@@ -124,6 +125,19 @@ fn post_krx_notify(
         ::abi::NOTIFY_OP_POST,
         &raw const n as *const (),
     );
+}
+
+#[cfg(feature = "krx_native")]
+#[inline(always)]
+fn post_krx_notify(
+    tag_id: u16,
+    flags: u8,
+    icon_id: u8,
+    timeout_ms: u16,
+    title: &[u8],
+    body: &[u8],
+) {
+    post_krx_notify_ext(tag_id, flags, icon_id, timeout_ms, title, body, 0);
 }
 
 #[cfg(all(feature = "krx_native", not(test)))]
@@ -240,6 +254,11 @@ pub(crate) fn poll_usb_and_wire(hw: &mut SystemHardware, now: u32, dirty_render:
                 command: header.op,
                 arg: header.seq,
             }));
+        }
+        // Yield back to the render loop after a data transfer chunk or notify post so
+        // `notifyd`'s live progress bar actually repaints on the LCD during fast USB transfers.
+        if header.channel == kernel::wire::CH_DATA {
+            break;
         }
     }
 }
@@ -470,6 +489,7 @@ fn poll_periodic_services(
     boot_start_ms: u32,
 ) -> (bool, bool) {
     crate::services::tick_tones_on(&mut hw.radio, now);
+    crate::services::tick_dac_tone(hw, now);
     poll_usb_and_wire(hw, now, &mut ls.dirty_render);
     headless::service_deferred(hw, &mut ls.dirty_render);
 
@@ -526,16 +546,21 @@ fn poll_periodic_services(
         }
     }
 
+    let fast_tick = is_anim || ls.krx_animating || crate::services::is_dac_tone_active();
     #[cfg(feature = "animations")]
-    let ui_tick_interval = if is_anim {
-        crate::config::display::anim_step_ms(crate::master_config_ref().display.refresh_rate)
+    let ui_tick_interval = if fast_tick {
+        if is_display_awake {
+            crate::config::display::anim_step_ms(crate::master_config_ref().display.refresh_rate)
+        } else {
+            25u32
+        }
     } else if is_ui_live {
         50u32
     } else {
         100u32
     };
     #[cfg(not(feature = "animations"))]
-    let ui_tick_interval = if is_ui_live { 50u32 } else { 100u32 };
+    let ui_tick_interval = if is_ui_live || fast_tick { 25u32 } else { 100u32 };
 
     let bl_period = if hw.backlight.is_fading() {
         16u32

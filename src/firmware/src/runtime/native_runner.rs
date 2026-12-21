@@ -562,6 +562,20 @@ pub unsafe fn native_on_exit() {
     unsafe { native_on_exit_inner(true) };
 }
 
+/// Safely tear down the active native slot after its backing `/apps/*.pkg` file
+/// was overwritten or deleted, WITHOUT executing guest `KRX_OP_EXIT` (which could
+/// fault against stale/replaced flash extents).
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) unsafe fn force_teardown_stale_slot() {
+    let slot = slot_mut();
+    let pid = slot.pid;
+    slot.is_loaded = false;
+    slot.entry_point = 0;
+    #[cfg(feature = "krx_paged")]
+    pager::invalidate_paged_cache();
+    teardown_slot_and_hw(pid, false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

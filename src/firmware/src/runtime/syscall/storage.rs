@@ -26,6 +26,7 @@ pub(crate) fn app_pref_path_into<'a>(
 /// Inode-cursor paging (`skip = 0`, `first_ino = last.ino + 1`) makes a full walk a single pass
 /// over the metadata groups. The walk stops as soon as `out_entries` is full; an empty
 /// `out_entries` walks to the end, so `seen` is the directory's entry count.
+#[inline(never)]
 pub fn list_krx_dir_at<D: kernfs::BlockDevice>(
     storage: &mut kernfs::KernFS<'_, D>,
     dir_path: &str,
@@ -126,18 +127,6 @@ fn parse_non_sys_user_path<'a>(path: *const u8, path_len: u8) -> Option<&'a str>
     is_writable_non_sys_path(p_str).then_some(p_str)
 }
 
-fn file_stat_size(
-    st: &mut kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
-    path: *const u8,
-    path_len: u8,
-) -> Option<u32> {
-    let path_str = unsafe { parse_str(path, path_len as usize) }?;
-    if is_proc_boot_path(path_str) && has_proc_read_cap() {
-        return Some(316);
-    }
-    st.file_size(path_str).ok().map(|s| s as u32)
-}
-
 #[cfg(feature = "filesystem")]
 unsafe fn fs_read_extents(
     st: &mut kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
@@ -169,19 +158,24 @@ fn fs_read_stats(
     st: &kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
     dst: &mut [u8],
 ) -> usize {
-    if dst.len() >= 16 {
-        let s = st.stats();
-        dst[0..2].copy_from_slice(&s.total_sectors.to_le_bytes());
-        dst[2..4].copy_from_slice(&s.used_sectors.to_le_bytes());
-        dst[4..6].copy_from_slice(&s.free_sectors.to_le_bytes());
-        dst[6..8].copy_from_slice(&s.deleted_sectors.to_le_bytes());
-        dst[8..10].copy_from_slice(&s.active_files.to_le_bytes());
-        dst[10] = 0;
-        dst[11] = 0;
-        dst[12..16].copy_from_slice(&s.wear_cycles.to_le_bytes());
-        return 16;
+    if dst.len() < 16 {
+        return 0;
     }
-    0
+    let s = st.stats();
+    let raw: [u16; 6] = [
+        s.total_sectors,
+        s.used_sectors,
+        s.free_sectors,
+        s.deleted_sectors,
+        s.active_files,
+        0,
+    ];
+    unsafe {
+        let p = dst.as_mut_ptr();
+        core::ptr::copy_nonoverlapping(raw.as_ptr() as *const u8, p, 12);
+        core::ptr::copy_nonoverlapping(s.wear_cycles.to_le_bytes().as_ptr(), p.add(12), 4);
+    }
+    16
 }
 
 #[inline(never)]
@@ -312,25 +306,32 @@ pub unsafe fn op_fs_write(a0: usize, a1: usize, _a2: usize) -> usize {
     unsafe { dispatch_fs_write(crate::services::storage_mut(), a0 as u8, r) }
 }
 
-pub unsafe fn op_fs_meta(a0: usize, a1: usize, a2: usize) -> usize {
+#[inline(never)]
+fn dispatch_fs_meta_path(
+    st: &mut kernfs::KernFS<'static, drivers::py25q16::Py25q16FlashDriver<bsp::FlashBus>>,
+    sub: u8,
+    path: *const u8,
+    plen: u8,
+) -> usize {
     use ::abi::sub::fs_meta;
-    let st = crate::services::storage_mut();
-    let path = a1 as *const u8;
-    let plen = a2 as u8;
-    match a0 as u8 {
+    let Some(raw) = (unsafe { parse_str(path, plen as usize) }) else {
+        return usize::from(sub >= fs_meta::REMOVE);
+    };
+    match sub {
         fs_meta::SIZE | fs_meta::EXISTS => {
-            let sz = file_stat_size(st, path, plen);
-            if (a0 as u8) == fs_meta::SIZE {
+            let sz = if is_proc_boot_path(raw) && has_proc_read_cap() {
+                Some(316u32)
+            } else {
+                st.file_size(raw).ok().map(|s| s as u32)
+            };
+            if sub == fs_meta::SIZE {
                 sz.unwrap_or(0) as usize
             } else {
                 usize::from(sz.is_some())
             }
         }
         fs_meta::REMOVE | fs_meta::MKDIR => {
-            let create_dir = (a0 as u8) == fs_meta::MKDIR;
-            let Some(raw) = (unsafe { parse_str(path, plen as usize) }) else {
-                return 1;
-            };
+            let create_dir = sub == fs_meta::MKDIR;
             if !create_dir && let Some(rc) = proc_remove(raw) {
                 return rc as usize;
             }
@@ -344,6 +345,15 @@ pub unsafe fn op_fs_meta(a0: usize, a1: usize, a2: usize) -> usize {
             };
             usize::from(res.is_err())
         }
+        _ => 1,
+    }
+}
+
+pub unsafe fn op_fs_meta(a0: usize, a1: usize, a2: usize) -> usize {
+    use ::abi::sub::fs_meta;
+    let st = crate::services::storage_mut();
+    let sub = a0 as u8;
+    match sub {
         fs_meta::FORMAT => {
             let mode = a1 as u8;
             let caps = super::super::native_runner::active_native_caps();
@@ -377,7 +387,7 @@ pub unsafe fn op_fs_meta(a0: usize, a1: usize, a2: usize) -> usize {
                 1
             }
         }
-        _ => 1,
+        _ => dispatch_fs_meta_path(st, sub, a1 as *const u8, a2 as u8),
     }
 }
 

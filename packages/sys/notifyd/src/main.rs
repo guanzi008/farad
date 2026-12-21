@@ -112,6 +112,10 @@ fn post(api: &KrxApiTable, n: *const u8) -> u32 {
         s.expanded = false;
         s.disp_pct = byte_at(&s.cur.action_arg, 0).min(100);
         let f = s.cur.flags;
+        // Start progress cards immediately visible on frame 1 so fast USB transfers show live progress
+        if f & NOTIFY_FLAG_PROGRESS != 0 && s.y < 14 {
+            s.y = 14;
+        }
         if f & NOTIFY_FLAG_WAKE != 0 {
             let _ = api.prop_set(prop::BL_WAKE, 1);
         }

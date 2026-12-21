@@ -20,21 +20,27 @@ fn required_live_cap(id: u8) -> Option<::abi::Cap> {
 pub fn live_prop_get(id: u8) -> usize {
     use ::abi::prop;
     let p = crate::services::power();
+    let power_id = id.wrapping_sub(prop::BATT_MV);
+    if power_id <= (prop::BATT_CRIT - prop::BATT_MV) {
+        return match id {
+            prop::BATT_MV => p.battery_voltage_mv() as usize,
+            prop::BATT_PCT => p.battery_percentage() as usize,
+            prop::BATT_MA => p.battery_current_ma() as usize,
+            prop::BATT_TYPE => p.battery_type() as usize,
+            prop::BATT_ADC => p.raw_battery_adc() as usize,
+            prop::MCU_TEMP => p.mcu_temperature_deci_c() as u16 as usize,
+            prop::CHARGING => usize::from(p.is_charging),
+            prop::BATT_LOW => usize::from(p.is_low()),
+            prop::BATT_CRIT => usize::from(p.is_critical()),
+            _ => 0,
+        };
+    }
     match id {
         prop::OS_VERSION => KRX_ABI_VERSION as usize,
         prop::TICKS_MS => py32_hal::delay::millis() as usize,
         prop::CPU_HZ => py32_hal::rcc::sysclk_hz() as usize,
         prop::STACK_FREE => kernel::sys::SystemDiagnostics::stack_margin_bytes() as u16 as usize,
         prop::RAND32 => crate::services::trng::next_u32() as usize,
-        prop::BATT_MV => p.battery_voltage_mv() as usize,
-        prop::BATT_PCT => p.battery_percentage() as usize,
-        prop::BATT_MA => p.battery_current_ma() as usize,
-        prop::BATT_TYPE => p.battery_type() as usize,
-        prop::BATT_ADC => p.raw_battery_adc() as usize,
-        prop::MCU_TEMP => p.mcu_temperature_deci_c() as u16 as usize,
-        prop::CHARGING => usize::from(p.is_charging),
-        prop::BATT_LOW => usize::from(p.is_low()),
-        prop::BATT_CRIT => usize::from(p.is_critical()),
         prop::FLASHLIGHT => {
             if bsp::pins::HAS_FLASHLIGHT {
                 bsp::pins::FLASHLIGHT.is_high() as usize

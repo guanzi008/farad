@@ -293,14 +293,24 @@ impl Orchestrator {
     }
 
     fn quench_app_radio(app_id: usize) {
-        let radio = crate::services::radio_mut();
-        if radio.is_tx() {
-            radio.request_tx_stop();
-        }
-        if app_id >= crate::AppRegistry::count()
-            && let Some(pcb) = proc_table().find_by_app(app_id)
+        crate::services::abort_dac_tone();
+        #[cfg(not(test))]
         {
-            radio.revoke_actor(kernel::service::radio::Actor::Proc(pcb.pid.0));
+            let radio = crate::services::radio_mut();
+            if radio.is_tx() {
+                radio.request_tx_stop();
+            }
+            radio.set_agc_enabled(true);
+            radio.set_monitor(false);
+            if app_id >= crate::AppRegistry::count()
+                && let Some(pcb) = proc_table().find_by_app(app_id)
+            {
+                radio.revoke_actor(kernel::service::radio::Actor::Proc(pcb.pid.0));
+            }
+        }
+        #[cfg(test)]
+        {
+            let _ = app_id;
         }
     }
 
@@ -345,10 +355,21 @@ impl Orchestrator {
         if self.active_app_id >= crate::AppRegistry::count()
             && crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg")
         {
-            unsafe { crate::runtime::native_runner::native_on_exit_inner(false) };
+            unsafe { crate::runtime::native_runner::force_teardown_stale_slot() };
             Self::reap_dynamic_app(self.active_app_id);
             self.return_to_home();
         }
+    }
+
+    /// Force-quit an active dynamic app whose backing `/apps/*.pkg` was overwritten or deleted
+    /// without invoking its stale `KRX_OP_EXIT` handler, then return cleanly to Home.
+    #[cfg(all(not(test), feature = "krx_native"))]
+    pub fn force_close_stale_active_app(&mut self) {
+        if self.is_home_active() {
+            return;
+        }
+        unsafe { crate::runtime::native_runner::force_teardown_stale_slot() };
+        self.force_close_active_app();
     }
 
     pub fn force_close_active_app(&mut self) {
