@@ -1,14 +1,15 @@
 //! Theoretical-Limit Always-On `LNG1` + `FNT1` (`tiny5.fnt`) Streamer (`40 B` `.bss`, `0 B` Zone A SRAM).
 //!
 //! Shares one $O(\log N)$ 8-byte binary-search engine across both:
-//! - `/sys/lang.active` (or `/user/lang/<code>.lng`) flat `LNG1` string tables
+//! - `/sys/lang.active` flat `LNG1` string tables (materialized by `lang.mod`)
 //! - `/user/fonts/tiny5.fnt` external Unicode BMP glyph packs (Cyrillic, Greek, Latin-Ext)
 //!
 //! Keeps `.bss` strictly at `40 B` (never pushes `_stack_end` up or starves Cortex-M0+ apps).
-//! For heavy multi-slot RAM glyph/string caching in elastic Zone A (`TRANSIENT_ARENA`, `0 B` stack
-//! regression), enable `feature = "i18n"` (`services/lang.rs`).
+//! `lang.mod` owns scanning `/user/lang/*.lng` and materializing flat `/sys/lang.active`.
+//! For multi-slot RAM glyph/string caching in elastic Zone A (`TRANSIENT_ARENA`, `0 B` stack
+//! regression), enable `feature = "i18n"` (`services/lang.rs`) once Phase 1A/1C unlock Flash headroom.
 
-use gfx::media::{FILE_ID_FONT_PACK, FILE_ID_LANG_PACK, LANG_PACK_FLAG_BPE, fnv1a_32};
+use gfx::media::{FILE_ID_FONT_PACK, FILE_ID_LANG_PACK, fnv1a_32};
 
 pub const ACTIVE_LANG_PATH: &str = "/sys/lang.active";
 pub const TINY5_FONT_PATH: &str = "/user/fonts/tiny5.fnt";
@@ -237,7 +238,8 @@ fn open_hdr<D: kernfs::BlockDevice>(
     0
 }
 
-/// Bind the active flat `LNG1` language pack and `/user/fonts/tiny5.fnt` external glyph pack.
+/// Bind the active flat `LNG1` language pack (`/sys/lang.active`, materialized by `lang.mod`)
+/// and `/user/fonts/tiny5.fnt` external glyph pack.
 #[inline(never)]
 pub fn reload_os<D: kernfs::BlockDevice>(
     storage: &mut kernfs::KernFS<'_, D>,
@@ -254,17 +256,11 @@ pub fn reload_os<D: kernfs::BlockDevice>(
     let mut b = [0u8; 16];
     let mut hook: Option<gfx::text::LocalizeHookFn> = None;
     if sys.lang_active != 0 {
-        for path in [sys.lang_path_str(), ACTIVE_LANG_PATH] {
-            let ino = open_hdr(storage, path, &mut b);
-            if ino != 0
-                && u32::from_be_bytes([b[0], b[1], b[2], b[3]]) == FILE_ID_LANG_PACK
-                && (b[13] & LANG_PACK_FLAG_BPE) == 0
-            {
-                st.lang_ino = ino;
-                st.lang_count = u16::from_le_bytes([b[6], b[7]]);
-                hook = Some(lean_localize_hook);
-                break;
-            }
+        let ino = open_hdr(storage, ACTIVE_LANG_PATH, &mut b);
+        if ino != 0 && u32::from_be_bytes([b[0], b[1], b[2], b[3]]) == FILE_ID_LANG_PACK {
+            st.lang_ino = ino;
+            st.lang_count = u16::from_le_bytes([b[6], b[7]]);
+            hook = Some(lean_localize_hook);
         }
     }
     let fino = open_hdr(storage, TINY5_FONT_PATH, &mut b);
