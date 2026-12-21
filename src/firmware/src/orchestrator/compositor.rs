@@ -5,7 +5,7 @@ use gfx::Canvas;
 #[cfg(any(test, not(feature = "krx_native")))]
 use gfx::views::{ToastBanner, ToastState};
 use gfx::views::{
-    DialogState, DialogView, KeyRepeater, OptionSheet, SheetResult, SheetView, ShortString,
+    DialogState, DialogView, KeyRepeater, OptionSheet, SheetResult, SheetView,
     TransitionProgress, View,
 };
 use kernel::app::ModalResult;
@@ -552,17 +552,17 @@ fn render_f_shortcut_drawer(
     let h = (64 - top) as u8;
     canvas.fill_rect(8, top as u8, 112, h, gfx::Color::Clear);
     canvas.draw_rect(8, top as u8, 112, h, gfx::Color::Fill);
-    let mut label = ShortString::empty();
-    label.push_str("F: ");
-    label.push_str(gfx::text::localize_scratch(
-        crate::apps::shortcut::context_label(cur_ctx),
-        true,
-    ));
+    let ctx_s = gfx::text::localize_scratch(crate::apps::shortcut::context_label(cur_ctx), true);
+    let mut buf = [0u8; 32];
+    buf[..3].copy_from_slice(b"F: ");
+    let n = ctx_s.len().min(29);
+    buf[3..3 + n].copy_from_slice(&ctx_s.as_bytes()[..n]);
+    let label = unsafe { core::str::from_utf8_unchecked(&buf[..3 + n]) };
     gfx::text::draw_str_align(
         canvas,
         64,
         top + 9,
-        label.as_str(),
+        label,
         &gfx::fonts::tomthumb::FONT,
         gfx::Color::Fill,
         gfx::text::Align::Center,
