@@ -805,6 +805,15 @@ static inline void krx_play_tone(const KrxApiTable* api, u16 freq_hz, u16 durati
     krx_call(api, OP_AUD, SUB_AUD_TONE | ((u32)freq_hz << 8), (u32)duration_ms, 0u);
 }
 
+/* Square-wave tone on the DAC1 baseband path (independent of the RF transceiver). */
+static inline void krx_play_dac_tone(const KrxApiTable* api, u16 freq_hz, u16 duration_ms) {
+    krx_call(api, OP_AUD, SUB_AUD_DAC_TONE | ((u32)freq_hz << 8), (u32)duration_ms, 0u);
+}
+
+static inline void krx_play_beep(const KrxApiTable* api, u8 beep_id) {
+    krx_call(api, OP_AUD, SUB_AUD_BEEP | ((u32)beep_id << 8), 0u, 0u);
+}
+
 // ── Inline Helpers: GFX ──────────────────────────────────────────────────────
 
 static inline void krx_clear(const KrxApiTable* api) {

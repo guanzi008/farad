@@ -301,7 +301,7 @@ fn on_event(api: &KrxApiTable, st: &mut State, ev: &KrxEvent) -> u32 {
                     st.tm_rem_ms = 0;
                     st.tm_running = 0;
                     st.tm_done = 1;
-                    let _ = api.call_op(Op::Aud, sub::aud::TONE as usize, 1200, 180);
+                    let _ = api.call_op(Op::Aud, (sub::aud::TONE as usize) | (1200 << 8), 180, 0);
                 } else {
                     st.tm_rem_ms -= dt;
                 }

@@ -90,6 +90,8 @@ pub const APB1ENR_TIM2: u32 = 1 << 0;
 pub const APB1ENR_TIM3: u32 = 1 << 1;
 /// TIM6 clock enable
 pub const APB1ENR_TIM6: u32 = 1 << 4;
+/// TIM7 clock enable
+pub const APB1ENR_TIM7: u32 = 1 << 5;
 /// RTC APB clock enable
 pub const APB1ENR_RTCAPB: u32 = 1 << 10;
 /// WWDG clock enable

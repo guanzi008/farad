@@ -2,7 +2,7 @@ mod buses;
 mod peripherals;
 
 pub use buses::{FlashBus, LcdBus, Py32InputPin, Py32OutputPin, Py32Spi1, Py32Spi2, RadioBus};
-pub use peripherals::{BspKeyMatrix, BspUsbBus, BspVoiceAdc};
+pub use peripherals::{BspDacTone, BspKeyMatrix, BspUsbBus, BspVoiceAdc};
 
 use crate::pins as board_pins;
 pub use kern_platform_traits::display::{LedPattern, StatusLed};
@@ -209,9 +209,15 @@ impl kern_platform_traits::display::BacklightOutput for BspBacklight {
             #[cfg(all(not(test), target_arch = "arm"))]
             unsafe {
                 use py32_pac::tim;
-                tim::TimerInstance(tim::TIM1_BASE).ccr3().write_volatile(scale(rgb[0]));
-                tim::TimerInstance(tim::TIM2_BASE).ccr1().write_volatile(scale(rgb[1]));
-                tim::TimerInstance(tim::TIM3_BASE).ccr2().write_volatile(scale(rgb[2]));
+                tim::TimerInstance(tim::TIM1_BASE)
+                    .ccr3()
+                    .write_volatile(scale(rgb[0]));
+                tim::TimerInstance(tim::TIM2_BASE)
+                    .ccr1()
+                    .write_volatile(scale(rgb[1]));
+                tim::TimerInstance(tim::TIM3_BASE)
+                    .ccr2()
+                    .write_volatile(scale(rgb[2]));
             }
             #[cfg(any(test, not(target_arch = "arm")))]
             let _ = (lvl, scale(rgb[0]), scale(rgb[1]), scale(rgb[2]));
@@ -336,7 +342,12 @@ impl Board {
         // UV-K10 Pro soft power switch (PB7): if powered on (battery inserted or reset) with
         // the rotary knob OFF, enter zero-backfeed STOP immediately before IWDG or peripherals
         // start so the 32.768 kHz LSE RTC runs at ~4 uA until PB7 rises.
-        #[cfg(all(feature = "target_k10pro", not(feature = "swd_debug"), not(test), target_arch = "arm"))]
+        #[cfg(all(
+            feature = "target_k10pro",
+            not(feature = "swd_debug"),
+            not(test),
+            target_arch = "arm"
+        ))]
         {
             let mut off = 0u8;
             while off < 7 && !board_pins::POWER_SENSE.is_high() {
@@ -415,6 +426,7 @@ pub fn set_status_led(led: StatusLed) {
 /// Immediately quench all RF PA/TX stages, audio amp, and flashlight during a fault.
 pub fn bk4829_fault_quench() {
     use kern_platform_traits::radio::RadioBus as _;
+    pa_set_claims(0);
     board_pins::AUDIO_PA.set_low();
     board_pins::FLASHLIGHT.set_low();
     board_pins::BK_CSN.configure_output(py32_pac::gpio::SPEED_LOW);
@@ -425,22 +437,51 @@ pub fn bk4829_fault_quench() {
     bus.write_reg(0x30, 0x0000); // Disable TX, RX, VCO, PLL, AF, DSP
 }
 
+/// Board-level owner claim register for the single LN4898 speaker amplifier (`PA8`).
+/// Shared by every [`AudioPa`](kern_platform_traits::audio::AudioPa) handle (`RadioBus`,
+/// `BspAudioPa`) so RX, tone, DAC and external owners arbitrate against one mask.
+static PA_CLAIMS: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+
+#[inline(always)]
+pub(crate) fn pa_claims() -> u8 {
+    PA_CLAIMS.load(core::sync::atomic::Ordering::Relaxed)
+}
+
+#[inline(always)]
+pub(crate) fn pa_set_claims(mask: u8) {
+    PA_CLAIMS.store(mask, core::sync::atomic::Ordering::Relaxed);
+}
+
+#[inline(always)]
+pub(crate) fn pa_set_power(on: bool) {
+    if on {
+        board_pins::AUDIO_PA.set_high();
+    } else {
+        board_pins::AUDIO_PA.set_low();
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub struct BspAudioPa;
 
 impl kern_platform_traits::audio::AudioPa for BspAudioPa {
     #[inline(always)]
-    fn enable(&mut self) {
-        board_pins::AUDIO_PA.set_high();
-    }
-
-    #[inline(always)]
-    fn disable(&mut self) {
-        board_pins::AUDIO_PA.set_low();
+    fn set_power(&mut self, on: bool) {
+        pa_set_power(on);
     }
 
     #[inline(always)]
     fn is_enabled(&self) -> bool {
         board_pins::AUDIO_PA.is_high()
+    }
+
+    #[inline(always)]
+    fn claims(&self) -> u8 {
+        pa_claims()
+    }
+
+    #[inline(always)]
+    fn set_claims(&mut self, mask: u8) {
+        pa_set_claims(mask);
     }
 }

@@ -144,7 +144,7 @@ fn engage(hw: &mut SystemHardware, enable: bool, wake_panel: bool) {
     hw.backlight.hold_dark(enable);
     if enable {
         hw.lcd.enter_sleep();
-        hw.audio.disable();
+        hw.audio.shutdown();
         bsp::pins::FLASHLIGHT.set_low();
     } else {
         // Clear any unconsumed headless tone ring notes when returning to local speaker mode.

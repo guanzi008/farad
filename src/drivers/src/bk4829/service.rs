@@ -4,6 +4,7 @@ use super::registers::*;
 use super::{
     AM_AGC_PACKED, AfType, Bk4829, Bk4829Bus, FM_AGC_PACKED, fsk, r3, squelch, subaudible,
 };
+use kern_platform_traits::audio::pa_owner;
 use kern_platform_traits::display::StatusLed;
 use utils::units::{Frequency, Hertz};
 
@@ -14,11 +15,7 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfChannel for Bk4829<'a, B> {
     fn configure_channel(&mut self, config: &kernel::service::radio::ChannelRecord) {
         let was_rx_active = self.rx_demod_active;
         if was_rx_active {
-            if !crate::audio::AudioAmplifier::<B>::is_hangover_active()
-                && !crate::audio::AudioAmplifier::<B>::is_ext_path_held()
-            {
-                self.bus.disable();
-            }
+            self.bus.release(pa_owner::RX);
             self.set_af(AfType::Mute);
         }
         self.silent_pa = false;
@@ -48,7 +45,7 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfChannel for Bk4829<'a, B> {
         if was_rx_active {
             if self.is_squelch_open() {
                 self.set_af(self.active_demod_af);
-                self.bus.enable();
+                self.bus.claim(pa_owner::RX);
             } else {
                 self.rx_demod_active = false;
             }
@@ -259,7 +256,7 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfModulation for Bk4829<'a, B> {
         }
         self.silent_pa = (p.flags & ::abi::RF_PROF_SILENT_PA) != 0;
         if self.silent_pa {
-            self.bus.disable();
+            self.bus.release(pa_owner::RX);
         }
         let tap = if p.demod_tap != 0 {
             Some(p.demod_tap - 1)
@@ -597,14 +594,9 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RfAudioPath for Bk4829<'a, B> {
         self.rx_demod_active = !mute;
         self.apply_demod_af(!mute);
         if mute {
-            if !crate::audio::AudioAmplifier::<B>::is_hangover_active()
-                && !crate::audio::AudioAmplifier::<B>::is_ext_path_held()
-            {
-                self.bus.disable();
-            }
+            self.bus.release(pa_owner::RX);
         } else if !self.silent_pa && (self.read_reg(REG_AF_LEVEL) & 0x000F) != 0 {
-            crate::audio::AudioAmplifier::<B>::clear_hangover();
-            self.bus.enable();
+            self.bus.claim(pa_owner::RX);
         }
     }
 
@@ -971,4 +963,3 @@ impl<'a, B: Bk4829Bus> kernel::service::radio::RadioService for Bk4829<'a, B> {
         self.read_gpio_reg()
     }
 }
-

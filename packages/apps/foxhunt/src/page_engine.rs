@@ -207,8 +207,8 @@ fn tick_geiger(api: &KrxApiTable, st: &mut State) {
                 3 => (240, 1),
                 _ => ((440 + ((frac_permille * 1210) >> 10)).clamp(440, 1650) as u32, 14),
             };
-            let a0 = (sub::aud::TONE as usize) | ((freq as usize) << 8);
-            let _ = api.call_op(Op::Aud, a0, dur, sub::aud::TONE_SRC_DAC as usize);
+            let a0 = (sub::aud::DAC_TONE as usize) | ((freq as usize) << 8);
+            let _ = api.call_op(Op::Aud, a0, dur, 0);
             st.tone_wait_ticks = 1;
         }
     }
@@ -244,8 +244,8 @@ fn tick_50ms(api: &KrxApiTable, st: &mut State) {
             && (st.cur_dbm as i32) >= (st.cfg.gate_dbm as i32)
             && st.cur_dbm >= st.peak_dbm + 2
         {
-            let a0 = (sub::aud::TONE as usize) | (2600usize << 8);
-            let _ = api.call_op(Op::Aud, a0, 18, sub::aud::TONE_SRC_DAC as usize);
+            let a0 = (sub::aud::DAC_TONE as usize) | (2600usize << 8);
+            let _ = api.call_op(Op::Aud, a0, 18, 0);
             st.tone_wait_ticks = 1;
         }
         st.peak_dbm = st.cur_dbm;

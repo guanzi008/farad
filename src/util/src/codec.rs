@@ -299,6 +299,89 @@ pub fn packbits_decompress_range(src: &[u8], start: usize, dst: &mut [u8]) -> us
     written
 }
 
+/// Zero-heap `4-bit IMA-ADPCM` predictor state (`4 B` RAM) for `6 KB/s` voice recording & `STREAM::AUDI`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ImaAdpcmState {
+    pub predictor: i16,
+    pub index: u8,
+}
+
+const IMA_INDEX_TABLE: [i8; 16] = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+const IMA_STEP_TABLE: [u16; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+    73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
+    494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
+    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+];
+
+impl ImaAdpcmState {
+    pub const fn new() -> Self {
+        Self {
+            predictor: 0,
+            index: 0,
+        }
+    }
+
+    pub fn encode_nibble(&mut self, sample: i16) -> u8 {
+        let step = IMA_STEP_TABLE[self.index as usize] as i32;
+        let mut diff = (sample as i32) - (self.predictor as i32);
+        let mut nib = if diff < 0 {
+            diff = -diff;
+            8u8
+        } else {
+            0u8
+        };
+        let mut vpdiff = step >> 3;
+        if diff >= step {
+            nib |= 4;
+            diff -= step;
+            vpdiff += step;
+        }
+        if diff >= (step >> 1) {
+            nib |= 2;
+            diff -= step >> 1;
+            vpdiff += step >> 1;
+        }
+        if diff >= (step >> 2) {
+            nib |= 1;
+            vpdiff += step >> 2;
+        }
+        let pred = if (nib & 8) != 0 {
+            (self.predictor as i32) - vpdiff
+        } else {
+            (self.predictor as i32) + vpdiff
+        };
+        self.predictor = pred.clamp(-32768, 32767) as i16;
+        self.index =
+            ((self.index as i32) + (IMA_INDEX_TABLE[nib as usize] as i32)).clamp(0, 88) as u8;
+        nib
+    }
+
+    pub fn decode_nibble(&mut self, nib: u8) -> i16 {
+        let step = IMA_STEP_TABLE[self.index as usize] as i32;
+        let mut vpdiff = step >> 3;
+        if (nib & 4) != 0 {
+            vpdiff += step;
+        }
+        if (nib & 2) != 0 {
+            vpdiff += step >> 1;
+        }
+        if (nib & 1) != 0 {
+            vpdiff += step >> 2;
+        }
+        let pred = if (nib & 8) != 0 {
+            (self.predictor as i32) - vpdiff
+        } else {
+            (self.predictor as i32) + vpdiff
+        };
+        self.predictor = pred.clamp(-32768, 32767) as i16;
+        self.index = ((self.index as i32) + (IMA_INDEX_TABLE[(nib & 0x0F) as usize] as i32))
+            .clamp(0, 88) as u8;
+        self.predictor
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +437,21 @@ mod tests {
         let mut out = [0u8; 16];
         let n = bpe_expand(&dict, &compressed, &mut out).unwrap();
         assert_eq!(&out[..n], "Freq А".as_bytes());
+    }
+
+    #[test]
+    fn ima_adpcm_roundtrip_tracks_waveform() {
+        let mut enc = ImaAdpcmState::new();
+        let mut dec = ImaAdpcmState::new();
+        for i in 0..32i16 {
+            let sample = i * 250;
+            let nib = enc.encode_nibble(sample);
+            let out = dec.decode_nibble(nib);
+            assert_eq!(enc.predictor, dec.predictor);
+            assert_eq!(enc.index, dec.index);
+            if i >= 10 {
+                assert!((sample as i32 - out as i32).abs() < 400);
+            }
+        }
     }
 }

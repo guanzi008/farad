@@ -442,8 +442,8 @@ abi_sub! {
         CAP_START    = 1,
         CAP_READ     = 2,
         CAP_STOP     = 3,
-        TONE_SRC_RF  = 0,
-        TONE_SRC_DAC = 1,
+        DAC_TONE     = 4,
+        BEEP         = 5,
     }
     gfx_draw {
         RECT       = 1,

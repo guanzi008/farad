@@ -4,20 +4,22 @@ pub unsafe fn op_aud(a0: usize, a1: usize, a2: usize) -> usize {
     use ::abi::sub::aud;
     match a0 as u8 {
         aud::TONE => {
-            let freq_or_beep = (a0 >> 8) as u16;
-            let dur = a1 as u16;
-            if dur == 0xFFFF {
-                crate::services::play_beep(crate::services::melody::BeepType::from_u8(
-                    freq_or_beep as u8,
-                ));
-            } else if a2 == aud::TONE_SRC_DAC as usize {
-                crate::services::play_dac_tone(freq_or_beep, dur);
-            } else {
-                crate::services::play_tone(freq_or_beep, dur);
-            }
+            crate::services::play_tone((a0 >> 8) as u16, a1 as u16);
             0
         }
-        aud::CAP_START => usize::from(crate::audio_capture_mut().start_capture(a1 as u16).is_err()),
+        aud::DAC_TONE => {
+            crate::services::play_dac_tone((a0 >> 8) as u16, a1 as u16);
+            0
+        }
+        aud::BEEP => {
+            crate::services::play_beep(crate::services::melody::BeepType::from_u8((a0 >> 8) as u8));
+            0
+        }
+        aud::CAP_START => {
+            // `PA4` / `DAC1` carries the capture DC bias: retire the DAC tone voice first.
+            crate::services::abort_dac_tone();
+            usize::from(crate::audio_capture_mut().start_capture(a1 as u16).is_err())
+        }
         aud::CAP_READ => {
             let max = a2 as u16 as usize;
             if (a1 & 1) == 0

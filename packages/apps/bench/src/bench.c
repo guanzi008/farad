@@ -165,7 +165,7 @@ int krx_main(u32 op, const KrxApiTable* api, const void* param) {
                 } else if (g_st.tab == 2u) {
                     run_rf_sweep(api);
                 } else if (g_st.tab == 3u) {
-                    krx_call(api, OP_AUD, SUB_AUD_TONE, (u32)TEST_TONES[g_st.aud_idx], 160u);
+                    krx_call(api, OP_AUD, (u32)SUB_AUD_TONE | ((u32)TEST_TONES[g_st.aud_idx] << 8), 160u, 0u);
                     g_st.aud_idx = (g_st.aud_idx >= 3u) ? 0u : (u8)(g_st.aud_idx + 1u);
                 } else if (g_st.tab == 4u) {
                     run_sys_selftest(api);

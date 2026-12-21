@@ -8,14 +8,14 @@ pub mod agc;
 pub mod fsk;
 pub mod ops;
 pub mod registers;
+mod service;
 pub mod squelch;
 pub mod subaudible;
-mod service;
 #[cfg(test)]
 mod tests;
 pub mod tuning;
 
-use kern_platform_traits::audio::AudioPa;
+use kern_platform_traits::audio::{AudioPa, pa_owner};
 use kern_platform_traits::display::StatusLed;
 use kern_platform_traits::radio::RadioBus;
 use kern_platform_traits::time::Delay;
@@ -405,8 +405,11 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.write_reg(REG_TONE_GAIN, restored_tone_gain);
         self.set_af(AfType::Mute);
         self.restore_tone_mod_dev();
-        if !crate::audio::AudioAmplifier::<B>::is_ext_path_held() {
-            self.bus.disable();
+        self.bus.release(pa_owner::TONE);
+        // Gate the LN4898 through the VCO-calibration settle window unless a source that is
+        // independent of the BK4829 AF path (DAC voice, external receiver) still owns it.
+        if !self.bus.is_held_by(pa_owner::DAC | pa_owner::EXT) {
+            self.bus.set_power(false);
         }
     }
 
@@ -420,10 +423,12 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         let unmuted = self.rx_demod_active && self.is_squelch_open();
         self.apply_demod_af(unmuted);
         if unmuted && !self.silent_pa {
-            crate::audio::AudioAmplifier::<B>::clear_hangover();
-            self.bus.enable();
-        } else if crate::audio::AudioAmplifier::<B>::is_ext_path_held() {
-            self.bus.enable();
+            self.bus.claim(pa_owner::RX);
+        } else {
+            self.bus.release(pa_owner::RX);
+        }
+        if self.bus.claims() != 0 {
+            self.bus.set_power(true);
         }
     }
 
@@ -437,9 +442,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.write_reg(REG_SYS_POWER, 0x0302);
 
         let was_amp_active = self.bus.is_enabled();
-        if !was_amp_active {
-            self.bus.enable();
-        }
+        self.bus.claim(pa_owner::TONE);
         was_amp_active
     }
 
@@ -1040,7 +1043,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         // 4. Squelch level 4 default profile and hardware amplifier shutdown
         self.squelch_level = 4;
         self.set_squelch_profile(&squelch::squelch_level_to_thresholds(4));
-        self.bus.disable();
+        self.bus.release(pa_owner::RX | pa_owner::TONE);
 
         self.clear_interrupts();
 

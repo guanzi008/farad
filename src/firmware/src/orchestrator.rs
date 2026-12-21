@@ -294,6 +294,7 @@ impl Orchestrator {
 
     fn quench_app_radio(app_id: usize) {
         crate::services::abort_dac_tone();
+        // The BK4829 bit-banged bus has no host twin; lifecycle tests exercise the rest.
         #[cfg(not(test))]
         {
             let radio = crate::services::radio_mut();
@@ -309,9 +310,7 @@ impl Orchestrator {
             }
         }
         #[cfg(test)]
-        {
-            let _ = app_id;
-        }
+        let _ = app_id;
     }
 
     fn reap_dynamic_app(app_id: usize) {
@@ -472,8 +471,7 @@ impl Orchestrator {
         let was_overlay = self.lock_mgr.is_overlay_active();
 
         let is_modal_active = crate::orchestrator::compositor::active_modal_mut().is_active();
-        let can_sleep =
-            !self.lock_mgr.is_locked && self.is_home_active() && !is_modal_active;
+        let can_sleep = !self.lock_mgr.is_locked && self.is_home_active() && !is_modal_active;
 
         let cfg = crate::services::config();
         let intercepted = self.lock_mgr.handle_event(

@@ -1,10 +1,64 @@
 //! Audio hardware abstraction traits.
 
-/// Low-level Audio Power Amplifier (PA) Hardware Control.
+/// Owner bits for the shared speaker power amplifier claim mask ([`AudioPa::claim`]).
+pub mod pa_owner {
+    /// Demodulated RF receive audio (squelch open).
+    pub const RX: u8 = 1 << 0;
+    /// Transceiver-synthesized UI / roger tones.
+    pub const TONE: u8 = 1 << 1;
+    /// MCU `DAC` baseband tone voice ([`super::DacToneOut`]).
+    pub const DAC: u8 = 1 << 2;
+    /// External audio source routed by userland (`prop::AUD_PATH`, e.g. broadcast FM receiver).
+    pub const EXT: u8 = 1 << 3;
+    pub const ALL: u8 = RX | TONE | DAC | EXT;
+}
+
+/// Shared speaker Power Amplifier (PA) with per-owner claim arbitration.
+///
+/// The board owns one claim register per physical amplifier; every handle to that amplifier
+/// (transceiver bus, system amplifier driver) observes the same mask. The amplifier is powered
+/// while any owner holds a claim and is gated off only when the last owner releases it, so no
+/// audio source can cut another one.
 pub trait AudioPa {
-    fn enable(&mut self);
-    fn disable(&mut self);
+    /// Drive the amplifier enable line.
+    fn set_power(&mut self, on: bool);
+    /// Current amplifier enable line state.
     fn is_enabled(&self) -> bool;
+    /// Current owner claim mask ([`pa_owner`]).
+    fn claims(&self) -> u8;
+    /// Store a new owner claim mask.
+    fn set_claims(&mut self, mask: u8);
+
+    /// Acquire the amplifier for `owner`; powers it on.
+    fn claim(&mut self, owner: u8) {
+        let mask = self.claims() | owner;
+        self.set_claims(mask);
+        self.set_power(true);
+    }
+
+    /// Release `owners`; powers the amplifier off once no claim remains.
+    fn release(&mut self, owners: u8) {
+        let mask = self.claims() & !owners;
+        self.set_claims(mask);
+        if mask == 0 {
+            self.set_power(false);
+        }
+    }
+
+    /// Returns `true` while any of `owners` holds a claim.
+    fn is_held_by(&self, owners: u8) -> bool {
+        (self.claims() & owners) != 0
+    }
+}
+
+/// Square-wave / triangle baseband tone generator on an MCU `DAC` output.
+pub trait DacToneOut {
+    /// Start (or retune) a continuous tone at `freq_hz`.
+    fn start_tone(&mut self, freq_hz: u16);
+    /// Silence the tone while holding the output at mid-rail DC (pop-free between notes).
+    fn park(&mut self);
+    /// Power down the generator and return the output pin to high-Z analog.
+    fn stop(&mut self);
 }
 
 /// Continuous Audio Input & ADC Sampling Hardware Control.

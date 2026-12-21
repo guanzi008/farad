@@ -56,35 +56,55 @@ pub const Key = enum(u8) {
     hash  = 19,
 };
 
+/// ABI v5 operation identifiers (`src/abi/src/ops.rs`, mirrored by `sdk/c/krx_ops.h`).
 pub const Op = struct {
-    pub const SYS_INFO: u32   = 0x00;
-    pub const SYS_QUERY: u32  = 0x01;
-    pub const SYS_DIV: u32    = 0x02;
-    pub const SYS_REBOOT: u32 = 0x03;
-    pub const PROP_GET: u32   = 0x06;
-    pub const PROP_SET: u32   = 0x07;
-    pub const PROC_CTL: u32   = 0x10;
-    pub const RF_TUNE: u32    = 0x40;
-    pub const RF_GET: u32     = 0x41;
-    pub const RF_SET: u32     = 0x42;
-    pub const RF_VFO: u32     = 0x44;
-    pub const AUD_TONE: u32   = 0x50;
-    pub const GFX_CLEAR: u32  = 0x60;
-    pub const GFX_DRAW: u32   = 0x61;
-    pub const GFX_TEXT: u32   = 0x62;
-    pub const GFX_COMMIT: u32 = 0x63;
-    pub const UI_MODAL: u32   = 0x70;
-    pub const UI_STATUS: u32  = 0x71;
-    pub const UI_WIDGET: u32  = 0x72;
-    pub const IO_KEY: u32     = 0x80;
-    pub const IO_POWER: u32   = 0x81;
-    pub const IO_SERIAL: u32  = 0x82;
-    pub const IO_TIME: u32    = 0x83;
+    pub const SYS_PROP: u32  = 0x00;
+    pub const SYS_QUERY: u32 = 0x01;
+    pub const SYS_CTL: u32   = 0x02;
+    pub const SYS_DIV: u32   = 0x03;
+    pub const SYS_SEC: u32   = 0x04;
+    pub const PROC_CTL: u32  = 0x10;
+    pub const PROC_EXEC: u32 = 0x11;
+    pub const IPC: u32       = 0x20;
+    pub const FS_READ: u32   = 0x30;
+    pub const FS_WRITE: u32  = 0x31;
+    pub const FS_META: u32   = 0x32;
+    pub const RF_TUNE: u32   = 0x40;
+    pub const RF_VFO: u32    = 0x41;
+    pub const RF_BULK: u32   = 0x42;
+    pub const AUD: u32       = 0x50;
+    pub const GFX_DRAW: u32  = 0x60;
+    pub const GFX_TEXT: u32  = 0x61;
+    pub const UI_MODAL: u32  = 0x70;
+    pub const UI_WIDGET: u32 = 0x71;
+    pub const IO_KEY: u32    = 0x80;
+    pub const IO_SERIAL: u32 = 0x81;
+    pub const IO_BUS: u32    = 0x82;
+};
+
+pub const SubSysProp = struct {
+    pub const GET: u32 = 0;
+    pub const SET: u32 = 1;
+};
+
+pub const Prop = struct {
+    pub const TICKS_MS: u32 = 193;
+};
+
+pub const SubAud = struct {
+    pub const TONE: u32      = 0;
+    pub const CAP_START: u32 = 1;
+    pub const CAP_READ: u32  = 2;
+    pub const CAP_STOP: u32  = 3;
+    pub const DAC_TONE: u32  = 4;
+    pub const BEEP: u32      = 5;
 };
 
 pub const SubGfxDraw = struct {
     pub const RECT: u32      = 1;
     pub const FILL_RECT: u32 = 2;
+    pub const CLEAR: u32     = 9;
+    pub const COMMIT: u32    = 12;
 };
 
 pub const SubProcCtl = struct {
@@ -146,11 +166,11 @@ pub const ApiTable = extern struct {
     }
 
     pub inline fn clear(self: *const ApiTable) void {
-        _ = self.call(Op.GFX_CLEAR, 0, 0, 0);
+        _ = self.call(Op.GFX_DRAW, SubGfxDraw.CLEAR, 0, 0);
     }
 
     pub inline fn commitFrame(self: *const ApiTable) void {
-        _ = self.call(Op.GFX_COMMIT, 0, 0, 0);
+        _ = self.call(Op.GFX_DRAW, SubGfxDraw.COMMIT, 0, 0);
     }
 
     pub inline fn drawRect(self: *const ApiTable, x: i16, y: i16, w: i16, h: i16, color: Color) void {
@@ -195,11 +215,19 @@ pub const ApiTable = extern struct {
     }
 
     pub inline fn ticksMs(self: *const ApiTable) u32 {
-        return self.call(Op.IO_TIME, 0, 0, 0);
+        return self.call(Op.SYS_PROP, Prop.TICKS_MS | (SubSysProp.GET << 8), 0, 0);
     }
 
     pub inline fn tuneHz(self: *const ApiTable, freq_hz: u32) u32 {
-        return self.call(Op.RF_TUNE, freq_hz, 0, 0);
+        return self.call(Op.RF_TUNE, freq_hz, 0, 12_500);
+    }
+
+    pub inline fn playTone(self: *const ApiTable, freq_hz: u16, duration_ms: u16) void {
+        _ = self.call(Op.AUD, SubAud.TONE | (@as(u32, freq_hz) << 8), duration_ms, 0);
+    }
+
+    pub inline fn playDacTone(self: *const ApiTable, freq_hz: u16, duration_ms: u16) void {
+        _ = self.call(Op.AUD, SubAud.DAC_TONE | (@as(u32, freq_hz) << 8), duration_ms, 0);
     }
 
     pub inline fn registerHook(self: *const ApiTable, hook_id: u16, version: u16, handler: HookFn) bool {

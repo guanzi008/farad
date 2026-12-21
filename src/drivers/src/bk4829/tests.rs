@@ -7,6 +7,7 @@ struct MockBkBus {
     regs: [u16; 128],
     pending_irq: u16,
     pa_enabled: bool,
+    pa_claims: u8,
     last_reg30_seq: [u16; 2],
     write_count: u32,
 }
@@ -19,6 +20,7 @@ impl MockBkBus {
             regs,
             pending_irq: 0,
             pa_enabled: false,
+            pa_claims: 0,
             last_reg30_seq: [0xFFFF; 2],
             write_count: 0,
         }
@@ -53,14 +55,17 @@ impl Delay for MockBkBus {
 }
 
 impl kern_platform_traits::audio::AudioPa for MockBkBus {
-    fn enable(&mut self) {
-        self.pa_enabled = true;
-    }
-    fn disable(&mut self) {
-        self.pa_enabled = false;
+    fn set_power(&mut self, on: bool) {
+        self.pa_enabled = on;
     }
     fn is_enabled(&self) -> bool {
         self.pa_enabled
+    }
+    fn claims(&self) -> u8 {
+        self.pa_claims
+    }
+    fn set_claims(&mut self, mask: u8) {
+        self.pa_claims = mask;
     }
 }
 

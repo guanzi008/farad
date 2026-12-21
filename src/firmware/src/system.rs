@@ -489,7 +489,7 @@ fn poll_periodic_services(
     boot_start_ms: u32,
 ) -> (bool, bool) {
     crate::services::tick_tones_on(&mut hw.radio, now);
-    crate::services::tick_dac_tone(hw, now);
+    crate::services::tick_dac_tone(now);
     poll_usb_and_wire(hw, now, &mut ls.dirty_render);
     headless::service_deferred(hw, &mut ls.dirty_render);
 
@@ -546,7 +546,7 @@ fn poll_periodic_services(
         }
     }
 
-    let fast_tick = is_anim || ls.krx_animating || crate::services::is_dac_tone_active();
+    let fast_tick = is_anim || ls.krx_animating;
     #[cfg(feature = "animations")]
     let ui_tick_interval = if fast_tick {
         if is_display_awake {
@@ -560,7 +560,11 @@ fn poll_periodic_services(
         100u32
     };
     #[cfg(not(feature = "animations"))]
-    let ui_tick_interval = if is_ui_live || fast_tick { 25u32 } else { 100u32 };
+    let ui_tick_interval = if is_ui_live || fast_tick {
+        25u32
+    } else {
+        100u32
+    };
 
     let bl_period = if hw.backlight.is_fading() {
         16u32
@@ -572,7 +576,6 @@ fn poll_periodic_services(
     }
 
     if let Some(delta) = timer_due(&mut ls.last_ui_tick, now, ui_tick_interval) {
-        hw.audio.tick(delta as u16);
         gfx::views::repeater::set_tick_dt_ms(delta as u16);
         enqueue_event(Event::Tick);
     }

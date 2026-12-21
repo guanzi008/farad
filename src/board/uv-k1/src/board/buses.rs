@@ -189,18 +189,23 @@ impl kern_platform_traits::radio::RadioBus for RadioBus {
 
 impl kern_platform_traits::audio::AudioPa for RadioBus {
     #[inline(always)]
-    fn enable(&mut self) {
-        board_pins::AUDIO_PA.set_high();
-    }
-
-    #[inline(always)]
-    fn disable(&mut self) {
-        board_pins::AUDIO_PA.set_low();
+    fn set_power(&mut self, on: bool) {
+        crate::board::pa_set_power(on);
     }
 
     #[inline(always)]
     fn is_enabled(&self) -> bool {
         board_pins::AUDIO_PA.is_high()
+    }
+
+    #[inline(always)]
+    fn claims(&self) -> u8 {
+        crate::board::pa_claims()
+    }
+
+    #[inline(always)]
+    fn set_claims(&mut self, mask: u8) {
+        crate::board::pa_set_claims(mask);
     }
 }
 
@@ -350,4 +355,3 @@ pub const RGB_ACTIVE_LOW: bool = false;
 #[cfg(feature = "target_k10pro")]
 pub(super) static RGB_PWM_INIT: core::sync::atomic::AtomicBool =
     core::sync::atomic::AtomicBool::new(false);
-

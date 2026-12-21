@@ -32,16 +32,19 @@ pub fn radio_env() -> RadioEnv {
     }
 }
 
-/// Auxiliary non-blocking audio feedback sequencer paired with `SystemHardware::radio`.
+/// Non-blocking audio feedback sequencers: `tone_seq` drives the transceiver tone generator
+/// paired with `SystemHardware::radio`; `dac_seq` drives the MCU `DAC1` tone voice.
 #[derive(Debug, Clone)]
 pub struct RadioState {
     pub tone_seq: crate::services::melody::ToneSequencer,
+    pub dac_seq: crate::services::melody::ToneSequencer,
 }
 
 impl RadioState {
     pub const fn new() -> Self {
         Self {
             tone_seq: crate::services::melody::ToneSequencer::new(),
+            dac_seq: crate::services::melody::ToneSequencer::new(),
         }
     }
 

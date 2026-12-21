@@ -9,6 +9,7 @@ description = "Farad firmware image, resident apps, and KRX runtime for handheld
 py32-pac = { path = "../mcu/py32f071/pac", package = "py32f071-pac" }
 py32-hal = { path = "../mcu/py32f071/hal" }
 bsp = { path = "../board/uv-k1" }
+kern-platform-traits = { path = "../hal-traits" }
 drivers = { path = "../drivers", default-features = false, features = ["display"] }
 abi = { path = "../abi" }
 kernel = { path = "../kernel", default-features = false }

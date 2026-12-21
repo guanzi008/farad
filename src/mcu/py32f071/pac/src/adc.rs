@@ -69,6 +69,8 @@ pub const CR1_JAUTO: u32 = 1 << 10;
 
 /// ADC enable
 pub const CR2_ADON: u32 = 1 << 0;
+/// DMA request enable for the regular group
+pub const CR2_DMA: u32 = 1 << 8;
 /// External trigger event selection for injected group: JSWSTART (bits 14:12 = 0b111)
 pub const CR2_JEXTSEL_JSWSTART: u32 = 7 << 12;
 /// External trigger enable for injected channels

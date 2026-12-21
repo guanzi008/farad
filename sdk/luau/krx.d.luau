@@ -49,6 +49,7 @@ export type KrxUi = {
 
 export type KrxAudio = {
     beep: (freq_hz: number, duration_ms: number) -> (),
+    dac_tone: (freq_hz: number, duration_ms: number) -> (),
 }
 
 export type KrxSys = {

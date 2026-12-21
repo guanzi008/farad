@@ -151,7 +151,7 @@ fn suspend_peripherals(hw: &mut SystemHardware, turn_off_lcd: bool) {
     } else {
         hw.lcd.enter_sleep();
     }
-    hw.audio.disable();
+    hw.audio.shutdown();
     #[cfg(feature = "target_k10pro")]
     {
         let mut bus = bsp::RadioBus;
@@ -297,7 +297,11 @@ fn run_stop_sleep_cycle() {
     }
     let exti_mask: u32 = (1 << 15)
         | if cfg!(feature = "uart") { 1 << 10 } else { 0 }
-        | if cfg!(feature = "target_k10pro") { 1 << 7 } else { 0 };
+        | if cfg!(feature = "target_k10pro") {
+            1 << 7
+        } else {
+            0
+        };
     let wakeup_mask: u32 = exti_mask | (1 << py32_hal::exti::LINE_LPTIM1);
     py32_hal::exti::enable_lines(1 << py32_hal::exti::LINE_LPTIM1);
     py32_hal::exti::clear_pending_mask(wakeup_mask);

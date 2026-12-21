@@ -1,4 +1,4 @@
-//! PY32F071 Board Peripheral Adapters: Keypad Matrix, USB Full-Speed Bus, and Voice ADC.
+//! PY32F071 Board Peripheral Adapters: Keypad Matrix, USB Full-Speed Bus, Voice ADC and DAC Tone.
 
 use crate::pins as board_pins;
 use py32_hal as hal;
@@ -402,5 +402,33 @@ impl kern_platform_traits::audio::VoiceAdcBackend for BspVoiceAdc {
     #[inline(always)]
     fn should_abort(&self) -> bool {
         BspKeyMatrix::scan_raw_mask() != 0
+    }
+}
+
+// --- On-Chip DAC1 Tone Voice (PA4 / DAC1 CH1 + TIM7 TRGO triangle generator) ---
+
+/// MCU `DAC1` baseband tone generator, fully decoupled from the RF transceiver.
+///
+/// Shares `PA4` / `DAC1` with [`BspVoiceAdc`]; the firmware arbitrates the two so a tone is
+/// never started while voice capture holds the DC bias.
+#[derive(Clone, Copy, Default)]
+pub struct BspDacTone;
+
+impl kern_platform_traits::audio::DacToneOut for BspDacTone {
+    fn start_tone(&mut self, freq_hz: u16) {
+        #[cfg(target_arch = "arm")]
+        hal::audio_dma::start_dac_tone_hz(freq_hz, hal::rcc::sysclk_hz());
+        #[cfg(not(target_arch = "arm"))]
+        let _ = freq_hz;
+    }
+
+    fn park(&mut self) {
+        #[cfg(target_arch = "arm")]
+        hal::audio_dma::mute_dac_tone();
+    }
+
+    fn stop(&mut self) {
+        #[cfg(target_arch = "arm")]
+        hal::audio_dma::stop_dac_tone();
     }
 }

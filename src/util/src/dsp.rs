@@ -2,7 +2,7 @@
 //!
 //! Provides integer Q14 Goertzel tone magnitude detectors and Bell 202 (1200/2200 Hz)
 //! AFSK symbol correlators for decoding packet telemetry (AX.25/APRS, telemetry bursts,
-//! multi-tone signaling) from `AudioCaptureService` 16-bit PCM samples on Cortex-M0+.
+//! multi-tone signaling) from `AudioCapture` 16-bit PCM samples on Cortex-M0+.
 
 /// Precomputed Q14 Goertzel coefficient (`round(2 * cos(2*pi*f/fs) * 16384)`)
 /// for Bell 202 Mark (1200 Hz) at 8000 Hz sample rate.

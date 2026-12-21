@@ -23,41 +23,6 @@ pub enum AudioPriority {
     EmergencyAlert = 6, // Alarm, low battery alert
 }
 
-/// Destination for routed audio output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AudioOutputTarget {
-    Speaker,
-    Earpiece,
-    RfTxModulator,
-}
-
-/// Declarative interface for Audio Amplification & Tone Subsystem.
-pub trait AudioService {
-    fn set_volume(&mut self, level: u8);
-    fn volume(&self) -> u8;
-    fn enable(&mut self);
-    fn disable(&mut self);
-    fn is_enabled(&self) -> bool;
-    fn is_active(&self) -> bool;
-    fn hardware_gain(&self) -> (u8, u8);
-}
-
-/// Audio Session & Priority Arbitrator.
-pub trait AudioSession {
-    fn current_priority(&self) -> AudioPriority;
-    fn request_session(&mut self, priority: AudioPriority, target: AudioOutputTarget) -> bool;
-    fn release_session(&mut self, priority: AudioPriority);
-    fn is_speaker_active(&self) -> bool;
-}
-
-/// Declarative interface for Audio ADC sampling & microphone capture.
-pub trait AudioCaptureService {
-    fn start_capture(&mut self, rate_hz: u16) -> Result<(), ()>;
-    fn read_samples(&mut self, out: &mut [i16]) -> usize;
-    fn stop_capture(&mut self);
-    fn is_capturing(&self) -> bool;
-}
-
 // ── Power & Sensor Services ─────────────────────────────────────────────────
 
 /// Declarative interface for Power, Battery and MCU Sensor services.

@@ -175,110 +175,45 @@ pub fn play_tone(freq_hz: u16, duration_ms: u16) {
     enqueue_tones_on(radio_mut(), &note);
 }
 
-#[cfg(not(test))]
-#[derive(Clone, Copy)]
-struct DacToneState {
-    phase: u8, // 0 = Idle, 1 = Playing, 2 = Hold
-    deadline_ms: u32,
+/// Longest single `DAC1` note accepted from userland (keeps a runaway app from latching the PA).
+const DAC_NOTE_MAX_MS: u16 = 500;
+
+/// `DAC1` tone voice bound to the board backend, the shared speaker PA and the status LED.
+fn dac_voice() -> melody::DacVoice<bsp::BspDacTone, bsp::BspAudioPa> {
+    melody::DacVoice {
+        dac: bsp::BspDacTone,
+        pa: bsp::BspAudioPa,
+        led: bsp::set_status_led,
+        capture_busy: crate::audio_capture_mut().is_capturing(),
+    }
 }
 
-#[cfg(not(test))]
-static mut DAC_TONE: DacToneState = DacToneState {
-    phase: 0,
-    deadline_ms: 0,
-};
-
-#[cfg(not(test))]
-#[inline(always)]
-fn set_dac_led(led: bsp::StatusLed) {
-    crate::kern_hw()
-        .radio
-        .configure_transceiver(|c| c.set_status_led(led));
-}
-
-/// Play a non-blocking hardware `DAC1` (`PA4` + `TIM7`) tone completely decoupled from `BK4829`.
-/// Keeps RF reception, RSSI, and squelch 100% undisturbed while pulsing the speaker PA and
-/// Green / Red / Both (Orange) LEDs in lockstep with Geiger pitch.
+/// Play a non-blocking `DAC1` (`PA4` + `TIM7`) tone completely decoupled from the transceiver.
+/// Keeps RF reception, RSSI and squelch undisturbed; refused while voice capture owns `PA4`.
 pub fn play_dac_tone(freq_hz: u16, duration_ms: u16) {
-    if crate::system::is_headless() || freq_hz == 0 || duration_ms == 0 {
+    if freq_hz == 0 || duration_ms == 0 {
         return;
     }
-    #[cfg(not(test))]
-    {
-        use bsp::StatusLed;
-        let now = py32_hal::delay::millis();
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(DAC_TONE) };
-        if st.phase == 0 {
-            crate::kern_hw().audio.enable();
-        }
-        let led = if freq_hz >= 1400 {
-            StatusLed::Orange // Both Red + Green together
-        } else if freq_hz >= 900 {
-            StatusLed::Red
-        } else {
-            StatusLed::Green
-        };
-        set_dac_led(led);
-        py32_hal::audio_dma::start_dac_tone_hz(freq_hz, py32_hal::rcc::sysclk_hz());
-        st.phase = 1;
-        st.deadline_ms = now.wrapping_add(duration_ms.min(500) as u32);
+    let note = [melody::ToneNote::new(
+        freq_hz,
+        duration_ms.min(DAC_NOTE_MAX_MS),
+    )];
+    crate::radio_state()
+        .dac_seq
+        .enqueue(&mut dac_voice(), &note);
+}
+
+/// Advance the `DAC1` tone voice sequencer.
+pub fn tick_dac_tone(now_ms: u32) {
+    let seq = &mut crate::radio_state().dac_seq;
+    if seq.is_active() {
+        seq.tick(&mut dac_voice(), now_ms);
     }
 }
 
-#[cfg(not(test))]
-#[inline(always)]
-fn stop_dac_state(hw: &mut crate::hardware::SystemHardware, st: &mut DacToneState) {
-    hw.audio.disable();
-    set_dac_led(bsp::StatusLed::Off);
-    py32_hal::audio_dma::stop_dac_tone();
-    st.phase = 0;
-}
-
-/// Advance the non-blocking `DAC1` tone player (stops tone & LED on expiry, holds PA warm briefly).
-pub fn tick_dac_tone(hw: &mut crate::hardware::SystemHardware, now_ms: u32) {
-    #[cfg(not(test))]
-    {
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(DAC_TONE) };
-        if st.phase == 0 || (now_ms.wrapping_sub(st.deadline_ms) as i32) < 0 {
-            return;
-        }
-        if st.phase == 1 {
-            set_dac_led(bsp::StatusLed::Off);
-            py32_hal::audio_dma::mute_dac_tone();
-            st.phase = 2;
-            st.deadline_ms = now_ms.wrapping_add(180);
-        } else {
-            stop_dac_state(hw, st);
-        }
-    }
-    #[cfg(test)]
-    {
-        let _ = (hw, now_ms);
-    }
-}
-
-/// Returns `true` while the decoupled `DAC1` tone player is active or holding PA warm.
-#[inline(always)]
-pub fn is_dac_tone_active() -> bool {
-    #[cfg(not(test))]
-    {
-        unsafe { (*core::ptr::addr_of!(DAC_TONE)).phase != 0 }
-    }
-    #[cfg(test)]
-    {
-        false
-    }
-}
-
-/// Immediately stop any active `DAC1` tone and release `PA4` / speaker PA.
+/// Immediately stop the `DAC1` tone voice and release its speaker PA claim.
 pub fn abort_dac_tone() {
-    #[cfg(not(test))]
-    {
-        let st = unsafe { &mut *core::ptr::addr_of_mut!(DAC_TONE) };
-        if st.phase != 0 {
-            stop_dac_state(crate::kern_hw(), st);
-        }
-    }
+    crate::radio_state().dac_seq.abort(&mut dac_voice());
 }
 
 /// System-wide PTT key event handler (`Momentary`, `Toggle`, `DoublePressLatch`),
@@ -370,8 +305,7 @@ pub fn draw_status_bar_right_mode(canvas: &mut gfx::Canvas, inverted: bool, part
         (usb_conn, orch.is_f_active(), orch.is_keypad_locked())
     };
 
-    let serial_active =
-        !headless && !tx_rf_blanking_active() && py32_hal::uart::is_active(800);
+    let serial_active = !headless && !tx_rf_blanking_active() && py32_hal::uart::is_active(800);
     let anim_step = ((py32_hal::delay::millis() >> 8) & 0xFF) as u8;
     let extra_flags = ((serial_active as u8) << 3)
         | ((is_f as u8) << 4)

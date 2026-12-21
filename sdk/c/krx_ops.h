@@ -156,6 +156,8 @@
 #define SUB_AUD_CAP_START          1u
 #define SUB_AUD_CAP_READ           2u
 #define SUB_AUD_CAP_STOP           3u
+#define SUB_AUD_DAC_TONE           4u
+#define SUB_AUD_BEEP               5u
 
 /* gfx_draw */
 #define SUB_GFX_DRAW_RECT          1u

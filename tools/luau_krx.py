@@ -162,8 +162,10 @@ def translate_call_stmt(line: str, ev_var: str | None) -> str | None:
         return f"krx_ui_draw_progress_bar(api, (i16)({args[0]}), (i16)({args[1]}), (u8)({args[2]}), (u8)({args[3]}), (u8)({args[4]}), (u8)({args[5]}));"
     if fn == "krx.rf.tune_hz":
         return f"krx_call(api, OP_RF_TUNE, (u32)({args[0]}), 0u, 12500u);"
+    if fn == "krx.audio.dac_tone":
+        return f"krx_play_dac_tone(api, (u16)({args[0]}), (u16)({args[1]}));"
     if fn == "krx.audio.beep":
-        return f"krx_call(api, OP_AUD, SUB_AUD_TONE, (u32)({args[0]}), (u32)({args[1]}));"
+        return f"krx_play_tone(api, (u16)({args[0]}), (u16)({args[1]}));"
     if fn == "krx.sys.print":
         c_ptr, c_len = c_str_and_len(raw_args[0])
         return f"krx_serial_write(api, {c_ptr}, (u16){c_len});"

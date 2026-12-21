@@ -105,12 +105,7 @@ pub fn live_prop_set(id: u8, val: usize) -> usize {
             0
         }
         prop::AUD_PATH => {
-            let aud = &mut crate::kern_hw().audio;
-            if val != 0 {
-                aud.enable();
-            } else {
-                aud.disable();
-            }
+            crate::kern_hw().audio.set_ext_path(val != 0);
             0
         }
         prop::MODAL_STATE => {

@@ -59,8 +59,8 @@ fn tick_duty_cycle(api: &KrxApiTable, st: &mut State) {
             st.beacon_off_s = st.beacon_cur_s;
             // Eyes-free "Fox Keyed!" attention ping after >= 2 s of silence
             if st.beacon_off_s >= 2 && st.cfg.audio_mode == 0 {
-                let a0 = (kern_sdk::sub::aud::TONE as usize) | (1320usize << 8);
-                let _ = api.call_op(Op::Aud, a0, 24, 1);
+                let a0 = (kern_sdk::sub::aud::DAC_TONE as usize) | (1320usize << 8);
+                let _ = api.call_op(Op::Aud, a0, 24, 0);
                 st.tone_wait_ticks = 1;
             }
         }

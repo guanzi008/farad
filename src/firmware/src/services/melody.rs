@@ -12,6 +12,7 @@ pub use types::*;
 #[cfg(all(feature = "filesystem", feature = "boot_jingle"))]
 const TAG_NAME: u8 = 0x01;
 
+use kern_platform_traits::audio::{AudioPa, DacToneOut, pa_owner};
 use kernel::service::AudioPriority;
 
 /// Maximum notes buffered in the non-blocking `ToneSequencer`.
@@ -78,6 +79,61 @@ impl<R: kernel::service::radio::RadioService> ToneHardware for kernel::service::
     fn finish_tone_teardown(&mut self, rx_pwr: u16) {
         use kernel::service::radio::RfToneGenerator;
         self.tone_gen_mut().seq_finish_teardown(rx_pwr);
+    }
+}
+
+/// MCU `DAC1` tone voice: drives a [`ToneSequencer`] through the on-chip DAC instead of the
+/// transceiver, keeping RF reception, RSSI and squelch undisturbed. Claims the shared speaker
+/// PA as [`pa_owner::DAC`] and pulses the status LED in lockstep with pitch.
+pub struct DacVoice<D, P> {
+    pub dac: D,
+    pub pa: P,
+    pub led: fn(kern_platform_traits::display::StatusLed),
+    /// `PA4` is shared with the voice ADC DC bias; tones are refused while capture owns it.
+    pub capture_busy: bool,
+}
+
+impl<D, P> DacVoice<D, P> {
+    fn pitch_led(freq_hz: u16) -> kern_platform_traits::display::StatusLed {
+        use kern_platform_traits::display::StatusLed;
+        match freq_hz {
+            0 => StatusLed::Off,
+            1..900 => StatusLed::Green,
+            900..1400 => StatusLed::Red,
+            _ => StatusLed::Orange,
+        }
+    }
+}
+
+impl<D: DacToneOut, P: AudioPa> ToneHardware for DacVoice<D, P> {
+    fn tone_gain(&self) -> u8 {
+        u8::from(!self.capture_busy)
+    }
+    fn capture_rx_pwr(&mut self) -> u16 {
+        0
+    }
+    fn begin_tone_sequence(&mut self) -> bool {
+        let warm = self.pa.is_enabled();
+        self.pa.claim(pa_owner::DAC);
+        warm
+    }
+    fn step_tone_note(&mut self, freq_hz: u16) {
+        if freq_hz == 0 {
+            self.dac.park();
+        } else {
+            self.dac.start_tone(freq_hz);
+        }
+        (self.led)(Self::pitch_led(freq_hz));
+    }
+    fn mute_tone_note(&mut self) {
+        self.dac.park();
+        (self.led)(kern_platform_traits::display::StatusLed::Off);
+    }
+    fn prepare_tone_teardown(&mut self) {
+        self.dac.stop();
+    }
+    fn finish_tone_teardown(&mut self, _rx_pwr: u16) {
+        self.pa.release(pa_owner::DAC);
     }
 }
 
@@ -666,8 +722,14 @@ mod tests {
                 4..=6 => {
                     let prio = PRIOS[((r >> 16) as usize) % PRIOS.len()];
                     let notes = [
-                        ToneNote::new(400 + ((r >> 12) as u16 % 1600), 15 + ((r >> 20) as u16 % 40)),
-                        ToneNote::new(600 + ((r >> 14) as u16 % 1400), 10 + ((r >> 22) as u16 % 30)),
+                        ToneNote::new(
+                            400 + ((r >> 12) as u16 % 1600),
+                            15 + ((r >> 20) as u16 % 40),
+                        ),
+                        ToneNote::new(
+                            600 + ((r >> 14) as u16 % 1400),
+                            10 + ((r >> 22) as u16 % 30),
+                        ),
                     ];
                     seq.enqueue_at(&mut hw, prio, &notes, now);
                 }
@@ -684,5 +746,106 @@ mod tests {
             seq.tick(&mut hw, now);
         }
         assert!(!seq.is_active(), "ToneSequencer failed to drain to idle");
+    }
+
+    #[derive(Default)]
+    struct MockDac {
+        freq: u16,
+        parked: u8,
+        stopped: u8,
+    }
+
+    impl DacToneOut for MockDac {
+        fn start_tone(&mut self, freq_hz: u16) {
+            self.freq = freq_hz;
+        }
+        fn park(&mut self) {
+            self.freq = 0;
+            self.parked += 1;
+        }
+        fn stop(&mut self) {
+            self.freq = 0;
+            self.stopped += 1;
+        }
+    }
+
+    #[derive(Default)]
+    struct MockPa {
+        on: bool,
+        mask: u8,
+    }
+
+    impl AudioPa for MockPa {
+        fn set_power(&mut self, on: bool) {
+            self.on = on;
+        }
+        fn is_enabled(&self) -> bool {
+            self.on
+        }
+        fn claims(&self) -> u8 {
+            self.mask
+        }
+        fn set_claims(&mut self, mask: u8) {
+            self.mask = mask;
+        }
+    }
+
+    fn no_led(_: kern_platform_traits::display::StatusLed) {}
+
+    #[test]
+    fn dac_voice_releases_only_its_pa_claim() {
+        let mut seq = ToneSequencer::new();
+        let mut pa = MockPa::default();
+        pa.claim(pa_owner::RX);
+        let mut voice = DacVoice {
+            dac: MockDac::default(),
+            pa,
+            led: no_led,
+            capture_busy: false,
+        };
+        seq.enqueue_at(
+            &mut voice,
+            AudioPriority::UiTone,
+            &[ToneNote::new(1200, 100)],
+            0,
+        );
+        assert_eq!(
+            voice.dac.freq, 1200,
+            "warm PA (RX claim) starts the note immediately"
+        );
+        assert!(voice.pa.is_held_by(pa_owner::DAC));
+
+        seq.tick(&mut voice, 100);
+        assert_eq!(voice.dac.parked, 1);
+        seq.tick(&mut voice, 100 + PA_HOLD_MS);
+        assert_eq!(voice.dac.stopped, 1);
+        seq.tick(&mut voice, 100 + PA_HOLD_MS + TEARDOWN_SETTLE_MS);
+        assert!(!seq.is_active());
+        assert_eq!(
+            voice.pa.claims(),
+            pa_owner::RX,
+            "RX audio must survive DAC teardown"
+        );
+        assert!(voice.pa.on);
+    }
+
+    #[test]
+    fn dac_voice_refused_while_capture_owns_pa4() {
+        let mut seq = ToneSequencer::new();
+        let mut voice = DacVoice {
+            dac: MockDac::default(),
+            pa: MockPa::default(),
+            led: no_led,
+            capture_busy: true,
+        };
+        seq.enqueue_at(
+            &mut voice,
+            AudioPriority::UiTone,
+            &[ToneNote::new(800, 50)],
+            0,
+        );
+        assert!(!seq.is_active());
+        assert_eq!(voice.pa.claims(), 0);
+        assert_eq!(voice.dac.freq, 0);
     }
 }

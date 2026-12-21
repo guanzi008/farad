@@ -13,8 +13,7 @@
 //!    - BK4829 REG_70: Tone generator synthesis gain (bits 6:0, 0..=127).
 //!    - BK1080 REG_05: Digital volume attenuation for the FM broadcast receiver.
 
-use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
-use kern_platform_traits::audio::{AudioPa, VoiceAdcBackend};
+use kern_platform_traits::audio::{AudioPa, VoiceAdcBackend, pa_owner};
 use kern_platform_traits::time::Delay;
 
 /// 11-step digital AF Preamp / DAC Gain curve for BK4829 REG_48.
@@ -40,23 +39,20 @@ pub use kernel::service::ToneNote;
 
 // ── Audio Amplifier Hardware Control ────────────────────────────────────────
 
-static HANGOVER_MS: AtomicU16 = AtomicU16::new(0);
-static EXT_PATH_HELD: AtomicBool = AtomicBool::new(false);
-
-/// Hardware driver for the external LN4898 Audio Power Amplifier.
+/// System-side handle to the LN4898 speaker amplifier plus the digital volume level.
+///
+/// Power gating is arbitrated by the board-level [`AudioPa`] claim mask: this handle claims
+/// and releases on behalf of the external audio path ([`pa_owner::EXT`]) and the system power
+/// manager ([`Self::shutdown`]); RF receive and transceiver tones claim through the BK4829 bus
+/// and the MCU DAC voice claims through its own backend, so no source can cut another one.
 pub struct AudioAmplifier<P> {
     pa: P,
-    enabled: bool,
     volume: u8,
 }
 
 impl<P: AudioPa> AudioAmplifier<P> {
     pub const fn new(pa: P) -> Self {
-        Self {
-            pa,
-            enabled: false,
-            volume: 5,
-        }
+        Self { pa, volume: 5 }
     }
 
     /// Initialize in-place on already-zeroed memory.
@@ -68,75 +64,32 @@ impl<P: AudioPa> AudioAmplifier<P> {
     }
 
     pub fn init(&mut self) {
-        self.disable();
+        self.shutdown();
     }
 
-    /// Enable LN4898 power amplifier and hold it against RF/tone teardown (e.g. BK1080 FM).
-    pub fn enable(&mut self) {
-        self.enabled = true;
-        EXT_PATH_HELD.store(true, Ordering::Relaxed);
-        HANGOVER_MS.store(0, Ordering::Relaxed);
-        self.pa.enable();
-    }
-
-    /// Disable LN4898 power amplifier (ultra-low power shutdown).
-    pub fn disable(&mut self) {
-        self.enabled = false;
-        EXT_PATH_HELD.store(false, Ordering::Relaxed);
-        HANGOVER_MS.store(0, Ordering::Relaxed);
-        self.pa.disable();
-    }
-
-    /// Returns `true` when an external audio source (`prop::AUD_PATH = 1`) owns the shared PA.
-    #[inline(always)]
-    pub fn is_ext_path_held() -> bool {
-        EXT_PATH_HELD.load(Ordering::Relaxed)
-    }
-
-    /// Keep amplifier energized after tone playback to eliminate key repeat pops.
-    pub fn notify_tone_played() {
-        HANGOVER_MS.store(2000, Ordering::Relaxed);
-    }
-
-    /// Check if post-tone hangover is currently keeping the amplifier energized.
-    #[inline(always)]
-    pub fn is_hangover_active() -> bool {
-        HANGOVER_MS.load(Ordering::Relaxed) > 0
-    }
-
-    /// Clear any active tone hangover without disabling the speaker PA (called when RX unmutes).
-    #[inline(always)]
-    pub fn clear_hangover() {
-        HANGOVER_MS.store(0, Ordering::Relaxed);
-    }
-
-    /// Immediately cancel any active hangover and shut down the LN4898 amplifier.
-    pub fn cancel_hangover(&mut self) {
-        HANGOVER_MS.store(0, Ordering::Relaxed);
-        self.pa.disable();
-    }
-
-    /// Periodic system tick to step hangover shutdown timer (called every 16ms).
-    pub fn tick(&mut self, elapsed_ms: u16) {
-        if !self.enabled {
-            let rem = HANGOVER_MS.load(Ordering::Relaxed);
-            if rem > 0 {
-                if elapsed_ms >= rem {
-                    HANGOVER_MS.store(0, Ordering::Relaxed);
-                    self.pa.disable();
-                } else {
-                    HANGOVER_MS.store(rem - elapsed_ms, Ordering::Relaxed);
-                }
-            }
+    /// Route an external audio source (`prop::AUD_PATH`, e.g. BK1080 FM) to the speaker.
+    pub fn set_ext_path(&mut self, on: bool) {
+        if on {
+            self.pa.claim(pa_owner::EXT);
+        } else {
+            self.pa.release(pa_owner::EXT);
         }
     }
 
-    pub fn is_enabled(&self) -> bool {
-        self.enabled
+    /// Returns `true` while the external audio path owns the speaker.
+    pub fn is_ext_path(&self) -> bool {
+        self.pa.is_held_by(pa_owner::EXT)
     }
 
+    /// Drop every owner claim and gate the amplifier off (deep sleep / headless entry).
+    pub fn shutdown(&mut self) {
+        self.pa.release(pa_owner::ALL);
+        self.pa.set_power(false);
+    }
+
+    /// Returns `true` while any owner holds the speaker or the enable line is high.
     pub fn is_active(&self) -> bool {
-        self.enabled || HANGOVER_MS.load(Ordering::Relaxed) > 0 || self.pa.is_enabled()
+        self.pa.claims() != 0 || self.pa.is_enabled()
     }
 
     pub fn volume(&self) -> u8 {
@@ -155,60 +108,6 @@ impl<P: AudioPa> AudioAmplifier<P> {
 impl<P: AudioPa + Default> Default for AudioAmplifier<P> {
     fn default() -> Self {
         Self::new(P::default())
-    }
-}
-
-/// RAII Mute Guard that temporarily mutes speaker during FSK bursts and unmutes on drop.
-pub struct MuteGuard<'a, P: AudioPa> {
-    amp: &'a mut AudioAmplifier<P>,
-}
-
-impl<'a, P: AudioPa> MuteGuard<'a, P> {
-    pub fn new(amp: &'a mut AudioAmplifier<P>) -> Self {
-        amp.disable();
-        Self { amp }
-    }
-}
-
-impl<'a, P: AudioPa> Drop for MuteGuard<'a, P> {
-    fn drop(&mut self) {
-        self.amp.enable();
-    }
-}
-
-impl<P: AudioPa> kernel::service::AudioService for AudioAmplifier<P> {
-    fn set_volume(&mut self, level: u8) {
-        Self::set_volume(self, level);
-    }
-    fn volume(&self) -> u8 {
-        Self::volume(self)
-    }
-    fn enable(&mut self) {
-        Self::enable(self);
-    }
-    fn disable(&mut self) {
-        Self::disable(self);
-    }
-    fn is_enabled(&self) -> bool {
-        Self::is_enabled(self)
-    }
-    fn is_active(&self) -> bool {
-        Self::is_active(self)
-    }
-    fn hardware_gain(&self) -> (u8, u8) {
-        Self::hardware_gain(self)
-    }
-}
-
-impl<P: AudioPa> kern_platform_traits::audio::AudioPa for AudioAmplifier<P> {
-    fn enable(&mut self) {
-        Self::enable(self);
-    }
-    fn disable(&mut self) {
-        Self::disable(self);
-    }
-    fn is_enabled(&self) -> bool {
-        Self::is_enabled(self)
     }
 }
 
@@ -335,20 +234,54 @@ impl<B: VoiceAdcBackend + Delay> kern_platform_traits::audio::AudioCapture
     }
 }
 
-impl<B: VoiceAdcBackend + Delay> kernel::service::AudioCaptureService for AudioCaptureDriver<B> {
-    fn start_capture(&mut self, rate_hz: u16) -> Result<(), ()> {
-        Self::start_capture(self, rate_hz)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct MockPa {
+        on: bool,
+        mask: u8,
     }
 
-    fn read_samples(&mut self, out: &mut [i16]) -> usize {
-        Self::read_samples(self, out)
+    impl AudioPa for MockPa {
+        fn set_power(&mut self, on: bool) {
+            self.on = on;
+        }
+        fn is_enabled(&self) -> bool {
+            self.on
+        }
+        fn claims(&self) -> u8 {
+            self.mask
+        }
+        fn set_claims(&mut self, mask: u8) {
+            self.mask = mask;
+        }
     }
 
-    fn stop_capture(&mut self) {
-        Self::stop_capture(self);
+    #[test]
+    fn releasing_one_owner_never_cuts_another() {
+        let mut pa = MockPa::default();
+        pa.claim(pa_owner::RX);
+        pa.claim(pa_owner::DAC);
+        pa.release(pa_owner::DAC);
+        assert!(pa.on, "RX audio must survive DAC tone release");
+        pa.claim(pa_owner::TONE);
+        pa.release(pa_owner::TONE);
+        assert!(pa.on, "RX audio must survive tone teardown");
+        pa.release(pa_owner::RX);
+        assert!(!pa.on);
+        assert_eq!(pa.claims(), 0);
     }
 
-    fn is_capturing(&self) -> bool {
-        Self::is_capturing(self)
+    #[test]
+    fn ext_path_survives_rx_mute_and_shutdown_clears_all() {
+        let mut amp = AudioAmplifier::new(MockPa::default());
+        amp.set_ext_path(true);
+        amp.pa.claim(pa_owner::RX);
+        amp.pa.release(pa_owner::RX);
+        assert!(amp.is_ext_path() && amp.pa.on);
+        amp.shutdown();
+        assert!(!amp.is_active());
     }
 }

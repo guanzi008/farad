@@ -371,7 +371,11 @@ impl KrxApiTable {
             return;
         }
         let bit = 1u8 << (y & 7);
-        let (set, clr) = if color == COLOR_CLEAR { (0, bit) } else { (bit, 0) };
+        let (set, clr) = if color == COLOR_CLEAR {
+            (0, bit)
+        } else {
+            (bit, 0)
+        };
         // SAFETY: page row base for `0 <= y < 64`; columns clamped to `0..128` below.
         let row = unsafe { fb.add(((y >> 3) as usize) << 7) };
         let mut x = x0.max(0) as usize;
@@ -411,7 +415,10 @@ impl KrxApiTable {
             let y_mask = (0xFFu8 >> (8 - bot)) & (0xFFu8 << top);
             for col in x0..x1 {
                 // SAFETY: `page < 8`, `col < 128`; `fb` is the live 1 KiB kernel framebuffer.
-                unsafe { *fb.add(((page as usize) << 7) + col as usize) |= masks[(col & 3) as usize] & y_mask };
+                unsafe {
+                    *fb.add(((page as usize) << 7) + col as usize) |=
+                        masks[(col & 3) as usize] & y_mask
+                };
             }
         }
     }
@@ -430,8 +437,16 @@ impl KrxApiTable {
             unsafe {
                 let row = fb.add(page << 7);
                 for i in 0..128usize {
-                    let (dst, src) = if dx > 0 { (127 - i, (127 - i).wrapping_sub(shift)) } else { (i, i + shift) };
-                    let v = if src < 128 { row.add(src).read_volatile() } else { fill };
+                    let (dst, src) = if dx > 0 {
+                        (127 - i, (127 - i).wrapping_sub(shift))
+                    } else {
+                        (i, i + shift)
+                    };
+                    let v = if src < 128 {
+                        row.add(src).read_volatile()
+                    } else {
+                        fill
+                    };
                     row.add(dst).write_volatile(v);
                 }
             }
@@ -878,8 +893,8 @@ impl KrxApiTable {
     pub fn play_beep(&self, beep_type: u8) {
         let _ = self.call_op(
             Op::Aud,
-            (crate::sub::aud::TONE as usize) | ((beep_type as usize) << 8),
-            0xFFFF,
+            (crate::sub::aud::BEEP as usize) | ((beep_type as usize) << 8),
+            0,
             0,
         );
     }
@@ -1243,7 +1258,11 @@ impl KrxApiTable {
     pub fn call_service(&self, iface: u16, op: u32, param: *const ()) -> Option<u32> {
         let a0 = (crate::sub::proc_ctl::SVC_RES as usize) | ((iface as usize) << 8);
         let r = self.call_op(Op::ProcCtl, a0, op as usize, param as usize);
-        if r == usize::MAX { None } else { Some(r as u32) }
+        if r == usize::MAX {
+            None
+        } else {
+            Some(r as u32)
+        }
     }
 
     /// Unregister a kernel hook / service interface previously published with [`Self::register_hook`].
@@ -2001,7 +2020,7 @@ pub const SWAP_OP_CFG: u32 = 5;
 /// Permanently remove Tier-1 RAM + Tier-2 `/sys/swap/aXX.swp` checkpoint for `key = param as u16`.
 pub const SWAP_OP_PURGE: u32 = 6;
 
-pub const SWAP_MODE_AUTO: u8 = 0;     // Tier-1 RAM + CRC-32 deduplicated Tier-2 Flash spill
+pub const SWAP_MODE_AUTO: u8 = 0; // Tier-1 RAM + CRC-32 deduplicated Tier-2 Flash spill
 pub const SWAP_MODE_RAM_ONLY: u8 = 1; // Volatile Tier-1 RAM only (0 Flash wear guaranteed)
 pub const SWAP_MODE_DISABLED: u8 = 2; // Passthrough disabled (instant no-op)
 
