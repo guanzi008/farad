@@ -164,19 +164,25 @@ impl<'a, D: BlockDevice> KernFS<'a, D> {
                     i += 1;
                 }
             } else if depth == DEPTH_SINGLE_INDIRECT {
-                let s = start_lpage >> 7;
-                let off_in_l1 = start_lpage & 0x7F;
-                batch_pages = batch_pages.min(128 - off_in_l1);
-                if s < MAX_L1_ROOTS {
-                    let l1_phys = self.cur_inode.l1_page(s);
-                    if l1_phys != 0 {
-                        // Load L1 index page into `self.page_buf` once; direct-DMA data reads below
-                        // bypass `self.page_buf` so this L1 page stays cached across all 128 pages (32 KiB).
-                        self.load_page(l1_phys)?;
-                        let mut i = 0usize;
-                        while i < batch_pages {
-                            phys_buf[i] = read_idx_u16(&self.page_buf, off_in_l1 + i);
-                            i += 1;
+                if batch_pages == 1
+                    && self.data_ino == ino
+                    && self.data_lpage == start_lpage as u16
+                    && self.data_phys != 0
+                {
+                    phys_buf[0] = self.data_phys;
+                } else {
+                    let s = start_lpage >> 7;
+                    let off_in_l1 = start_lpage & 0x7F;
+                    batch_pages = batch_pages.min(128 - off_in_l1);
+                    if s < MAX_L1_ROOTS {
+                        let l1_phys = self.cur_inode.l1_page(s);
+                        if l1_phys != 0 {
+                            self.load_page(l1_phys)?;
+                            let mut i = 0usize;
+                            while i < batch_pages {
+                                phys_buf[i] = read_idx_u16(&self.page_buf, off_in_l1 + i);
+                                i += 1;
+                            }
                         }
                     }
                 }
