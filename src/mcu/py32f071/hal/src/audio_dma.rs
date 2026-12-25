@@ -1,10 +1,11 @@
-//! Bidirectional `DMA1` Baseband Audio Streaming (`TIM6`/`ADC1` 24 kHz RX + `TIM7`/`DAC1` 12 kHz TX)
+//! Bidirectional `DMA1` Baseband Audio Streaming (`TIM15`/`ADC1` RX + `TIM7`/`DAC1` TX)
 //! and the hardware `DAC1` triangle-wave tone voice.
 //!
-//! Hardware allocation (`docs/active/silicon-dma-audio-and-k10pro.md §3`):
-//! - RX: `PA4` (`BK4829 AF_OUT`, `ADC1_IN4`) <- `TIM6` `TRGO` @ `24 kHz` -> `DMA1_Ch1` circular
-//!   ping-pong `2 × 128 × u16` (`512 B`, `HTIF1`/`TCIF1` every `5.33 ms`, `< 1.5%` CPU).
-//! - TX: `TIM7` `TRGO` @ `12 kHz` -> `DMA1_Ch7` -> `DAC1_DHR12R1` (`PA4` / `PB1`).
+//! Hardware allocation (silicon-verified against `PY32F071xB`):
+//! - RX: `TIM15` `TRGO` (`EXTSEL = 0b101`) -> `ADC1` -> `DMA1_Ch1` (`SYSCFG` req `0x00`)
+//!   circular ping-pong `2 × 128 × u16` (`512 B` in `.uninit`, dynamic `1..=100 kHz`).
+//! - TX: `TIM7` `TRGO` (`TSEL1 = 0b010`) -> `DAC1` (`CR_DMAEN1`) <- `DMA1_Ch7` (`SYSCFG` req `0x01`)
+//!   circular ping-pong `2 × 64 × u16` (`256 B` in `.uninit`, dynamic `1..=100 kHz`).
 //! - Tone: `TIM7` `TRGO` -> `DAC1` hardware triangle generator (zero DMA, zero CPU).
 //!
 //! `TIM7` and `DAC1` are shared by the TX stream and the tone voice; callers arbitrate ownership.
@@ -17,20 +18,20 @@ pub const AUDIO_TX_HALF_SAMPLES: usize = 64;
 pub const AUDIO_TX_BUF_SAMPLES: usize = AUDIO_TX_HALF_SAMPLES * 2;
 
 /// `DAC1` mid-rail code (`VDDA / 2`) used as the quiet park level.
-const DAC_MID_RAIL: u32 = 2048;
+pub const DAC_MID_RAIL: u16 = 2048;
 /// Triangle base code: `1792 + 511` peaks just under mid-rail headroom (~410 mVpp swing).
 const DAC_TONE_BASE: u32 = 1792;
-/// Basic timer master mode `MMS = 010` (update event drives `TRGO`).
+/// Timer master mode `MMS = 010` (update event drives `TRGO`).
 const CR2_MMS_UPDATE: u32 = 0b010 << 4;
 
-const TIM6: tim::TimerInstance = tim::TimerInstance(tim::TIM6_BASE);
+const TIM15: tim::TimerInstance = tim::TimerInstance(tim::TIM15_BASE);
 const TIM7: tim::TimerInstance = tim::TimerInstance(tim::TIM7_BASE);
 
-/// `DMA1_Ch1` circular RX ping-pong buffer (`2 × 128 × u16 = 512 B`).
+/// `DMA1_Ch1` circular RX ping-pong buffer (`2 × 128 × u16 = 512 B`, zero `.bss` init).
 #[unsafe(link_section = ".uninit")]
 static mut AUDIO_RX_PINGPONG: [u16; AUDIO_RX_BUF_SAMPLES] = [0; AUDIO_RX_BUF_SAMPLES];
 
-/// `DMA1_Ch7` circular TX ping-pong buffer (`2 × 64 × u16 = 256 B`).
+/// `DMA1_Ch7` circular TX ping-pong buffer (`2 × 64 × u16 = 256 B`, zero `.bss` init).
 #[unsafe(link_section = ".uninit")]
 static mut AUDIO_TX_PINGPONG: [u16; AUDIO_TX_BUF_SAMPLES] = [0; AUDIO_TX_BUF_SAMPLES];
 
@@ -44,7 +45,26 @@ fn apb1_clear(bits: u32) {
     unsafe { rcc::RCC_APB1ENR.write_volatile(rcc::RCC_APB1ENR.read_volatile() & !bits) }
 }
 
-/// Run a basic timer as a free-running `TRGO` pacer with reload `arr` (`PSC = 0`).
+#[inline(always)]
+fn apb2_set(bits: u32) {
+    unsafe { rcc::RCC_APB2ENR.write_volatile(rcc::RCC_APB2ENR.read_volatile() | bits) }
+}
+
+#[inline(always)]
+fn apb2_clear(bits: u32) {
+    unsafe { rcc::RCC_APB2ENR.write_volatile(rcc::RCC_APB2ENR.read_volatile() & !bits) }
+}
+
+/// Compute 16-bit timer `ARR` for `rate_hz` (`PSC = 0`) using the hardware 32÷32 divider.
+#[inline(always)]
+pub fn timer_arr_for_rate(sysclk_hz: u32, rate_hz: u32) -> u32 {
+    let rate = rate_hz.clamp(1_000, 100_000);
+    crate::div::udiv(sysclk_hz, rate)
+        .saturating_sub(1)
+        .clamp(1, 0xFFFF)
+}
+
+/// Run a timer as a free-running `TRGO` pacer with reload `arr` (`PSC = 0`).
 fn start_trgo_pacer(t: tim::TimerInstance, arr: u32) {
     unsafe {
         t.cr1().write_volatile(0);
@@ -61,10 +81,12 @@ fn stop_pacer(t: tim::TimerInstance) {
     unsafe { t.cr1().write_volatile(0) }
 }
 
-/// Configure one `DMA1` channel as a 16-bit circular ping-pong transfer.
-fn arm_circular_dma(ch: u8, periph: u32, mem: u32, len: usize, extra: u32) {
+/// Configure one `DMA1` channel as a 16-bit circular ping-pong transfer with `SYSCFG` remap.
+fn arm_circular_dma(ch: u8, req_id: u8, periph: u32, mem: u32, len: usize, extra: u32) {
+    crate::dma::DmaChannel::new(ch).remap(req_id);
     unsafe {
         dma::ccr(ch).write_volatile(0);
+        dma::DMA_IFCR.write_volatile(dma::gif(ch));
         dma::cndtr(ch).write_volatile(len as u32);
         dma::cpar(ch).write_volatile(periph);
         dma::cmar(ch).write_volatile(mem);
@@ -79,32 +101,58 @@ fn arm_circular_dma(ch: u8, periph: u32, mem: u32, len: usize, extra: u32) {
     }
 }
 
-/// Configure `TIM6` @ `24 kHz` TRGO + `ADC1` (`CH4` = `PA4`) + `DMA1_Ch1` circular ping-pong RX.
-pub fn start_rx_dma_24khz(sysclk_hz: u32) {
-    apb1_set(rcc::APB1ENR_TIM6);
-    unsafe {
-        rcc::RCC_AHBENR.write_volatile(rcc::RCC_AHBENR.read_volatile() | rcc::AHBENR_DMA1);
+/// Configure `TIM15` `TRGO` @ `rate_hz` + `ADC1` (`ch`, default `4` = `PA4`) + `DMA1_Ch1` ping-pong RX.
+pub fn start_rx_dma(sysclk_hz: u32, rate_hz: u32, channel: u8) {
+    let ch = if channel == 0 { 4 } else { channel.min(17) };
+    apb2_set(rcc::APB2ENR_TIM15);
+    crate::rcc::enable_dma1();
+    if ch == 4 {
+        // Provide high-Z mid-rail DC bias on PA4 for AC-coupled AF/mic capture.
+        crate::gpio::Pin::new(crate::pac::gpio::GPIOA_BASE, 4).configure_analog();
+        apb1_set(rcc::APB1ENR_DAC);
+        unsafe {
+            dac::DAC_DHR12R1.write_volatile(DAC_MID_RAIL as u32);
+            dac::DAC_CR.write_volatile(dac::CR_EN1 | dac::CR_BOFF1);
+        }
     }
     arm_circular_dma(
-        1,
+        crate::dma::CH_ADC1,
+        crate::dma::req::ADC1,
         adc::ADC_DR as u32,
         core::ptr::addr_of!(AUDIO_RX_PINGPONG) as u32,
         AUDIO_RX_BUF_SAMPLES,
-        dma::CCR_HTIE | dma::CCR_TCIE,
+        0,
     );
     unsafe {
         adc::ADC_SQR1.write_volatile(0);
-        adc::ADC_SQR3.write_volatile(4);
-        let cr2 = adc::ADC_CR2.read_volatile();
-        adc::ADC_CR2.write_volatile(cr2 | adc::CR2_DMA | adc::CR2_EXTTRIG);
+        adc::ADC_SQR3.write_volatile(ch as u32);
+        let cr2 = (adc::ADC_CR2.read_volatile() & !adc::CR2_EXTSEL_MASK)
+            | adc::CR2_ADON
+            | adc::CR2_DMA
+            | adc::CR2_EXTTRIG
+            | adc::CR2_EXTSEL_TIM15_TRGO;
+        adc::ADC_CR2.write_volatile(cr2);
     }
-    start_trgo_pacer(TIM6, (sysclk_hz / 24_000).saturating_sub(1).max(1));
+    start_trgo_pacer(TIM15, timer_arr_for_rate(sysclk_hz, rate_hz));
 }
 
-/// Stop `TIM6` + `DMA1_Ch1` RX audio capture cleanly.
+/// Stop `TIM15` + `DMA1_Ch1` RX audio capture and restore `ADC1` to software-triggered telemetry mode.
 pub fn stop_rx_dma() {
-    stop_pacer(TIM6);
-    unsafe { dma::ccr(1).write_volatile(0) }
+    stop_pacer(TIM15);
+    apb2_clear(rcc::APB2ENR_TIM15);
+    unsafe {
+        dma::ccr(crate::dma::CH_ADC1).write_volatile(0);
+        let cr2 = (adc::ADC_CR2.read_volatile()
+            & !(adc::CR2_DMA | adc::CR2_EXTTRIG | adc::CR2_EXTSEL_MASK))
+            | adc::CR2_EXTSEL_SWSTART;
+        adc::ADC_CR2.write_volatile(cr2);
+        adc::ADC_SQR3.write_volatile(8); // Restore battery telemetry channel
+        // Release high-Z bias only if DAC1 is not running DMA TX or triangle wave.
+        if (dac::DAC_CR.read_volatile() & (dac::CR_DMAEN1 | dac::CR_TEN1)) == 0 {
+            dac::DAC_CR.write_volatile(0);
+            apb1_clear(rcc::APB1ENR_DAC);
+        }
+    }
 }
 
 /// Poll `DMA1_Ch1` half/full transfer flags and return the ready `128`-sample RX slice.
@@ -112,11 +160,11 @@ pub fn poll_rx_half() -> Option<&'static [u16; AUDIO_RX_HALF_SAMPLES]> {
     unsafe {
         let isr = dma::DMA_ISR.read_volatile();
         let base = core::ptr::addr_of!(AUDIO_RX_PINGPONG) as *const u16;
-        let half = if (isr & dma::htif(1)) != 0 {
-            dma::DMA_IFCR.write_volatile(dma::htif(1));
+        let half = if (isr & dma::htif(crate::dma::CH_ADC1)) != 0 {
+            dma::DMA_IFCR.write_volatile(dma::htif(crate::dma::CH_ADC1));
             base
-        } else if (isr & dma::tcif(1)) != 0 {
-            dma::DMA_IFCR.write_volatile(dma::tcif(1));
+        } else if (isr & dma::tcif(crate::dma::CH_ADC1)) != 0 {
+            dma::DMA_IFCR.write_volatile(dma::tcif(crate::dma::CH_ADC1));
             base.add(AUDIO_RX_HALF_SAMPLES)
         } else {
             return None;
@@ -125,25 +173,61 @@ pub fn poll_rx_half() -> Option<&'static [u16; AUDIO_RX_HALF_SAMPLES]> {
     }
 }
 
-/// Configure `TIM7` @ `12 kHz` TRGO + `DMA1_Ch7` -> `DAC1_DHR12R1` circular ping-pong TX.
-pub fn start_tx_dma_12khz(sysclk_hz: u32) {
+/// Configure `TIM7` `TRGO` @ `rate_hz` + `DMA1_Ch7` -> `DAC1_DHR12R1` circular ping-pong TX.
+pub fn start_tx_dma(sysclk_hz: u32, rate_hz: u32, buffered: bool) {
+    crate::gpio::Pin::new(crate::pac::gpio::GPIOA_BASE, 4).configure_analog();
     apb1_set(rcc::APB1ENR_TIM7 | rcc::APB1ENR_DAC);
+    crate::rcc::enable_dma1();
     unsafe {
-        rcc::RCC_AHBENR.write_volatile(rcc::RCC_AHBENR.read_volatile() | rcc::AHBENR_DMA1);
+        // Pre-fill ping-pong ring with mid-rail DC for a pop-free stream start.
+        let buf = core::ptr::addr_of_mut!(AUDIO_TX_PINGPONG) as *mut u16;
+        for i in 0..AUDIO_TX_BUF_SAMPLES {
+            buf.add(i).write_volatile(DAC_MID_RAIL);
+        }
+        dac::DAC_DHR12R1.write_volatile(DAC_MID_RAIL as u32);
+        let boff = if buffered { 0 } else { dac::CR_BOFF1 };
+        dac::DAC_CR.write_volatile(
+            dac::CR_EN1 | boff | dac::CR_TEN1 | dac::CR_TSEL1_TIM7 | dac::CR_DMAEN1,
+        );
     }
     arm_circular_dma(
-        7,
+        crate::dma::CH_DAC1,
+        crate::dma::req::DAC1,
         dac::DAC_DHR12R1 as u32,
         core::ptr::addr_of!(AUDIO_TX_PINGPONG) as u32,
         AUDIO_TX_BUF_SAMPLES,
         dma::CCR_DIR,
     );
-    start_trgo_pacer(TIM7, (sysclk_hz / 12_000).saturating_sub(1).max(1));
+    start_trgo_pacer(TIM7, timer_arr_for_rate(sysclk_hz, rate_hz));
 }
 
+/// Poll `DMA1_Ch7` half/full transfer flags and return the next free `64`-sample TX half-buffer.
+pub fn poll_tx_half() -> Option<&'static mut [u16; AUDIO_TX_HALF_SAMPLES]> {
+    unsafe {
+        let isr = dma::DMA_ISR.read_volatile();
+        let base = core::ptr::addr_of_mut!(AUDIO_TX_PINGPONG) as *mut u16;
+        let half = if (isr & dma::htif(crate::dma::CH_DAC1)) != 0 {
+            dma::DMA_IFCR.write_volatile(dma::htif(crate::dma::CH_DAC1));
+            base
+        } else if (isr & dma::tcif(crate::dma::CH_DAC1)) != 0 {
+            dma::DMA_IFCR.write_volatile(dma::tcif(crate::dma::CH_DAC1));
+            base.add(AUDIO_TX_HALF_SAMPLES)
+        } else {
+            return None;
+        };
+        Some(&mut *(half as *mut [u16; AUDIO_TX_HALF_SAMPLES]))
+    }
+}
+
+/// Stop `TIM7` + `DMA1_Ch7` + `DAC1` TX stream cleanly, returning `PA4` to high-Z analog.
 pub fn stop_tx_dma() {
     stop_pacer(TIM7);
-    unsafe { dma::ccr(7).write_volatile(0) }
+    unsafe {
+        dma::ccr(crate::dma::CH_DAC1).write_volatile(0);
+        dac::DAC_CR.write_volatile(0);
+    }
+    apb1_clear(rcc::APB1ENR_TIM7 | rcc::APB1ENR_DAC);
+    crate::gpio::Pin::new(crate::pac::gpio::GPIOA_BASE, 4).configure_analog();
 }
 
 /// Start (or retune) the hardware `DAC1` (`PA4`) triangle-wave tone paced by `TIM7` `TRGO`.
@@ -175,7 +259,7 @@ pub fn start_dac_tone_hz(freq_hz: u16, sysclk_hz: u32) {
 pub fn mute_dac_tone() {
     stop_pacer(TIM7);
     unsafe {
-        dac::DAC_DHR12R1.write_volatile(DAC_MID_RAIL);
+        dac::DAC_DHR12R1.write_volatile(DAC_MID_RAIL as u32);
         dac::DAC_CR.write_volatile(dac::CR_EN1);
     }
 }

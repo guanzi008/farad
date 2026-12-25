@@ -5,6 +5,7 @@ use pac::dma;
 /// PY32F071 `SYSCFG_CFGR3` / `SYSCFG_CFGR4` 6-bit DMA peripheral request IDs.
 pub mod req {
     pub const ADC1: u8 = 0x00;
+    pub const DAC1: u8 = 0x01;
     pub const SPI1_RX: u8 = 0x03;
     pub const SPI1_TX: u8 = 0x04;
     pub const SPI2_RX: u8 = 0x05;
@@ -26,6 +27,7 @@ pub const CH_SPI2_RX: u8 = 3;
 pub const CH_SPI2_TX: u8 = 4;
 pub const CH_USART1_TX: u8 = 5;
 pub const CH_USART1_RX: u8 = 6;
+pub const CH_DAC1: u8 = 7;
 
 /// Read live remaining transfer count (`DMA1_CNDTRx`) for circular DMA ring head calculation.
 #[inline(always)]

@@ -444,6 +444,12 @@ abi_sub! {
         CAP_STOP     = 3,
         DAC_TONE     = 4,
         BEEP         = 5,
+        RX_DMA_START = 6,
+        RX_DMA_READ  = 7,
+        RX_DMA_STOP  = 8,
+        TX_DMA_START = 9,
+        TX_DMA_WRITE = 10,
+        TX_DMA_STOP  = 11,
     }
     gfx_draw {
         RECT       = 1,

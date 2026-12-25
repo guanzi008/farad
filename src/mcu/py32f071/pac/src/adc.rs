@@ -81,6 +81,10 @@ pub const CR2_JSWSTART: u32 = 1 << 21;
 pub const CR2_SWSTART: u32 = 1 << 22;
 /// External trigger enable for regular channels
 pub const CR2_EXTTRIG: u32 = 1 << 20;
+/// External trigger event selection mask for regular group (bits 19:17)
+pub const CR2_EXTSEL_MASK: u32 = 0b111 << 17;
+/// External trigger event selection: TIM15_TRGO (bits 19:17 = 0b101)
+pub const CR2_EXTSEL_TIM15_TRGO: u32 = 0b101 << 17;
 /// External trigger event selection: SWSTART (bits 19:17 = 0b111)
 pub const CR2_EXTSEL_SWSTART: u32 = 7 << 17;
 /// Calibration

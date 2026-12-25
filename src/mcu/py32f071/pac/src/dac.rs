@@ -18,4 +18,5 @@ pub const CR_TSEL1_TIM7: u32 = 0b010 << 3;
 pub const CR_WAVE1_TRIANGLE: u32 = 0b10 << 6;
 pub const CR_MAMP1_127: u32 = 0b0110 << 8;
 pub const CR_MAMP1_511: u32 = 0b1000 << 8;
+pub const CR_DMAEN1: u32 = 1 << 12;
 pub const SWTRIGR_SWTRIG1: u32 = 1 << 0;

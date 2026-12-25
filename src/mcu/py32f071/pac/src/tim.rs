@@ -10,6 +10,7 @@ pub const TIM3_BASE: u32 = 0x4000_0400;
 pub const TIM6_BASE: u32 = 0x4000_1000;
 pub const TIM7_BASE: u32 = 0x4000_1400;
 pub const TIM14_BASE: u32 = 0x4000_2000;
+pub const TIM15_BASE: u32 = 0x4001_4000;
 pub const TIM16_BASE: u32 = 0x4001_4400;
 pub const TIM17_BASE: u32 = 0x4001_4800;
 

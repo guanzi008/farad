@@ -161,6 +161,8 @@ pub const APB2ENR_SPI1: u32 = 1 << 12;
 pub const APB2ENR_USART1: u32 = 1 << 14;
 /// TIM16 clock enable
 pub const APB2ENR_TIM16: u32 = 1 << 17;
+/// TIM15 clock enable
+pub const APB2ENR_TIM15: u32 = 1 << 16;
 
 // ── CR Bit Definitions ─────────────────────────────────────────────────────
 

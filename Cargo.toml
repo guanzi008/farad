@@ -30,7 +30,6 @@ cortex-m = "0.7.7"
 cortex-m-rt = "0.7.3"
 heapless = "0.8.0"
 embedded-hal = "1.0.0"
-portable-atomic = { version = "1.6.0", features = ["fallback"] }
 
 [profile.release]
 opt-level = "z"
