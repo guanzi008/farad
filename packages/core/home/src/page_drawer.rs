@@ -54,7 +54,11 @@ fn handle_action(api: &KrxApiTable, st: &mut State, dir: u32) -> u32 {
         }
         2 => {
             st.active_view = if dec {
-                if st.active_view == 0 { VIEW_CARDS } else { st.active_view - 1 }
+                if st.active_view == 0 {
+                    VIEW_CARDS
+                } else {
+                    st.active_view - 1
+                }
             } else if st.active_view >= VIEW_CARDS {
                 VIEW_GRID
             } else {
@@ -125,7 +129,14 @@ fn render_drawer(api: &KrxApiTable, st: &State) {
     hdr[p + 2] = b'0' + v_dec.min(9);
     hdr[p + 3] = b'V';
     p += 4;
-    api.draw_text(9, y0 + 9, subslice(&hdr, 0, p), FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
+    api.draw_text(
+        9,
+        y0 + 9,
+        subslice(&hdr, 0, p),
+        FONT_TOMTHUMB,
+        COLOR_FILL,
+        ALIGN_LEFT,
+    );
     api.draw_dotted_h(7, 120, y0 + 11, 2, COLOR_FILL);
 
     let list_y = y0 + 13;
@@ -151,7 +162,11 @@ fn render_drawer(api: &KrxApiTable, st: &State) {
         if ry + 7 > 63 {
             break;
         }
-        let col = if idx == st.drawer_sel { COLOR_CLEAR } else { COLOR_FILL };
+        let col = if idx == st.drawer_sel {
+            COLOR_CLEAR
+        } else {
+            COLOR_FILL
+        };
         let lbl: &[u8] = if idx < BASE_DRAWER_ITEMS {
             nth_packed_slice(ROW_LABELS, idx)
         } else {
@@ -161,7 +176,13 @@ fn render_drawer(api: &KrxApiTable, st: &State) {
 
         let mut vbuf = [0u8; 6];
         let val: &[u8] = match idx {
-            0 => if torch_on { b"On" } else { b"Off" },
+            0 => {
+                if torch_on {
+                    b"On"
+                } else {
+                    b"Off"
+                }
+            }
             1 => {
                 if bl_lvl >= 10 {
                     b"10/10"
@@ -174,8 +195,20 @@ fn render_drawer(api: &KrxApiTable, st: &State) {
                 }
             }
             2 => nth_packed_slice(VIEW_NAMES, st.active_view.min(2)),
-            3 => if beep_on { b"On" } else { b"Off" },
-            4 => if inv_on { b"On" } else { b"Off" },
+            3 => {
+                if beep_on {
+                    b"On"
+                } else {
+                    b"Off"
+                }
+            }
+            4 => {
+                if inv_on {
+                    b"On"
+                } else {
+                    b"Off"
+                }
+            }
             5 => b">",
             6 => b"Lock",
             _ => b">",

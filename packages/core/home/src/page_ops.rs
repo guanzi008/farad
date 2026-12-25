@@ -107,7 +107,7 @@ fn launch_selected(api: &KrxApiTable, st: &State, idx: u16) {
 fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
     if st.active_view == VIEW_SETTINGS {
         if state != key::STATE_PRESSED {
-            return 0;
+            return u32::from(k == key::EXIT);
         }
         return match k {
             key::EXIT => {
@@ -118,8 +118,14 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
                     1 | 8
                 }
             }
-            key::UP | key::KEY2 => { step_settings(st, -1); 1 }
-            key::DOWN | key::KEY8 => { step_settings(st, 1); 1 }
+            key::UP | key::KEY2 => {
+                step_settings(st, -1);
+                1
+            }
+            key::DOWN | key::KEY8 => {
+                step_settings(st, 1);
+                1
+            }
             key::MENU | key::KEY5 | key::KEY6 | key::KEY4 => 1 | 2,
             _ => 0,
         };
@@ -127,12 +133,21 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
 
     if st.drawer_open != 0 {
         if state != key::STATE_PRESSED {
-            return 0;
+            return u32::from(k == key::EXIT);
         }
         return match k {
-            key::EXIT | key::HASH | key::F => { st.drawer_open = 0; 1 }
-            key::UP | key::KEY2 => { step_drawer(st, -1); 1 }
-            key::DOWN | key::KEY8 => { step_drawer(st, 1); 1 }
+            key::EXIT | key::HASH | key::F => {
+                st.drawer_open = 0;
+                1
+            }
+            key::UP | key::KEY2 => {
+                step_drawer(st, -1);
+                1
+            }
+            key::DOWN | key::KEY8 => {
+                step_drawer(st, 1);
+                1
+            }
             key::MENU | key::KEY5 | key::KEY6 | key::KEY4 => {
                 let dir: u32 = if k == key::KEY4 { 2 } else { 1 };
                 1 | 4 | (dir << 8)
@@ -147,7 +162,7 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
             launch_selected(api, st, st.sel);
             return 1;
         }
-        return 0;
+        return u32::from(k == key::EXIT);
     }
     if state == key::STATE_HELD && (k == key::MENU || k == key::KEY5) {
         st.pressed = 0;
@@ -174,18 +189,47 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
         return 1;
     }
     if state != key::STATE_PRESSED {
-        return 0;
+        return u32::from(k == key::EXIT);
     }
+    st.pressed = 0;
     let cols = grid_cols(st.cfg.grid_density) as i16;
     let per = cols << 1;
     match k {
-        key::UP => step(st, if st.active_view == VIEW_GRID && st.nav_layout != 0 { -cols } else { -1 }),
-        key::DOWN => step(st, if st.active_view == VIEW_GRID && st.nav_layout != 0 { cols } else { 1 }),
-        key::KEY2 => step(st, if st.active_view == VIEW_GRID { -cols } else { -1 }),
+        key::UP => step(
+            st,
+            if st.active_view == VIEW_GRID && st.nav_layout != 0 {
+                -cols
+            } else {
+                -1
+            },
+        ),
+        key::DOWN => step(
+            st,
+            if st.active_view == VIEW_GRID && st.nav_layout != 0 {
+                cols
+            } else {
+                1
+            },
+        ),
+        key::KEY2 => step(
+            st,
+            if st.active_view == VIEW_GRID {
+                -cols
+            } else {
+                -1
+            },
+        ),
         key::KEY8 => step(st, if st.active_view == VIEW_GRID { cols } else { 1 }),
         key::KEY4 => step(st, -1),
         key::KEY6 => step(st, 1),
-        key::KEY7 => step(st, if st.active_view == VIEW_GRID { -per } else { -4 }),
+        key::KEY7 => step(
+            st,
+            if st.active_view == VIEW_GRID {
+                -per
+            } else {
+                -4
+            },
+        ),
         key::KEY9 => step(st, if st.active_view == VIEW_GRID { per } else { 4 }),
         key::EXIT => {
             if st.sel != 0 {
@@ -196,9 +240,16 @@ fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
                 1
             }
         }
-        key::MENU | key::KEY5 => { st.pressed = 1; 1 }
+        key::MENU | key::KEY5 => {
+            st.pressed = 1;
+            1
+        }
         key::STAR => {
-            st.active_view = if st.active_view >= VIEW_CARDS { VIEW_GRID } else { st.active_view + 1 };
+            st.active_view = if st.active_view >= VIEW_CARDS {
+                VIEW_GRID
+            } else {
+                st.active_view + 1
+            };
             st.cfg.view_mode = st.active_view;
             let _ = api.pref_set(prop::LAUNCHER_STYLE, st.active_view);
             st.intro_prog = if effective_anim(st) != 0 { 0 } else { 16 };
@@ -235,8 +286,16 @@ fn block_entry(cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             } else {
                 let dt = st.tick.wrapping_sub(st.enc_last_tick);
                 st.enc_last_tick = st.tick;
-                st.enc_streak = if dt <= 4 { st.enc_streak.saturating_add(1).min(6) } else { 0 };
-                let mul = if st.enc_streak >= 4 && st.active_view != VIEW_CARDS { 2 } else { 1 };
+                st.enc_streak = if dt <= 4 {
+                    st.enc_streak.saturating_add(1).min(6)
+                } else {
+                    0
+                };
+                let mul = if st.enc_streak >= 4 && st.active_view != VIEW_CARDS {
+                    2
+                } else {
+                    1
+                };
                 let _ = step(st, (raw * mul).clamp(-6, 6));
             }
             1

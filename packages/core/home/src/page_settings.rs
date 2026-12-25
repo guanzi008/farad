@@ -12,10 +12,34 @@ Home Layout\0Grid Size\0Animation Style\0Page Transition\0Show Numbers\0Show Lab
 
 fn handle_act(api: &KrxApiTable, st: &mut State) -> u32 {
     match st.set_sel {
-        0 => api.show_sheet(MODAL_VIEW, b"Home Layout", VIEW_NAMES, st.cfg.view_mode.min(2), true),
-        1 => api.show_sheet(MODAL_DENSITY, b"Grid Size", DENSITY_NAMES, st.cfg.grid_density.min(2), true),
-        2 => api.show_sheet(MODAL_ANIM, b"Animation Style", ANIM_NAMES, st.cfg.anim_style.min(3), true),
-        3 => api.show_sheet(MODAL_TRANS, b"Page Transition", TRANS_NAMES, st.cfg.page_trans.min(2), true),
+        0 => api.show_sheet(
+            MODAL_VIEW,
+            b"Home Layout",
+            VIEW_NAMES,
+            st.cfg.view_mode.min(2),
+            true,
+        ),
+        1 => api.show_sheet(
+            MODAL_DENSITY,
+            b"Grid Size",
+            DENSITY_NAMES,
+            st.cfg.grid_density.min(2),
+            true,
+        ),
+        2 => api.show_sheet(
+            MODAL_ANIM,
+            b"Animation Style",
+            ANIM_NAMES,
+            st.cfg.anim_style.min(3),
+            true,
+        ),
+        3 => api.show_sheet(
+            MODAL_TRANS,
+            b"Page Transition",
+            TRANS_NAMES,
+            st.cfg.page_trans.min(2),
+            true,
+        ),
         4 => {
             let v = u8::from(api.prop_get(prop::SHOW_NUMBERS) == 0);
             let _ = api.pref_set(prop::SHOW_NUMBERS, v);
@@ -68,19 +92,27 @@ fn render_settings(api: &KrxApiTable, st: &State) {
             let mut flags = u8::from(is_sel);
             let val: &[u8] = match idx {
                 0 => {
-                    if is_sel { flags |= FLAG_CHEVRON; }
+                    if is_sel {
+                        flags |= FLAG_CHEVRON;
+                    }
                     nth_packed_slice(VIEW_NAMES, st.cfg.view_mode.min(2))
                 }
                 1 => {
-                    if is_sel { flags |= FLAG_CHEVRON; }
+                    if is_sel {
+                        flags |= FLAG_CHEVRON;
+                    }
                     nth_packed_slice(DENSITY_NAMES, st.cfg.grid_density.min(2))
                 }
                 2 => {
-                    if is_sel { flags |= FLAG_CHEVRON; }
+                    if is_sel {
+                        flags |= FLAG_CHEVRON;
+                    }
                     nth_packed_slice(ANIM_NAMES, st.cfg.anim_style.min(3))
                 }
                 3 => {
-                    if is_sel { flags |= FLAG_CHEVRON; }
+                    if is_sel {
+                        flags |= FLAG_CHEVRON;
+                    }
                     nth_packed_slice(TRANS_NAMES, st.cfg.page_trans.min(2))
                 }
                 4 => {
@@ -92,15 +124,27 @@ fn render_settings(api: &KrxApiTable, st: &State) {
                     b""
                 }
                 6 => {
-                    flags |= FLAG_TOGGLE | if st.cfg.live_badges != 0 { FLAG_TOGGLE_ON } else { 0 };
+                    flags |= FLAG_TOGGLE
+                        | if st.cfg.live_badges != 0 {
+                            FLAG_TOGGLE_ON
+                        } else {
+                            0
+                        };
                     b""
                 }
                 7 => {
-                    flags |= FLAG_TOGGLE | if st.cfg.icon_bob != 0 { FLAG_TOGGLE_ON } else { 0 };
+                    flags |= FLAG_TOGGLE
+                        | if st.cfg.icon_bob != 0 {
+                            FLAG_TOGGLE_ON
+                        } else {
+                            0
+                        };
                     b""
                 }
                 _ => {
-                    if is_sel { flags |= FLAG_CHEVRON; }
+                    if is_sel {
+                        flags |= FLAG_CHEVRON;
+                    }
                     b""
                 }
             };
@@ -119,8 +163,16 @@ fn block_entry(cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(param as *mut State) };
     match cmd & 0xFF {
         CMD_SET_ACT => handle_act(api, st),
-        CMD_SET_SHEET => handle_sheet(api, st, ((cmd >> 8) & 0xFF) as u8, ((cmd >> 16) & 0xFF) as u8),
-        CMD_SET_RENDER => { render_settings(api, st); 0 }
+        CMD_SET_SHEET => handle_sheet(
+            api,
+            st,
+            ((cmd >> 8) & 0xFF) as u8,
+            ((cmd >> 16) & 0xFF) as u8,
+        ),
+        CMD_SET_RENDER => {
+            render_settings(api, st);
+            0
+        }
         _ => 0,
     }
 }

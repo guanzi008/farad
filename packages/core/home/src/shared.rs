@@ -198,7 +198,11 @@ pub fn grid_tile_rect(st: &State, idx: u16) -> (i16, i16, i16) {
         GRID_2X2 => (3i16, 62i16, 60i16),
         _ => (2i16, 42i16, 40i16),
     };
-    (x0 + (col as i16) * stride, 8 + single + row * (tile_h + 1), w)
+    (
+        x0 + (col as i16) * stride,
+        8 + single + row * (tile_h + 1),
+        w,
+    )
 }
 
 #[inline(always)]

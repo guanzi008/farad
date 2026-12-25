@@ -17,8 +17,12 @@ use shared::*;
 fn wrap_idx(idx: i32, total: u16) -> u16 {
     let t = total as i32;
     let mut r = idx;
-    while r < 0 { r += t; }
-    while r >= t { r -= t; }
+    while r < 0 {
+        r += t;
+    }
+    while r >= t {
+        r -= t;
+    }
     r as u16
 }
 
@@ -38,7 +42,9 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let torch_on = api.prop_get(prop::FLASHLIGHT) != 0;
     let slide_x = st.page_slide_q4 >> 4;
     let anim = effective_anim(st);
-    let bob = i16::from(anim != 0 && st.cfg.icon_bob != 0 && st.pressed == 0 && ((st.tick >> 3) & 1) == 1);
+    let bob = i16::from(
+        anim != 0 && st.cfg.icon_bob != 0 && st.pressed == 0 && ((st.tick >> 3) & 1) == 1,
+    );
 
     // 1. Peeking neighbor cards with crisp spacing
     if total > 1 {
@@ -62,7 +68,11 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         api.clear_corners(hx, hy, 76, 38);
     }
 
-    let fg = if st.pressed != 0 { COLOR_CLEAR } else { COLOR_FILL };
+    let fg = if st.pressed != 0 {
+        COLOR_CLEAR
+    } else {
+        COLOR_FILL
+    };
 
     // 3. Subtle top-right status/type badge
     let is_torch = st.sel + 1 == total;
@@ -79,7 +89,14 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
 
     // 4. Centered 16x16 icon + bold full-weight title
     api.draw_bitmap_color(hx + 30, hy + 5 - bob, 16, 16, item_icon_16(st, st.sel), fg);
-    api.draw_text(hx + 38, hy + 33, item_title(st, st.sel), FONT_MUMATRIX, fg, ALIGN_CENTER);
+    api.draw_text(
+        hx + 38,
+        hy + 33,
+        item_title(st, st.sel),
+        FONT_MUMATRIX,
+        fg,
+        ALIGN_CENTER,
+    );
 
     // 5. Compact pagination dots above soft bar
     if total > 1 {

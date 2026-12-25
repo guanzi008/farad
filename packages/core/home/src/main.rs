@@ -75,7 +75,11 @@ fn snap_anim(st: &mut State) {
     st.sel_y_q4 = ty;
     st.sel_w_q4 = tw;
     st.page_slide_q4 = 0;
-    st.drawer_y_q4 = if st.drawer_open != 0 { DRAWER_OPEN_Y } else { DRAWER_HIDDEN_Y };
+    st.drawer_y_q4 = if st.drawer_open != 0 {
+        DRAWER_OPEN_Y
+    } else {
+        DRAWER_HIDDEN_Y
+    };
     st.drawer_pill_q4 = ((st.drawer_sel.saturating_sub(st.drawer_top) as i16) * 10) << 4;
 }
 
@@ -120,7 +124,11 @@ fn tick_animations(api: &KrxApiTable, st: &mut State) -> u32 {
         }
     }
 
-    let tgt_dy = if st.drawer_open != 0 { DRAWER_OPEN_Y } else { DRAWER_HIDDEN_Y };
+    let tgt_dy = if st.drawer_open != 0 {
+        DRAWER_OPEN_Y
+    } else {
+        DRAWER_HIDDEN_Y
+    };
     let ndy = ease_q4(st.drawer_y_q4, tgt_dy, anim);
     if ndy != st.drawer_y_q4 {
         st.drawer_y_q4 = ndy;
@@ -133,7 +141,9 @@ fn tick_animations(api: &KrxApiTable, st: &mut State) -> u32 {
         animating = true;
     }
 
-    if animating || (anim != 0 && st.cfg.icon_bob != 0 && (st.tick & 7) == 0 && st.active_view != VIEW_LIST) {
+    if animating
+        || (anim != 0 && st.cfg.icon_bob != 0 && (st.tick & 15) == 0 && st.active_view != VIEW_LIST)
+    {
         1
     } else {
         0
@@ -164,18 +174,33 @@ fn update_status_bar(api: &KrxApiTable, st: &State) {
         let (a, b) = if st.active_view != VIEW_GRID {
             (st.sel + 1, total)
         } else {
-            (grid_page_of(st.sel, d) + 1, grid_page_of(total + per - 1, d).max(1))
+            (
+                grid_page_of(st.sel, d) + 1,
+                grid_page_of(total + per - 1, d).max(1),
+            )
         };
-        let mut v = a;
+        let mut v = a.min(999);
         let mut pass = 0u8;
         unsafe {
             let sp = sb.as_mut_ptr();
             while pass < 2 {
-                let mut t = 0u8;
-                while v >= 10 { v -= 10; t += 1; }
-                if t > 0 { *sp.add(p) = b'0' + t; p += 1; }
-                *sp.add(p) = b'0' + (v as u8); p += 1;
-                if pass == 0 { *sp.add(p) = b'/'; p += 1; v = b; }
+                let (q, r) = kern_sdk::div_rem_10_u16(v);
+                let (h, t) = kern_sdk::div_rem_10_u16(q);
+                if h > 0 {
+                    *sp.add(p) = b'0' + (h as u8);
+                    p += 1;
+                }
+                if h > 0 || t > 0 {
+                    *sp.add(p) = b'0' + t;
+                    p += 1;
+                }
+                *sp.add(p) = b'0' + r;
+                p += 1;
+                if pass == 0 {
+                    *sp.add(p) = b'/';
+                    p += 1;
+                    v = b.min(999);
+                }
                 pass += 1;
             }
         }
@@ -187,19 +212,17 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let st = unsafe { &mut *(*core::ptr::addr_of_mut!(STATE)).as_mut_ptr() };
     match op {
         KRX_OP_START => {
+            unsafe {
+                core::ptr::write_bytes(
+                    st as *mut State as *mut u8,
+                    0,
+                    core::mem::size_of::<State>(),
+                );
+            }
             sync_config(api, st);
             call_block(api, BLK_HOOKS, CMD_SET_LOAD, st as *const State);
             st.dirty_scan = 1;
-            st.pressed = 0;
-            st.drawer_open = 0;
-            st.drawer_sel = 0;
-            st.drawer_top = 0;
             st.drawer_y_q4 = DRAWER_HIDDEN_Y;
-            st.drawer_pill_q4 = 0;
-            st.set_sel = 0;
-            st.set_scroll_y = 0;
-            st.set_target_y = 0;
-            st.enc_streak = 0;
             if ((param as usize) & 0xFF) == 1 {
                 st.launched_from_hook = 1;
                 st.active_view = VIEW_SETTINGS;
@@ -232,7 +255,12 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                         sync_config(api, st);
                     } else if (rc & 4) != 0 {
                         let dir = (rc >> 8) & 3;
-                        let dr = call_block(api, BLK_DRAWER, CMD_DRAWER_ACT | (dir << 8), st as *const State);
+                        let dr = call_block(
+                            api,
+                            BLK_DRAWER,
+                            CMD_DRAWER_ACT | (dir << 8),
+                            st as *const State,
+                        );
                         if dr == 2 {
                             st.drawer_open = 0;
                             st.prev_view = st.active_view;
@@ -266,17 +294,22 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
                 KRX_EV_MODAL => {
                     if (ev.payload & 0xFF) as u8 == MODAL_RESULT_SHEET_SELECTED {
                         let packed = ((ev.key as u32) << 8) | (((ev.payload >> 8) & 0xFF) << 16);
-                        if call_block(api, BLK_SETTINGS, CMD_SET_SHEET | packed, st as *const State) == 2 {
+                        if call_block(
+                            api,
+                            BLK_SETTINGS,
+                            CMD_SET_SHEET | packed,
+                            st as *const State,
+                        ) == 2
+                        {
                             call_block(api, BLK_HOOKS, CMD_SET_SAVE, st as *const State);
                         }
                         st.prev_view = st.cfg.view_mode.min(VIEW_CARDS);
                         sync_config(api, st);
                         sync_window(api, st);
                         update_status_bar(api, st);
-                        1
-                    } else {
-                        0
                     }
+                    // Always consume modal dismissal so EXIT never cascades out of Home
+                    1
                 }
                 KRX_EV_TICK => tick_animations(api, st),
                 _ => 0,
@@ -292,7 +325,11 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             call_block(
                 api,
                 blk,
-                if blk == BLK_SETTINGS { CMD_SET_RENDER } else { CMD_RENDER },
+                if blk == BLK_SETTINGS {
+                    CMD_SET_RENDER
+                } else {
+                    CMD_RENDER
+                },
                 st as *const State,
             );
             if st.active_view != VIEW_SETTINGS

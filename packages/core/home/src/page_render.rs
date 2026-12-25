@@ -24,7 +24,9 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     let single = u8::from(total_pages == 1);
     let tile_h = 25 + single;
     let anim = effective_anim(st);
-    let hop = i16::from(anim != 0 && st.cfg.icon_bob != 0 && st.pressed == 0 && ((st.tick >> 3) & 1) == 1);
+    let hop = i16::from(
+        anim != 0 && st.cfg.icon_bob != 0 && st.pressed == 0 && ((st.tick >> 3) & 1) == 1,
+    );
     let slide_x = st.page_slide_q4 >> 4;
 
     // 1. Smoothly gliding & width-morphing selection capsule
@@ -82,7 +84,11 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
             }
         }
 
-        let icon_x = if d == GRID_2X2 { tx + 4 } else { tx + ((gw - 16) >> 1) };
+        let icon_x = if d == GRID_2X2 {
+            tx + 4
+        } else {
+            tx + ((gw - 16) >> 1)
+        };
         let icon_y = if d == GRID_2X2 {
             ty + 4 - if is_sel { hop } else { 0 }
         } else {
@@ -91,19 +97,32 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
         api.draw_bitmap_color(icon_x, icon_y, 16, 16, item_icon_16(st, idx), fg);
 
         if st.show_labels != 0 {
-            let lbl = if is_torch && torch_on {
-                b"Torch ON"
+            let raw_lbl = if is_torch && torch_on {
+                b"Torch*"
             } else {
                 item_title(st, idx)
             };
             if d == GRID_2X2 {
-                // Spacious 2x2 Large layout: full-weight title beside icon!
-                api.draw_text(tx + 23, ty + 15, lbl, FONT_MUMATRIX, fg, ALIGN_LEFT);
+                // Spacious 2x2 Large layout: auto-fit font so long titles never overflow tile
+                let font = if raw_lbl.len() <= 6 {
+                    FONT_MUMATRIX
+                } else {
+                    FONT_TOMTHUMB
+                };
+                api.draw_text(
+                    tx + 23,
+                    ty + 15,
+                    subslice(raw_lbl, 0, 9),
+                    font,
+                    fg,
+                    ALIGN_LEFT,
+                );
             } else {
+                let max_ch = if d == GRID_4X2 { 7 } else { 9 };
                 api.draw_text(
                     tx + (gw >> 1),
                     ty + (tile_h as i16) - 2,
-                    lbl,
+                    subslice(raw_lbl, 0, max_ch),
                     FONT_TOMTHUMB,
                     fg,
                     ALIGN_CENTER,
