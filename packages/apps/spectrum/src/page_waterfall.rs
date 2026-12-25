@@ -8,10 +8,7 @@
 
 mod shared;
 
-use kern_sdk::{
-    ALIGN_CENTER, ALIGN_LEFT, ALIGN_RIGHT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable,
-    krx_entry, nth_packed_slice,
-};
+use kern_sdk::{ALIGN_LEFT, COLOR_CLEAR, COLOR_FILL, FONT_TOMTHUMB, KrxApiTable, krx_entry};
 use shared::*;
 
 fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
@@ -47,10 +44,10 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     }
     api.fill_rect(0, 16, 128, 1, COLOR_FILL);
 
-    // 2. Deep 38-row Waterfall (32 ring rows mapped cleanly across y = 17..55)
+    // 2. Deep 38-row Waterfall (supports Down newest-at-top or Up newest-at-bottom)
     let mut dy = 0usize;
     while dy < 38 {
-        let y = 17 + dy;
+        let y = if st.cfg.wf_up != 0 { 54 - dy } else { 17 + dy };
         let r_off = api.udivmod((dy * WF_ROWS) as u32, 38) as usize;
         let ring_r = (st.wf_head as usize) + r_off;
         let mut bin = 0usize;
@@ -103,27 +100,14 @@ fn block_entry(_cmd: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     }
     .clamp(1, 127 - pw as i16);
     api.fill_rect(px, 18, pw, 7, COLOR_FILL);
-    api.draw_text(px + 2, 24, &pbuf[..p], FONT_TOMTHUMB, COLOR_CLEAR, ALIGN_LEFT);
-
-    // 5. Bottom frequency scale & dither mode indicator
-    api.fill_rect(0, 55, 128, 1, COLOR_FILL);
-    let mut sbuf = [0u8; 12];
-    let l1 = fmt_freq_mhz(api, start_hz(st), &mut sbuf);
-    api.draw_text(1, 63, &sbuf[..l1], FONT_TOMTHUMB, COLOR_FILL, ALIGN_LEFT);
     api.draw_text(
-        64,
-        63,
-        nth_packed_slice(DITHER_NAMES, dmode),
+        px + 2,
+        24,
+        &pbuf[..p],
         FONT_TOMTHUMB,
-        COLOR_FILL,
-        ALIGN_CENTER,
+        COLOR_CLEAR,
+        ALIGN_LEFT,
     );
-    let l2 = fmt_freq_mhz(api, start_hz(st) + span_hz(st), &mut sbuf);
-    api.draw_text(127, 63, &sbuf[..l2], FONT_TOMTHUMB, COLOR_FILL, ALIGN_RIGHT);
-
-    if st.view_wipe < 12 {
-        api.fill_rect_dither(0, 8, 128, 56, (16 - st.view_wipe) << 4);
-    }
     0
 }
 

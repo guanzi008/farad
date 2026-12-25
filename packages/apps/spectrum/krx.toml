@@ -31,6 +31,11 @@ blocks = [
     "page_sheets.rs",
     "page_bar.rs",
     "page_status.rs",
+    "page_input.rs",
+    "page_fft.rs",
+    "page_settings2.rs",
+    "page_sheets2.rs",
+    "page_hits.rs",
 ]
 
 [[action]]

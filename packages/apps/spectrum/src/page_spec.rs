@@ -82,7 +82,15 @@ fn render_spectrum_area(api: &KrxApiTable, fb: *mut u8, st: &State, top: usize, 
                 let mut fy = y + 1;
                 while fy <= bot {
                     let dist = fy - y;
-                    let lvl = if dist < 3 { 10u8 } else if dist < 8 { 7u8 } else if dist < 16 { 5u8 } else { 3u8 };
+                    let lvl = if dist < 3 {
+                        10u8
+                    } else if dist < 8 {
+                        7u8
+                    } else if dist < 16 {
+                        5u8
+                    } else {
+                        3u8
+                    };
                     if dither_on(lvl, x, fy, dmode, frame) {
                         unsafe { fb_set(fb, x, fy) };
                     }
@@ -93,6 +101,11 @@ fn render_spectrum_area(api: &KrxApiTable, fb: *mut u8, st: &State, top: usize, 
 
         if st.cfg.peak_mode != PEAK_OFF && pk_y < y {
             unsafe { fb_set(fb, x, pk_y) };
+        }
+        // Optional dotted Baseline Reference overlay
+        if st.ref_valid != 0 && st.cfg.ref_mode == REF_OVERLAY && (x & 1) == 0 {
+            let ry = val_to_y(api, st.ref_trace[b], nf, rng, top, h);
+            unsafe { fb_xor(fb, x, ry) };
         }
         prev_y = y;
         x += 1;
@@ -110,17 +123,6 @@ fn render_spectrum_area(api: &KrxApiTable, fb: *mut u8, st: &State, top: usize, 
             sx += 1;
         }
     }
-
-    let px = ((st.peak_bin as usize) << 1) + 1;
-    let py = val_to_y(api, st.peak_val, nf, rng, top, h);
-    if py >= top + 3 {
-        unsafe {
-            fb_set(fb, px, py - 2);
-            if px > 0 { fb_set(fb, px - 1, py - 3); }
-            fb_set(fb, px, py - 3);
-            if px + 1 < 127 { fb_set(fb, px + 1, py - 3); }
-        }
-    }
 }
 
 fn render_split_waterfall(api: &KrxApiTable, fb: *mut u8, st: &State, split_y: usize) {
@@ -130,7 +132,11 @@ fn render_split_waterfall(api: &KrxApiTable, fb: *mut u8, st: &State, split_y: u
         x += 1;
     }
     let wf_top = split_y + 1;
-    let wf_bot = if st.cfg.show_scale != 0 { 55usize } else { 63usize };
+    let wf_bot = if st.cfg.show_scale != 0 {
+        55usize
+    } else {
+        63usize
+    };
     let wf_h = wf_bot.saturating_sub(wf_top);
     if wf_h == 0 {
         return;
@@ -139,7 +145,11 @@ fn render_split_waterfall(api: &KrxApiTable, fb: *mut u8, st: &State, split_y: u
     let frame = st.frame;
     let mut dy = 0usize;
     while dy < wf_h {
-        let y = wf_top + dy;
+        let y = if st.cfg.wf_up != 0 {
+            wf_bot - 1 - dy
+        } else {
+            wf_top + dy
+        };
         let r_off = if wf_h <= WF_ROWS {
             dy
         } else {

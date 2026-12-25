@@ -77,6 +77,21 @@ fn render_waveform(api: &KrxApiTable, fb: *mut u8, st: &mut State) {
     let mid = 32usize;
     let half_h = 20i32;
 
+    // Left-axis trigger arrow indicator when edge trigger is active
+    if st.cfg.scope_trig != 2 {
+        unsafe {
+            fb_set(fb, 0, mid - 2);
+            fb_set(fb, 0, mid - 1);
+            fb_set(fb, 1, mid - 1);
+            fb_set(fb, 0, mid);
+            fb_set(fb, 1, mid);
+            fb_set(fb, 2, mid);
+            fb_set(fb, 0, mid + 1);
+            fb_set(fb, 1, mid + 1);
+            fb_set(fb, 0, mid + 2);
+        }
+    }
+
     // Dotted oscilloscope graticule (centerline + 4 divisions)
     let mut x = 2usize;
     while x < 126 {
@@ -112,24 +127,34 @@ fn render_waveform(api: &KrxApiTable, fb: *mut u8, st: &mut State) {
         }
     }
 
-    // Auto-gain scaling (keeps quiet audio readable without clipping loud signals)
-    let mut peak = 256i32;
-    let mut k = 0usize;
-    while k < 96 {
-        let a = (st.scope_buf[k] as i32).abs();
-        if a > peak {
-            peak = a;
+    // Configurable Vertical Gain (0=Auto AGC, 1=1x, 2=2x, 3=4x)
+    let mut peak = match st.cfg.scope_gain {
+        1 => 16_384i32,
+        2 => 8_192i32,
+        3 => 4_096i32,
+        _ => {
+            let mut p = 256i32;
+            let mut k = 0usize;
+            while k < 96 {
+                let a = (st.scope_buf[k] as i32).abs();
+                if a > p {
+                    p = a;
+                }
+                k += 1;
+            }
+            p
         }
-        k += 1;
+    };
+    if peak < 64 {
+        peak = 64;
     }
 
-    // Draw CRT Phosphor persistence trail (previous frame dithered at 35%)
-    let dmode = st.cfg.dither_mode;
-    let frame = st.frame;
+    // Draw CRT Phosphor persistence trail (previous frame stippled at ~35%)
+    let frame = st.frame as usize;
     let mut tx = 0usize;
     while tx < 64 {
         let ty = st.scope_trail[tx] as usize;
-        if ty >= top && ty <= bot && dither_on(5, tx << 1, ty, dmode, frame) {
+        if ty >= top && ty <= bot && ((tx + ty + frame) & 1) == 0 {
             unsafe { fb_set(fb, tx << 1, ty) };
         }
         tx += 1;
@@ -160,77 +185,12 @@ fn render_waveform(api: &KrxApiTable, fb: *mut u8, st: &mut State) {
     }
 }
 
-fn render_audio_fft(fb: *mut u8, st: &State) {
-    // 32-band baseband audio spectrum using fast Walsh/Hadamard-like octave energy filterbank
-    // (0 division, 100% Thumb-1 integer math, responsive at 60+ FPS!)
-    let top = 12usize;
-    let bot = 53usize;
-    let h = bot - top;
-    let dmode = st.cfg.dither_mode;
-    let frame = st.frame;
-
-    let mut band = 0usize;
-    while band < 32 {
-        // Compute band energy via integer sine/square correlation at harmonic (band + 1)
-        let mut acc_i = 0i32;
-        let mut acc_q = 0i32;
-        let step = band + 1;
-        let mut n = 0usize;
-        let mut ph = 0usize;
-        while n < 64 {
-            let s = (st.scope_buf[n] as i32) >> 4;
-            let q = (ph >> 4) & 3;
-            match q {
-                0 => {
-                    acc_i += s;
-                    acc_q += s;
-                }
-                1 => {
-                    acc_i -= s;
-                    acc_q += s;
-                }
-                2 => {
-                    acc_i -= s;
-                    acc_q -= s;
-                }
-                _ => {
-                    acc_i += s;
-                    acc_q -= s;
-                }
-            }
-            ph += step;
-            n += 1;
-        }
-        let mag = (acc_i.abs() + acc_q.abs()) >> 7;
-        let bh = (mag as usize).min(h);
-        let x0 = band << 2;
-        let y0 = bot - bh;
-        let mut y = y0;
-        while y <= bot {
-            let lvl = if y == y0 { 15 } else { 9 };
-            let mut dx = 0usize;
-            while dx < 3 {
-                if dither_on(lvl, x0 + dx, y, dmode, frame) {
-                    unsafe { fb_set(fb, x0 + dx, y) };
-                }
-                dx += 1;
-            }
-            y += 1;
-        }
-        band += 1;
-    }
-}
-
 fn render_scope(api: &KrxApiTable, st: &mut State) {
     let fb = api.framebuffer_ptr();
     if fb.is_null() {
         return;
     }
-    if st.cfg.scope_fft != 0 {
-        render_audio_fft(fb, st);
-    } else {
-        render_waveform(api, fb, st);
-    }
+    render_waveform(api, fb, st);
 
     // Top-left live frequency & peak pill
     let mut buf = [0u8; 16];
@@ -244,7 +204,16 @@ fn render_scope(api: &KrxApiTable, st: &mut State) {
 
     // Native Farad Key-Badge Soft Bar (y = 56..63)
     api.fill_rect(0, 55, 128, 1, COLOR_FILL);
-    api.draw_key_badge(2, 57, b"OK", if st.cfg.scope_fft != 0 { b"Wave" } else { b"FFT" });
+    api.draw_key_badge(
+        2,
+        57,
+        b"OK",
+        if st.cfg.scope_fft != 0 {
+            b"Wave"
+        } else {
+            b"FFT"
+        },
+    );
     api.draw_key_badge(46, 57, b"*", b"View");
     api.draw_key_badge(86, 57, b"#", b"Menu");
 
