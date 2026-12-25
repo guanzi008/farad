@@ -1,36 +1,35 @@
-//! Farad Dual-Mode Home Launcher (`/apps/home.pkg`, P1 Paged).
-//!
-//! Externalizes the rich 3x2 16x16 Grid + List Home Launcher onto 2 MiB SPI Flash
-//! (`0 B` resident ROM overhead), leaving only a minimal failsafe Home in internal Flash.
+//! Farad Animated Home Shell (`/apps/home.pkg`, P1 Paged Root Router).
 #![no_std]
 #![no_main]
 
 mod shared;
 
 use kern_sdk::{
-    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT, KRX_OP_RENDER,
-    KRX_OP_START, KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE, KrxApiTable,
-    KrxEvent, KrxStatusBar, Op, key, krx_entry, prop, sub,
+    KRX_EV_ENCODER, KRX_EV_KEY, KRX_EV_MODAL, KRX_EV_TICK, KRX_OP_EVENT, KRX_OP_EXIT,
+    KRX_OP_RENDER, KRX_OP_START, KRX_STATUS_CUSTOM_TITLE, KRX_STATUS_DIVIDER, KRX_STATUS_VISIBLE,
+    KrxApiTable, KrxEvent, KrxStatusBar, MODAL_RESULT_SHEET_SELECTED, Op, krx_entry, prop, sub,
 };
 use shared::*;
 
 static mut STATE: core::mem::MaybeUninit<State> = core::mem::MaybeUninit::uninit();
 
 #[inline(never)]
-fn call_block(api: &KrxApiTable, blk: usize, cmd: u32, st: *const State) {
+fn call_block(api: &KrxApiTable, blk: usize, cmd: u32, st: *const State) -> u32 {
     let addr = api.call_op(Op::ProcExec, sub::proc_exec::PAGED_FAULT as usize, blk, 0);
     if addr != 0 {
         let f: extern "C" fn(u32, &KrxApiTable, *const ()) -> u32 =
             unsafe { core::mem::transmute(addr) };
-        let _ = f(cmd, api, st as *const ());
+        f(cmd, api, st as *const ())
+    } else {
+        0
     }
 }
 
 fn sync_config(api: &KrxApiTable, st: &mut State) {
-    st.is_list = u8::from(api.prop_get(prop::LAUNCHER_STYLE) != 0);
     st.show_nums = u8::from(api.prop_get(prop::SHOW_NUMBERS) != 0);
     st.show_labels = u8::from(api.prop_get(prop::SHOW_LABELS) != 0);
-    st.nav_layout = api.prop_get(prop::NAV_LAYOUT) as u8;
+    st.nav_layout = api.prop_get(prop::NAV_LAYOUT);
+    st.ui_anim = api.prop_get(prop::UI_ANIMATIONS);
 }
 
 fn sync_window(api: &KrxApiTable, st: &mut State) {
@@ -43,162 +42,145 @@ fn sync_window(api: &KrxApiTable, st: &mut State) {
     } else if st.sel >= st.top + 4 {
         st.top = st.sel - 3;
     }
-    let vis_lo = if st.is_list != 0 {
-        st.top
-    } else {
-        div6(st.sel) * 6
+    let per_page = grid_per_page(st.cfg.grid_density);
+    let vis_lo = match st.active_view {
+        VIEW_LIST => st.top,
+        VIEW_CARDS => st.sel.saturating_sub(1),
+        _ => grid_page_of(st.sel, st.cfg.grid_density) * per_page,
     };
     let app_lo = vis_lo.saturating_sub(2);
     let win_end = st.win_start.saturating_add(st.win_len as u16);
+    let need_end = app_lo.saturating_add(per_page).min(st.total_apps);
     if st.dirty_scan != 0
-        || (st.total_apps > MAX_WIN as u16
-            && (app_lo < st.win_start || app_lo.saturating_add(6).min(st.total_apps) > win_end))
+        || (st.total_apps > MAX_WIN as u16 && (app_lo < st.win_start || need_end > win_end))
     {
         st.win_start = app_lo;
         call_block(api, BLK_SCAN, CMD_SCAN_WIN, st as *const State);
     }
 }
 
-fn step(api: &KrxApiTable, st: &mut State, delta: i16) {
-    let total = total_len(st) as i16;
-    if total == 0 {
-        return;
+fn target_sel_rect(st: &State) -> (i16, i16, i16) {
+    if st.active_view == VIEW_LIST {
+        let row = st.sel.saturating_sub(st.top).min(3) as i16;
+        (2 << 4, (9 + row * 13) << 4, 122 << 4)
+    } else {
+        let (gx, gy, gw) = grid_tile_rect(st, st.sel);
+        (gx << 4, gy << 4, gw << 4)
     }
-    let mut next = (st.sel as i16) + delta;
-    while next < 0 {
-        next += total;
-    }
-    while next >= total {
-        next -= total;
-    }
-    st.sel = next as u16;
-    sync_window(api, st);
 }
 
-fn launch_selected(api: &KrxApiTable, st: &State, idx: u16) {
-    let total = total_len(st);
-    if idx == 0 {
-        api.launch_pkg(b"/apps/vfo.pkg");
-    } else if idx == 1 {
-        api.launch_pkg(b"/apps/settings.pkg");
-    } else if idx + 1 == total {
-        let _ = api.prop_set(prop::FLASHLIGHT, 2);
-    } else {
-        let app_i = idx - 2;
-        if app_i >= st.win_start && ((app_i - st.win_start) as usize) < (st.win_len as usize) {
-            let fnm = cstr(&st.items[(app_i - st.win_start) as usize].file);
-            let mut pbuf = [0u8; 32];
-            let p = copy_bytes(&mut pbuf, 0, b"/apps/");
-            let end = copy_bytes(&mut pbuf, p, fnm);
-            api.launch_pkg(subslice(&pbuf, 0, end));
+fn snap_anim(st: &mut State) {
+    let (tx, ty, tw) = target_sel_rect(st);
+    st.sel_x_q4 = tx;
+    st.sel_y_q4 = ty;
+    st.sel_w_q4 = tw;
+    st.page_slide_q4 = 0;
+    st.drawer_y_q4 = if st.drawer_open != 0 { DRAWER_OPEN_Y } else { DRAWER_HIDDEN_Y };
+    st.drawer_pill_q4 = ((st.drawer_sel.saturating_sub(st.drawer_top) as i16) * 10) << 4;
+}
+
+fn tick_animations(api: &KrxApiTable, st: &mut State) -> u32 {
+    st.tick = st.tick.wrapping_add(1);
+    let mut animating = false;
+    let anim = effective_anim(st);
+
+    if (st.tick & 7) == 0 {
+        let rf = u8::from(api.prop_get(prop::RF_CARRIER) != 0);
+        if rf != st.rf_active {
+            st.rf_active = rf;
+            animating = true;
         }
     }
+    if st.intro_prog < 16 {
+        let inc = if anim <= 1 { 4 } else { 2 };
+        st.intro_prog = st.intro_prog.saturating_add(inc).min(16);
+        animating = true;
+    }
+
+    if st.active_view == VIEW_SETTINGS {
+        let d = st.set_target_y - st.set_scroll_y;
+        if d != 0 {
+            st.set_scroll_y += if d > 0 { (d + 1) >> 1 } else { (d - 1) >> 1 };
+            animating = true;
+        }
+    } else {
+        let (tx, ty, tw) = target_sel_rect(st);
+        let nx = ease_q4(st.sel_x_q4, tx, anim);
+        let ny = ease_q4(st.sel_y_q4, ty, anim);
+        let nw = ease_q4(st.sel_w_q4, tw, anim);
+        if nx != st.sel_x_q4 || ny != st.sel_y_q4 || nw != st.sel_w_q4 {
+            st.sel_x_q4 = nx;
+            st.sel_y_q4 = ny;
+            st.sel_w_q4 = nw;
+            animating = true;
+        }
+        if st.page_slide_q4 != 0 {
+            st.page_slide_q4 = ease_q4(st.page_slide_q4, 0, anim);
+            animating = true;
+        }
+    }
+
+    let tgt_dy = if st.drawer_open != 0 { DRAWER_OPEN_Y } else { DRAWER_HIDDEN_Y };
+    let ndy = ease_q4(st.drawer_y_q4, tgt_dy, anim);
+    if ndy != st.drawer_y_q4 {
+        st.drawer_y_q4 = ndy;
+        animating = true;
+    }
+    let tgt_dp = ((st.drawer_sel.saturating_sub(st.drawer_top) as i16) * 10) << 4;
+    let ndp = ease_q4(st.drawer_pill_q4, tgt_dp, anim);
+    if ndp != st.drawer_pill_q4 {
+        st.drawer_pill_q4 = ndp;
+        animating = true;
+    }
+
+    if animating || (anim != 0 && st.cfg.icon_bob != 0 && (st.tick & 7) == 0 && st.active_view != VIEW_LIST) {
+        1
+    } else {
+        0
+    }
 }
 
+#[inline(never)]
 fn update_status_bar(api: &KrxApiTable, st: &State) {
     let mut sb = [0u8; 64];
     sb[0] = KRX_STATUS_VISIBLE | KRX_STATUS_DIVIDER | KRX_STATUS_CUSTOM_TITLE;
-    sb[12] = b'H';
-    sb[13] = b'o';
-    sb[14] = b'm';
-    sb[15] = b'e';
-    sb[16] = b' ';
-    let total = total_len(st);
-    let (a, b) = if st.is_list != 0 {
-        (st.sel + 1, total)
+    if st.active_view == VIEW_SETTINGS {
+        let _ = copy_bytes(&mut sb, 12, b"Home Settings");
+        unsafe { api.set_status_bar(&*(sb.as_ptr() as *const KrxStatusBar)) };
+        return;
+    }
+    let prefix: &[u8] = if st.drawer_open != 0 {
+        b"Quick Controls"
+    } else if st.active_view == VIEW_CARDS {
+        b"Apps "
     } else {
-        (div6(st.sel) + 1, div6(total + 5).max(1))
+        b"Home "
     };
-    let mut p = 17usize;
-    let mut v = a;
-    let mut pass = 0u8;
-    unsafe {
-        let sp = sb.as_mut_ptr();
-        while pass < 2 {
-            let mut t = 0u8;
-            while v >= 10 {
-                v -= 10;
-                t += 1;
+    let mut p = copy_bytes(&mut sb, 12, prefix);
+    if st.drawer_open == 0 {
+        let total = total_len(st);
+        let d = st.cfg.grid_density;
+        let per = grid_per_page(d);
+        let (a, b) = if st.active_view != VIEW_GRID {
+            (st.sel + 1, total)
+        } else {
+            (grid_page_of(st.sel, d) + 1, grid_page_of(total + per - 1, d).max(1))
+        };
+        let mut v = a;
+        let mut pass = 0u8;
+        unsafe {
+            let sp = sb.as_mut_ptr();
+            while pass < 2 {
+                let mut t = 0u8;
+                while v >= 10 { v -= 10; t += 1; }
+                if t > 0 { *sp.add(p) = b'0' + t; p += 1; }
+                *sp.add(p) = b'0' + (v as u8); p += 1;
+                if pass == 0 { *sp.add(p) = b'/'; p += 1; v = b; }
+                pass += 1;
             }
-            if t > 0 {
-                *sp.add(p) = b'0' + t;
-                p += 1;
-            }
-            *sp.add(p) = b'0' + (v as u8);
-            p += 1;
-            if pass == 0 {
-                *sp.add(p) = b'/';
-                p += 1;
-                v = b;
-            }
-            pass += 1;
         }
     }
     unsafe { api.set_status_bar(&*(sb.as_ptr() as *const KrxStatusBar)) };
-}
-
-fn on_key(api: &KrxApiTable, st: &mut State, k: u8, state: u32) -> u32 {
-    if state == key::STATE_RELEASED {
-        if st.pressed != 0 && (k == key::MENU || k == key::KEY5) {
-            st.pressed = 0;
-            launch_selected(api, st, st.sel);
-            return 1;
-        }
-        return 0;
-    }
-    if state == key::STATE_HELD && (k == key::MENU || k == key::KEY5) {
-        st.pressed = 0;
-        let total = total_len(st);
-        let dir_off = if st.sel == 0 {
-            st.vfo_dir_off
-        } else if st.sel == 1 {
-            st.settings_dir_off
-        } else if st.sel + 1 < total {
-            let app_i = st.sel - 2;
-            if app_i >= st.win_start && ((app_i - st.win_start) as usize) < (st.win_len as usize) {
-                st.items[(app_i - st.win_start) as usize].dir_off
-            } else {
-                u16::MAX
-            }
-        } else {
-            u16::MAX
-        };
-        if dir_off != u16::MAX {
-            api.launch_pkg_arg(b"/apps/pkgman.mod", (dir_off as usize) | 0x8000_0000);
-        } else {
-            api.show_toast(b"Built-in OS App", 1200);
-        }
-        return 1;
-    }
-    if state != key::STATE_PRESSED {
-        return 0;
-    }
-    match k {
-        key::UP => step(api, st, if st.is_list == 0 && st.nav_layout != 0 { -3 } else { -1 }),
-        key::DOWN => step(api, st, if st.is_list == 0 && st.nav_layout != 0 { 3 } else { 1 }),
-        key::KEY2 => step(api, st, if st.is_list == 0 { -3 } else { -1 }),
-        key::KEY8 => step(api, st, if st.is_list == 0 { 3 } else { 1 }),
-        key::KEY4 => step(api, st, -1),
-        key::KEY6 => step(api, st, 1),
-        key::KEY7 => step(api, st, if st.is_list == 0 { -6 } else { -4 }),
-        key::KEY9 => step(api, st, if st.is_list == 0 { 6 } else { 4 }),
-        key::EXIT if st.sel != 0 => {
-            st.sel = 0;
-            sync_window(api, st);
-        }
-        key::MENU | key::KEY5 => st.pressed = 1,
-        key::STAR => {
-            st.is_list = u8::from(st.is_list == 0);
-            let _ = api.pref_set(prop::LAUNCHER_STYLE, st.is_list);
-            sync_window(api, st);
-        }
-        key::KEY0 => {
-            let _ = api.prop_set(prop::FLASHLIGHT, 2);
-        }
-        _ => return 0,
-    }
-    update_status_bar(api, st);
-    1
 }
 
 fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
@@ -206,35 +188,118 @@ fn app_entry(op: u32, api: &KrxApiTable, param: *const ()) -> u32 {
     match op {
         KRX_OP_START => {
             sync_config(api, st);
+            call_block(api, BLK_HOOKS, CMD_SET_LOAD, st as *const State);
             st.dirty_scan = 1;
             st.pressed = 0;
+            st.drawer_open = 0;
+            st.drawer_sel = 0;
+            st.drawer_top = 0;
+            st.drawer_y_q4 = DRAWER_HIDDEN_Y;
+            st.drawer_pill_q4 = 0;
+            st.set_sel = 0;
+            st.set_scroll_y = 0;
+            st.set_target_y = 0;
+            st.enc_streak = 0;
+            if ((param as usize) & 0xFF) == 1 {
+                st.launched_from_hook = 1;
+                st.active_view = VIEW_SETTINGS;
+                st.prev_view = st.cfg.view_mode.min(VIEW_CARDS);
+            } else {
+                st.launched_from_hook = 0;
+                st.active_view = st.cfg.view_mode.min(VIEW_CARDS);
+                st.prev_view = st.active_view;
+            }
+            st.intro_prog = if effective_anim(st) != 0 { 0 } else { 16 };
             sync_window(api, st);
+            snap_anim(st);
+            st.last_page = grid_page_of(st.sel, st.cfg.grid_density);
             update_status_bar(api, st);
             0
         }
         KRX_OP_EVENT => {
             let ev = unsafe { &*(param as *const KrxEvent) };
             match ev.kind {
-                KRX_EV_KEY => on_key(api, st, ev.key, ev.payload),
-                KRX_EV_ENCODER => {
-                    let d = (ev.payload as i32).clamp(-6, 6) as i16;
-                    if d != 0 {
-                        step(api, st, d);
+                KRX_EV_KEY => {
+                    let cmd = CMD_OPS_KEY | ((ev.key as u32) << 8) | ((ev.payload & 0xFF) << 16);
+                    let rc = call_block(api, BLK_OPS, cmd, st as *const State);
+                    if (rc & 2) != 0 {
+                        let sr = call_block(api, BLK_SETTINGS, CMD_SET_ACT, st as *const State);
+                        if sr == 2 {
+                            call_block(api, BLK_HOOKS, CMD_SET_SAVE, st as *const State);
+                        } else if sr == 3 {
+                            call_block(api, BLK_HOOKS, CMD_SET_RESET, st as *const State);
+                        }
+                        sync_config(api, st);
+                    } else if (rc & 4) != 0 {
+                        let dir = (rc >> 8) & 3;
+                        let dr = call_block(api, BLK_DRAWER, CMD_DRAWER_ACT | (dir << 8), st as *const State);
+                        if dr == 2 {
+                            st.drawer_open = 0;
+                            st.prev_view = st.active_view;
+                            st.active_view = VIEW_SETTINGS;
+                        }
+                        sync_config(api, st);
+                    }
+                    if (rc & 1) != 0 {
+                        sync_window(api, st);
+                        if (rc & 8) != 0 {
+                            snap_anim(st);
+                        }
                         update_status_bar(api, st);
                         1
                     } else {
                         0
                     }
                 }
-                KRX_EV_TICK => {
-                    st.tick = st.tick.wrapping_add(1);
-                    u32::from(st.is_list == 0 && (st.tick & 7) == 0)
+                KRX_EV_ENCODER => {
+                    let raw = (ev.payload as i32).clamp(-6, 6);
+                    if raw != 0 {
+                        let cmd = CMD_OPS_ENC | (((raw as i8) as u8 as u32) << 8);
+                        let _ = call_block(api, BLK_OPS, cmd, st as *const State);
+                        sync_window(api, st);
+                        update_status_bar(api, st);
+                        1
+                    } else {
+                        0
+                    }
                 }
+                KRX_EV_MODAL => {
+                    if (ev.payload & 0xFF) as u8 == MODAL_RESULT_SHEET_SELECTED {
+                        let packed = ((ev.key as u32) << 8) | (((ev.payload >> 8) & 0xFF) << 16);
+                        if call_block(api, BLK_SETTINGS, CMD_SET_SHEET | packed, st as *const State) == 2 {
+                            call_block(api, BLK_HOOKS, CMD_SET_SAVE, st as *const State);
+                        }
+                        st.prev_view = st.cfg.view_mode.min(VIEW_CARDS);
+                        sync_config(api, st);
+                        sync_window(api, st);
+                        update_status_bar(api, st);
+                        1
+                    } else {
+                        0
+                    }
+                }
+                KRX_EV_TICK => tick_animations(api, st),
                 _ => 0,
             }
         }
         KRX_OP_RENDER => {
-            call_block(api, BLK_RENDER, CMD_RENDER, st as *const State);
+            let blk = match st.active_view {
+                VIEW_LIST => BLK_LIST,
+                VIEW_CARDS => BLK_SPOTLIGHT,
+                VIEW_SETTINGS => BLK_SETTINGS,
+                _ => BLK_GRID,
+            };
+            call_block(
+                api,
+                blk,
+                if blk == BLK_SETTINGS { CMD_SET_RENDER } else { CMD_RENDER },
+                st as *const State,
+            );
+            if st.active_view != VIEW_SETTINGS
+                && (st.drawer_open != 0 || st.drawer_y_q4 < DRAWER_HIDDEN_Y)
+            {
+                call_block(api, BLK_DRAWER, CMD_DRAWER_RENDER, st as *const State);
+            }
             0
         }
         KRX_OP_EXIT => 0,

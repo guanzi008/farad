@@ -1,0 +1,87 @@
+name = "Spectrum"
+output = "spectrum.pkg"
+author = "FARAD-APP"
+type = "app"
+runtime = "paged"
+page_size = 2048
+cache_blocks = 0
+root_max = 4096
+icon = "SIGNAL"
+caps = [
+    "DISPLAY_DIRECT",
+    "KEYPAD",
+    "RADIO_RX",
+    "AUDIO_OUTPUT",
+    "PREFERENCES",
+    "STORAGE_READ",
+    "STORAGE_WRITE",
+    "TASK_CONTROL",
+]
+root = "main.rs"
+blocks = [
+    "page_sweep.rs",
+    "page_spec.rs",
+    "page_hud.rs",
+    "page_waterfall.rs",
+    "page_scope.rs",
+    "page_menu.rs",
+    "page_settings.rs",
+    "page_cfg.rs",
+    "page_io.rs",
+    "page_sheets.rs",
+    "page_bar.rs",
+    "page_status.rs",
+]
+
+[[action]]
+id = 1
+scope = ["SHORTCUT", "DRAWER"]
+label = "Spectrum"
+
+[[action]]
+scope = ["HOOK"]
+hook = "settings.radio"
+flags = 1
+label = "Spectrum & Scope"
+
+[[action]]
+scope = ["HOOK"]
+hook = "vfo.menu"
+flags = 0
+label = "Spectrum"
+
+[[action]]
+scope = ["HOOK"]
+hook = "home.quick"
+flags = 0
+label = "Spectrum"
+
+icon_8 = """
+....#...
+....#...
+..#.#...
+..#.#.#.
+#.#.###.
+########
+#.#.##.#
+.#.#..#.
+"""
+
+icon_16 = """
+................
+.......##.......
+.......##.......
+......####......
+...#..####......
+...##.####..#...
+..###.#####.##..
+.##############.
+.##############.
+................
+.##..####..##...
+..#..#####..#...
+.###..###..###..
+..##..####..##..
+.#....####....#.
+................
+"""

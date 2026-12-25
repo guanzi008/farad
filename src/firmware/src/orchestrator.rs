@@ -335,13 +335,17 @@ impl Orchestrator {
 
     fn return_to_home(&mut self) {
         #[cfg(all(not(test), feature = "filesystem", feature = "krx_native"))]
-        if !crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg")
-            && crate::services::storage_mut()
+        {
+            if crate::runtime::native_runner::active_pkg_matches("/apps/home.pkg") {
+                return;
+            }
+            if crate::services::storage_mut()
                 .file_size("/apps/home.pkg")
                 .is_ok()
-            && launch_krx_shortcut("/apps/home.pkg")
-        {
-            return;
+                && launch_krx_shortcut("/apps/home.pkg")
+            {
+                return;
+            }
         }
         self.switch_app_internal(APP_ID_LAUNCHER, false);
     }
@@ -599,6 +603,22 @@ impl Orchestrator {
     }
 
     fn filter_hotkeys_and_system(&mut self, event: &Event) -> FilterFlow {
+        #[cfg(all(feature = "krx_native", not(test)))]
+        if let Event::Key { code, state } = *event
+            && code != KeyCode::Ptt
+        {
+            let op = (code as u32)
+                | ((state as u32) << 8)
+                | (u32::from(self.lock_mgr.is_f_active) << 16);
+            if crate::runtime::syscall::service::dispatch_kernel_hook(
+                ::abi::hook::INPUT_FILTER,
+                op,
+                core::ptr::null(),
+            ) == Some(1)
+            {
+                return FilterFlow::Stop(true);
+            }
+        }
         if let Event::Key {
             code,
             state: KeyState::Pressed,
@@ -782,7 +802,10 @@ impl Orchestrator {
     #[inline(never)]
     fn handle_fault_modal_result(&mut self, is_confirmed: bool) {
         #[cfg(feature = "krx_native")]
+        let mut faulted_home = false;
+        #[cfg(feature = "krx_native")]
         if let Some(pkg) = crate::runtime::fault::fault_pkg_path() {
+            faulted_home = pkg == "/apps/home.pkg";
             let retried = is_confirmed && launch_krx_shortcut_arg(pkg, 0);
             crate::runtime::fault::clear_fault_pkg();
             if retried {
@@ -791,6 +814,11 @@ impl Orchestrator {
         }
         #[cfg(not(feature = "krx_native"))]
         let _ = is_confirmed;
+        #[cfg(feature = "krx_native")]
+        if !faulted_home {
+            self.return_to_home();
+            return;
+        }
         self.switch_app_internal(APP_ID_LAUNCHER, false);
     }
 

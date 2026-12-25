@@ -4,13 +4,14 @@ author = "FARAD-OS"
 runtime = "paged"
 page_size = 2048
 cache_blocks = 0
-root_max = 2816
+root_max = 4096
 icon = "HOME"
 caps = [
     "DISPLAY_DIRECT",
     "KEYPAD",
     "PREFERENCES",
     "STORAGE_READ",
+    "STORAGE_WRITE",
     "TASK_CONTROL",
     "AUDIO_OUTPUT",
     "RADIO_RX",
@@ -19,7 +20,19 @@ root = "main.rs"
 blocks = [
     "page_scan.rs",
     "page_render.rs",
+    "page_list.rs",
+    "page_spotlight.rs",
+    "page_drawer.rs",
+    "page_settings.rs",
+    "page_ops.rs",
+    "page_hooks.rs",
 ]
+
+[[action]]
+scope = ["HOOK"]
+hook = "settings.apps"
+flags = 1
+label = "Home Shell"
 
 icon_8 = """
 ...##...
