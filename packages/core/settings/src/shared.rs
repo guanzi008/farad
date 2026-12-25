@@ -36,6 +36,7 @@ pub const VIEW_SC_PICK: u8 = 5;
 pub const VIEW_RGB: u8 = 6;
 pub const VIEW_RGB_CUSTOM: u8 = 7;
 pub const VIEW_EQ: u8 = 8;
+pub const VIEW_EQ_CUSTOM: u8 = 9;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
 pub const CAT_COUNT: u8 = 13;
@@ -65,24 +66,24 @@ pub const CAT_NAMES: &[u8] =
     b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0Calibration\0System\0Security\0Information\0USB\0\0Bluetooth\0Radio\0";
 pub const CAT_SLICES: [(u8, u8); 12] = [
     (0, 6),  // Display
-    (6, 6),  // Audio
-    (12, 7), // Buttons (Shortcuts, Auto Lock, PTT Mode, Nav Layout, F-Key Drawer, Sticky F-Key, Hold & Repeat)
+    (6, 11), // Audio (Volume, Mic, Equalizer, AF Filter, Compander, STE, Key Tones, Beep Vol, Alert, Roger, Chime)
+    (17, 7), // Buttons (Shortcuts, Auto Lock, PTT Mode, Nav Layout, F-Key Drawer, Sticky F-Key, Hold & Repeat)
     (0, 0),  // Battery     (direct hook "settings.battery" -> power.mod)
     (0, 0),  // Storage     (direct hook "settings.storage" -> storage.mod)
-    (19, 5), // Device
-    (24, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
+    (24, 5), // Device
+    (29, 5), // Apps        (dynamic "Packages" FIRST + Home Style, Startup App, Key Badges, App Titles, Runtime)
     (0, 0),  // Language    (direct sheet)
     (0, 0),  // Calibration (direct hook "settings.calibration" -> calib.mod)
-    (29, 8), // System      (Date & Time, USB, Bluetooth, CPU Clock, UART Baud, TX Lock, Reset, Restart + "settings.system" hooks)
-    (37, 5), // Security
+    (34, 8), // System      (Date & Time, USB, Bluetooth, CPU Clock, UART Baud, TX Lock, Reset, Restart + "settings.system" hooks)
+    (42, 5), // Security
     (0, 0),  // Information (direct hook "settings.info" -> sysinfo.pkg, ALWAYS LAST)
 ];
 pub const SUB_SLICES: [(u8, u8); 5] = [
     (0, 3),  // Boot Splash
-    (3, 5),  // Display Tweaks (+ Backlight Color RGB, Animations speed picker)
-    (8, 7),  // Equalizer (Preset, Custom EQ, AF Filter, Compander, Squelch Tail, Beep Vol, Alert Tones)
-    (15, 3), // Hold & Repeat (Hold Delay, Repeat Rate, Fast Scroll)
-    (18, 6), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap)
+    (3, 5),  // Display Effects (+ Backlight Color RGB, Animations speed picker)
+    (0, 0),  // (unused — Equalizer uses dedicated PAGE_EQ)
+    (8, 3),  // Hold & Repeat (Hold Delay, Repeat Rate, Fast Scroll)
+    (11, 6), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap)
 ];
 pub const SUB_TITLES: &[u8] =
     b"Boot Splash\0Display Effects\0Equalizer\0Hold & Repeat\0Runtime\0";
@@ -241,9 +242,11 @@ pub const CMD_RGB_CONFIRM: u8 = 4;
 pub const CMD_RGB_ADJUST: u8 = 5;
 pub const CMD_RGB_BACK: u8 = 6;
 
-// Page 13: 4-Band Custom Graphic Equalizer Faders (shares CMD_RGB_{OPEN,RENDER,CONFIRM,BACK} IDs)
+// Page 13: Equalizer Presets & 4-Band Custom Graphic EQ (mirrors CMD_RGB_* IDs)
 pub const CMD_EQ_OPEN: u8 = CMD_RGB_OPEN;
 pub const CMD_EQ_RENDER: u8 = CMD_RGB_RENDER;
+pub const CMD_EQ_RENDER_CUSTOM: u8 = CMD_RGB_RENDER_CUSTOM;
+pub const CMD_EQ_PREVIEW: u8 = CMD_RGB_PREVIEW;
 pub const CMD_EQ_CONFIRM: u8 = CMD_RGB_CONFIRM;
 pub const CMD_EQ_BACK: u8 = CMD_RGB_BACK;
 

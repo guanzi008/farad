@@ -44,11 +44,16 @@ const SPECS: &[ItemSpec] = &[
     ItemSpec::number("Contrast", prop::CONTRAST, UNIT_PCT),
     ItemSpec::action("Display Effects", ACT_SUB_DISP_TWEAKS),
     ItemSpec::action("Boot Splash", ACT_SUB_SPLASH),
-    // Audio (6..12) — Startup Chime last so `settings.splash` hook can gate it cleanly via slice_count
+    // Audio (6..17) — Startup Chime last so `settings.splash` hook can gate it cleanly via slice_count
     ItemSpec::number("Volume", prop::VOLUME, UNIT_RAW),
     ItemSpec::number("Mic Gain", prop::MIC_GAIN, UNIT_DB),
-    ItemSpec::action("Equalizer", ACT_SUB_AUDIO_TWEAKS),
+    ItemSpec::action("Equalizer", ACT_EQ_CUSTOM),
+    ItemSpec::choice("AF Filter", prop::AUDIO_FILTER, CH_AF_FILTER),
+    ItemSpec::choice("Compander", prop::AUDIO_COMPANDER, CH_COMPANDER),
+    ItemSpec::choice("Squelch Tail", prop::SQUELCH_TAIL, CH_SQL_TAIL),
     ItemSpec::choice("Key Tones", prop::KEY_BEEP, CH_KEY_BEEP),
+    ItemSpec::number("Beep Volume", prop::BEEP_GAIN, UNIT_RAW),
+    ItemSpec::toggle("Alert Tones", prop::VOICE_PROMPT),
     ItemSpec::action("Roger Tone", ACT_ASSET_ROGER),
     ItemSpec::action("Startup Chime", ACT_ASSET_JINGLE),
     // Buttons (12..19)
@@ -129,8 +134,8 @@ const LABELS: [u8; LABELS_LEN] = {
     buf
 };
 
-const NUM_BOUNDS: [[u8; 4]; 5] = {
-    let mut out = [[0u8; 4]; 5];
+const NUM_BOUNDS: [[u8; 4]; 6] = {
+    let mut out = [[0u8; 4]; 6];
     let mut k = 0usize;
     let mut i = 0usize;
     while i < ITEM_COUNT {
@@ -144,7 +149,7 @@ const NUM_BOUNDS: [[u8; 4]; 5] = {
         }
         i += 1;
     }
-    assert!(k == 5);
+    assert!(k == 6);
     out
 };
 

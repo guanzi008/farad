@@ -35,6 +35,7 @@ const CAT_ICONS: [u8; 16] = [
 
 static mut STATE: core::mem::MaybeUninit<SharedState> = core::mem::MaybeUninit::uninit();
 
+#[inline(never)]
 fn cur_count(st: &SharedState) -> u8 {
     match st.view {
         VIEW_HOME => st.visible_cats(),
@@ -45,11 +46,13 @@ fn cur_count(st: &SharedState) -> u8 {
         VIEW_SC_PICK => st.sc_target_count,
         VIEW_RGB => 8,
         VIEW_RGB_CUSTOM => 3,
-        VIEW_EQ => 4,
+        VIEW_EQ => 6,
+        VIEW_EQ_CUSTOM => 4,
         _ => 0,
     }
 }
 
+#[inline(never)]
 fn key_dir(k: u8, nav: u8, editing: bool) -> i8 {
     // Left / Right (nav == 0, UV-K1): UP=◀ (-1), DOWN=▶ (+1) for both lists and editing.
     // Up / Down (nav != 0, UV-K5): UP=▲ (-1 in list, +1 when editing), DOWN=▼ (+1 in list, -1 when editing).
@@ -91,8 +94,9 @@ fn step_dir(api: &KrxApiTable, st: &mut SharedState, dir: i8) {
     };
     *s = next;
     scroll_adjust(st, next, total, anim);
-    if st.view == VIEW_RGB {
-        run_page(api, PAGE_RGB, st, CMD_RGB_PREVIEW, 0);
+    if st.view == VIEW_RGB || st.view == VIEW_EQ {
+        let pg = if st.view == VIEW_EQ { PAGE_EQ } else { PAGE_RGB };
+        run_page(api, pg, st, CMD_RGB_PREVIEW, 0);
     }
 }
 
@@ -239,7 +243,7 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
         finish_list_frame(api, st.cur_y, count);
     } else {
         // Table-driven subview render dispatch `(page_id, cmd)`
-        const VIEW_PAGES: [(u8, u8); 8] = [
+        const VIEW_PAGES: [(u8, u8); 9] = [
             (PAGE_CAT_RENDER, CMD_CAT_RENDER),
             (PAGE_SUB_RENDER, CMD_CAT_RENDER),
             (PAGE_SC_RENDER, CMD_SC_RENDER),
@@ -248,27 +252,22 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
             (PAGE_RGB, CMD_RGB_RENDER),
             (PAGE_RGB, CMD_RGB_RENDER_CUSTOM),
             (PAGE_EQ, CMD_EQ_RENDER),
+            (PAGE_EQ, CMD_EQ_RENDER_CUSTOM),
         ];
-        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(7)) };
-        if v == VIEW_CATEGORY {
-            const HOOK_CAT_MASK: u16 =
-                (1 << 0) | (1 << 6) | (1 << 9) | (1 << 12) | (1 << 14) | (1 << 15);
-            if (HOOK_CAT_MASK & (1u16 << (st.cat_idx & 15))) != 0 {
-                let h_slot = if st.cat_idx == 6 {
-                    st.top_row
-                } else {
-                    st.top_row.saturating_sub(st.slice_count)
-                };
-                if st.hook_win_cat == st.cat_idx && st.hook_count > HOOK_WIN as u8 {
-                    let new_base = h_slot.min(st.hook_count - HOOK_WIN as u8);
-                    if new_base != st.hook_win_base {
-                        run_page(api, PAGE_HOOKS, st, 0, new_base);
-                    }
-                }
+        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(8)) };
+        if v == VIEW_CATEGORY && st.hook_win_cat == st.cat_idx && st.hook_count > HOOK_WIN as u8 {
+            let h_slot = if st.cat_idx == 6 {
+                st.top_row
+            } else {
+                st.top_row.saturating_sub(st.slice_count)
+            };
+            let new_base = h_slot.min(st.hook_count - HOOK_WIN as u8);
+            if new_base != st.hook_win_base {
+                run_page(api, PAGE_HOOKS, st, 0, new_base);
             }
         }
         run_page(api, pg, st, cmd, 0);
-        if v != VIEW_EQ {
+        if v != VIEW_EQ_CUSTOM {
             finish_list_frame(api, st.cur_y, cur_count(st));
         }
     }

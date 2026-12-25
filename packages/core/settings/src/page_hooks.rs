@@ -27,7 +27,7 @@ const CAT_HOOK_IDS: [u16; 16] = [
     hook_id(b"settings.usb"),
     hook_id(b"settings.time"),
     hook_id(b"settings.bluetooth"),
-    hook_id(b"settings.splash"),
+    hook_id(b"settings.radio"),
 ];
 
 #[inline(always)]
@@ -62,7 +62,7 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
 
     if cmd == 2 || cmd == 3 {
         // 2: open category `arg0`'s first hook; 3: invoke hook row `sel_meta` of `cat_idx`.
-        let (cid, slot) = if cmd == 2 { (st.arg0.min(14), 0) } else { (st.cat_idx, st.sel_meta) };
+        let (cid, slot) = if cmd == 2 { (st.arg0 & 15, 0) } else { (st.cat_idx, st.sel_meta) };
         let rel = slot.wrapping_sub(st.hook_win_base);
         let hit = if cmd == 3 && st.hook_win_cat == cid && rel < HOOK_WIN as u8 {
             Some(unsafe { &*st.hook_win.as_ptr().add(rel as usize) })
@@ -135,15 +135,15 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
         start as u32,
         pages,
     );
-    st.hook_count = st.hook_count.saturating_add(total.min(255) as u8);
-    st.hook_scan_off = next.min(255) as u8;
+    st.hook_count = st.hook_count.saturating_add(total as u8);
+    st.hook_scan_off = next as u8;
     if done {
         st.hook_scan_cat = 0xFF;
         st.hook_win_base = skip as u8;
         st.hook_win_cat = st.cat_idx;
         if gradual && st.cat_idx < 2 {
-            let has = find_one(api, &mut st.sheet_buf, cat_hook_id(15), 0, one);
-            st.slice_count = 5 + u8::from(has);
+            let has = find_one(api, &mut st.sheet_buf, hook_id(b"settings.splash"), 0, one);
+            st.slice_count = (if st.cat_idx == 1 { 10 } else { 5 }) + u8::from(has);
             st.sel = st.sel.min(st.slice_count + st.hook_count - 1);
         }
     }

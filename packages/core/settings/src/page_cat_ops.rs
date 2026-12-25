@@ -154,7 +154,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             }
         }
         VIEW_RGB | VIEW_RGB_CUSTOM => chain_page(PAGE_RGB, CMD_RGB_CONFIRM, 0),
-        VIEW_EQ => chain_page(PAGE_EQ, CMD_EQ_CONFIRM, 0),
+        VIEW_EQ | VIEW_EQ_CUSTOM => chain_page(PAGE_EQ, CMD_EQ_CONFIRM, 0),
         _ => 0,
     }
 }
@@ -168,7 +168,7 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
     match st.view {
         VIEW_HOME => return 0,
         VIEW_RGB | VIEW_RGB_CUSTOM => return chain_page(PAGE_RGB, CMD_RGB_BACK, 0),
-        VIEW_EQ => return chain_page(PAGE_EQ, CMD_EQ_BACK, 0),
+        VIEW_EQ | VIEW_EQ_CUSTOM => return chain_page(PAGE_EQ, CMD_EQ_BACK, 0),
         VIEW_SC_PICK => {
             st.sel = st.sc_slot.saturating_add(2);
             scroll_adjust(st, st.sel, 21, false);
@@ -263,6 +263,9 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                 if st.view == VIEW_RGB_CUSTOM {
                     let _ = api.prop_set(st.sel_prop, next);
                     let _ = api.prop_set(prop::BACKLIGHT_COLOR, 7);
+                } else if st.view == VIEW_EQ_CUSTOM {
+                    let _ = api.prop_set(st.sel_prop, next);
+                    let _ = api.prop_set(prop::AUDIO_PROFILE, 5);
                 } else {
                     let _ = api.pref_set(st.sel_prop, next);
                 }

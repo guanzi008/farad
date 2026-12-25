@@ -1,8 +1,10 @@
-//! P1 v2 Block 13 (`PAGE_EQ`): Frameless 4-Band Graphic Equalizer Fader Editor (`<= 2,048 B`).
+//! P1 v2 Block 13 (`PAGE_EQ`): Native Equalizer Presets & 4-Band Custom Graphic EQ (`<= 2,048 B`).
 //!
-//! Clean native Farad fader columns for the 4 independent BK4829 hardware EQ bands
-//! (`RX 300Hz`, `RX 3kHz`, `TX 300Hz`, `TX 3kHz`, each `-4..=+4 dB`), seeded from the
-//! active preset and applied live to `REG_54/55/75/44/45/74`.
+//! Mirrors `PAGE_RGB` 1:1:
+//! - `VIEW_EQ` ("Equalizer"): 5 calibrated presets (`Flat`, `Clean`, `Mid`, `Boost`, `Max`)
+//!   with live hardware preview + radio selection, dotted separator, and `Custom` chevron row.
+//! - `VIEW_EQ_CUSTOM` ("Custom EQ"): Frameless 4-band fader editor (`RX Lo`, `RX Hi`, `TX Lo`,
+//!   `TX Hi`, `-4..=+4 dB`) seeded from the active preset and applied live to BK4829 DSP.
 #![no_std]
 #![no_main]
 
@@ -13,6 +15,8 @@ use kern_sdk::{
 };
 use shared::*;
 
+const PRESET_COUNT: u8 = 5;
+const TOTAL_ROWS: u8 = 6; // 0..=4 presets + 5=Custom
 const BAND_PROPS: [u8; 4] = [
     prop::EQ_RX_LO,
     prop::EQ_RX_HI,
@@ -31,21 +35,45 @@ const PRESET_BANDS: [[u8; 4]; 5] = [
 ];
 
 #[inline(never)]
-fn fmt_db<'a>(raw: u8, buf: &'a mut [u8; 20]) -> &'a [u8] {
-    let db = (raw.min(8) as i8) - 4;
-    if db == 0 {
-        set_byte(buf, 0, b'0');
-        subslice(buf, 0, 1)
-    } else if db > 0 {
-        set_byte(buf, 0, b'+');
-        set_byte(buf, 1, b'0' + (db as u8));
-        subslice(buf, 0, 2)
-    } else {
-        set_byte(buf, 0, b'-');
-        set_byte(buf, 1, b'0' + ((-db) as u8));
-        subslice(buf, 0, 2)
+fn commit_eq(api: &KrxApiTable, st: &mut SharedState, prof: u8) {
+    let _ = api.pref_set(prop::AUDIO_PROFILE, prof);
+    set_byte(st.raw_mut(), 160, prof);
+    st.dirty = 1;
+}
+
+#[inline(never)]
+fn render_presets(api: &KrxApiTable, st: &mut SharedState) {
+    let sy = st.cur_y;
+    let sel = st.sel;
+    let committed = byte_at(unsafe { &st.cache.raw }, 160).min(PRESET_COUNT);
+
+    let mut row = 0u8;
+    while row < TOTAL_ROWS {
+        let y = ROW_START_Y + (row as i16) * ROW_STEP_Y - sy;
+        if row == PRESET_COUNT && y >= 10 && y < 63 {
+            api.draw_dotted_h(6, 117, y - 1, 2, 1);
+        }
+        if y > -ROW_STEP_Y && y < 64 {
+            let is_sel = row == sel;
+            let mut fl = u8::from(is_sel);
+            if row == PRESET_COUNT {
+                fl |= FLAG_CHEVRON;
+            }
+            let lbl = nth_packed_slice(prop::options::AUDIO_PROFILE.as_bytes(), row);
+            draw_row(api, y, lbl, b"", (fl as u16) << 8, st.anim_tick);
+
+            let col = if is_sel { COLOR_CLEAR } else { COLOR_FILL };
+            if row < PRESET_COUNT {
+                draw_radio(api, 113, y + 2, row == committed, col);
+            } else if committed == PRESET_COUNT {
+                draw_radio(api, 107, y + 2, true, col);
+            }
+        }
+        row += 1;
     }
 }
+
+const DB_LABELS: &[u8] = b"-4\0-3\0-2\0-1\00\0+1\0+2\0+3\0+4\0";
 
 #[inline(never)]
 fn render_faders(api: &KrxApiTable, st: &mut SharedState) {
@@ -64,32 +92,26 @@ fn render_faders(api: &KrxApiTable, st: &mut SharedState) {
             .min(8);
 
         // 1. Top readable dB readout (`y = 11..20`, inverted pill when selected)
-        let txt = fmt_db(raw, &mut st.fmt_buf);
-        let tw = api.measure_text(txt, FONT_MUMATRIX);
+        let txt = nth_packed_slice(DB_LABELS, raw);
+        let tw: i16 = if raw == 4 { 4 } else { 10 };
         if is_sel {
             if editing {
                 api.draw_rect(cx - 11, 11, 22, 10, COLOR_FILL);
-                api.clear_corners(cx - 11, 11, 22, 10);
-                api.draw_text(cx - (tw >> 1), 19, txt, FONT_MUMATRIX, COLOR_FILL, 24);
             } else {
                 api.fill_rect(cx - 11, 11, 22, 10, COLOR_FILL);
-                api.clear_corners(cx - 11, 11, 22, 10);
-                api.draw_text(cx - (tw >> 1), 19, txt, FONT_MUMATRIX, COLOR_CLEAR, 24);
             }
-        } else {
-            api.draw_text(cx - (tw >> 1), 19, txt, FONT_MUMATRIX, COLOR_FILL, 24);
+            api.clear_corners(cx - 11, 11, 22, 10);
         }
+        let col = if is_sel && !editing { COLOR_CLEAR } else { COLOR_FILL };
+        api.draw_text(cx - (tw >> 1), 19, txt, FONT_MUMATRIX, col, 24);
 
         // 2. Clean vertical fader track (`y = 23..47`, 24 px travel = 3 px per dB step)
         api.fill_rect(cx - 1, 23, 2, 25, COLOR_FILL);
-        // Active fill bar from 0 dB center (`y = 35`) toward thumb
         let ty = 47 - (raw as i16) * 3;
-        if ty < 35 {
-            api.fill_rect(cx - 2, ty, 4, (35 - ty) as u8, COLOR_FILL);
-        } else if ty > 35 {
-            api.fill_rect(cx - 2, 35, 4, (ty - 35) as u8, COLOR_FILL);
+        let h = ty.abs_diff(35) as u8;
+        if h != 0 {
+            api.fill_rect(cx - 2, ty.min(35), 4, h, COLOR_FILL);
         }
-        // Crisp rounded fader thumb (`12 × 5`) centered at `(cx, ty)`
         api.fill_rect(cx - 6, ty - 2, 12, 5, COLOR_FILL);
         api.clear_corners(cx - 6, ty - 2, 12, 5);
         if is_sel && editing {
@@ -98,22 +120,31 @@ fn render_faders(api: &KrxApiTable, st: &mut SharedState) {
 
         // 3. Bottom readable band label (`y = 53..62`) in native `FONT_MUMATRIX`
         let lbl = nth_packed_slice(BAND_LABELS, i);
-        let lw = api.measure_text(lbl, FONT_MUMATRIX);
-        api.draw_text(cx - (lw >> 1), 61, lbl, FONT_MUMATRIX, COLOR_FILL, 32);
+        api.draw_text(cx - 12, 61, lbl, FONT_MUMATRIX, COLOR_FILL, 32);
 
         i += 1;
     }
 }
 
 #[inline(never)]
-fn return_to_equalizer(api: &KrxApiTable, st: &mut SharedState) -> u32 {
-    st.slice_start = 8;
-    st.slice_count = 7;
-    st.sel = 1;
+fn enter_presets(api: &KrxApiTable, st: &mut SharedState, sel: u8, slide: i8) {
+    st.sel = sel;
     st.top_row = 0;
-    scroll_adjust(st, 1, 7, false);
-    enter_view(api, st, VIEW_SUBMENU, b"Equalizer", -16);
-    chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, 1)
+    st.editing = 0;
+    scroll_adjust(st, sel, TOTAL_ROWS, false);
+    enter_view(api, st, VIEW_EQ, b"Equalizer", slide);
+}
+
+#[inline(never)]
+fn return_to_audio(api: &KrxApiTable, st: &mut SharedState, ret_code: u8) -> u32 {
+    st.cat_idx = 1;
+    st.slice_start = 6;
+    st.slice_count = 11;
+    st.sel = st.saved_cat_sel;
+    st.top_row = st.saved_cat_top;
+    scroll_adjust(st, st.sel, 11, false);
+    enter_view(api, st, VIEW_CATEGORY, b"Audio", -16);
+    chain_page(PAGE_CHOICES, CMD_CH_HYDRATE, ret_code)
 }
 
 fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
@@ -123,36 +154,71 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
     let st = unsafe { &mut *(arg as *mut SharedState) };
     match cmd as u8 {
         CMD_EQ_OPEN => {
-            // If a preset (0..=4) is active, seed the 4 custom faders from it so tweaking starts there.
-            let prof = api.prop_get(prop::AUDIO_PROFILE);
-            if prof < 5 {
-                let mut i = 0usize;
-                while i < 4 {
-                    let v = unsafe { *PRESET_BANDS.get_unchecked(prof as usize).get_unchecked(i) };
-                    let _ = api.prop_set(unsafe { *BAND_PROPS.get_unchecked(i) }, v);
-                    i += 1;
-                }
-            }
-            st.sel = 0;
-            st.top_row = 0;
-            st.cur_y = 0;
-            st.target_y = 0;
-            st.editing = 0;
-            enter_view(api, st, VIEW_EQ, b"Custom EQ", 16);
+            let cur = api.prop_get(prop::AUDIO_PROFILE).min(PRESET_COUNT);
+            set_byte(st.raw_mut(), 160, cur);
+            enter_presets(api, st, cur, 16);
         }
-        CMD_EQ_RENDER => render_faders(api, st),
+        CMD_EQ_RENDER => render_presets(api, st),
+        CMD_EQ_RENDER_CUSTOM => render_faders(api, st),
+        CMD_EQ_PREVIEW => {
+            let _ = api.prop_set(prop::AUDIO_PROFILE, st.sel.min(PRESET_COUNT));
+        }
         CMD_EQ_CONFIRM => {
-            st.sel_prop = unsafe { *BAND_PROPS.get_unchecked((st.sel as usize).min(3)) };
-            st.sel_lo = 0;
-            st.sel_hi = 8;
-            st.sel_step = 1;
-            st.editing ^= 1;
-            if st.editing != 0 {
-                let _ = api.pref_set(prop::AUDIO_PROFILE, 5);
-                st.dirty = 1;
+            if st.view == VIEW_EQ {
+                if st.sel < PRESET_COUNT {
+                    commit_eq(api, st, st.sel);
+                    return return_to_audio(api, st, 0);
+                }
+                let committed = byte_at(unsafe { &st.cache.raw }, 160);
+                if committed < PRESET_COUNT {
+                    let mut i = 0usize;
+                    while i < 4 {
+                        let v = unsafe {
+                            *PRESET_BANDS
+                                .get_unchecked(committed as usize)
+                                .get_unchecked(i)
+                        };
+                        let _ = api.prop_set(unsafe { *BAND_PROPS.get_unchecked(i) }, v);
+                        i += 1;
+                    }
+                }
+                let _ = api.prop_set(prop::AUDIO_PROFILE, PRESET_COUNT);
+                st.sel = 0;
+                st.top_row = 0;
+                st.cur_y = 0;
+                st.target_y = 0;
+                st.editing = 0;
+                enter_view(api, st, VIEW_EQ_CUSTOM, b"Custom EQ", 16);
+            } else {
+                st.sel_prop = unsafe { *BAND_PROPS.get_unchecked((st.sel as usize).min(3)) };
+                st.sel_lo = 0;
+                st.sel_hi = 8;
+                st.sel_step = 1;
+                st.editing ^= 1;
             }
         }
-        CMD_EQ_BACK => return return_to_equalizer(api, st),
+        CMD_EQ_BACK => {
+            if st.view == VIEW_EQ_CUSTOM {
+                if st.editing != 0 {
+                    st.editing = 0;
+                } else {
+                    let mut i = 0usize;
+                    while i < 4 {
+                        let p = unsafe { *BAND_PROPS.get_unchecked(i) };
+                        let _ = api.pref_set(p, api.prop_get(p).min(8));
+                        i += 1;
+                    }
+                    commit_eq(api, st, PRESET_COUNT);
+                    enter_presets(api, st, PRESET_COUNT, -16);
+                }
+                return 1;
+            }
+            let _ = api.prop_set(
+                prop::AUDIO_PROFILE,
+                byte_at(unsafe { &st.cache.raw }, 160).min(PRESET_COUNT),
+            );
+            return return_to_audio(api, st, 1);
+        }
         _ => {}
     }
     0

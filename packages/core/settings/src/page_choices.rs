@@ -10,32 +10,31 @@ mod shared;
 use kern_sdk::{KrxApiTable, krx_entry, nth_packed_slice, prop};
 use shared::*;
 
-/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 23 choice items.
-/// Category items: `0..39`; Submenu items: `39 + sub_idx`.
-const CHOICE_ITEMS: [(u8, u8, u8); 23] = [
+/// Compact list of `(item_idx, prop_id, choice_table_id)` for the 22 choice items.
+/// Category items: `0..47`; Submenu items: `47 + sub_idx`.
+const CHOICE_ITEMS: [(u8, u8, u8); 22] = [
     (0, prop::BACKLIGHT_TIME, CH_BL_TIME),
-    (8, prop::KEY_BEEP, CH_KEY_BEEP),
-    (13, prop::AUTO_LOCK, CH_AUTO_LOCK),
-    (14, prop::PTT_MODE, CH_PTT_MODE),
-    (15, prop::NAV_LAYOUT, CH_NAV_LAYOUT),
-    (17, prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
-    (24, prop::LAUNCHER_STYLE, CH_LAUNCHER),
-    (25, prop::STARTUP_APP, CH_STARTUP),
-    (29, prop::CPU_CLOCK, CH_CPU_CLK),
-    (30, prop::UART_BAUD, CH_UART_BAUD),
-    (40, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
-    (41, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
-    (44, prop::SHADING_MODE, CH_SHADING),
-    (45, prop::UI_ANIMATIONS, CH_ANIMATION),
-    (46, prop::REFRESH_RATE, CH_REFRESH),
-    (47, prop::AUDIO_PROFILE, CH_AUDIO_PROF),
-    (48, prop::AUDIO_FILTER, CH_AF_FILTER),
-    (49, prop::AUDIO_COMPANDER, CH_COMPANDER),
-    (50, prop::SQUELCH_TAIL, CH_SQL_TAIL),
-    (53, prop::HOLD_DELAY, CH_HOLD_DELAY),
-    (54, prop::REPEAT_RATE, CH_REPEAT),
-    (56, prop::PAGER_POLICY, CH_PAGER),
-    (57, prop::SWAP_POLICY, CH_SWAP),
+    (9, prop::AUDIO_FILTER, CH_AF_FILTER),
+    (10, prop::AUDIO_COMPANDER, CH_COMPANDER),
+    (11, prop::SQUELCH_TAIL, CH_SQL_TAIL),
+    (12, prop::KEY_BEEP, CH_KEY_BEEP),
+    (18, prop::AUTO_LOCK, CH_AUTO_LOCK),
+    (19, prop::PTT_MODE, CH_PTT_MODE),
+    (20, prop::NAV_LAYOUT, CH_NAV_LAYOUT),
+    (22, prop::F_KEY_TIMEOUT, CH_F_TIMEOUT),
+    (29, prop::LAUNCHER_STYLE, CH_LAUNCHER),
+    (30, prop::STARTUP_APP, CH_STARTUP),
+    (37, prop::CPU_CLOCK, CH_CPU_CLK),
+    (38, prop::UART_BAUD, CH_UART_BAUD),
+    (48, prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
+    (49, prop::BOOT_SPLASH_ANIM, CH_SPLASH_ANIM),
+    (52, prop::SHADING_MODE, CH_SHADING),
+    (53, prop::UI_ANIMATIONS, CH_ANIMATION),
+    (54, prop::REFRESH_RATE, CH_REFRESH),
+    (55, prop::HOLD_DELAY, CH_HOLD_DELAY),
+    (56, prop::REPEAT_RATE, CH_REPEAT),
+    (58, prop::PAGER_POLICY, CH_PAGER),
+    (59, prop::SWAP_POLICY, CH_SWAP),
 ];
 
 const CHOICE_SRCS: [&[u8]; 24] = [
@@ -126,7 +125,7 @@ fn hydrate(api: &KrxApiTable, st: &mut SharedState) {
             }
         }
     }
-    let lo = if st.view == VIEW_SUBMENU { 39u8.saturating_add(st.slice_start) } else { st.slice_start };
+    let lo = if st.view == VIEW_SUBMENU { 47u8.saturating_add(st.slice_start) } else { st.slice_start };
     let hi = lo.saturating_add(st.slice_count);
     let dst = subslice_mut(st.raw_mut(), 0, 160);
     fill_bytes(dst, 0);

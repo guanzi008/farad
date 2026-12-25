@@ -139,6 +139,10 @@ fn bk4829_init_rx_switch_fm_tx_dev_and_mic_gain_registers() {
     assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x0101);
     bk.set_af_filter(2);
     assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x1000);
+    bk.set_af_filter(3);
+    assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x0400);
+    bk.set_af_filter(4);
+    assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x0707);
     bk.set_af_filter(0);
     assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x0000);
     let r40_before = bk.bus.regs[REG_MODULATION as usize];

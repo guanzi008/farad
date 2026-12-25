@@ -409,11 +409,14 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         });
     }
 
-    /// Apply BK4829 AF emphasis/filter mode (`REG_2B`): `0=Standard`, `1=Flat Data`, `2=Bright`.
+    /// Apply BK4829 AF emphasis/filter mode (`REG_2B`):
+    /// `0=Standard`, `1=Flat Data`, `2=Bright`, `3=Deep Bass`, `4=Raw Disc`.
     pub fn set_af_filter(&mut self, filter: u8) {
         let reg = match filter {
             1 => 0x0101, // Bypass RX de-emphasis + TX pre-emphasis (packet/APRS/SSTV)
             2 => 0x1000, // RX_AF_FILTER=01: +5.8 dB @ 2.5 kHz crisp voice lift
+            3 => 0x0400, // HPF300_DIS=1: +8 dB @ 400 Hz warm full-body audio
+            4 => 0x0707, // Full RX+TX HPF/LPF/emphasis bypass (raw discriminator)
             _ => 0x0000, // Standard 300 Hz HPF + 3 kHz LPF + 6 dB/oct emphasis
         };
         self.write_reg(REG_FILTERS, reg);
