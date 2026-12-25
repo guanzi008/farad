@@ -6,6 +6,11 @@ description = "In-house high-speed ARMv6-M (Cortex-M0+) + PY32F071xB + UV-K1/UV-
 
 [workspace]
 
+[lib]
+name = "farad_emu"
+path = "src/web.rs"
+crate-type = ["cdylib"]
+
 [[bin]]
 name = "farad-emu"
 path = "src/main.rs"

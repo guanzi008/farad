@@ -55,7 +55,7 @@
 | **Hardware Divider (`DIV`)** | `0x4002_3800` | Single-cycle 32÷32 signed/unsigned quotient & remainder offload |
 | **DMA Controller (`DMA1`)** | `0x4002_0000` | 7-channel memory/peripheral transfers (`SPI1_TX` LCD blits, `SPI2` flash bursts, `USART1_RX` circular ring, `ADC1`/`DAC1`) |
 | **LCD (`ST7565`)** | `SPI1` | Full 128×64 1-bit GDDRAM, page/column addressing, contrast & backlight PWM state |
-| **External Flash (`PY25Q16`)** | `SPI2` | 2 MiB NOR flash with realistic `1 → 0` bit-AND programming, 4 KiB sector erases, `flash_erases` telemetry, and armed power-cut fault injection |
+| **External Flash** | `SPI2` | 2 MiB on K1 and K5, 4 MiB on K10 Pro. Supports NOR `1 → 0` programming, 4 KiB sector erases, `flash_erases` telemetry, and power-cut fault injection |
 | **RF Transceiver (`BK4829`)** | Software SPI | 128×16-bit register bank, PLL divider decoding, RSSI / noise / glitch / SNR synthesis, `REG_02` write-0 IRQ latching, CTCSS & CDCSS tone matching |
 | **Power & Safety (`PVD` / `ADC1`)** | `0x4000_7000` | Injected battery/temperature/`VREFINT` channels, programmable brownout trigger, and power-knob OFF/ON cold-boot transitions |
 
@@ -87,6 +87,10 @@ When launched with a control port (`--ctl-port`), `farad-emu` accepts live JSON/
 ---
 
 ## Usage & Verification
+
+### Browser application emulator
+
+Build the WebAssembly library from the Farad checkout with `cargo +stable build --manifest-path emu/Cargo.toml --target wasm32-unknown-unknown --release --lib --locked` after installing the Rust target. The [K10 Pro workbench](https://github.com/guanzi008/k10pro-nor-companion) runs it in a worker and supplies local application bytes and a 4 MiB NOR image. The worker API controls the virtual keypad and reads the LCD. Full cold boot of stock-based 8.01.53 is still under verification.
 
 ```bash
 # Run the full farad-emu unit & silicon twin test suite
