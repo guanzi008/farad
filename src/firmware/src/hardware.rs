@@ -170,7 +170,7 @@ pub fn apply_audio_hardware(
     audio: &mut AudioAmplifier<bsp::BspAudioPa>,
     radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
 ) {
-    use kernel::service::radio::{CompanderMode, RfModulation as _};
+    use kernel::service::radio::{AfResponse, CompanderMode, RfAudioPath as _, RfModulation as _};
     audio.set_volume(audio_cfg.volume);
     radio.apply_audio_levels(
         audio_cfg.volume,
@@ -184,7 +184,17 @@ pub fn apply_audio_hardware(
         _ => CompanderMode::Off,
     };
     radio.configure_transceiver(|c| {
-        c.set_audio_profile(audio_cfg.audio_profile);
+        if audio_cfg.audio_profile >= 5 {
+            let db = |v: u8| (v.min(8) as i8) - 4;
+            c.set_af_response(&AfResponse {
+                rx_300: db(audio_cfg.eq_rx_lo),
+                rx_3k: db(audio_cfg.eq_rx_hi),
+                tx_300: db(audio_cfg.eq_tx_lo),
+                tx_3k: db(audio_cfg.eq_tx_hi),
+            });
+        } else {
+            c.set_audio_profile(audio_cfg.audio_profile);
+        }
         c.set_af_filter(audio_cfg.af_filter);
         c.set_compander(comp);
     });

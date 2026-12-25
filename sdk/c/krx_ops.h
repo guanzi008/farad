@@ -137,6 +137,7 @@
 #define SUB_RF_TUNE_TONES_RAW      4u
 #define SUB_RF_TUNE_TONES_HZ       5u
 #define SUB_RF_TUNE_PROFILE        6u
+#define SUB_RF_TUNE_VERNIER        7u
 
 /* rf_vfo */
 #define SUB_RF_VFO_GET_CHANNEL     0u
@@ -412,6 +413,10 @@
 #define KRX_PROP_AUDIO_COMPANDER   41u
 #define KRX_PROP_AUDIO_FILTER      42u
 #define KRX_PROP_SQUELCH_TAIL      43u
+#define KRX_PROP_EQ_RX_LO          44u
+#define KRX_PROP_EQ_RX_HI          45u
+#define KRX_PROP_EQ_TX_LO          46u
+#define KRX_PROP_EQ_TX_HI          47u
 #define KRX_PROP_NAV_LAYOUT        65u
 #define KRX_PROP_AUTO_LOCK         66u
 #define KRX_PROP_F_KEY_TIMEOUT     67u

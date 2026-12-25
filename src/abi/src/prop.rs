@@ -101,10 +101,14 @@ props! {
         VOICE_PROMPT         = (1, 5)  0..=1   / 1,
         BEEP_GAIN            = (1, 6)  0..=10  / 1,
         BOOT_JINGLE          = (1, 7)  0..=4   / 1,
-        AUDIO_PROFILE        = (1, 8)  0..=4   / 1,
+        AUDIO_PROFILE        = (1, 8)  0..=5   / 1,
         AUDIO_COMPANDER      = (1, 9)  0..=3   / 1,
         AUDIO_FILTER         = (1, 10) 0..=2   / 1,
         SQUELCH_TAIL         = (1, 11) 0..=3   / 1,
+        EQ_RX_LO             = (1, 12) 0..=8   / 1,
+        EQ_RX_HI             = (1, 13) 0..=8   / 1,
+        EQ_TX_LO             = (1, 14) 0..=8   / 1,
+        EQ_TX_HI             = (1, 15) 0..=8   / 1,
         // Keys (domain 2)
         NAV_LAYOUT           = (2, 1)  0..=1   / 1,
         AUTO_LOCK            = (2, 2)  0..=4   / 1,
@@ -240,7 +244,7 @@ pub mod options {
 
     pub const KEY_BEEP: &str = "Off\0Tone\0Click\0Double\0Warning\0Scroll\0Custom\0";
     pub const BOOT_JINGLE: &str = "Off\0Chime\0Nokia\0Chirp\0GameBoy\0";
-    pub const AUDIO_PROFILE: &str = "Flat\0Clean\0Mid\0Boost\0Max\0";
+    pub const AUDIO_PROFILE: &str = "Flat\0Clean\0Mid\0Boost\0Max\0Custom\0";
     pub const AUDIO_COMPANDER: &str = "Off\0RX+TX\0RX Only\0TX Only\0";
     pub const AUDIO_FILTER: &str = "Standard\0Flat Data\0Bright\0";
     pub const SQUELCH_TAIL: &str = "Off\055Hz STE\0120 Deg\0180 Deg\0";

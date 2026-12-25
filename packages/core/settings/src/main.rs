@@ -45,7 +45,7 @@ fn cur_count(st: &SharedState) -> u8 {
         VIEW_SC_PICK => st.sc_target_count,
         VIEW_RGB => 8,
         VIEW_RGB_CUSTOM => 3,
-        VIEW_EQ => 6,
+        VIEW_EQ => 4,
         _ => 0,
     }
 }

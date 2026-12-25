@@ -22,7 +22,7 @@ const fn num(p: u8, u: u8) -> [u8; 2] { [p, (KIND_NUM << 6) | u] }
 const fn chc(p: u8, t: u8) -> [u8; 2] { [p, (KIND_CHOICE << 6) | t] }
 const fn act(a: u8) -> [u8; 2] { [a, KIND_ACTION << 6] }
 
-const SUB_ITEMS: [[u8; 2]; 23] = [
+const SUB_ITEMS: [[u8; 2]; 24] = [
     // Submenu 0: Boot Splash (0..3) — Animation is hidden (slice_count=2) when animated .kan/.gif is active
     act(ACT_ASSET_SPLASH),
     chc(prop::BOOT_SPLASH_DURATION, CH_SPLASH_DUR),
@@ -33,18 +33,19 @@ const SUB_ITEMS: [[u8; 2]; 23] = [
     chc(prop::SHADING_MODE, CH_SHADING),
     chc(prop::UI_ANIMATIONS, CH_ANIMATION),
     chc(prop::REFRESH_RATE, CH_REFRESH),
-    // Submenu 2: Voice & DSP (8..14) — logical DSP then tone/voice ordering
+    // Submenu 2: Equalizer (8..15) — presets, 4-band graphic EQ, filters & audio DSP
     chc(prop::AUDIO_PROFILE, CH_AUDIO_PROF),
+    act(ACT_EQ_CUSTOM),
     chc(prop::AUDIO_FILTER, CH_AF_FILTER),
     chc(prop::AUDIO_COMPANDER, CH_COMPANDER),
     chc(prop::SQUELCH_TAIL, CH_SQL_TAIL),
     num(prop::BEEP_GAIN, UNIT_RAW),
     tog(prop::VOICE_PROMPT),
-    // Submenu 3: Hold & Repeat (14..17)
+    // Submenu 3: Hold & Repeat (15..18)
     chc(prop::HOLD_DELAY, CH_HOLD_DELAY),
     chc(prop::REPEAT_RATE, CH_REPEAT),
     tog(prop::FAST_SCROLL),
-    // Submenu 4: Apps Runtime (17..23) — pure execution engine settings
+    // Submenu 4: Apps Runtime (18..24) — pure execution engine settings
     chc(prop::PAGER_POLICY, CH_PAGER),
     chc(prop::SWAP_POLICY, CH_SWAP),
     num(prop::ZONE_B_CACHE_KB, UNIT_KB),
@@ -56,7 +57,7 @@ const SUB_ITEMS: [[u8; 2]; 23] = [
 const SUB_LABELS: &[u8] = b"\
 Image\0Duration\0Animation\0\
 RGB Color\0Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
-RX EQ\0AF Filter\0Compander\0Squelch Tail\0Beep Volume\0Alert Tones\0\
+Preset\0Custom EQ\0AF Filter\0Compander\0Squelch Tail\0Beep Volume\0Alert Tones\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0\
 Pager\0Swap\0Cache Size\0Crash Limit\0Daemon Cap\0Hook Cap\0";
 

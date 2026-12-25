@@ -80,12 +80,12 @@ pub const CAT_SLICES: [(u8, u8); 12] = [
 pub const SUB_SLICES: [(u8, u8); 5] = [
     (0, 3),  // Boot Splash
     (3, 5),  // Display Tweaks (+ Backlight Color RGB, Animations speed picker)
-    (8, 6),  // Audio Tweaks (Beep Vol, RX Profile, Compander, AF Filter, Squelch Tail, Voice Prompt)
-    (14, 3), // Hold & Repeat (Hold Delay, Repeat Rate, Fast Scroll)
-    (17, 6), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap)
+    (8, 7),  // Equalizer (Preset, Custom EQ, AF Filter, Compander, Squelch Tail, Beep Vol, Alert Tones)
+    (15, 3), // Hold & Repeat (Hold Delay, Repeat Rate, Fast Scroll)
+    (18, 6), // Apps Runtime (Pager, Swap, Cache, Crash Limit, Daemon/Hook Cap)
 ];
 pub const SUB_TITLES: &[u8] =
-    b"Boot Splash\0Display Effects\0Voice & DSP\0Hold & Repeat\0Runtime\0";
+    b"Boot Splash\0Display Effects\0Equalizer\0Hold & Repeat\0Runtime\0";
 
 // ── Action IDs ───────────────────────────────────────────────────────────────
 pub const ACT_INSTALLED_APPS: u8 = 1;
@@ -120,6 +120,7 @@ pub const ACT_SYS_DFU: u8 = 29;
 pub const ACT_AUDIO_VOICE_PROMPT: u8 = 30;
 pub const ACT_RGB_COLOR: u8 = 31;
 pub const ACT_SYS_BT: u8 = 32;
+pub const ACT_EQ_CUSTOM: u8 = 33;
 
 // ── Item Kinds & Choice Table IDs ────────────────────────────────────────────
 pub const KIND_TOGGLE: u8 = 0;
@@ -240,10 +241,11 @@ pub const CMD_RGB_CONFIRM: u8 = 4;
 pub const CMD_RGB_ADJUST: u8 = 5;
 pub const CMD_RGB_BACK: u8 = 6;
 
-// Page 13: Visual Graphic Equalizer & DSP Console
-pub const CMD_EQ_OPEN: u8 = 0;
-pub const CMD_EQ_RENDER: u8 = 1;
-pub const CMD_EQ_CONFIRM: u8 = 2;
+// Page 13: 4-Band Custom Graphic Equalizer Faders (shares CMD_RGB_{OPEN,RENDER,CONFIRM,BACK} IDs)
+pub const CMD_EQ_OPEN: u8 = CMD_RGB_OPEN;
+pub const CMD_EQ_RENDER: u8 = CMD_RGB_RENDER;
+pub const CMD_EQ_CONFIRM: u8 = CMD_RGB_CONFIRM;
+pub const CMD_EQ_BACK: u8 = CMD_RGB_BACK;
 
 // ── Modal Tags ───────────────────────────────────────────────────────────────
 pub const MODAL_CHOICE: u8 = 30;
