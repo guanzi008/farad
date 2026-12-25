@@ -111,16 +111,16 @@ fn bk4829_init_rx_switch_fm_tx_dev_and_mic_gain_registers() {
     assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_RX]);
 
     // 8. Tone teardown must keep VCO_CALIB bit 15 set (0x0000 -> SYS_POWER_RX), never 0x3FF1!
-    // Also verify beep_gain scales REG_48<3:0> AF DAC gain while keeping REG_70 fixed at 28
-    // (0x9C00) so gain changes never bend beep frequency.
+    // Also verify beep_gain (1..=10) scales both REG_70 (0..=96 clean sine) and REG_48<3:0>
+    // monotonically across ~30 dB and restores REG_AF_LEVEL cleanly on teardown.
     let af_before_beep = bk.bus.regs[REG_AF_LEVEL as usize];
-    bk.set_tone_gain(2);
+    bk.set_tone_gain(1);
     let _ = bk.begin_tone_sequence();
-    assert_eq!(bk.bus.regs[REG_TONE_GAIN as usize], 0x8000 | (28u16 << 8));
+    assert_eq!(bk.bus.regs[REG_TONE_GAIN as usize], 0x8000);
     assert_eq!(bk.bus.regs[REG_AF_LEVEL as usize] & 0x000F, 2);
-    bk.set_tone_gain(14);
-    assert_eq!(bk.bus.regs[REG_TONE_GAIN as usize], 0x8000 | (28u16 << 8));
-    assert_eq!(bk.bus.regs[REG_AF_LEVEL as usize] & 0x000F, 14);
+    bk.set_tone_gain(10);
+    assert_eq!(bk.bus.regs[REG_TONE_GAIN as usize], 0x8000 | (90u16 << 8));
+    assert_eq!(bk.bus.regs[REG_AF_LEVEL as usize] & 0x000F, 15);
     bk.prepare_tone_teardown();
     let pwr = bk.capture_rx_pwr();
     assert_ne!(pwr & 0x8000, 0);

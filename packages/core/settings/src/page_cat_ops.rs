@@ -257,8 +257,8 @@ fn page_entry(cmd: u32, api: &KrxApiTable, arg: *const ()) -> u32 {
                     let _ = api.pref_set(st.sel_prop, next);
                 }
                 if (st.sel_prop == prop::VOLUME || st.sel_prop == prop::BEEP_GAIN) && next > 0 {
-                    let hz = 760usize + (next as usize) * 55;
-                    let _ = api.call_op(Op::Aud, (sub::aud::TONE as usize) | (hz << 8), 24, 0);
+                    // Fixed 1000 Hz reference preview so adjusting gain changes loudness only.
+                    let _ = api.call_op(Op::Aud, (sub::aud::TONE as usize) | (1000usize << 8), 24, 0);
                 }
                 1
             } else {

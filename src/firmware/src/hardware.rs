@@ -171,12 +171,9 @@ pub fn apply_audio_hardware(
     radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
 ) {
     audio.set_volume(audio_cfg.volume);
-    // Map beep_gain (0..=10) onto flat analog BK4829 REG_48<3:0> AF DAC gain (0=mute, 1..=15)
-    // while REG_70 stays fixed at clean sine level 28 (zero frequency pulling or clipping).
-    const BEEP_GAIN_LUT: [u8; 11] = [0, 1, 2, 3, 4, 6, 8, 10, 12, 14, 15];
     radio.apply_audio_levels(
         audio_cfg.volume,
-        BEEP_GAIN_LUT[(audio_cfg.beep_gain as usize).min(10)],
+        audio_cfg.beep_gain.min(10),
         audio_cfg.mic_gain,
     );
 }

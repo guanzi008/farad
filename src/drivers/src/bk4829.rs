@@ -339,12 +339,22 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         }
     }
 
+    /// Map UI beep loudness level (`1..=10`) to clean BK4829 `(REG_70 tone gain 0..=90, REG_48 DAC gain 2..=15)`.
+    /// `REG_70` stays strictly `<= 0x60` (max clean sine) for ~18 dB + `REG_48<3:0>` for ~12 dB = ~30 dB total.
+    #[inline(always)]
+    fn beep_gain_regs(level: u8) -> (u16, u16) {
+        let lvl = (level as u16).min(10);
+        let dev = lvl.saturating_sub(1) * 10;
+        let dac = (lvl << 1).clamp(1, 15);
+        (dev, dac)
+    }
+
     fn apply_tone_af_level(&mut self) {
         if self.save_af_level() {
             let level = self.saved_tx_af_level;
             let rx_gain = ((level >> 4) & 0x3F).min(32);
-            let dac_gain = (self.tone_gain as u16).clamp(1, 15);
-            let tone_af = (level & 0xF000) | (rx_gain << 4) | dac_gain;
+            let (_, dac_gain) = Self::beep_gain_regs(self.tone_gain);
+            let tone_af = (level & 0xF000) | (rx_gain << 4) | dac_gain.max(1);
             self.write_reg(REG_AF_LEVEL, tone_af);
         }
     }
@@ -369,11 +379,13 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.write_reg(REG_MIC_GAIN, 0xE940 | gain_bits);
     }
 
-    /// Set UI beep loudness (`0` = muted, `1..=15` = flat `REG_48<3:0>` AF DAC gain).
+    /// Set UI beep loudness (`0` = muted, `1..=10` = ~30 dB monotonic `REG_70` + `REG_48<3:0>` curve).
     pub fn set_tone_gain(&mut self, gain: u8) {
-        self.tone_gain = gain.min(15);
+        self.tone_gain = gain.min(10);
         if self.saved_tx_af_level != 0 && self.tone_gain != 0 {
             self.apply_tone_af_level();
+            let (dev, _) = Self::beep_gain_regs(self.tone_gain);
+            self.write_reg(REG_TONE_GAIN, 0x8000 | (dev << 8));
         }
     }
 
@@ -441,9 +453,8 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         self.apply_tone_af_level();
         self.clamp_tone_mod_dev();
         self.set_af(AfType::Beep);
-        // Hold REG_70[14:8] at a fixed clean sine level (28 = 0x1C, exponent 0) so UI beep gain
-        // only scales the flat analog AF DAC (REG_48<3:0>) and never bends beep frequency.
-        self.write_reg(REG_TONE_GAIN, 0x8000 | (28u16 << 8));
+        let (dev, _) = Self::beep_gain_regs(self.tone_gain);
+        self.write_reg(REG_TONE_GAIN, 0x8000 | (dev << 8));
         self.write_reg(REG_SYS_POWER, 0x0302);
 
         let was_amp_active = self.bus.is_enabled();
@@ -901,7 +912,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         shadow_valid[(REG_GPIO >> 5) as usize] = 1u32 << (REG_GPIO & 31);
         Self {
             bus,
-            tone_gain: 6,
+            tone_gain: 5,
             active_demod_af: AfType::Fm,
             rx_demod_active: false,
             silent_pa: false,
@@ -929,7 +940,7 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
     pub unsafe fn init_zeroed(ptr: *mut Self, bus: B) {
         unsafe {
             core::ptr::write(core::ptr::addr_of_mut!((*ptr).bus), bus);
-            (*ptr).tone_gain = 6;
+            (*ptr).tone_gain = 5;
             core::ptr::write(core::ptr::addr_of_mut!((*ptr).active_demod_af), AfType::Fm);
             core::ptr::write(core::ptr::addr_of_mut!((*ptr).calib), None);
             (*ptr).current_freq_hz = 144_000_000;
