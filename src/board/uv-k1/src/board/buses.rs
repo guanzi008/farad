@@ -343,10 +343,12 @@ impl kern_platform_traits::flash::SpiFlashBus for FlashBus {
     }
 }
 
-/// K10 Pro RGB hardware PWM period (`ARR = 2020` -> `48 MHz / 2021 ≈ 23.75 kHz`,
-/// ultrasonic and non-harmonic to 12.5/25 kHz amateur radio channel rasters).
+/// K10 Pro RGB hardware PWM prescaler & period matching stock K10 Pro (`PSC = 15, ARR = 2500`
+/// -> `48 MHz / (16 × 2501) ≈ 1.20 kHz`, clean switching through Q401–Q403 DTC114EE + 100 nF).
 #[cfg(feature = "target_k10pro")]
-pub(super) const RGB_PWM_ARR: u32 = 2020;
+pub(super) const RGB_PWM_PSC: u32 = 15;
+#[cfg(feature = "target_k10pro")]
+pub(super) const RGB_PWM_ARR: u32 = 2500;
 
 /// K10 Pro RGB LED electrical drive polarity (`false` = active-high into Q401–Q403 DTC114EE).
 #[cfg(feature = "target_k10pro")]

@@ -41,32 +41,24 @@ static RGB_DUTY_B: AtomicU16 = AtomicU16::new(0);
 #[cfg(feature = "rgb_backlight")]
 const GAMMA_256: [u16; 8] = [0, 8, 22, 46, 82, 128, 186, 256];
 
-/// Perceptual photopic LED luminance weights (`Wr=30, Wg=58, Wb=12`, sum=100).
-/// Target effective luminance `Y_TARGET = 115 * 100 = 11_500` keeps all mixed presets and custom
-/// hues at uniform perceived brightness while letting pure Red/Blue reach full LED output.
-#[cfg(feature = "rgb_backlight")]
-const LUM_W: [u32; 3] = [30, 58, 12];
-#[cfg(feature = "rgb_backlight")]
-const LUM_TARGET: u32 = 11_500;
-
 /// 7 maximally distinct ham-radio 128x64 LCD presets:
-/// `(packed 3x3 telemetry RGB, luminance-normalized hardware PWM duties [R, G, B] in 0..=256)`.
+/// `(packed 3x3 telemetry RGB, direct hardware PWM duties [R, G, B] in 0..=256)`.
 #[cfg(feature = "rgb_backlight")]
 const RGB_PRESETS: [(u16, [u16; 3]); 7] = [
-    // 0: Amber     — classic Kenwood/avionics warm orange-amber (Y ≈ 119)
-    (7 | (4 << 3), [256, 72, 0]),
-    // 1: Ice Cyan  — crisp cool glacier aqua (Y ≈ 112)
-    ((5 << 3) | (7 << 6), [0, 140, 256]),
-    // 2: Emerald   — classic balanced green LCD (Y ≈ 117)
-    ((7 << 3) | (1 << 6), [0, 196, 24]),
-    // 3: Cobalt    — vivid deep royal blue with subtle FSTN contrast lift (Y ≈ 63, B at max)
-    (1 | (2 << 3) | (7 << 6), [16, 48, 256]),
-    // 4: Night Red — pure 630 nm dark-adapted night vision (Y ≈ 77, R at max)
+    // 0: Amber     — classic Kenwood/avionics warm orange-amber
+    (7 | (4 << 3), [256, 96, 0]),
+    // 1: Ice Cyan  — crisp cool glacier aqua
+    ((5 << 3) | (7 << 6), [0, 192, 256]),
+    // 2: Emerald   — classic balanced green LCD
+    ((7 << 3) | (1 << 6), [0, 256, 32]),
+    // 3: Cobalt    — vivid deep royal blue
+    ((2 << 3) | (7 << 6), [0, 64, 256]),
+    // 4: Night Red — pure 630 nm dark-adapted night vision
     (7, [256, 0, 0]),
-    // 5: Daylight  — crisp neutral-warm paper white (Y ≈ 118)
-    (7 | (6 << 3) | (6 << 6), [160, 96, 120]),
-    // 6: Violet    — rich low-glare magenta-purple (Y ≈ 107)
-    (6 | (1 << 3) | (7 << 6), [224, 16, 256]),
+    // 5: Daylight  — bright neutral-warm paper white
+    (7 | (7 << 3) | (6 << 6), [256, 224, 200]),
+    // 6: Violet    — rich magenta-purple
+    (6 | (7 << 6), [224, 0, 256]),
 ];
 
 /// Current luminance-normalized hardware RGB duties (`0..=256` per channel).
@@ -86,47 +78,32 @@ pub fn current_rgb_duties() -> [u16; 3] {
     }
 }
 
-/// Apply a display backlight color preset (`0..=6`) or custom perceptual RGB triplet (`theme == 7`),
-/// normalizing perceptual luminance so changing colors keeps apparent brightness consistent.
+/// Apply a display backlight color preset (`0..=6`) or direct custom gamma-mapped RGB (`theme == 7`).
 /// Zero-cost no-op on monochrome targets.
 #[inline(always)]
 pub fn set_rgb_color(theme: u8, custom: [u8; 3]) {
     #[cfg(feature = "rgb_backlight")]
     {
-        let (packed, norm) = if (theme as usize) < RGB_PRESETS.len() {
+        let (packed, duties) = if (theme as usize) < RGB_PRESETS.len() {
             RGB_PRESETS[theme as usize]
         } else {
             let r = custom[0].min(7);
             let g = custom[1].min(7);
             let b = custom[2].min(7);
             let packed = (r as u16) | ((g as u16) << 3) | ((b as u16) << 6);
-            let raw = [
-                GAMMA_256[r as usize] as u32,
-                GAMMA_256[g as usize] as u32,
-                GAMMA_256[b as usize] as u32,
-            ];
-            let lum = raw[0] * LUM_W[0] + raw[1] * LUM_W[1] + raw[2] * LUM_W[2];
-            let max_c = raw[0].max(raw[1]).max(raw[2]);
-            let out = if lum == 0 || max_c == 0 {
-                [0u16; 3]
-            } else {
-                // Scale hue to match LUM_TARGET without clipping any channel past RGB_SCALE (256).
-                // Effective scale in Q8: min(LUM_TARGET * 256 / lum, 256 * 256 / max_c).
-                let s_lum = (LUM_TARGET << 8) / lum;
-                let s_cap = ((RGB_SCALE as u32) << 8) / max_c;
-                let s = s_lum.min(s_cap);
+            (
+                packed,
                 [
-                    ((raw[0] * s + 128) >> 8).min(RGB_SCALE as u32) as u16,
-                    ((raw[1] * s + 128) >> 8).min(RGB_SCALE as u32) as u16,
-                    ((raw[2] * s + 128) >> 8).min(RGB_SCALE as u32) as u16,
-                ]
-            };
-            (packed, out)
+                    GAMMA_256[r as usize],
+                    GAMMA_256[g as usize],
+                    GAMMA_256[b as usize],
+                ],
+            )
         };
         RGB_LEVELS.store(packed, Ordering::Relaxed);
-        RGB_DUTY_R.store(norm[0], Ordering::Relaxed);
-        RGB_DUTY_G.store(norm[1], Ordering::Relaxed);
-        RGB_DUTY_B.store(norm[2], Ordering::Relaxed);
+        RGB_DUTY_R.store(duties[0], Ordering::Relaxed);
+        RGB_DUTY_G.store(duties[1], Ordering::Relaxed);
+        RGB_DUTY_B.store(duties[2], Ordering::Relaxed);
     }
     #[cfg(not(feature = "rgb_backlight"))]
     {
@@ -511,21 +488,17 @@ mod tests {
             assert_eq!(current_rgb_duties(), [256, 0, 0]);
             assert_eq!(current_rgb_bytes(), [255, 0, 0]);
 
-            // Custom white (7,7,7) is luminance-normalized to match mixed presets (~11500)
+            // Custom RGB maps each channel independently through GAMMA_256 (no auto-boost).
             set_rgb_color(7, [7, 7, 7]);
-            let w = current_rgb_duties();
-            let lum_w =
-                (w[0] as u32) * LUM_W[0] + (w[1] as u32) * LUM_W[1] + (w[2] as u32) * LUM_W[2];
-            assert!((11_000..=12_000).contains(&lum_w), "white lum={lum_w}");
-            assert_eq!(w[0], w[1]);
-            assert_eq!(w[1], w[2]);
-
-            // Custom pure green (0,7,0) is tamed to match perceptual luminance (~11500), not blinding 256
-            set_rgb_color(7, [0, 7, 0]);
-            let g = current_rgb_duties();
-            assert_eq!(g[0], 0);
-            assert_eq!(g[2], 0);
-            assert!((190..=205).contains(&g[1]), "green duty={}", g[1]);
+            assert_eq!(current_rgb_duties(), [256, 256, 256]);
+            set_rgb_color(7, [1, 0, 0]);
+            let dim_r = current_rgb_duties();
+            set_rgb_color(7, [7, 0, 0]);
+            let full_r = current_rgb_duties();
+            assert!(dim_r[0] > 0 && dim_r[0] < full_r[0] && full_r[0] == 256);
+            assert_eq!((dim_r[1], dim_r[2]), (0, 0));
+            set_rgb_color(7, [0, 0, 0]);
+            assert_eq!(current_rgb_duties(), [0, 0, 0]);
         }
     }
 }

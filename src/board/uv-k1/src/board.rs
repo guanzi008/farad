@@ -91,27 +91,36 @@ impl kern_platform_traits::wdt::WatchdogDevice for BspWatchdog {
 /// with CCR=0 before switching the pins to alternate function to guarantee zero boot glitch.
 #[cfg(feature = "target_k10pro")]
 fn ensure_k10pro_rgb_pwm_init() {
-    use buses::{RGB_ACTIVE_LOW, RGB_PWM_ARR, RGB_PWM_INIT};
+    use buses::{RGB_ACTIVE_LOW, RGB_PWM_ARR, RGB_PWM_INIT, RGB_PWM_PSC};
     if RGB_PWM_INIT.load(core::sync::atomic::Ordering::Relaxed) {
         return;
     }
     RGB_PWM_INIT.store(true, core::sync::atomic::Ordering::Relaxed);
     #[cfg(all(not(test), target_arch = "arm"))]
     unsafe {
-        use py32_pac::{gpio, tim};
+        use py32_pac::{gpio, rcc, tim};
         hal::rcc::enable_tim1();
         hal::rcc::enable_tim2();
         hal::rcc::enable_tim3();
+        // Reset TIM1/TIM2/TIM3 cleanly before configuring (matches stock K10 Pro init).
+        let r1 = rcc::RCC_APBRSTR1.read_volatile();
+        rcc::RCC_APBRSTR1.write_volatile(r1 | rcc::APB1ENR_TIM2 | rcc::APB1ENR_TIM3);
+        rcc::RCC_APBRSTR1.write_volatile(r1 & !(rcc::APB1ENR_TIM2 | rcc::APB1ENR_TIM3));
+        let r2 = rcc::RCC_APBRSTR2.read_volatile();
+        rcc::RCC_APBRSTR2.write_volatile(r2 | rcc::APB2ENR_TIM1);
+        rcc::RCC_APBRSTR2.write_volatile(r2 & !rcc::APB2ENR_TIM1);
 
         let pol = if RGB_ACTIVE_LOW { 1u32 } else { 0u32 };
         let init_tim = |base: u32, ccmr_off: u32, ccmr_val: u32, ccer_val: u32, is_tim1: bool| {
             let t = tim::TimerInstance(base);
             t.cr1().write_volatile(0);
-            t.psc().write_volatile(0);
+            t.psc().write_volatile(RGB_PWM_PSC);
             t.arr().write_volatile(RGB_PWM_ARR);
             t.ccr1().write_volatile(0);
             t.ccr2().write_volatile(0);
             t.ccr3().write_volatile(0);
+            t.ccmr1().write_volatile(0);
+            t.ccmr2().write_volatile(0);
             ((base + ccmr_off) as *mut u32).write_volatile(ccmr_val);
             t.ccer().write_volatile(ccer_val);
             if is_tim1 {
@@ -202,9 +211,9 @@ impl kern_platform_traits::display::BacklightOutput for BspBacklight {
         #[cfg(feature = "target_k10pro")]
         {
             ensure_k10pro_rgb_pwm_init();
-            // level in 0..=64 (2^6), rgb[i] in 0..=256 (2^8) -> >> 14 maps exact 0..=2021 (no div).
+            // level in 0..=64 (2^6), rgb[i] in 0..=256 (2^8) -> >> 14 maps exact 0..=2500 (no div).
             let scale = |ch: u16| -> u32 {
-                ((lvl as u32) * (ch.min(256) as u32) * (buses::RGB_PWM_ARR + 1)) >> 14
+                ((lvl as u32) * (ch.min(256) as u32) * buses::RGB_PWM_ARR) >> 14
             };
             #[cfg(all(not(test), target_arch = "arm"))]
             unsafe {
@@ -218,6 +227,12 @@ impl kern_platform_traits::display::BacklightOutput for BspBacklight {
                 tim::TimerInstance(tim::TIM3_BASE)
                     .ccr2()
                     .write_volatile(scale(rgb[2]));
+                #[cfg(not(feature = "swd_debug"))]
+                if lvl > 0 {
+                    board_pins::KEY_LED.set_high();
+                } else {
+                    board_pins::KEY_LED.set_low();
+                }
             }
             #[cfg(any(test, not(target_arch = "arm")))]
             let _ = (lvl, scale(rgb[0]), scale(rgb[1]), scale(rgb[2]));
