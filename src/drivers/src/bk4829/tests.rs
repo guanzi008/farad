@@ -128,7 +128,19 @@ fn bk4829_init_rx_switch_fm_tx_dev_and_mic_gain_registers() {
     assert_eq!(bk.bus.last_reg30_seq, [0x0000, SYS_POWER_RX]);
     assert_eq!(bk.bus.regs[REG_AF_LEVEL as usize], af_before_beep);
 
-    // 9. Compander & scrambler must use REG_31/REG_71 without clobbering REG_40 or REG_28/REG_29 noise gates.
+    // 9. Audio profile EQ (REG_54/55/75), AF filter (REG_2B), compander & scrambler (REG_31)
+    // must program their exact silicon registers without clobbering REG_40 or REG_28/REG_29.
+    bk.set_audio_profile(0);
+    assert_eq!(bk.bus.regs[0x54], 0x9009);
+    assert_eq!(bk.bus.regs[0x75], 0xF50B);
+    bk.set_audio_profile(4);
+    assert_ne!(bk.bus.regs[0x54], 0x9009);
+    bk.set_af_filter(1);
+    assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x0101);
+    bk.set_af_filter(2);
+    assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x1000);
+    bk.set_af_filter(0);
+    assert_eq!(bk.bus.regs[REG_FILTERS as usize], 0x0000);
     let r40_before = bk.bus.regs[REG_MODULATION as usize];
     assert_eq!(bk.bus.regs[REG_EXPANDER as usize], 0x0B40);
     assert_eq!(bk.bus.regs[REG_COMPRESSOR as usize], 0xAA00);

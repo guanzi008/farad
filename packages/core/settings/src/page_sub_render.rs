@@ -56,7 +56,7 @@ const SUB_ITEMS: [[u8; 2]; 23] = [
 const SUB_LABELS: &[u8] = b"\
 Image\0Duration\0Animation\0\
 RGB Color\0Invert Pixels\0Shading Mode\0Animations\0Refresh Rate\0\
-RX Profile\0AF Filter\0Compander\0Squelch Tail\0Beep Volume\0Voice Prompt\0\
+RX EQ\0AF Filter\0Compander\0Squelch Tail\0Beep Volume\0Alert Tones\0\
 Hold Delay\0Repeat Rate\0Fast Scroll\0\
 Pager\0Swap\0Cache Size\0Crash Limit\0Daemon Cap\0Hook Cap\0";
 

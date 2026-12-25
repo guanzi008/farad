@@ -170,12 +170,30 @@ pub fn apply_audio_hardware(
     audio: &mut AudioAmplifier<bsp::BspAudioPa>,
     radio: &mut kernel::service::radio::Radio<Bk4829<'_, bsp::RadioBus>>,
 ) {
+    use kernel::service::radio::{CompanderMode, RfModulation as _};
     audio.set_volume(audio_cfg.volume);
     radio.apply_audio_levels(
         audio_cfg.volume,
         audio_cfg.beep_gain.min(10),
         audio_cfg.mic_gain,
     );
+    let comp = match audio_cfg.compander {
+        1 => CompanderMode::Both,
+        2 => CompanderMode::RxExpander,
+        3 => CompanderMode::TxCompressor,
+        _ => CompanderMode::Off,
+    };
+    radio.configure_transceiver(|c| {
+        c.set_audio_profile(audio_cfg.audio_profile);
+        c.set_af_filter(audio_cfg.af_filter);
+        c.set_compander(comp);
+    });
+    for slot in [
+        kernel::service::radio::VfoSlot::VfoA,
+        kernel::service::radio::VfoSlot::VfoB,
+    ] {
+        radio.slot_mut(slot).ste = audio_cfg.squelch_tail;
+    }
 }
 
 pub fn init_radio_and_audio(

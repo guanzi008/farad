@@ -389,7 +389,35 @@ impl<'a, B: Bk4829Bus> Bk4829<'a, B> {
         }
     }
 
-    pub fn set_audio_profile(&mut self, _profile: u8) {}
+    /// Apply one of the 5 calibrated RX/TX EQ profiles (`0=Flat, 1=Clean, 2=Mid, 3=Boost, 4=Max`)
+    /// onto BK4829 `REG_54/55/75` (RX) and `REG_44/45/74` (TX).
+    pub fn set_audio_profile(&mut self, profile: u8) {
+        use kernel::service::radio::{AfResponse, RfAudioPath as _};
+        const PROFILES: [[i8; 4]; 5] = [
+            [0, 0, 0, 0],   // 0: Flat (stock neutral reference)
+            [-2, -1, -2, 0], // 1: Clean (tame low rumble & hiss)
+            [-3, 2, -2, 2], // 2: Mid (communications voice presence)
+            [2, 3, 1, 2],   // 3: Boost (rich loud speaker output)
+            [4, 4, 3, 4],   // 4: Max (maximum weak-signal punch)
+        ];
+        let p = PROFILES[(profile as usize).min(4)];
+        self.set_af_response(&AfResponse {
+            rx_300: p[0],
+            rx_3k: p[1],
+            tx_300: p[2],
+            tx_3k: p[3],
+        });
+    }
+
+    /// Apply BK4829 AF emphasis/filter mode (`REG_2B`): `0=Standard`, `1=Flat Data`, `2=Bright`.
+    pub fn set_af_filter(&mut self, filter: u8) {
+        let reg = match filter {
+            1 => 0x0101, // Bypass RX de-emphasis + TX pre-emphasis (packet/APRS/SSTV)
+            2 => 0x1000, // RX_AF_FILTER=01: +5.8 dB @ 2.5 kHz crisp voice lift
+            _ => 0x0000, // Standard 300 Hz HPF + 3 kHz LPF + 6 dB/oct emphasis
+        };
+        self.write_reg(REG_FILTERS, reg);
+    }
 
     /// Current hardware tone generator gain (`0` = muted).
     #[inline(always)]
