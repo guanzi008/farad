@@ -1,6 +1,6 @@
 //! UV-K1 / UV-K5v3 board-level peripheral models:
 //! - ST7565 128×64 monochrome/dithered SPI LCD controller
-//! - PY25Q16 2 MiB SPI NOR Flash with optional persistent file backing & test corruption/blank modes
+//! - Model-specific SPI NOR Flash with optional persistent file backing
 //! - BK4829 / BK4819 3-wire RF transceiver register & telemetry model
 //! - 5×4 Keypad Matrix + dedicated PTT pin
 
@@ -8,8 +8,22 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub const FLASH_SIZE: usize = 2 * 1024 * 1024;
 pub const SECTOR_SIZE: usize = 4096;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NorChip {
+    Py25q16,
+    K10Pro32Mbit,
+}
+
+impl NorChip {
+    fn jedec(self) -> [u8; 3] {
+        match self {
+            Self::Py25q16 => [0x85, 0x20, 0x15],
+            Self::K10Pro32Mbit => [0x68, 0x40, 0x16],
+        }
+    }
+}
 
 /// RLE-compressed factory radio calibration (512 B) placed at SPI flash `0x010000` in `Normal` mode.
 const DEFAULT_CALIB_RLE: [u8; 310] = [
@@ -164,8 +178,9 @@ enum FlashSpiState {
     Programming { addr: u32 },
 }
 
-pub struct Py25q16Flash {
+pub struct SpiNorFlash {
     pub data: Vec<u8>,
+    chip: NorChip,
     backing_path: Option<PathBuf>,
     ephemeral: bool,
     pub dirty: bool,
@@ -182,16 +197,16 @@ pub struct Py25q16Flash {
     state: FlashSpiState,
 }
 
-impl Py25q16Flash {
-    pub fn new(backing: Option<&Path>, ephemeral: bool, mode: FlashInitMode) -> io::Result<Self> {
-        let mut data = vec![0xFFu8; FLASH_SIZE];
+impl SpiNorFlash {
+    pub fn new(chip: NorChip, backing: Option<&Path>, ephemeral: bool, mode: FlashInitMode) -> io::Result<Self> {
+        let mut data = vec![0xFFu8; 1 << chip.jedec()[2]];
         match mode {
             FlashInitMode::Normal => {
                 if let Some(p) = backing
                     && p.is_file()
                 {
                     let raw = fs::read(p)?;
-                    let copy_len = raw.len().min(FLASH_SIZE);
+                    let copy_len = raw.len().min(data.len());
                     data[..copy_len].copy_from_slice(&raw[..copy_len]);
                 } else {
                     let cal = expand_default_calibration();
@@ -223,6 +238,7 @@ impl Py25q16Flash {
 
         Ok(Self {
             data,
+            chip,
             backing_path: if ephemeral {
                 None
             } else {
@@ -239,6 +255,15 @@ impl Py25q16Flash {
             cs_low: false,
             state: FlashSpiState::Idle,
         })
+    }
+
+    pub fn set_chip(&mut self, chip: NorChip) {
+        if self.chip != chip {
+            self.chip = chip;
+            self.data.resize(1 << chip.jedec()[2], 0xFF);
+            self.state = FlashSpiState::Idle;
+            self.wel = false;
+        }
     }
 
     /// Arm deterministic battery-pull simulation after `writes_before_cut` byte programs/erases.
@@ -328,12 +353,7 @@ impl Py25q16Flash {
             },
             FlashSpiState::CmdStatus => if self.wel { 0x02 } else { 0x00 },
             FlashSpiState::CmdJEDEC(idx) => {
-                let out = match idx {
-                    0 => 0x85, // Puya Semiconductor
-                    1 => 0x20,
-                    2 => 0x15, // PY25Q16 (16 Mbit / 2 MiB)
-                    _ => 0xFF,
-                };
+                let out = self.chip.jedec().get(usize::from(idx)).copied().unwrap_or(0xFF);
                 self.state = FlashSpiState::CmdJEDEC(idx.saturating_add(1));
                 out
             }
@@ -1277,7 +1297,7 @@ impl KeypadMatrix {
 mod tests {
     use super::*;
 
-    fn spi_cmd(f: &mut Py25q16Flash, bytes: &[u8]) {
+    fn spi_cmd(f: &mut SpiNorFlash, bytes: &[u8]) {
         f.set_cs(true);
         for &b in bytes {
             f.transfer(b);
@@ -1298,7 +1318,7 @@ mod tests {
 
     #[test]
     fn py25q16_power_cut_drops_writes_deterministically_and_counts_wear() {
-        let mut flash = Py25q16Flash::new(None, true, FlashInitMode::BlankNoCalib).unwrap();
+        let mut flash = SpiNorFlash::new(NorChip::Py25q16, None, true, FlashInitMode::BlankNoCalib).unwrap();
         // Arm power cut after 2 programmed bytes.
         flash.arm_power_cut(2);
         spi_cmd(&mut flash, &[0x06]); // WREN

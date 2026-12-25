@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::path::Path;
 
-use crate::board::{Bk1080Chip, Bk4829Chip, FlashInitMode, KeypadMatrix, Py25q16Flash, St7565Panel};
+use crate::board::{Bk1080Chip, Bk4829Chip, FlashInitMode, KeypadMatrix, NorChip, SpiNorFlash, St7565Panel};
 
 pub const FLASH_BASE: u32 = 0x0800_0000;
 pub const FLASH_LEN: usize = 128 * 1024;
@@ -302,7 +302,7 @@ pub struct Py32Soc {
 
     // Board peripherals
     pub lcd: St7565Panel,
-    pub spiflash: Py25q16Flash,
+    pub spiflash: SpiNorFlash,
     pub bk4829: Bk4829Chip,
     pub bk1080: Bk1080Chip,
     pub keypad: KeypadMatrix,
@@ -370,7 +370,8 @@ impl Py32Soc {
         // Factory HSI48 / USB clock trim at 0x1FFF_3340 (read by stock K1 PY32F071 bootloader)
         uid_rom[0x340..0x344].copy_from_slice(&0x0000_0080u32.to_le_bytes());
 
-        let spiflash = Py25q16Flash::new(flash_path, ephemeral_flash, flash_mode)?;
+        let chip = if is_k10pro { NorChip::K10Pro32Mbit } else { NorChip::Py25q16 };
+        let spiflash = SpiNorFlash::new(chip, flash_path, ephemeral_flash, flash_mode)?;
 
         let mut soc = Self {
             flash,
@@ -727,6 +728,7 @@ impl Py32Soc {
         let vtor = load_firmware_into_flash(&mut self.flash, src)?;
         self.boot_vector_base = vtor;
         self.is_k10pro = vtor == FLASH_BASE + K10PRO_APP_FLASH_OFFSET as u32;
+        self.spiflash.set_chip(if self.is_k10pro { NorChip::K10Pro32Mbit } else { NorChip::Py25q16 });
         self.has_external_bootloader = false;
         self.bl_profile = if self.is_k10pro {
             BootloaderProfile::UvK10ProStock802
@@ -1103,6 +1105,7 @@ impl Py32Soc {
             }
         }
 
+
         // Advance SysTick when enabled (bit 0)
         if (self.syst_csr & 1) != 0 {
             let rvr = (self.syst_rvr & 0x00FF_FFFF).max(1);
@@ -1304,6 +1307,10 @@ impl Py32Soc {
 
     fn adc_sample_channel(&self, ch: u32) -> u32 {
         match ch {
+            9 if self.is_k10pro => {
+                let eff_mv = self.effective_battery_mv() as u32;
+                ((eff_mv * 3000) / 7600).min(4095)
+            }
             8 => {
                 let eff_mv = self.effective_battery_mv() as u32;
                 ((eff_mv * 2227) / 7600).min(4095)
@@ -1335,62 +1342,47 @@ impl Py32Soc {
     }
 
     fn run_dma_bursts(&mut self) {
-        // Channel 2: SPI1_TX -> ST7565 LCD
-        if (self.spi1_cr2 & 2) != 0 && (self.dma[1].ccr & 1) != 0 && self.dma[1].cndtr > 0 {
-            let count = self.dma[1].cndtr;
-            let minc = (self.dma[1].ccr & (1 << 7)) != 0;
+        // SPI1_TX -> ST7565 LCD. Stock and Farad assign different DMA channels.
+        if (self.spi1_cr2 & 2) != 0 && let Some(tx) = self.spi_dma_channel(0x4001_300c, true) {
+            let count = self.dma[tx].cndtr;
             let cs_active = !self.gpio[1].pin_out_high(2);
             let dc_high = self.lcd_dc_high();
             for i in 0..count {
-                let src = if minc {
-                    self.dma[1].cmar.wrapping_add(i)
-                } else {
-                    self.dma[1].cmar
-                };
-                let b = self.peek_mem_byte(src);
+                let b = self.peek_mem_byte(Self::dma_memory_address(self.dma[tx], i));
                 if cs_active {
                     self.lcd.spi_byte(dc_high, b);
                 }
             }
             self.spi1_rx = 0xFF;
-            self.spi1_rxne = true;
-            self.dma[1].cndtr = 0;
-            self.dma_isr |= 0x7 << 4;
+            self.spi1_rxne = (self.spi1_cr2 & 1) == 0;
+            self.complete_spi_dma(tx);
         }
 
-        // Channel 3 (SPI2_RX) & Channel 4 (SPI2_TX) -> PY25Q16 NOR Flash
-        if (self.spi2_cr2 & 2) != 0 && (self.dma[3].ccr & 1) != 0 && self.dma[3].cndtr > 0 {
-            let count = self.dma[3].cndtr;
-            let tx_minc = (self.dma[3].ccr & (1 << 7)) != 0;
-            let rx_en =
-                (self.spi2_cr2 & 1) != 0 && (self.dma[2].ccr & 1) != 0 && self.dma[2].cndtr > 0;
-            let rx_minc = (self.dma[2].ccr & (1 << 7)) != 0;
+        if (self.spi2_cr2 & 2) != 0 && let Some(tx) = self.spi_dma_channel(0x4000_380c, true) {
+            let count = self.dma[tx].cndtr;
+            let rx = self.spi_dma_channel(0x4000_380c, false).filter(|_| (self.spi2_cr2 & 1) != 0);
             for i in 0..count {
-                let tx_addr = if tx_minc {
-                    self.dma[3].cmar.wrapping_add(i)
-                } else {
-                    self.dma[3].cmar
-                };
+                let tx_addr = Self::dma_memory_address(self.dma[tx], i);
                 let tx_b = self.peek_mem_byte(tx_addr);
                 let rx_b = self.spiflash.transfer(tx_b);
                 self.spi2_rx = rx_b;
                 self.spi2_rxne = true;
-                if rx_en && i < self.dma[2].cndtr {
-                    let rx_addr = if rx_minc {
-                        self.dma[2].cmar.wrapping_add(i)
-                    } else {
-                        self.dma[2].cmar
-                    };
+                if let Some(rx) = rx && i < self.dma[rx].cndtr {
+                    let rx_addr = Self::dma_memory_address(self.dma[rx], i);
                     if (SRAM_BASE..SRAM_BASE + SRAM_LEN as u32).contains(&rx_addr) {
                         self.sram[(rx_addr - SRAM_BASE) as usize] = rx_b;
                     }
+                    self.spi2_rxne = false;
                 }
             }
-            self.dma[3].cndtr = 0;
-            self.dma_isr |= 0x7 << 12;
-            if rx_en {
-                self.dma[2].cndtr = 0;
-                self.dma_isr |= 0x7 << 8;
+            self.complete_spi_dma(tx);
+            if let Some(rx) = rx {
+                if count >= self.dma[rx].cndtr {
+                    self.complete_spi_dma(rx);
+                } else {
+                    self.dma[rx].cndtr -= count;
+                    self.dma[rx].cmar = Self::dma_memory_address(self.dma[rx], count);
+                }
             }
         }
 
@@ -1412,6 +1404,42 @@ impl Py32Soc {
             }
             self.dma[4].cndtr = 0;
             self.dma_isr |= 0x7 << 16;
+        }
+    }
+
+    fn spi_dma_channel(&self, peripheral: u32, tx: bool) -> Option<usize> {
+        let enabled_direction = 1 | (u32::from(tx) << 4);
+        self.dma.iter().position(|channel| {
+            channel.cpar == peripheral && channel.ccr & 0x11 == enabled_direction && channel.cndtr > 0
+        })
+    }
+
+    fn write_spi1_byte(&mut self, value: u8) {
+        if !self.gpio[1].pin_out_high(2) {
+            let dc_high = self.lcd_dc_high();
+            self.lcd.spi_byte(dc_high, value);
+        }
+        self.spi1_rx = 0xFF;
+        self.spi1_rxne = true;
+    }
+
+    fn dma_memory_address(channel: DmaChRegs, index: u32) -> u32 {
+        let advance = if channel.ccr & (1 << 7) != 0 { index } else { 0 };
+        channel.cmar.wrapping_add(advance << ((channel.ccr >> 10) & 3))
+    }
+
+    fn complete_spi_dma(&mut self, index: usize) {
+        let channel = &mut self.dma[index];
+        self.dma_isr |= 0x7 << (index * 4);
+        if channel.ccr & ((1 << 1) | (1 << 2)) != 0 {
+            let irq = if index == 0 { 9 } else if index < 3 { 10 } else { 11 };
+            self.nvic_ispr |= 1 << irq;
+        }
+        if channel.ccr & (1 << 5) != 0 {
+            channel.cndtr = channel.init_ndtr;
+            channel.cmar = channel.init_mar;
+        } else {
+            channel.cndtr = 0;
         }
     }
 
@@ -1766,15 +1794,7 @@ impl Py32Soc {
                 self.sram[(addr - SRAM_BASE) as usize] = val;
                 self.check_watchpoint(addr, 1, val as u32, true);
             }
-            0x4001_300C => {
-                // SPI1 8-bit TX -> ST7565 LCD when PB2 (LCD_CS) is LOW
-                if !self.gpio[1].pin_out_high(2) {
-                    let dc_high = self.lcd_dc_high();
-                    self.lcd.spi_byte(dc_high, val);
-                }
-                self.spi1_rx = 0xFF;
-                self.spi1_rxne = true;
-            }
+            0x4001_300C => self.write_spi1_byte(val),
             0x4000_380C => {
                 // SPI2 8-bit TX -> PY25Q16 Flash
                 self.spi2_rx = self.spiflash.transfer(val);
@@ -1794,6 +1814,10 @@ impl Py32Soc {
 
     #[inline]
     pub fn write_u16(&mut self, addr: u32, val: u16) {
+        if matches!(addr, 0x4001_300C | 0x4000_380C) {
+            self.write_u8(addr, val as u8);
+            return;
+        }
         if (0x2000_0000..=0x2000_3FFE).contains(&addr) {
             let i = (addr - SRAM_BASE) as usize;
             let b = val.to_le_bytes();
@@ -1910,7 +1934,11 @@ impl Py32Soc {
             0x4001_2408 => {
                 // Clear CAL (bit 31), SWSTART (bit 22), & JSWSTART (bit 21) immediately
                 self.adc_cr2 = val & !((1 << 31) | (1 << 22) | (1 << 21));
-                if (val & (1 << 22)) != 0 {
+                // K10 Pro stock polls the legacy calibration bit until hardware clears it.
+                if self.is_k10pro {
+                    self.adc_cr2 &= !(1 << 2);
+                }
+                if (val & (1 << 22)) != 0 || (self.is_k10pro && (val & (1 << 20)) != 0) {
                     let ch = self.adc_sqr3 & 0x1F;
                     self.adc_dr = self.adc_sample_channel(ch);
                     self.adc_sr |= 1 << 1; // SR_EOC
@@ -1951,15 +1979,7 @@ impl Py32Soc {
                 self.spi1_cr2 = val;
                 self.run_dma_bursts();
             }
-            0x4001_300C => {
-                let b = (val & 0xFF) as u8;
-                if !self.gpio[1].pin_out_high(2) {
-                    let dc_high = self.lcd_dc_high();
-                    self.lcd.spi_byte(dc_high, b);
-                }
-                self.spi1_rx = 0xFF;
-                self.spi1_rxne = true;
-            }
+            0x4001_300C => self.write_spi1_byte(val as u8),
             // USART1
             0x4001_3804 => {
                 let b = (val & 0xFF) as u8;
@@ -2012,6 +2032,7 @@ impl Py32Soc {
             // RCC
             0x4002_1000 => {
                 let mut cr = val | (1 << 8) | (1 << 10); // HSION + HSIRDY
+                cr = (cr & !(1 << 17)) | ((val & (1 << 16)) << 1); // HSERDY follows HSEON
                 if (val & (1 << 24)) != 0 {
                     cr |= 1 << 25; // PLLRDY mirrors PLLON immediately
                 } else {
@@ -2592,6 +2613,21 @@ mod tests {
         let vtor = soc.load_firmware_bytes(&k10_img).unwrap();
         assert_eq!(vtor, 0x0800_2000, "K10 Pro raw binary must load at 0x0800_2000");
         assert!(soc.is_k10pro, "K10 Pro board profile must auto-detect from 0x0800_2000 VTOR");
+
+        // Check the physical capacity reported via SPI and independent data in the upper half.
+        assert_eq!(soc.spiflash.data.len(), 4 * 1024 * 1024);
+        soc.spiflash.set_cs(true);
+        soc.spiflash.transfer(0x9F);
+        assert_eq!((0..3).map(|_| soc.spiflash.transfer(0)).collect::<Vec<_>>(), [0x68, 0x40, 0x16]);
+        soc.spiflash.set_cs(false);
+        soc.spiflash.data[0x304000] = 0xA6;
+        soc.spiflash.set_cs(true);
+        for byte in [0x03, 0x30, 0x40, 0] { soc.spiflash.transfer(byte); }
+        assert_eq!(soc.spiflash.transfer(0), 0xA6);
+        soc.spiflash.set_cs(false);
+
+        soc.write_u32(0x4001_2408, 1 << 2);
+        assert_eq!(soc.read_u32(0x4001_2408) & (1 << 2), 0);
 
         // PF2 drives LCD_A0 on K10 Pro (not PA6)
         soc.gpio[5].odr &= !(1 << 2);
