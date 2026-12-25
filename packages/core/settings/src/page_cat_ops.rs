@@ -28,22 +28,17 @@ fn enter_cat(api: &KrxApiTable, st: &mut SharedState, slide: i8, ret_no_ch: u32)
 
 #[inline(never)]
 fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
+    if st.view == VIEW_CATEGORY {
+        st.saved_cat_sel = st.sel;
+        st.saved_cat_top = st.top_row;
+    }
     match act {
-        ACT_SHORTCUTS => {
-            st.saved_cat_sel = st.sel;
-            st.saved_cat_top = st.top_row;
-            chain_page(PAGE_SC_RENDER, 1, 0)
-        }
-        ACT_BANDPLANS => {
-            st.saved_cat_sel = st.sel;
-            st.saved_cat_top = st.top_row;
-            chain_page(PAGE_BANDPLANS, CMD_BP_LOAD, 0)
-        }
+        ACT_SHORTCUTS => chain_page(PAGE_SC_RENDER, 1, 0),
+        ACT_BANDPLANS => chain_page(PAGE_BANDPLANS, CMD_BP_LOAD, 0),
+        ACT_SUB_AUDIO_TWEAKS => chain_page(PAGE_EQ, CMD_EQ_OPEN, 0),
         ACT_SUB_SPLASH..=ACT_SUB_RUNTIME => {
             let idx = (act - ACT_SUB_SPLASH) as usize;
             let (s, c) = unsafe { *SUB_SLICES.get_unchecked(idx) };
-            st.saved_cat_sel = st.sel;
-            st.saved_cat_top = st.top_row;
             st.slice_start = s;
             st.slice_count = c;
             st.sel = 0;
@@ -55,16 +50,15 @@ fn dispatch_action(_api: &KrxApiTable, st: &mut SharedState, act: u8) -> u32 {
         ACT_SYS_TIME => chain_page(PAGE_HOOKS, 2, CAT_TIME),
         ACT_SYS_USB | ACT_SYS_BT => {
             let is_bt = act == ACT_SYS_BT;
-            st.saved_cat_sel = st.sel;
-            st.saved_cat_top = st.top_row;
             st.cat_idx = if is_bt { CAT_BT } else { CAT_USB };
             st.slice_count = 0;
             st.sel = 0;
             st.top_row = 0;
+            st.cur_y = 0;
+            st.target_y = 0;
             st.hook_count = 0;
             st.hook_win_cat = 0xFF;
             st.hook_scan_cat = 0xFF;
-            scroll_adjust(st, 0, 0, false);
             enter_view(_api, st, VIEW_CATEGORY, if is_bt { b"Bluetooth" } else { b"USB" }, 8);
             0
         }
@@ -94,7 +88,11 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             st.saved_home_sel = st.sel;
             st.saved_home_top = st.top_row;
             st.cat_idx = cid;
-            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((cid as usize).min(11)) };
+            let (s, c) = if cid == CAT_RADIO {
+                (0, 0)
+            } else {
+                unsafe { *CAT_SLICES.get_unchecked((cid as usize).min(11)) }
+            };
             st.slice_start = s;
             st.slice_count = c;
             st.sel = 0;
@@ -142,6 +140,7 @@ fn on_confirm(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             }
         }
         VIEW_RGB | VIEW_RGB_CUSTOM => chain_page(PAGE_RGB, CMD_RGB_CONFIRM, 0),
+        VIEW_EQ => chain_page(PAGE_EQ, CMD_EQ_CONFIRM, 0),
         _ => 0,
     }
 }
@@ -181,7 +180,11 @@ fn on_back(api: &KrxApiTable, st: &mut SharedState) -> u32 {
             1
         }
         _ => {
-            let (s, c) = unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(11)) };
+            let (s, c) = if st.cat_idx == CAT_RADIO {
+                (0, 0)
+            } else {
+                unsafe { *CAT_SLICES.get_unchecked((st.cat_idx as usize).min(11)) }
+            };
             st.slice_start = s;
             st.slice_count = c;
             st.sel = st.saved_cat_sel;

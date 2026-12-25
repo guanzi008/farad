@@ -24,6 +24,7 @@ pub const PAGE_SYSTEM: u8 = 9;
 pub const PAGE_SUB_RENDER: u8 = 10;
 pub const PAGE_HOOKS: u8 = 11;
 pub const PAGE_RGB: u8 = 12;
+pub const PAGE_EQ: u8 = 13;
 
 // ── Views ────────────────────────────────────────────────────────────────────
 pub const VIEW_HOME: u8 = 0;
@@ -34,9 +35,10 @@ pub const VIEW_BANDPLANS: u8 = 4;
 pub const VIEW_SC_PICK: u8 = 5;
 pub const VIEW_RGB: u8 = 6;
 pub const VIEW_RGB_CUSTOM: u8 = 7;
+pub const VIEW_EQ: u8 = 8;
 
 // ── Categories & Submenus ────────────────────────────────────────────────────
-pub const CAT_COUNT: u8 = 12;
+pub const CAT_COUNT: u8 = 13;
 pub const CAT_BATTERY: u8 = 3;
 pub const CAT_STORAGE: u8 = 4;
 pub const CAT_LANGUAGE: u8 = 7;
@@ -50,6 +52,8 @@ pub const CAT_USB: u8 = 12;
 pub const CAT_TIME: u8 = 13;
 /// Virtual sub-category for `settings.bluetooth` modules (entered from `System -> Bluetooth`).
 pub const CAT_BT: u8 = 14;
+/// Top-level hook-driven category for `settings.radio` (`vfo.pkg` + deep VFO plugins).
+pub const CAT_RADIO: u8 = 15;
 /// Top-level categories that directly invoke a registered `scope::HOOK` module.
 pub const DIRECT_HOOK_CATS: u16 = (1 << CAT_BATTERY)
     | (1 << CAT_STORAGE)
@@ -58,7 +62,7 @@ pub const DIRECT_HOOK_CATS: u16 = (1 << CAT_BATTERY)
     | (1 << CAT_INFO);
 
 pub const CAT_NAMES: &[u8] =
-    b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0Calibration\0System\0Security\0Information\0USB\0\0Bluetooth\0";
+    b"Display\0Audio\0Buttons\0Battery\0Storage\0Device\0Apps\0Language\0Calibration\0System\0Security\0Information\0USB\0\0Bluetooth\0Radio\0";
 pub const CAT_SLICES: [(u8, u8); 12] = [
     (0, 6),  // Display
     (6, 6),  // Audio
@@ -235,6 +239,11 @@ pub const CMD_RGB_PREVIEW: u8 = 3;
 pub const CMD_RGB_CONFIRM: u8 = 4;
 pub const CMD_RGB_ADJUST: u8 = 5;
 pub const CMD_RGB_BACK: u8 = 6;
+
+// Page 13: Visual Graphic Equalizer & DSP Console
+pub const CMD_EQ_OPEN: u8 = 0;
+pub const CMD_EQ_RENDER: u8 = 1;
+pub const CMD_EQ_CONFIRM: u8 = 2;
 
 // ── Modal Tags ───────────────────────────────────────────────────────────────
 pub const MODAL_CHOICE: u8 = 30;
@@ -434,10 +443,14 @@ impl SharedState {
 
     #[inline(always)]
     pub fn home_cat_id(&self, row: u8) -> u8 {
-        if (self.sec_status & SEC_FLAG_AVAILABLE) == 0 && row >= CAT_SECURITY {
-            row + 1
+        if row == 0 {
+            return CAT_RADIO;
+        }
+        let r = row - 1;
+        if (self.sec_status & SEC_FLAG_AVAILABLE) == 0 && r >= CAT_SECURITY {
+            r + 1
         } else {
-            row
+            r
         }
     }
 

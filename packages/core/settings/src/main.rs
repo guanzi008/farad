@@ -14,7 +14,7 @@ use kern_sdk::{
 };
 use shared::*;
 
-const CAT_ICONS: [u8; 12] = [
+const CAT_ICONS: [u8; 16] = [
     icon::DISPLAY,
     icon::AUDIO,
     icon::BUTTONS,
@@ -27,6 +27,10 @@ const CAT_ICONS: [u8; 12] = [
     icon::GEAR,      // System (dual interlocking cogs)
     icon::SECURITY,
     icon::APP_ABOUT, // Information (info, always last)
+    icon::USB,
+    icon::CLOCK,
+    icon::BLUETOOTH,
+    icon::APP_RADIO, // Radio (hook "settings.radio")
 ];
 
 static mut STATE: core::mem::MaybeUninit<SharedState> = core::mem::MaybeUninit::uninit();
@@ -41,6 +45,7 @@ fn cur_count(st: &SharedState) -> u8 {
         VIEW_SC_PICK => st.sc_target_count,
         VIEW_RGB => 8,
         VIEW_RGB_CUSTOM => 3,
+        VIEW_EQ => 6,
         _ => 0,
     }
 }
@@ -227,14 +232,14 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
                 flags |= FLAG_CHEVRON;
                 b""
             };
-            let ic = unsafe { *CAT_ICONS.get_unchecked((cid as usize).min(11)) };
+            let ic = unsafe { *CAT_ICONS.get_unchecked((cid & 15) as usize) };
             draw_row(api, y, nth_packed_slice(CAT_NAMES, cid), val, (ic as u16) | ((flags as u16) << 8), st.anim_tick);
             i += 1;
         }
         finish_list_frame(api, st.cur_y, count);
     } else {
         // Table-driven subview render dispatch `(page_id, cmd)`
-        const VIEW_PAGES: [(u8, u8); 7] = [
+        const VIEW_PAGES: [(u8, u8); 8] = [
             (PAGE_CAT_RENDER, CMD_CAT_RENDER),
             (PAGE_SUB_RENDER, CMD_CAT_RENDER),
             (PAGE_SC_RENDER, CMD_SC_RENDER),
@@ -242,10 +247,12 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
             (PAGE_SC_OPS, CMD_SC_PICK_RENDER),
             (PAGE_RGB, CMD_RGB_RENDER),
             (PAGE_RGB, CMD_RGB_RENDER_CUSTOM),
+            (PAGE_EQ, CMD_EQ_RENDER),
         ];
-        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(6)) };
+        let (pg, cmd) = unsafe { *VIEW_PAGES.get_unchecked(((v - 1) as usize).min(7)) };
         if v == VIEW_CATEGORY {
-            const HOOK_CAT_MASK: u16 = (1 << 0) | (1 << 6) | (1 << 9) | (1 << 12) | (1 << 14);
+            const HOOK_CAT_MASK: u16 =
+                (1 << 0) | (1 << 6) | (1 << 9) | (1 << 12) | (1 << 14) | (1 << 15);
             if (HOOK_CAT_MASK & (1u16 << (st.cat_idx & 15))) != 0 {
                 let h_slot = if st.cat_idx == 6 {
                     st.top_row
@@ -261,7 +268,9 @@ fn render(api: &KrxApiTable, st: &mut SharedState) {
             }
         }
         run_page(api, pg, st, cmd, 0);
-        finish_list_frame(api, st.cur_y, cur_count(st));
+        if v != VIEW_EQ {
+            finish_list_frame(api, st.cur_y, cur_count(st));
+        }
     }
     if st.slide_x != 0 {
         api.scroll_x(st.slide_x as i8, 0);

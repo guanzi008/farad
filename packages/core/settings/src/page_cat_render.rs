@@ -47,9 +47,9 @@ const SPECS: &[ItemSpec] = &[
     // Audio (6..12) — Startup Chime last so `settings.splash` hook can gate it cleanly via slice_count
     ItemSpec::number("Volume", prop::VOLUME, UNIT_RAW),
     ItemSpec::number("Mic Gain", prop::MIC_GAIN, UNIT_DB),
+    ItemSpec::action("Equalizer", ACT_SUB_AUDIO_TWEAKS),
     ItemSpec::choice("Key Tones", prop::KEY_BEEP, CH_KEY_BEEP),
     ItemSpec::action("Roger Tone", ACT_ASSET_ROGER),
-    ItemSpec::action("Voice & DSP", ACT_SUB_AUDIO_TWEAKS),
     ItemSpec::action("Startup Chime", ACT_ASSET_JINGLE),
     // Buttons (12..19)
     ItemSpec::action("Shortcuts", ACT_SHORTCUTS),
