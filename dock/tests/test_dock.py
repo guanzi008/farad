@@ -1053,9 +1053,18 @@ class TestRuntimePluginsAndIpc(unittest.TestCase):
         self.assertTrue(is_qs)
         self.assertEqual(detect_hardware_model("QUANSHENG K8 CPS"), "k10-pro")
 
-        # 4. Official K10 Pro XOR-128 stock container inspection (if present in inspo/)
-        k10_bin = Path(__file__).resolve().parents[2] / "inspo" / "k10pro" / "K10PRO_ENG_v8.02.16_publish.bin"
-        if k10_bin.is_file():
+        # 4. Synthetic K10 Pro XOR-128 stock container inspection
+        import binascii
+        from farad_dock.device.firmware import _QUANSHENG_XOR128
+
+        plain = bytearray(0x2100)
+        struct.pack_into("<II", plain, 0, 0x2000_4000, 0x0800_20D5)
+        plain[0x2000 : 0x2000 + 7] = b"8.02.16"
+        obf = bytes(b ^ _QUANSHENG_XOR128[i & 0x7F] for i, b in enumerate(plain))
+        packed = obf + struct.pack("<H", binascii.crc_hqx(obf, 0))
+        with tempfile.TemporaryDirectory() as td:
+            k10_bin = Path(td) / "k10pro_synthetic.bin"
+            k10_bin.write_bytes(packed)
             info = inspect_firmware_file(k10_bin)
             self.assertEqual(info["format"], "Quansheng Packed (XOR-128)")
             self.assertEqual(info["version"], "8.02.16")

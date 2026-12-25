@@ -4,7 +4,7 @@
 //! Only peripherals actively used by Farad are defined here.
 //!
 //! All addresses are sourced from the official Puya CMSIS header:
-//! `py32f071xB.h` (see `inspo/fagci-k1-fw/src/external/CMSIS/`)
+//! `py32f071xB.h` (Puya CMSIS device header).
 //!
 //! ## Memory Map (PY32F071xB)
 //!

@@ -125,13 +125,11 @@ class TestChirpAndStockCalib(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CRC-32"):
             unpack_calib_backup_json(json.dumps(tampered))
 
-    def test_stock_calib_inspector_handles_real_k1_teardown_dumps_if_present(self):
+    def test_stock_calib_inspector_handles_real_calib_corpus(self):
         repo_root = Path(__file__).resolve().parents[2]
-        dumps_dir = repo_root / "inspo" / "k1-teardown" / "openocd"
-        if not dumps_dir.exists():
-            self.skipTest("inspo/k1-teardown/openocd not present")
-        dumps = sorted(dumps_dir.glob("calibration_*.dat"))
-        assert len(dumps) >= 1
+        dumps_dir = repo_root / "specs" / "impl" / "caldata"
+        dumps = sorted(dumps_dir.glob("*.bin"))
+        assert len(dumps) >= 8
         for p in dumps:
             raw = p.read_bytes()
             if len(raw) != CALIB_SIZE:

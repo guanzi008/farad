@@ -1,6 +1,6 @@
 //! Pinout and hardware descriptors for the Quansheng UV-K10 Pro (`PY32F071C1` LQFP48).
 //!
-//! Verified against `inspo/k10pro/UVK10PRO_SCH.pdf` and `K10PRO_ENG_v8.02.16_publish.bin`.
+//! Verified against the UV-K10 Pro hardware schematic and stock firmware image.
 
 use py32_hal::gpio::Pin;
 use py32_pac::gpio;

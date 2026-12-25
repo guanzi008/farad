@@ -6,7 +6,7 @@ Verifies the 5 structural upgrades added beyond the baseline 49 spec groups:
   51. BOOT / flashcore: positive-probe format detection (zero silent fallthrough)
   52. RIGWIRE: hardware-bound nonce non-repetition + COBS adversarial bitflip fuzz
   53. BOARD / BRD1: declarative board.toml validation (K1 + K10 Pro 4 MiB + PB8/PB9)
-  54. CALIBRATION / TRIM: 17-dump real-hardware calibration corpus (k1-teardown + caldata)
+  54. CALIBRATION / TRIM: real-hardware calibration corpus (caldata)
 """
 
 from __future__ import annotations
@@ -105,7 +105,7 @@ def group_53_board_descriptors() -> str:
     return f"check_boards.py PASS + UV-K10 Pro 4 MiB 25Q32 & PB8/PB9 verified ({res.stdout.strip()})"
 
 
-def group_54_calibration_17_dump_corpus() -> str:
+def group_54_calibration_corpus() -> str:
     sys.path.insert(0, str(REPO_ROOT / "dock/src"))
     from farad_dock.device.stock_calib import CALIB_SIZE, inspect_calib, sanitize_calib_bytes
 
@@ -113,9 +113,6 @@ def group_54_calibration_17_dump_corpus() -> str:
     cal_dir = SPECS_IMPL / "caldata"
     if cal_dir.exists():
         dumps.extend(sorted(cal_dir.glob("*.bin")))
-    k1_dir = REPO_ROOT / "inspo/k1-teardown/openocd"
-    if k1_dir.exists():
-        dumps.extend(sorted(k1_dir.glob("calibration_*.dat")))
     assert len(dumps) >= 8, f"expected >= 8 calibration dumps, found {len(dumps)}"
     checked = 0
     for p in dumps:
@@ -135,7 +132,7 @@ def main() -> int:
         ("51. BOOT positive-probe image detection", group_51_boot_positive_probes),
         ("52. RIGWIRE CSPRNG nonce & COBS fuzz", group_52_rigwire_nonce_and_cobs),
         ("53. BOARD declarative descriptors", group_53_board_descriptors),
-        ("54. CALIBRATION 17-dump real hardware corpus", group_54_calibration_17_dump_corpus),
+        ("54. CALIBRATION real hardware corpus", group_54_calibration_corpus),
     ]
     failed = 0
     for title, fn in groups:
