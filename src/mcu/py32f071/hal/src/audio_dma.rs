@@ -126,6 +126,18 @@ pub fn start_rx_dma(sysclk_hz: u32, rate_hz: u32, channel: u8) {
     unsafe {
         adc::ADC_SQR1.write_volatile(0);
         adc::ADC_SQR3.write_volatile(ch as u32);
+        // Use fast 13.5-cycle sample time (0b010) on the streaming channel (up to ~460 ksps @ 12 MHz
+        // ADC clock) instead of the 239.5-cycle telemetry default that caps out at ~47 kHz.
+        if ch < 10 {
+            let shift = (ch as u32) * 3;
+            let v = adc::ADC_SMPR3.read_volatile();
+            adc::ADC_SMPR3.write_volatile((v & !(0b111 << shift)) | (0b010 << shift));
+        }
+        let prev_cr2 = adc::ADC_CR2.read_volatile();
+        if (prev_cr2 & adc::CR2_ADON) == 0 {
+            adc::ADC_CR2.write_volatile(prev_cr2 | adc::CR2_ADON);
+            crate::delay::delay_us(150); // tSTAB after Adc::power_down()
+        }
         let cr2 = (adc::ADC_CR2.read_volatile() & !adc::CR2_EXTSEL_MASK)
             | adc::CR2_ADON
             | adc::CR2_DMA
@@ -146,6 +158,7 @@ pub fn stop_rx_dma() {
             & !(adc::CR2_DMA | adc::CR2_EXTTRIG | adc::CR2_EXTSEL_MASK))
             | adc::CR2_EXTSEL_SWSTART;
         adc::ADC_CR2.write_volatile(cr2);
+        adc::ADC_SMPR3.write_volatile(0x3FFF_FFFF); // Restore 239.5-cycle high-Z telemetry sample time
         adc::ADC_SQR3.write_volatile(8); // Restore battery telemetry channel
         // Release high-Z bias only if DAC1 is not running DMA TX or triangle wave.
         if (dac::DAC_CR.read_volatile() & (dac::CR_DMAEN1 | dac::CR_TEN1)) == 0 {
@@ -186,6 +199,9 @@ pub fn start_tx_dma(sysclk_hz: u32, rate_hz: u32, buffered: bool) {
         }
         dac::DAC_DHR12R1.write_volatile(DAC_MID_RAIL as u32);
         let boff = if buffered { 0 } else { dac::CR_BOFF1 };
+        // Enable DAC1 at mid-rail and settle tWAKEUP (15 us) before arming TIM7/DMA (zero click/pop).
+        dac::DAC_CR.write_volatile(dac::CR_EN1 | boff);
+        crate::delay::delay_us(15);
         dac::DAC_CR.write_volatile(
             dac::CR_EN1 | boff | dac::CR_TEN1 | dac::CR_TSEL1_TIM7 | dac::CR_DMAEN1,
         );
